@@ -3,7 +3,7 @@ import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { fieldNotFoundAt, immutableAssignmentAt, immutableFieldAt, referenceEscapesAt, returnOutsideFunctionAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt } from "../error-builders.ts";
 import { type CheckRules, typeOf } from "./expressions.ts";
 import { type Env, type Frame, bind, depthOf, lookupFrame } from "./env.ts";
-import { type SType, compatible, describeType, fromAnnotation, matchesAnnotationType, scalarType, signatureOf } from "../types.ts";
+import { type SType, UNKNOWN, compatible, describeType, fromAnnotation, matchesAnnotationType, scalarType, signatureOf } from "../types.ts";
 
 /**
  * Checks a statement list: every statement is checked, including those in branches and loop bodies that do not run.
@@ -65,6 +65,8 @@ function checkStatement(statement: Statement, env: Env, rules: CheckRules): Resu
 
 // A function declared among statements is checked where it appears, against the bindings visible there, and then binds its name with its signature.
 function checkFunctionStatement(decl: FunctionDecl, env: Env, rules: CheckRules): Result<Env, TuffError> {
+  markAssigned(decl.body.kind === "block" ? decl.body.statements : [], env);
+
   const result = checkDeclaration(decl, env, rules);
 
   return result.ok ? ok(bind(env, decl.name, signatureOf(decl, env.structs, result.value), false, true, true)) : result;
@@ -149,7 +151,16 @@ function checkAssign(name: string, value: Expr, where: ErrorWhere, env: Env, rul
       return referenceEscapesAt(where);
     }
 
-    return acceptsType(frame, actual.value) ? ok(env) : typeMismatchAt(where, describeType(frame.type), describeType(actual.value));
+    if (!acceptsType(frame, actual.value)) {
+      return typeMismatchAt(where, describeType(frame.type), describeType(actual.value));
+    }
+
+    // A plain-number binding given an I32 value is I32 from here on, along this straight-line code.
+    if (frame.type.kind === "number" && actual.value.kind === "int" && actual.value.type === PLAIN_NUMBER_DEFAULT) {
+      frame.type = actual.value;
+    }
+
+    return ok(env);
   });
 }
 
@@ -273,6 +284,8 @@ function checkWhile(condition: Expr, body: Statement[], where: ErrorWhere, env: 
 
 // A nested body runs in a scope of its own, so its bindings do not outlive it; the environment it started in is kept.
 function checkBody(statements: Statement[], env: Env, rules: CheckRules): Result<Env, TuffError> {
+  markAssigned(statements, env);
+
   const inner = rules.statements(statements, env);
 
   return inner.ok ? ok(env) : inner;
@@ -300,6 +313,44 @@ function checkReturn(value: Expr, where: ErrorWhere, env: Env, rules: CheckRules
   }
 
   return compatible(actual.value, returns) ? ok(env) : typeMismatchAt(where, describeType(returns), describeType(actual.value));
+}
+
+// A plain-number binding that a branch, loop, or function body may assign has no known type after it, so its type is unknown there.
+function markAssigned(statements: Statement[], env: Env): void {
+  assignedNames(statements).forEach((name) => {
+    const frame = lookupFrame(env, name);
+
+    if (frame !== undefined && frame.type.kind === "number") {
+      frame.type = UNKNOWN;
+    }
+  });
+}
+
+// The names a statement list may assign, including inside nested branches, loops, blocks, and function bodies.
+function assignedNames(statements: Statement[]): string[] {
+  return statements.flatMap((statement) => {
+    if (statement.kind === "assign") {
+      return [statement.name];
+    }
+
+    if (statement.kind === "branch") {
+      return assignedNames([...statement.then, ...statement.otherwise]);
+    }
+
+    if (statement.kind === "while") {
+      return assignedNames(statement.body);
+    }
+
+    if (statement.kind === "scope") {
+      return assignedNames(statement.statements);
+    }
+
+    if (statement.kind === "fn" && statement.decl.body.kind === "block") {
+      return assignedNames(statement.decl.body.statements);
+    }
+
+    return [];
+  });
 }
 
 // A reference may be stored only in a binding at least as deep as the binding it points to.
