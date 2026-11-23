@@ -62,3 +62,23 @@ test("interpretTuff: an untaken branch that assigns an I32 value leaves a later 
 test("interpretTuff: reading a field of a struct after its binding was moved is a UseAfterMove error", () => {
   expectErrorKind("struct P { mut x : I32 } let mut p : P = P { x : 1I32 }; let q = p; p.x = 2I32; p", "UseAfterMove");
 });
+
+test("interpretTuff: an if expression that may assign an I32 value to a plain-number binding leaves it valid to compare with a plain number, returning Ok(1)", () => {
+  expect(interpretTuff("let mut v = 1; let w = if (false) { v = 2I32; 1 } else { 2 }; v == 1")).toEqual(ok(1));
+});
+
+test("interpretTuff: an untaken if statement that assigns an I32 value leaves the binding valid to compare with a plain number, returning Ok(1)", () => {
+  expect(interpretTuff("let mut v = 1; if (false) { v = 2I32; } v == 1")).toEqual(ok(1));
+});
+
+test("interpretTuff: a while loop that assigns an I32 value to a plain-number binding it reads is a TypeMismatch at run time", () => {
+  expectErrorKind("let mut v = 0; while (v == 0) { v = 1I32; } v", "TypeMismatch");
+});
+
+test("interpretTuff: a function that assigns an I32 value to an outer plain-number binding, called later, returns Ok(2)", () => {
+  expect(interpretTuff("let mut v = 1; fn set() : Void => { v = 2I32; } set(); v")).toEqual(ok(2));
+});
+
+test("interpretTuff: a block expression that may assign an I32 value to a plain-number binding leaves it valid to compare with a plain number, returning Ok(1)", () => {
+  expect(interpretTuff("let mut v = 1; let w = { if (false) { v = 2I32; } 1 }; v == 1")).toEqual(ok(1));
+});
