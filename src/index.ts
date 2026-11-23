@@ -1,7 +1,5 @@
 import {
   ok,
-  programResultTooLargeAt,
-  typeMismatchAt,
   type Result,
   type TuffError,
 } from "./errors.ts";
@@ -13,6 +11,7 @@ import { evaluate } from "./eval/evaluator.ts";
 import { isFunction, isInteger, isRecord, isVoid, type Scope } from "./eval/values.ts";
 import { parseStructs } from "./declarations/structs.ts";
 import { parseFunctions } from "./declarations/functions.ts";
+import { programResultTooLargeAt, typeMismatchAt } from "./error-builders.ts";
 
 export { describeError } from "./errors.ts";
 export type {

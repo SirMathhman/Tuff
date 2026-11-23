@@ -1,7 +1,8 @@
 import { type AssignStatement, type Expr, type FieldAssignStatement, type Statement, type BranchStatement, type LetStatement, type ReturnStatement } from "../ast.ts";
-import { type ErrorWhere, type Result, type TuffError, ok, typeMismatchAt, undeclaredTypeAt, referenceEscapesAt, undefinedNameAt, immutableAssignmentAt, indexOutOfRangeAt, useAfterMoveAt, fieldNotFoundAt, immutableFieldAt, returnOutsideFunctionAt } from "../errors.ts";
+import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { structTableOf, matchesAnnotation, annotationName, lookup, acceptsValue, expectedName, findCell } from "./bindings.ts";
 import { type Scope, type Value, typeName, escapes, asNumber, sameType, isRecord, isReference, isVoid } from "./values.ts";
+import { typeMismatchAt, undeclaredTypeAt, referenceEscapesAt, undefinedNameAt, immutableAssignmentAt, indexOutOfRangeAt, useAfterMoveAt, fieldNotFoundAt, immutableFieldAt, returnOutsideFunctionAt } from "../error-builders.ts";
 
 export type EvalRule = (
   expr: Expr,

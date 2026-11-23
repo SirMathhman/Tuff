@@ -1,6 +1,7 @@
 import { type Annotation, type ScalarAnnotation, type StructDecl } from "../ast.ts";
-import { type ErrorWhere, type Result, type TuffError, ok, undefinedNameAt, useAfterMoveAt } from "../errors.ts";
+import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { type Cell, type Scope, type Value, isFunction, isInteger, isRecord, sameType, signatureMatches, typeName } from "./values.ts";
+import { undefinedNameAt, useAfterMoveAt } from "../error-builders.ts";
 
 /**
  * Finds the innermost binding named name in the scope chain.

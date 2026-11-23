@@ -1,18 +1,6 @@
 import {
   ok,
-  bitwiseOutOfRangeAt,
-  missingFieldAt,
-  undefinedStructAt,
   type Err,
-  divisionByZeroAt,
-  immutableAssignmentAt,
-  fieldNotFoundAt,
-  integerOutOfRangeAt,
-  referenceEscapesAt,
-  resultTooLargeAt,
-  typeMismatchAt,
-  undefinedNameAt,
-  useAfterMoveAt,
   type ErrorWhere,
   type Result,
   type TuffError,
@@ -48,6 +36,7 @@ import {
 import { apply, applyInteger, numericCompare } from "./operators.ts";
 import { lookup, findCell, matchesScalar, matchesAnnotation, annotationName, outermost, structTableOf } from "./bindings.ts";
 import { type EvalRule, evaluateBlock, resolveSlot, evaluateFunctionBody } from "./statements.ts";
+import { bitwiseOutOfRangeAt, missingFieldAt, undefinedStructAt, divisionByZeroAt, immutableAssignmentAt, fieldNotFoundAt, integerOutOfRangeAt, referenceEscapesAt, resultTooLargeAt, typeMismatchAt, undefinedNameAt, useAfterMoveAt } from "../error-builders.ts";
 
 // Runs a list of statements, returning the scope they leave behind.
 

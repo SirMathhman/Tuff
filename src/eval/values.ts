@@ -9,9 +9,9 @@ import {
   type ErrorWhere,
   type Result,
   type TuffError,
-  ok,
-  typeMismatchAt,
+  ok
 } from "../errors.ts";
+import { typeMismatchAt } from "../error-builders.ts";
 
 /**
  * A borrow of a binding: reads see the binding's current value, and writes go to it.

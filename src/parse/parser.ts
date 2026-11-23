@@ -1,7 +1,5 @@
 import { textAt, type Token } from "./tokenizer.ts";
 import {
-  emptyArrayAt,
-  integerOutOfRangeAt,
   ok,
   type Result,
   type TuffError,
@@ -26,6 +24,7 @@ import {
 } from "./parse-errors.ts";
 import { parseCondition } from "./conditions.ts";
 import { blockBody } from "./statements.ts";
+import { emptyArrayAt, integerOutOfRangeAt } from "../error-builders.ts";
 
 // Grammar, implemented by the functions below:
 //   program   := body
