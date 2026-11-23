@@ -19,7 +19,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Binding**: a name paired with a value, introduced by `let`. `let mut` allows reassignment. A binding keeps its annotation for its whole life, so reassignment checks the annotation itself, not only the type of the value it replaces. An annotated array keeps its length.
 - **Annotation**: an optional type after the name: a sized integer type, `Bool`, an array type `[Type; length]` such as `[Bool; 3]`, where the type is a sized integer or `Bool`, a function type `&(Type, ...) => Type` whose parameter and result types are scalar, or a declared struct name such as `Point`. Examples: `let x : U8 = 100U8;`, `let x : Bool = true;`, `let x : [Bool; 3] = [true, true, true];`, `let p : Point = Point { x : 1I32, y : 2I32 };`. The value must have exactly that type when the binding is made, and reassignment must keep it.
 - **Scope**: the bindings visible at a point, innermost first. Inner names shadow outer ones.
-- **This record**: the value of the expression `this`, a read-only record of the scope keyed by name. The innermost binding of each name wins.
+- **This record**: the value of the expression `this`, a read-only record of the scope keyed by name. The innermost binding of each name wins. The record is never written; `this.x = value;` writes the binding `x` instead.
 - **Reference**: a borrow of a binding, read-only (`&x`) or writable (`&mut x`). It is a live alias of that binding. A reference may be stored only in a binding or array slot that lives no longer than its target, so it never outlives its target.
 - **Block**: bindings followed by one result expression.
 
@@ -195,7 +195,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 - No filesystem, network, process, or global access. Host capabilities are passed in explicitly and absent by default.
 - A function body is a pure expression over its parameters and earlier functions, so a call reads no caller state and performs no host access.
 - A function value captures declared functions only, never a caller's bindings, so passing one cannot leak mutable state.
-- `this` copies the bindings visible at its point. It reads no host state and changes none.
+- `this` copies the bindings visible at its point and reads no host state. `this.x = value;` changes only the binding `x`, under the same mut, type, and move rules as `x = value;`, and no host state.
 
 ### Input tokens
 
@@ -235,7 +235,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 1. Add a REPL that prints `TuffError` values in full.
 2. Move every size limit into one config, so the 500-line warning and the 2000-code-line error cannot drift apart.
 3. Add resource limits (source size, depth, steps) as interpreter options with safe defaults.
-4. Accept compound assignment on array elements and through references, as `a[0] += 1;` and `*r += 1;`.
+4. Accept compound assignment on array elements, through references, and on `this.x`, as `a[0] += 1;`, `*r += 1;`, and `this.x += 1;`.
 5. Allow nested function types in parameters, and function types as return types and struct fields, parsing nested types with the annotation rule passed as a parameter.
 
 ## Performance
