@@ -17,6 +17,6 @@
   },
   "scripts": {
     "lint": "eslint . && madge --circular --extensions ts . && bun run cpd && bun scripts/check-file-count.ts && bun scripts/check-file-length.ts",
-    "cpd": "pmd cpd --language typescript --minimum-tokens 50 src/index.ts src/errors.ts src/error-builders.ts src/ast.ts src/parse/tokenizer.ts src/parse/parse-errors.ts src/parse/conditions.ts src/parse/statements.ts src/parse/parser.ts src/eval/evaluator.ts src/eval/values.ts src/eval/operators.ts src/index.test.ts"
+    "cpd": "pmd cpd --language typescript --minimum-tokens 50 src/index.ts src/errors.ts src/error-builders.ts src/ast.ts src/lex/tokenizer.ts src/parse/parse-errors.ts src/parse/conditions.ts src/parse/statements.ts src/parse/parser.ts src/eval/evaluator.ts src/eval/values.ts src/eval/operators.ts src/index.test.ts"
   }
 }

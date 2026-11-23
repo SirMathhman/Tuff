@@ -1,11 +1,11 @@
-import { textAt, type Token } from "./tokenizer.ts";
+import { textAt, type Token } from "../lex/tokenizer.ts";
 import { ok, type Result, type TuffError } from "../errors.ts";
 import {
   INT_TYPES,
   type Annotation,
   type ScalarAnnotation,
 } from "../ast.ts";
-import { isDigits, isIdentifier } from "./tokenizer.ts";
+import { isDigits, isIdentifier } from "../lex/tokenizer.ts";
 import {
   invalidAt,
 } from "./parse-errors.ts";

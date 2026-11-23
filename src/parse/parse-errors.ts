@@ -1,4 +1,4 @@
-import { textAt, type Token } from "./tokenizer.ts";
+import { textAt, type Token } from "../lex/tokenizer.ts";
 import {
   err,
   type Err,

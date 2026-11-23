@@ -1,11 +1,11 @@
-import { textAt, type Token } from "./tokenizer.ts";
+import { textAt, type Token } from "../lex/tokenizer.ts";
 import {
   ok,
 } from "../errors.ts";
 import {
   type Expr,
 } from "../ast.ts";
-import { isDigits, isIdentifier } from "./tokenizer.ts";
+import { isDigits, isIdentifier } from "../lex/tokenizer.ts";
 import {
   whereAt,
   invalidAt,

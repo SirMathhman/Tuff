@@ -1,7 +1,7 @@
-import { textAt, type Token } from "./tokenizer.ts";
-import { intLiteralType, isDigits, isIdentifier } from "./tokenizer.ts";
+import { textAt, type Token } from "../lex/tokenizer.ts";
+import { intLiteralType, isDigits, isIdentifier } from "../lex/tokenizer.ts";
 import { isElementAssign, isDerefAssign, isFieldAssign, isThisCompound, isThisAssign, isCompoundAssign } from "./assignments.ts";
-import { closingOf } from "./tokenizer.ts";
+import { closingOf } from "../lex/tokenizer.ts";
 
 export type IfEndRule = (tokens: Token[], pos: number) => number | undefined;
 

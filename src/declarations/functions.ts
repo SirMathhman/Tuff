@@ -1,4 +1,4 @@
-import { textAt, isIdentifier, type Token } from "../parse/tokenizer.ts";
+import { textAt, isIdentifier, type Token } from "../lex/tokenizer.ts";
 import { ok, type Result, type TuffError } from "../errors.ts";
 import {
   type FunctionDecl,

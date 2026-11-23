@@ -1,4 +1,4 @@
-import { textAt, type Token } from "./tokenizer.ts";
+import { textAt, type Token } from "../lex/tokenizer.ts";
 import {
   ok,
   type Result,
@@ -9,7 +9,7 @@ import {
   type Expr,
   type RecordField,
 } from "../ast.ts";
-import { intLiteralType, isIdentifier } from "./tokenizer.ts";
+import { intLiteralType, isIdentifier } from "../lex/tokenizer.ts";
 import {
   whereAt,
   invalidAt,

@@ -1,9 +1,9 @@
-import { textAt, type Token } from "./tokenizer.ts";
+import { textAt, type Token } from "../lex/tokenizer.ts";
 import { ok, type Result, type TuffError } from "../errors.ts";
 import {
   type Link,
 } from "../ast.ts";
-import { isIdentifier } from "./tokenizer.ts";
+import { isIdentifier } from "../lex/tokenizer.ts";
 import {
   whereAt,
   invalidAt,
@@ -11,7 +11,7 @@ import {
   type ExprRule,
 } from "./parse-errors.ts";
 import { type StatementParsed } from "./parse-errors.ts";
-import { closingOf } from "./tokenizer.ts";
+import { closingOf } from "../lex/tokenizer.ts";
 
 /**
  * Parses the value of a statement that must end with a semicolon.

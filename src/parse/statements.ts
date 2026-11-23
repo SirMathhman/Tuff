@@ -1,11 +1,11 @@
-import { textAt, type Token } from "./tokenizer.ts";
+import { textAt, type Token } from "../lex/tokenizer.ts";
 import { ok, type Result, type TuffError } from "../errors.ts";
 import {
   type Annotation,
   type Expr,
   type Statement,
 } from "../ast.ts";
-import { isIdentifier } from "./tokenizer.ts";
+import { isIdentifier } from "../lex/tokenizer.ts";
 import {
   whereAt,
   invalidAt,
