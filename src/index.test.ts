@@ -584,3 +584,7 @@ test("interpretTuff: H() is H, where H returns a function, is a TypeMismatch err
 test("interpretTuff: a type test names only functions declared before it, so a later name is an InvalidTerm error", () => {
   expectErrorKind("fn F() : Bool => 1 is G; fn G() : I32 => 1; 0", "InvalidTerm");
 });
+
+test("interpretTuff: fn Wrapper() => { let x = 1; this } Wrapper().x is I32 returns Ok(1), since the field is a plain number, which is I32", () => {
+  expect(interpretTuff("fn Wrapper() => { let x = 1; this } Wrapper().x is I32")).toEqual(ok(1));
+});
