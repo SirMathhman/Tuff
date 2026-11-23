@@ -12,6 +12,8 @@ export interface CheckRules {
   statements: (statements: Statement[], env: Env) => Result<Env, TuffError>;
 }
 
+const STATEMENT_FUNCTION = "a function declared among statements";
+
 /**
  * Finds the static type of an expression, reporting every static error inside it, including errors in branches that do not run.
  * @param expr - The expression to check.
@@ -41,7 +43,7 @@ export function typeOf(expr: Expr, env: Env, rules: CheckRules): Result<SType, T
   }
 
   if (expr.kind === "this") {
-    return ok({ kind: "record", struct: undefined, fields: new Map<string, SType>(visibleFrames(env).map((frame) => [frame.name, frame.type] as const)) });
+    return ok({ kind: "record", struct: undefined, fields: new Map<string, SType>(visibleFrames(env).filter((frame) => !frame.callOnly).map((frame) => [frame.name, frame.type] as const)) });
   }
 
   return typeOfComposite(expr, env, rules);
@@ -51,7 +53,11 @@ function typeOfComposite(expr: Expr, env: Env, rules: CheckRules): Result<SType,
   if (expr.kind === "reference") {
     const frame = lookupFrame(env, expr.name);
 
-    return frame === undefined ? undefinedNameAt(expr.where) : ok(frame.type);
+    if (frame === undefined) {
+      return undefinedNameAt(expr.where);
+    }
+
+    return frame.callOnly ? typeMismatchAt(expr.where, "a value", STATEMENT_FUNCTION) : ok(frame.type);
   }
 
   if (expr.kind === "ref") {
@@ -141,11 +147,15 @@ function borrowType(name: string, mutable: boolean, where: ErrorWhere, env: Env)
   const frame = lookupFrame(env, name);
 
   if (frame !== undefined) {
+    if (frame.callOnly) {
+      return typeMismatchAt(where, "a binding", STATEMENT_FUNCTION);
+    }
+
     if (mutable && !frame.mutable) {
       return immutableAssignmentAt({ index: where.index, text: name });
     }
 
-    return ok({ kind: "reference", target: frame.type, mutable });
+    return ok({ kind: "reference", target: frame.type, mutable, depth: frame.depth });
   }
 
   const decl = env.functions.find((candidate) => candidate.name === name);

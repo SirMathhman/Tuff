@@ -89,6 +89,8 @@ export interface ReferenceType {
   target: SType;
   /** True for a writable borrow. */
   mutable: boolean;
+  /** The nesting depth of the borrowed binding, used to tell whether the reference may be stored in an outer binding. */
+  depth: number;
 }
 
 /**

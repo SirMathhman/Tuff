@@ -82,6 +82,15 @@ export type Value =
   | VoidValue;
 
 /**
+ * Reports whether a value is a function declared among statements, which can be called but not read as a value.
+ * @param value - The value to test.
+ * @returns True when the value is a function that captured the scope it appears in.
+ */
+export function isStatementFunction(value: Value): boolean {
+  return isFunction(value) && value.captured !== undefined;
+}
+
+/**
  * Reports whether a value is a record.
  * @param value - The value to test.
  * @returns True when the value is a RecordValue.

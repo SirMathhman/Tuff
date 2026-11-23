@@ -20,6 +20,7 @@ import {
   copyValue,
   isInteger,
   isRecord,
+  isStatementFunction,
   typeName,
   asNumber,
   asBoolean,
@@ -139,6 +140,10 @@ function readWhole(
 
   if (!cell.ok) {
     return cell;
+  }
+
+  if (isStatementFunction(cell.value.value)) {
+    return typeMismatchAt(where, "a value", "a function declared among statements");
   }
 
   if (Array.isArray(cell.value.value) || isRecord(cell.value.value)) {
@@ -364,7 +369,7 @@ function visibleBindings(scope: Scope | undefined): Scope[] {
 
 // this is a read-only record of the visible bindings. Reading it copies arrays and moves nothing, so a moved binding is a UseAfterMove error.
 function evaluateThis(where: ErrorWhere, scope: Scope | undefined): Result<Value, TuffError> {
-  const bindings = visibleBindings(scope);
+  const bindings = visibleBindings(scope).filter((binding) => !isStatementFunction(binding.cell.value));
   const moved = bindings.find((binding) => binding.cell.moved);
 
   if (moved !== undefined) {

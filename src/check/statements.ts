@@ -1,8 +1,8 @@
 import { type Annotation, type Expr, type FunctionDecl, type Statement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
-import { fieldNotFoundAt, immutableAssignmentAt, immutableFieldAt, returnOutsideFunctionAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt } from "../error-builders.ts";
+import { fieldNotFoundAt, immutableAssignmentAt, immutableFieldAt, referenceEscapesAt, returnOutsideFunctionAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt } from "../error-builders.ts";
 import { type CheckRules, typeOf } from "./expressions.ts";
-import { type Env, type Frame, bind, lookupFrame } from "./env.ts";
+import { type Env, type Frame, bind, depthOf, lookupFrame } from "./env.ts";
 import { type SType, compatible, describeType, fromAnnotation, matchesAnnotationType, scalarType, signatureOf } from "../types.ts";
 
 /**
@@ -67,7 +67,7 @@ function checkStatement(statement: Statement, env: Env, rules: CheckRules): Resu
 function checkFunctionStatement(decl: FunctionDecl, env: Env, rules: CheckRules): Result<Env, TuffError> {
   const result = checkDeclaration(decl, env, rules);
 
-  return result.ok ? ok(bind(env, decl.name, signatureOf(decl, env.structs, result.value), false, true)) : result;
+  return result.ok ? ok(bind(env, decl.name, signatureOf(decl, env.structs, result.value), false, true, true)) : result;
 }
 
 const VOID: SType = { kind: "void" };
@@ -124,6 +124,10 @@ function checkLet(name: string, mutable: boolean, annotation: Annotation | undef
     return inferred;
   }
 
+  if (storesOuter(inferred.value, depthOf(env))) {
+    return referenceEscapesAt(where);
+  }
+
   if (annotation === undefined) {
     return inferred.value.kind === "void" ? typeMismatchAt(where, "a value other than Void", "a Void") : ok(bind(env, name, inferred.value, mutable, false));
   }
@@ -143,6 +147,10 @@ function checkAssign(name: string, value: Expr, where: ErrorWhere, env: Env, rul
 
     if (!actual.ok) {
       return actual;
+    }
+
+    if (storesOuter(actual.value, frame.depth)) {
+      return referenceEscapesAt(where);
     }
 
     return acceptsType(frame, actual.value) ? ok(env) : typeMismatchAt(where, describeType(frame.type), describeType(actual.value));
@@ -296,6 +304,11 @@ function checkReturn(value: Expr, where: ErrorWhere, env: Env, rules: CheckRules
   }
 
   return compatible(actual.value, returns) ? ok(env) : typeMismatchAt(where, describeType(returns), describeType(actual.value));
+}
+
+// A reference may be stored only in a binding at least as deep as the binding it points to.
+function storesOuter(value: SType, holderDepth: number): boolean {
+  return value.kind === "reference" && value.depth > holderDepth;
 }
 
 // An annotated binding keeps its array length; an unannotated one only keeps its element type.

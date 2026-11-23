@@ -15,6 +15,7 @@ import {
 } from "./values.ts";
 import { lookup } from "./bindings.ts";
 import { immutableAssignmentAt, typeMismatchAt, useAfterMoveAt } from "../error-builders.ts";
+import { isStatementFunction } from "./values.ts";
 import { type EvalRule } from "./bindings.ts";
 import { functionReference } from "./calls.ts";
 
@@ -44,6 +45,10 @@ export function evaluateRef(
 
   if (found === undefined) {
     return functionReference(name, mutable, where, scope);
+  }
+
+  if (isStatementFunction(found.cell.value)) {
+    return typeMismatchAt(where, "a binding", "a function declared among statements");
   }
 
   if (mutable && !found.mutable) {

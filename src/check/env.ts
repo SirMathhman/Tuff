@@ -13,6 +13,10 @@ export interface Frame {
   mutable: boolean;
   /** True when the binding was declared with an annotation, which also fixes its array length. */
   annotated: boolean;
+  /** True for a function declared among statements, which can only be called by name. */
+  callOnly: boolean;
+  /** How many bindings the chain holds up to and including this one. */
+  depth: number;
   /** The enclosing binding, or undefined for the outermost one. */
   parent: Frame | undefined;
 }
@@ -63,10 +67,20 @@ export interface Env {
  * @param type - The static type of the binding.
  * @param mutable - True when the binding is declared with mut.
  * @param annotated - True when the binding is declared with an annotation.
+ * @param callOnly - True for a function declared among statements, which can only be called.
  * @returns The extended environment.
  */
-export function bind(env: Env, name: string, type: SType, mutable: boolean, annotated: boolean): Env {
-  return { ...env, frame: { name, type, mutable, annotated, parent: env.frame } };
+export function bind(env: Env, name: string, type: SType, mutable: boolean, annotated: boolean, callOnly = false): Env {
+  return { ...env, frame: { name, type, mutable, annotated, callOnly, depth: depthOf(env) + 1, parent: env.frame } };
+}
+
+/**
+ * The number of bindings in an environment's chain.
+ * @param env - The environment to measure.
+ * @returns The depth of its innermost binding, or 0 when none is visible.
+ */
+export function depthOf(env: Env): number {
+  return env.frame?.depth ?? 0;
 }
 
 /**
