@@ -1,14 +1,11 @@
-import { type Annotation, type Expr, type FunctionDecl, type Statement, type StructDecl } from "../ast.ts";
-import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
-import { typeMismatchAt } from "../error-builders.ts";
+import { type Expr, type FunctionDecl, type StructDecl } from "../ast.ts";
+import { type Result, type TuffError, ok } from "../errors.ts";
 import { type CheckRules, typeOf } from "./expressions.ts";
-import { type Env, bind } from "./env.ts";
-import { checkStatements } from "./statements.ts";
-import { type SType, compatible, describeType, fromAnnotation, scalarType } from "../types.ts";
+import { type Env } from "./env.ts";
+import { checkDeclaration, checkStatements } from "./statements.ts";
+import { type SType } from "../types.ts";
 
 const RULES: CheckRules = { statements: checkStatements };
-
-const VOID: SType = { kind: "void" };
 
 /**
  * Checks a whole program statically: every function body and the program's own body, including code that does not run. It also records the result type of every function, declared or inferred from the body.
@@ -40,39 +37,7 @@ export function checkProgram(structs: StructDecl[], functions: FunctionDecl[], b
 
 // A function body sees its parameters, the structs, and the functions declared before it, exactly as at run time.
 function checkFunction(decl: FunctionDecl, visible: FunctionDecl[], structs: Map<string, StructDecl>, returnTypes: Map<string, SType>): Result<SType, TuffError> {
-  const returns = decl.returns === undefined ? undefined : decl.returns === "Void" ? VOID : scalarType(decl.returns);
-  const start: Env = { frame: undefined, structs, functions: visible, target: { kind: "function", returns }, returnTypes };
-  const env = decl.params.reduce<Env>((acc, param) => bind(acc, param.name, fromAnnotation(param.annotation, structs), false, true), start);
-  const result = decl.body.kind === "block" ? blockResult(decl.body.statements, decl.body.result, env) : typeOf(decl.body, env, RULES);
+  const start: Env = { frame: undefined, structs, functions: visible, target: { kind: "none" }, returnTypes };
 
-  if (!result.ok) {
-    return result;
-  }
-
-  const checked = checkResult(result.value, returns, { index: 0, text: decl.name });
-
-  return checked.ok ? ok(returns ?? result.value) : checked;
-}
-
-function blockResult(statements: Statement[], result: Expr, env: Env): Result<SType, TuffError> {
-  const inner = RULES.statements(statements, env);
-
-  return inner.ok ? typeOf(result, inner.value, RULES) : inner;
-}
-
-// A declared result type must match the body's value; a Void result must be the Void value. An omitted type accepts any value except a record.
-function checkResult(result: SType, returns: SType | undefined, location: ErrorWhere): Result<undefined, TuffError> {
-  if (returns === undefined) {
-    return result.kind === "record" ? typeMismatchAt(location, "a number, Bool, or Void result", describeType(result)) : ok(undefined);
-  }
-
-  if (result.kind === "unknown") {
-    return ok(undefined);
-  }
-
-  if (returns.kind === "void") {
-    return result.kind === "void" ? ok(undefined) : typeMismatchAt(location, "a Void", describeType(result));
-  }
-
-  return compatible(result, returns) ? ok(undefined) : typeMismatchAt(location, describeType(returns), describeType(result));
+  return checkDeclaration(decl, start, RULES);
 }

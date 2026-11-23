@@ -12,7 +12,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Default type**: a plain number has type I32 in every I32 position: an annotation, an argument, a function result, a constructor field, a write to a place declared I32 or holding an I32, and the operand of `is`. The conversion checks the range and fails with IntegerOutOfRange outside it. No other sized type takes a plain number. Arithmetic promotion is a separate rule.
 - **Void**: the return type `Void` of a function declared `fn name() : Void => ...`. Its only value is the Void value, which is not a number. It is a return type only: a binding, parameter, field, or array element cannot be Void.
 - **Struct**: a named record type declared at the start of a program, such as `struct Point { x : I32, y : I32 }`. Its name starts with a capital letter. A struct value is a record tagged with its struct name, and the tag survives every copy, field write, and move.
-- **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer, Bool, or Void, inferred from its body when omitted. A function sees its parameters, the structs, and the functions declared before it, never a caller's bindings.
+- **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer, Bool, or Void, inferred from its body when omitted. A declared function sees its parameters, the structs, and the functions declared before it, never a caller's bindings. A function declared among statements also sees the bindings in scope where it appears, and can read and write the `mut` ones; it binds its name there, so it cannot call itself or a later function.
 - **Function value**: a declared function held as a value, made by `&name` and typed by a function type such as `&(I32, I32) => I32`. It captures the functions declared before its declaration and no bindings, so it is pure and cannot reach or change caller state.
 - **Token**: a kind and its text. Kinds are punctuation, keyword, number, name, string, and unclosed string. A quoted literal is one string token; an unclosed quote is its own kind. Source spans come with the near-term item below.
 
@@ -149,7 +149,7 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 
 ### Functions
 
-- A program declares its functions after its structs and before its body. Each declaration is `fn name(p : Type, ...) : Type => expr;`. A braced body `{ ... }` ends the declaration at its closing brace, with no `;`. A parameter type is a sized integer, Bool, or a function type; a return type is a sized integer, Bool, or Void, and may be omitted. A Void function's result must be the Void value, and a non-Void result is a TypeMismatch.
+- A program declares its functions after its structs and before its body, and a function may also appear among the statements of a block, where it binds its name. Each declaration is `fn name(p : Type, ...) : Type => expr;`. A braced body `{ ... }` ends the declaration at its closing brace, with no `;`. A parameter type is a sized integer, Bool, or a function type; a return type is a sized integer, Bool, or Void, and may be omitted. A Void function's result must be the Void value, and a non-Void result is a TypeMismatch.
 
 ### Return
 
@@ -159,7 +159,8 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 - A function type `&(Type, ...) => Type` takes scalar parameter types and a scalar result type. It nests: a parameter may itself be a function type, so `&(&(I32) => I32) => I32` is valid. Nested parsing receives the annotation rule as a parameter, so the parser has no mutual recursion.
 - `&name` of a declared function that no binding shadows yields a function value. `&mut name` of a function is a TypeMismatch.
 - A call `name(args)` first looks up a binding named `name` and calls the function value it holds, innermost binding first. Otherwise it calls the declared function of that name.
-- A declared function's body runs in a fresh scope holding only the structs and the functions declared before it. A function value's body runs with the list of functions captured by its `&name`.
+- A declared function's body runs in a fresh scope holding only the structs and the functions declared before it. A function value's body runs with the list of functions captured by its `&name`. A function declared among statements runs in a scope over the one it appears in.
+- A call followed by `;`, such as `add();`, is a statement whose value is discarded.
 - A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature. A function with an omitted return type matches a function type by its inferred signature.
 - Arguments must match each parameter's type exactly, except that a plain number converts to I32 for an I32 parameter, and the argument count must match. The result must match the return type when one is declared, with the same I32 conversion for an I32 return type. An omitted return type accepts only its inferred type. A Void return type accepts only the Void value, and a function type cannot have a Void result. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
 - Parameters are immutable bindings with their annotations. A body cannot call itself or a later function.
@@ -237,7 +238,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 - No `eval`, `Function`, or dynamic import of anything derived from source.
 - No filesystem, network, process, or global access. Host capabilities are passed in explicitly and absent by default.
 - A return cannot hand a reference out of its function, so a call never aliases the caller's bindings through its result.
-- A function body is a pure expression over its parameters and earlier functions, so a call reads no caller state and performs no host access.
+- A declared function's body is a pure expression over its parameters and earlier functions. A function declared among statements also reads and writes the bindings where it appears, but it performs no host access.
 - A function value captures declared functions only, never a caller's bindings, so passing one cannot leak mutable state.
 - `this` copies the bindings visible at its point and reads no host state. `this.x = value;` changes only the binding `x`, under the same mut, type, and move rules as `x = value;`, and no host state.
 
@@ -254,6 +255,8 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 
 - Nesting depth is enforced. Source size and evaluation-step limits are not enforced yet.
 - Model-driven prompt injection reaches the evaluator through source text. The host-capability whitelist must be designed before any host function exists.
+- A function declared among statements cannot be tested with `is`, and `&name` of it takes a reference to its binding, not a function value.
+- A function declared among statements may reuse the name of a declared function, and then shadows it from its declaration on.
 
 ### State changes
 

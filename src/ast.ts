@@ -286,6 +286,22 @@ export interface ReturnStatement {
   where: ErrorWhere;
 }
 
+/** A call whose value is discarded, such as add(); as a statement. */
+export interface ExpressionStatement {
+  /** The statement kind: always expression. */
+  kind: "expression";
+  /** The call computed for its effects. */
+  value: Expr;
+}
+
+/** A function declared among the statements: it binds its name where it appears, and its body sees the bindings there. */
+export interface FunctionStatement {
+  /** The statement kind: always fn. */
+  kind: "fn";
+  /** The declaration the statement binds. */
+  decl: FunctionDecl;
+}
+
 export type Statement =
   | LetStatement
   | AssignStatement
@@ -295,7 +311,9 @@ export type Statement =
   | DerefAssignStatement
   | WhileStatement
   | FieldAssignStatement
-  | ReturnStatement;
+  | ReturnStatement
+  | FunctionStatement
+  | ExpressionStatement;
 
 interface BlockNode {
   kind: "block";

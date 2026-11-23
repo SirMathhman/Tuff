@@ -176,7 +176,7 @@ export function functionReference(
     : ok({ kind: "function", decl, visible: declared.slice(0, index), result: outermost(scope)?.returnTypes?.get(decl.name) });
 }
 
-// Runs a function value's body on the arguments. The body sees only its parameters, the structs, and the functions the value was declared after.
+// Runs a function value's body on the arguments. The body sees its parameters, the structs, and the functions the value was declared after, and for a function declared among statements, the bindings where it appears.
 /**
  * Runs a function value's body on the arguments, then checks the result against its return type.
  * @param callee - The value to use.
@@ -199,7 +199,7 @@ export function invokeFunction(
     return typeMismatchAt(where, argumentCount(decl.params.length), argumentCount(args.length));
   }
 
-  const root: Scope = { name: "", cell: { value: 0, moved: false }, mutable: false, structs: structTableOf(scope), functions: callee.visible, returnTypes: outermost(scope)?.returnTypes };
+  const root: Scope = { name: "", cell: { value: 0, moved: false }, mutable: false, structs: structTableOf(scope), functions: callee.visible, returnTypes: outermost(scope)?.returnTypes, parent: callee.captured };
   const frame = bindArguments(decl.params, args, where, scope, evaluateRule, root);
 
   if (!frame.ok) {

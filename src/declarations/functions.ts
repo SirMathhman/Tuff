@@ -1,13 +1,18 @@
 import { textAt, isIdentifier, type Token } from "../lex/tokenizer.ts";
 import { ok, type Result, type TuffError } from "../errors.ts";
 import {
+  type Expr,
   type FunctionDecl,
   type FunctionParam,
   type ScalarAnnotation,
 } from "../ast.ts";
 import { invalidAt, type ExprRule, type Parse } from "../parse/parse-errors.ts";
-import { blockBody } from "../parse/statements.ts";
 import { parseAnnotation } from "../parse/annotations.ts";
+
+/**
+ * Parses a braced block body, given the statement-list rule, the expression rule, and the value of an empty body.
+ */
+export type BlockRule = (tokens: Token[], pos: number, depth: number, expr: ExprRule, emptyResult?: Expr) => Parse;
 
 /**
  * The function declarations after the structs, and the index just after them.
@@ -24,18 +29,20 @@ export interface FunctionsParsed {
  * @param tokens - The token list of the program.
  * @param start - The index of the first token after the structs.
  * @param expr - The expression rule used for each function body.
+ * @param block - The block rule used for each braced body.
  * @returns The declarations and the index after them, or a structured error.
  */
 export function parseFunctions(
   tokens: Token[],
   start: number,
   expr: ExprRule,
+  block: BlockRule,
 ): Result<FunctionsParsed, TuffError> {
   const functions: FunctionDecl[] = [];
   let next = start;
 
   while (textAt(tokens, next) === "fn") {
-    const declared = parseFunction(tokens, next, functions, expr);
+    const declared = parseFunctionDecl(tokens, next, functions, expr, block);
 
     if (!declared.ok) {
       return declared;
@@ -48,17 +55,29 @@ export function parseFunctions(
   return ok({ functions, next });
 }
 
-interface FunctionParsed {
+/** A parsed function declaration and the index just after it. */
+export interface FunctionParsed {
+  /** The declaration parsed. */
   decl: FunctionDecl;
+  /** The index of the first token after it. */
   next: number;
 }
 
-// One declaration at pos. Parameters and the return type are scalar types, and the body is one expression.
-function parseFunction(
+/**
+ * Parses one function declaration at pos: fn name(p : Type, ...) : Type => body. Parameters and the return type are scalar types, and the body is one expression or a braced block.
+ * @param tokens - The token list of the program.
+ * @param pos - The index of the fn keyword.
+ * @param earlier - The declarations a name must not repeat.
+ * @param expr - The expression rule used for the body.
+ * @param block - The block rule used for a braced body.
+ * @returns The declaration and the index after it, or a structured error.
+ */
+export function parseFunctionDecl(
   tokens: Token[],
   pos: number,
   earlier: FunctionDecl[],
   expr: ExprRule,
+  block: BlockRule,
 ): Result<FunctionParsed, TuffError> {
   const name = textAt(tokens, pos + 1);
 
@@ -115,7 +134,7 @@ function parseFunction(
 
   const bodyStart = returns.value.next + 1;
 
-  const body = textAt(tokens, bodyStart) === "{" ? parseBlockBody(tokens, bodyStart, expr, returns.value.type) : expr(tokens, bodyStart, 0);
+  const body = textAt(tokens, bodyStart) === "{" ? parseBlockBody(tokens, bodyStart, expr, block, returns.value.type) : expr(tokens, bodyStart, 0);
 
   if (!body.ok) {
     return body;
@@ -145,14 +164,14 @@ function parseFunction(
 }
 
 // A block body. It may end without a final expression: a Void body then gives the Void value, and any other body gives 0.
-function parseBlockBody(tokens: Token[], pos: number, expr: ExprRule, returns: ScalarAnnotation | "Void" | undefined): Parse {
+function parseBlockBody(tokens: Token[], pos: number, expr: ExprRule, block: BlockRule, returns: ScalarAnnotation | "Void" | undefined): Parse {
   const isVoid = returns === "Void";
 
   if (isVoid && textAt(tokens, pos + 1) === "}") {
     return ok({ value: { kind: "void" }, next: pos + 2 });
   }
 
-  const inner = blockBody(tokens, pos + 1, 1, expr, isVoid ? { kind: "void" } : { kind: "number", value: 0 });
+  const inner = block(tokens, pos + 1, 1, expr, isVoid ? { kind: "void" } : { kind: "number", value: 0 });
 
   if (!inner.ok) {
     return inner;

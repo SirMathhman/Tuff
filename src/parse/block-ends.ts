@@ -241,9 +241,11 @@ export function startsStatement(tokens: Token[], pos: number): boolean {
   const token = textAt(tokens, pos);
 
   return (
+    isCallStatement(tokens, pos) ||
     token === "let" ||
     token === "while" ||
     token === "return" ||
+    token === "fn" ||
     isThisAssign(tokens, pos) ||
     isThisCompound(tokens, pos) ||
     (token !== undefined &&
@@ -252,4 +254,20 @@ export function startsStatement(tokens: Token[], pos: number): boolean {
         isCompoundAssign(tokens, pos) ||
         isFieldAssign(tokens, pos)))
   );
+}
+
+/**
+ * Reports whether a call at pos is a statement: a name, a parenthesized argument list, and then ';'.
+ * @param tokens - The token list being parsed.
+ * @param pos - The index of the first token.
+ * @returns True when the tokens there are a call that ends with ';'.
+ */
+export function isCallStatement(tokens: Token[], pos: number): boolean {
+  if (!isIdentifier(textAt(tokens, pos) ?? "") || textAt(tokens, pos + 1) !== "(") {
+    return false;
+  }
+
+  const close = closingOf(tokens, pos + 1, "(", ")");
+
+  return close !== undefined && textAt(tokens, close + 1) === ";";
 }

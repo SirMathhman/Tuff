@@ -273,3 +273,19 @@ test("interpretTuff: let x : Void = f(); 1 is an InvalidTerm error that does not
 test("interpretTuff: comparing two Void values is a TypeMismatch error", () => {
   expectErrorKind("fn f() : Void => {} fn g() : Void => {} f() == g()", "TypeMismatch");
 });
+
+test("interpretTuff: let mut value = 0; fn add() => { value += 1; } add(); value returns Ok(1), since a function declared among statements changes an outer mut binding", () => {
+  expect(interpretTuff("let mut value = 0; fn add() => { value += 1; } add(); value")).toEqual(ok(1));
+});
+
+test("interpretTuff: a function declared among statements cannot assign an outer binding declared without mut, an ImmutableAssignment error", () => {
+  expectErrorKind("let x = 0; fn f() => { x = 1; } f(); x", "ImmutableAssignment");
+});
+
+test("interpretTuff: calling a function before the statement that declares it is an UndefinedName error", () => {
+  expectErrorKind("let mut x = 0; f(); fn f() => { x += 1; } x", "UndefinedName");
+});
+
+test("interpretTuff: a function declared among statements cannot call itself, an UndefinedName error", () => {
+  expectErrorKind("let mut x = 0; fn f() => f(); f(); x", "UndefinedName");
+});

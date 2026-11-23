@@ -18,7 +18,8 @@ import { parseAnnotation } from "./annotations.ts";
 import { parseStatementValue, parseAssign, parseCompoundAssign, isElementAssign, isDerefAssign, parseDerefAssign, parseElementAssign, isFieldAssign, isThisCompound, isThisAssign, parseFieldAssign, isCompoundAssign } from "./assignments.ts";
 import { type StatementParsed } from "./parse-errors.ts";
 import { parseWhile, parseBody, parseBranchStatement, type StatementsParsed, type StatementsRule } from "./blocks.ts";
-import { startsStatement, isStatementBlock, isIfStatement } from "./block-ends.ts";
+import { startsStatement, isStatementBlock, isIfStatement, isCallStatement } from "./block-ends.ts";
+import { parseFunctionDecl } from "../declarations/functions.ts";
 
 // Parses exactly one statement; see parseOneStatement.
 // A function type such as &(I32, I32) => I32: scalar parameter types in parentheses, then a scalar result type.
@@ -185,6 +186,32 @@ function parseOneStatement(
 
   if (token === "let") {
     return parseLet(tokens, pos, depth, expr);
+  }
+
+  if (isCallStatement(tokens, pos)) {
+    const call = expr(tokens, pos, depth);
+
+    if (!call.ok) {
+      return call;
+    }
+
+    return ok({
+      statement: { kind: "expression", value: call.value.value },
+      next: call.value.next + 1,
+    });
+  }
+
+  if (token === "fn") {
+    const declared = parseFunctionDecl(tokens, pos, [], expr, blockBody);
+
+    if (!declared.ok) {
+      return declared;
+    }
+
+    return ok({
+      statement: { kind: "fn", decl: declared.value.decl },
+      next: declared.value.next,
+    });
   }
 
   if (isElementAssign(tokens, pos)) {

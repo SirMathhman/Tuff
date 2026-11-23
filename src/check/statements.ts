@@ -1,9 +1,9 @@
-import { type Annotation, type Expr, type Statement } from "../ast.ts";
+import { type Annotation, type Expr, type FunctionDecl, type Statement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { fieldNotFoundAt, immutableAssignmentAt, immutableFieldAt, returnOutsideFunctionAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt } from "../error-builders.ts";
 import { type CheckRules, typeOf } from "./expressions.ts";
 import { type Env, type Frame, bind, lookupFrame } from "./env.ts";
-import { type SType, compatible, describeType, fromAnnotation, matchesAnnotationType } from "../types.ts";
+import { type SType, compatible, describeType, fromAnnotation, matchesAnnotationType, scalarType, signatureOf } from "../types.ts";
 
 /**
  * Checks a statement list: every statement is checked, including those in branches and loop bodies that do not run.
@@ -50,7 +50,71 @@ function checkStatement(statement: Statement, env: Env, rules: CheckRules): Resu
     return checkWhile(statement.condition, statement.body, statement.where, env, rules);
   }
 
+  if (statement.kind === "fn") {
+    return checkFunctionStatement(statement.decl, env, rules);
+  }
+
+  if (statement.kind === "expression") {
+    const called = typeOf(statement.value, env, rules);
+
+    return called.ok ? ok(env) : called;
+  }
+
   return checkReturn(statement.value, statement.where, env, rules);
+}
+
+// A function declared among statements is checked where it appears, against the bindings visible there, and then binds its name with its signature.
+function checkFunctionStatement(decl: FunctionDecl, env: Env, rules: CheckRules): Result<Env, TuffError> {
+  const result = checkDeclaration(decl, env, rules);
+
+  return result.ok ? ok(bind(env, decl.name, signatureOf(decl, env.structs, result.value), false, true)) : result;
+}
+
+const VOID: SType = { kind: "void" };
+
+/**
+ * Checks a function declaration's body in the environment where it appears: its parameters are bound on top of that environment, so the body sees the bindings there.
+ * @param decl - The declaration to check.
+ * @param env - The environment the declaration appears in.
+ * @param rules - The statement and expression rules.
+ * @returns The declaration's result type (declared, or inferred from the body), or the first static error.
+ */
+export function checkDeclaration(decl: FunctionDecl, env: Env, rules: CheckRules): Result<SType, TuffError> {
+  const returns = decl.returns === undefined ? undefined : decl.returns === "Void" ? VOID : scalarType(decl.returns);
+  const start: Env = { ...env, target: { kind: "function", returns } };
+  const bound = decl.params.reduce<Env>((acc, param) => bind(acc, param.name, fromAnnotation(param.annotation, env.structs), false, true), start);
+  const result = decl.body.kind === "block" ? blockResult(decl.body.statements, decl.body.result, bound, rules) : typeOf(decl.body, bound, rules);
+
+  if (!result.ok) {
+    return result;
+  }
+
+  const checked = checkResult(result.value, returns, { index: 0, text: decl.name });
+
+  return checked.ok ? ok(returns ?? result.value) : checked;
+}
+
+function blockResult(statements: Statement[], result: Expr, env: Env, rules: CheckRules): Result<SType, TuffError> {
+  const inner = rules.statements(statements, env);
+
+  return inner.ok ? typeOf(result, inner.value, rules) : inner;
+}
+
+// A declared result type must match the body's value; a Void result must be the Void value. An omitted type accepts any value except a record.
+function checkResult(result: SType, returns: SType | undefined, location: ErrorWhere): Result<undefined, TuffError> {
+  if (returns === undefined) {
+    return result.kind === "record" ? typeMismatchAt(location, "a number, Bool, or Void result", describeType(result)) : ok(undefined);
+  }
+
+  if (result.kind === "unknown") {
+    return ok(undefined);
+  }
+
+  if (returns.kind === "void") {
+    return result.kind === "void" ? ok(undefined) : typeMismatchAt(location, "a Void", describeType(result));
+  }
+
+  return compatible(result, returns) ? ok(undefined) : typeMismatchAt(location, describeType(returns), describeType(result));
 }
 
 function checkLet(name: string, mutable: boolean, annotation: Annotation | undefined, value: Expr, where: ErrorWhere, env: Env, rules: CheckRules): Result<Env, TuffError> {

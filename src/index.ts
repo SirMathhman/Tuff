@@ -44,7 +44,7 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
     return declared;
   }
 
-  const functions = parseFunctions(tokens, declared.value.next, parseExpr);
+  const functions = parseFunctions(tokens, declared.value.next, parseExpr, blockBody);
 
   if (!functions.ok) {
     return functions;

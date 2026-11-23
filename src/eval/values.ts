@@ -66,6 +66,8 @@ export interface FunctionValue {
   visible: FunctionDecl[];
   /** The inferred result type, when the declaration omits its return type. */
   result?: SType;
+  /** The scope the declaration appears in, when it is declared among statements; its body sees that scope's bindings. */
+  captured?: Scope;
 }
 
 export type Value =

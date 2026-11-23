@@ -1,8 +1,8 @@
 import { fitAnnotation } from "./operators/promote.ts";
-import { type Expr, type Statement, type BranchStatement, type LetStatement, type ReturnStatement } from "../ast.ts";
+import { type Expr, type FunctionDecl, type Statement, type BranchStatement, type LetStatement, type ReturnStatement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
-import { structTableOf, matchesAnnotation, annotationName, type EvalRule } from "./bindings.ts";
-import { type Scope, type Value, typeName, escapes, isVoid } from "./values.ts";
+import { structTableOf, matchesAnnotation, annotationName, outermost, type EvalRule } from "./bindings.ts";
+import { type FunctionValue, type Scope, type Value, typeName, escapes, isVoid } from "./values.ts";
 import { typeMismatchAt, undeclaredTypeAt, referenceEscapesAt, returnOutsideFunctionAt } from "../error-builders.ts";
 import { assign, assignElement, assignField, assignThroughReference } from "./assignments.ts";
 
@@ -111,6 +111,16 @@ function runStatement(statement: Statement, scope: Scope | undefined, evaluateRu
     return runReturn(statement, scope, evaluateRule);
   }
 
+  if (statement.kind === "fn") {
+    return ok(continueIn(declareFunction(statement.decl, scope)));
+  }
+
+  if (statement.kind === "expression") {
+    const computed = evaluateRule(statement.value, scope);
+
+    return computed.ok ? ok(continueIn(scope)) : computed;
+  }
+
   return continuing(declareLet(statement, scope, evaluateRule));
 }
 
@@ -175,6 +185,13 @@ function declareLet(statement: LetStatement, scope: Scope | undefined, evaluateR
     mutable: statement.mutable,
     parent: scope,
   });
+}
+
+// A function declared among statements is bound by its name in the scope it appears in. Its value captures that scope, so its body sees the bindings there; it does not see its own name.
+function declareFunction(decl: FunctionDecl, scope: Scope | undefined): Scope {
+  const value: FunctionValue = { kind: "function", decl, visible: outermost(scope)?.functions ?? [], captured: scope };
+
+  return { name: decl.name, cell: { value, moved: false }, mutable: false, parent: scope };
 }
 
 // The position of an element: a number inside an array of the given length.
