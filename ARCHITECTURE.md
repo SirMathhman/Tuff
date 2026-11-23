@@ -49,7 +49,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 2. `parse/`: `expressions/` parses expressions by precedence (`parser.ts`), primaries and literals (`primary.ts`, `literals.ts`), and the `( expr )` condition (`conditions.ts`). `statements.ts` dispatches statements, `blocks.ts` parses statement lists and branches, `block-ends.ts` finds where a body ends, `assignments.ts` parses assignment statements, `annotations.ts` parses types, and `parse-errors.ts` holds the parser helpers.
 3. `declarations/`: `structs.ts`, then `functions.ts`. They parse the declarations at the start of a program in order, and each takes the expression rule as a parameter.
 4. `check/`: `program.ts` checks each function body, with only the functions declared before it visible, and then the program body. `expressions.ts` gives the static type of an expression, `statements.ts` checks statements and branches, `env.ts` holds the static bindings and the return target, and `types.ts` holds the static types and compatibility. A failed check stops the pipeline before evaluation.
-5. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model and type checks) and `operators/` (operator tables and comparison rules) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
+5. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model and type checks) and `operators/` (operator tables, the plain-number promotion rule, and comparison rules) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
 
 ### Shared rules
 
@@ -94,14 +94,14 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 ### Logical and comparison operators
 
 - `||` binds loosest, then `&&`. Both short-circuit and take booleans. The static check covers the right side even when it does not run, so `false && 1` is a TypeMismatch.
-- Comparisons `<`, `<=`, `>`, `>=`, `==`, and `!=` bind tighter than `&&`, do not chain, and yield booleans. Ordering takes two numbers or two sized integers of one type; equality takes two values of one type.
+- Comparisons `<`, `<=`, `>`, `>=`, `==`, and `!=` bind tighter than `&&`, do not chain, and yield booleans. Ordering takes two numbers or two sized integers of one type; equality takes two values of one type. Comparisons never promote a plain number to a sized type, so `1 == 1U8` is a TypeMismatch.
 - A type test `value is Type` sits at the comparison level, does not chain, and yields a Bool: true when the value has exactly the annotated type, so `2U8 is U8` is true and `2 is U8` is false. The type takes the same forms as a let annotation. An undeclared struct name is an InvalidTerm error, and a Void operand is a TypeMismatch. The test reads its operand without moving it, so `a is [I32; 2]` leaves `a` usable.
 
 ### Arithmetic and unary operators
 
 - Bitwise `|` and `&` sit between `&&` and comparisons, and `<<` and `>>` between comparisons and `+ -`. Bitwise operands are 32-bit signed integers and a shift amount is from 0 to 31; otherwise the result is a BitwiseOutOfRange error. The `&` after an operand is bitwise-and, and at the start of an operand it is a reference.
 - `+`, `-`, `*`, and `/` fold left to right, with `*` and `/` binding tighter. Division truncates toward zero, and a zero divisor is a DivisionByZero error.
-- A sized integer takes `+`, `-`, `*`, `/`, `|`, `&`, `<<`, and `>>` at its own type. Its operands are not limited to 32 bits, but a shift amount is still from 0 to 31, and a negative shift amount is equally invalid. Results must stay within the type's range, or the result is IntegerOutOfRange, which names the type. Unary `-` needs a signed type; a `-` directly before a signed literal folds into it, so `-128I8` is valid. A sized integer never mixes with a number or another type, which is a TypeMismatch.
+- A sized integer takes `+`, `-`, `*`, `/`, `|`, `&`, `<<`, and `>>` at its own type. Its operands are not limited to 32 bits, but a shift amount is still from 0 to 31, and a negative shift amount is equally invalid. Results must stay within the type's range, or the result is IntegerOutOfRange, which names the type. Unary `-` needs a signed type; a `-` directly before a signed literal folds into it, so `-128I8` is valid. A plain number in one of these chains takes the sized type of the sized operand it meets, so `1 + 1U8` is a U8 with value 2. The promoted number must lie within that type's range, or the result is IntegerOutOfRange, so `300 + 1U8` and `-1 + 1U8` are errors. A plain number may be a shift amount beside a sized operand, as in `1 << 2U8`. Two different sized types never mix, which is a TypeMismatch, and this applies after promotion, so `1 + 1U8 + 1U16` is a TypeMismatch at the second `+`.
 - `!` takes a following factor and a boolean, so `!!x` nests. A single unary `-` precedes a primary: a number, a name, a group, a block, or an if.
 
 ### Blocks and if
@@ -176,6 +176,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 ### Static checking
 
 - Every block is checked, including untaken `if` branches, `while` bodies, function bodies that are never called, and the right side of `&&` and `||`.
+- A plain number in an arithmetic or bitwise chain takes the sized type statically, so `300 + 1U8` has type U8 and passes the check. Its range is a value error, reported as IntegerOutOfRange at runtime.
 - The check reports type, name, mutability, annotation, arity, signature, Void, and return errors. It never reports value errors, moves, or ReferenceEscapes; those stay runtime-only.
 - An omitted return type is unknown to the check, and unknown matches any type. A function with an omitted return type fails a function-type match, as the runtime also does, until Future Work item 6 lands.
 
