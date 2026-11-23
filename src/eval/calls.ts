@@ -1,3 +1,4 @@
+import { fitAnnotation } from "./operators/promote.ts";
 import {
   ok,
   type ErrorWhere,
@@ -79,7 +80,13 @@ export function bindArguments(
       return value;
     }
 
-    if (!matchesAnnotation(value.value, param.annotation)) {
+    const fitted = fitAnnotation(value.value, param.annotation, where);
+
+    if (!fitted.ok) {
+      return fitted;
+    }
+
+    if (!matchesAnnotation(fitted.value, param.annotation)) {
       return typeMismatchAt(
         where,
         annotationName(param.annotation),
@@ -89,7 +96,7 @@ export function bindArguments(
 
     return ok({
       name: param.name,
-      cell: { value: value.value, moved: false, annotation: param.annotation },
+      cell: { value: fitted.value, moved: false, annotation: param.annotation },
       mutable: false,
       parent: frame.value,
     });
@@ -217,8 +224,14 @@ export function invokeFunction(
     return isVoid(result.value) ? result : typeMismatchAt(where, "a Void", typeName(result.value));
   }
 
-  if (matchesScalar(result.value, decl.returns)) {
-    return result;
+  const fitted = fitAnnotation(result.value, decl.returns, where);
+
+  if (!fitted.ok) {
+    return fitted;
+  }
+
+  if (matchesScalar(fitted.value, decl.returns)) {
+    return ok(fitted.value);
   }
 
   return typeMismatchAt(where, annotationName(decl.returns), typeName(result.value));

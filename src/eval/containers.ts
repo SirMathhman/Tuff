@@ -1,3 +1,4 @@
+import { fitRecordFields } from "./operators/promote.ts";
 import {
   ok,
   type ErrorWhere,
@@ -83,8 +84,14 @@ export function evaluateConstruct(
     );
   }
 
+  const converted = fitRecordFields(given, decl.fields, where);
+
+  if (!converted.ok) {
+    return converted;
+  }
+
   const wrong = decl.fields.flatMap((field) => {
-    const value = given.get(field.name);
+    const value = converted.value.get(field.name);
 
     return value !== undefined && !matchesAnnotation(value, field.annotation)
       ? [{ annotation: field.annotation, value }]
@@ -99,7 +106,7 @@ export function evaluateConstruct(
     );
   }
 
-  return ok({ kind: "record", fields: given, struct: name });
+  return ok({ kind: "record", fields: converted.value, struct: name });
 }
 
 // Each element must have the type of the first element, so an array has one element type.

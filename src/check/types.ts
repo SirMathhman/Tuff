@@ -192,6 +192,10 @@ export function compatible(actual: SType, expected: SType): boolean {
     return true;
   }
 
+  if (actual.kind === "number" && expected.kind === "int" && expected.type === "I32") {
+    return true;
+  }
+
   return actual.kind === expected.kind;
 }
 

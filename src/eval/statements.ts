@@ -1,3 +1,4 @@
+import { fitAnnotation } from "./operators/promote.ts";
 import { type Expr, type Statement, type BranchStatement, type LetStatement, type ReturnStatement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { structTableOf, matchesAnnotation, annotationName, type EvalRule } from "./bindings.ts";
@@ -150,7 +151,13 @@ function declareLet(statement: LetStatement, scope: Scope | undefined, evaluateR
     return undeclaredTypeAt(statement.where, statement.annotation.name);
   }
 
-  if (statement.annotation !== undefined && !matchesAnnotation(value.value, statement.annotation)) {
+  const fitted = fitAnnotation(value.value, statement.annotation, statement.where);
+
+  if (!fitted.ok) {
+    return fitted;
+  }
+
+  if (statement.annotation !== undefined && !matchesAnnotation(fitted.value, statement.annotation)) {
     return typeMismatchAt(statement.where, annotationName(statement.annotation), typeName(value.value));
   }
 
@@ -164,7 +171,7 @@ function declareLet(statement: LetStatement, scope: Scope | undefined, evaluateR
 
   return ok({
     name: statement.name,
-    cell: { value: value.value, moved: false, annotation: statement.annotation },
+    cell: { value: fitted.value, moved: false, annotation: statement.annotation },
     mutable: statement.mutable,
     parent: scope,
   });

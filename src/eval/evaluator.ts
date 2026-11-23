@@ -32,6 +32,7 @@ import { bitwiseOutOfRangeAt, divisionByZeroAt, integerOutOfRangeAt, resultTooLa
 import { type EvalRule } from "./bindings.ts";
 import { evaluateCall } from "./calls.ts";
 import { evaluateConstruct, evaluateArray, evaluateIndex, evaluateRecord, evaluateField, readWithoutMoving } from "./containers.ts";
+import { fitAnnotation, promotePlainNumber } from "./operators/promote.ts";
 import { evaluateCompare } from "./operators/compare.ts";
 import { evaluateRef, evaluateDeref } from "./references.ts";
 
@@ -102,30 +103,6 @@ function combineInteger(
   return value >= range.min && value <= range.max
     ? ok({ kind: "integer", type: left.type, value })
     : integerOutOfRangeAt(link.where, value, left.type, range.min, range.max);
-}
-
-// A plain number in arithmetic with a sized integer takes that integer's type, and must lie in its range.
-function promotePlainNumber(left: Value, right: Value, where: ErrorWhere): Result<[Value, Value], TuffError> {
-  if (isInteger(left) && typeof right === "number") {
-    const converted = promoteTo(right, left.type, where);
-
-    return converted.ok ? ok<[Value, Value]>([left, converted.value]) : converted;
-  }
-
-  if (typeof left === "number" && isInteger(right)) {
-    const converted = promoteTo(left, right.type, where);
-
-    return converted.ok ? ok<[Value, Value]>([converted.value, right]) : converted;
-  }
-
-  return ok<[Value, Value]>([left, right]);
-}
-
-function promoteTo(value: number, type: IntType, where: ErrorWhere): Result<Integer, TuffError> {
-  const range = INT_RANGES[type];
-  const exact = BigInt(value);
-
-  return exact >= range.min && exact <= range.max ? ok<Integer>({ kind: "integer", type, value: exact }) : integerOutOfRangeAt(where, exact, type, range.min, range.max);
 }
 
 // Negation needs a signed type, since an unsigned value has no negative to produce.
@@ -416,7 +393,9 @@ function evaluateIs(value: Expr, annotation: Annotation, where: ErrorWhere, scop
     return typeMismatchAt(where, "a value other than Void", "a Void");
   }
 
-  return ok(matchesAnnotation(operand.value, annotation));
+  const fitted = fitAnnotation(operand.value, annotation, where);
+
+  return ok(fitted.ok && matchesAnnotation(fitted.value, annotation));
 }
 
 // One rule per expression kind. The interface makes the table cover every kind.

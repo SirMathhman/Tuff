@@ -27,11 +27,8 @@ test("interpretTuff: a struct with I32 fields, built with I32 values, returns th
   ).toEqual(ok(7));
 });
 
-test("interpretTuff: a struct constructor with plain number fields is a TypeMismatch error", () => {
-  expectErrorKind(
-    "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y",
-    "TypeMismatch",
-  );
+test("interpretTuff: a struct constructor with plain number fields gives them the I32 type", () => {
+  expect(interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y")).toEqual(ok(7));
 });
 
 test("interpretTuff: a struct keeps its struct name when one of its fields is written", () => {

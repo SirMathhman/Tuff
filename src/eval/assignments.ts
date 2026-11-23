@@ -1,3 +1,4 @@
+import { coerceLike, fitCell } from "./operators/promote.ts";
 import { type AssignStatement, type Expr, type FieldAssignStatement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { structTableOf, lookup, acceptsValue, expectedName, findCell, type EvalRule } from "./bindings.ts";
@@ -32,19 +33,25 @@ export function assign(
     return value;
   }
 
-  if (!acceptsValue(target.cell, value.value)) {
+  const fitted = fitCell(value.value, target.cell, statement.where);
+
+  if (!fitted.ok) {
+    return fitted;
+  }
+
+  if (!acceptsValue(target.cell, fitted.value)) {
     return typeMismatchAt(
       statement.where,
       expectedName(target.cell),
-      typeName(value.value),
+      typeName(fitted.value),
     );
   }
 
-  if (escapes(value.value, target)) {
+  if (escapes(fitted.value, target)) {
     return referenceEscapesAt(statement.where);
   }
 
-  target.cell.value = value.value;
+  target.cell.value = fitted.value;
   target.cell.moved = false;
 
   return ok(scope);
@@ -136,21 +143,27 @@ export function assignElement(
     return replacement;
   }
 
+  const fitted = coerceLike(replacement.value, array[slot.value], where);
+
+  if (!fitted.ok) {
+    return fitted;
+  }
+
   const current = array[slot.value];
 
-  if (current !== undefined && !sameType(current, replacement.value)) {
+  if (current !== undefined && !sameType(current, fitted.value)) {
     return typeMismatchAt(
       where,
       typeName(current),
-      typeName(replacement.value),
+      typeName(fitted.value),
     );
   }
 
-  if (escapes(replacement.value, target)) {
+  if (escapes(fitted.value, target)) {
     return referenceEscapesAt(where);
   }
 
-  array[slot.value] = replacement.value;
+  array[slot.value] = fitted.value;
 
   return ok(scope);
 }
@@ -215,15 +228,21 @@ export function assignField(
     return replacement;
   }
 
-  if (!sameType(old, replacement.value)) {
+  const fitted = coerceLike(replacement.value, old, statement.where);
+
+  if (!fitted.ok) {
+    return fitted;
+  }
+
+  if (!sameType(old, fitted.value)) {
     return typeMismatchAt(
       statement.where,
       typeName(old),
-      typeName(replacement.value),
+      typeName(fitted.value),
     );
   }
 
-  if (escapes(replacement.value, holder)) {
+  if (escapes(fitted.value, holder)) {
     return referenceEscapesAt(statement.where);
   }
 
@@ -231,7 +250,7 @@ export function assignField(
     kind: "record",
     fields: new Map<string, Value>(record.fields).set(
       statement.field,
-      replacement.value,
+      fitted.value,
     ),
     struct: record.struct,
   };
@@ -278,21 +297,27 @@ export function assignThroughReference(
     return replacement;
   }
 
+  const fitted = fitCell(replacement.value, reference.target.cell, where);
+
+  if (!fitted.ok) {
+    return fitted;
+  }
+
   const target = reference.target;
 
-  if (!acceptsValue(target.cell, replacement.value)) {
+  if (!acceptsValue(target.cell, fitted.value)) {
     return typeMismatchAt(
       where,
       expectedName(target.cell),
-      typeName(replacement.value),
+      typeName(fitted.value),
     );
   }
 
-  if (escapes(replacement.value, target)) {
+  if (escapes(fitted.value, target)) {
     return referenceEscapesAt(where);
   }
 
-  target.cell.value = replacement.value;
+  target.cell.value = fitted.value;
   target.cell.moved = false;
 
   return ok(scope);
