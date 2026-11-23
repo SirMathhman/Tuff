@@ -19,6 +19,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Binding**: a name paired with a value, introduced by `let`. `let mut` allows reassignment. A binding keeps its annotation for its whole life, so reassignment checks the annotation itself, not only the type of the value it replaces. An annotated array keeps its length.
 - **Annotation**: an optional type after the name: a sized integer type, `Bool`, an array type `[Type; length]` such as `[Bool; 3]`, where the type is a sized integer or `Bool`, a function type `&(Type, ...) => Type` whose parameter and result types are scalar, or a declared struct name such as `Point`. Examples: `let x : U8 = 100U8;`, `let x : Bool = true;`, `let x : [Bool; 3] = [true, true, true];`, `let p : Point = Point { x : 1I32, y : 2I32 };`. The value must have exactly that type when the binding is made, and reassignment must keep it.
 - **Scope**: the bindings visible at a point, innermost first. Inner names shadow outer ones.
+- **This record**: the value of the expression `this`, a read-only record of the scope keyed by name. The innermost binding of each name wins.
 - **Reference**: a borrow of a binding, read-only (`&x`) or writable (`&mut x`). It is a live alias of that binding. A reference may be stored only in a binding or array slot that lives no longer than its target, so it never outlives its target.
 - **Block**: bindings followed by one result expression.
 
@@ -144,6 +145,11 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 - Arguments must match each parameter's type exactly, and the argument count must match. The result must match the return type. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
 - Parameters are immutable bindings with their annotations. A body cannot call itself or a later function.
 
+### The this record
+
+- `this` is a reserved word that reads as a record of every binding visible at its point. `this.x` reads the binding `x`, and `this` alone is a record, which cannot be compared or returned as a program result.
+- Reading `this` copies each visible array and moves nothing. A visible binding that was moved is a UseAfterMove error, so `this` never changes any name's moved state.
+
 ### Tokens
 
 - Brackets, operators, `=`, `:`, `.`, and `;` are self-delimiting, so spacing never changes meaning.
@@ -187,6 +193,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 - No filesystem, network, process, or global access. Host capabilities are passed in explicitly and absent by default.
 - A function body is a pure expression over its parameters and earlier functions, so a call reads no caller state and performs no host access.
 - A function value captures declared functions only, never a caller's bindings, so passing one cannot leak mutable state.
+- `this` copies the bindings visible at its point. It reads no host state and changes none.
 
 ### Input tokens
 
@@ -219,6 +226,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 7. Derive the annotation names, the `let` type check, and the `let` error hint from one declaration in `ast.ts`, instead of writing `Bool`, the type list, and `annotationName` by hand in several places.
 8. Allow struct-typed fields, so a struct can name another struct as a field type.
 9. Report a wrong argument count as an ArityMismatch and an unknown function as an UndefinedFunction, instead of reusing TypeMismatch and UndefinedName.
+10. Copy nested records as well as arrays when a value is read or `this` is built, so no record can alias a binding. `copyValue` copies arrays only today.
 
 ### Later
 
@@ -240,6 +248,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 
 - Scope lookup walks bindings in order, so many `let` statements can make evaluation quadratic. A map by name avoids this.
 - Each call builds a new root scope and each `&name` copies the list of earlier functions, so both cost time in the number of declared functions.
+- `this` copies every visible array on each read, so its cost grows with the total size of the arrays in scope.
 - Step limits will guard unbounded loops, which the language will eventually need.
 
 ### Arrays
