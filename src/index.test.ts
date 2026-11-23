@@ -1429,3 +1429,23 @@ test("interpretTuff: a number returned from a Void function is a TypeMismatch er
 test("interpretTuff: using a Void result in arithmetic is a TypeMismatch error", () => {
   expectErrorKind("fn f() : Void => {} f() + 1", "TypeMismatch");
 });
+
+test("interpretTuff: let x = f(); where f returns Void is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} let x = f(); x", "TypeMismatch");
+});
+
+test("interpretTuff: an array element that is a Void value is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} [f()]", "TypeMismatch");
+});
+
+test("interpretTuff: let x : Void = f(); 1 is an InvalidTerm error that does not mention struct", () => {
+  const result = interpretTuff("fn f() : Void => {} let x : Void = f(); 1");
+
+  expect(result.ok).toBe(false);
+  expect(!result.ok && result.error.kind).toBe("InvalidTerm");
+  expect(!result.ok && result.error.fix).not.toContain("struct");
+});
+
+test("interpretTuff: comparing two Void values is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} fn g() : Void => {} f() == g()", "TypeMismatch");
+});
