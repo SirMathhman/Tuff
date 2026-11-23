@@ -79,6 +79,7 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
       declared.value.structs.map((decl) => [decl.name, decl] as const),
     ),
     functions: functions.value.functions,
+    returnTypes: checked.value,
   };
   const result = evaluate(parsed.value.value, root);
 

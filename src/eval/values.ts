@@ -1,3 +1,5 @@
+import { INT_RANGES, PLAIN_NUMBER_DEFAULT } from "../ast.ts";
+import { type SType } from "../check/types.ts";
 import {
   type Annotation,
   type FunctionAnnotation,
@@ -194,6 +196,8 @@ export interface Scope {
   structs?: Map<string, StructDecl>;
   /** The function declarations a call may name. Only the outermost scope carries them. */
   functions?: FunctionDecl[];
+  /** The result type of each function, by name. Only the outermost scope carries them. */
+  returnTypes?: Map<string, SType>;
 }
 
 /**
@@ -439,4 +443,42 @@ export interface VoidValue {
  */
 export function isVoid(value: Value): value is VoidValue {
   return typeof value === "object" && !Array.isArray(value) && value.kind === "void";
+}
+
+/**
+ * Reports whether a value has a static type, the way the checker describes types.
+ * @param value - The value to test.
+ * @param type - The type it must have.
+ * @returns True when the value has the type. A plain number has the I32 type when it lies in I32's range.
+ */
+export function matchesType(value: Value, type: SType): boolean {
+  if (type.kind === "unknown" || type.kind === "function") {
+    return false;
+  }
+
+  if (type.kind === "void") {
+    return isVoid(value);
+  }
+
+  if (type.kind === "int") {
+    return isInteger(value) ? value.type === type.type : typeof value === "number" && type.type === PLAIN_NUMBER_DEFAULT && Math.abs(value) <= Number(INT_RANGES.I32.max);
+  }
+
+  if (type.kind === "array") {
+    return Array.isArray(value) && (type.length === undefined || value.length === type.length) && value.every((element) => matchesType(element, type.element));
+  }
+
+  if (type.kind === "record") {
+    return isRecord(value) && value.struct === type.struct && value.fields.size === type.fields.size && [...type.fields].every(([name, fieldType]) => {
+      const field = value.fields.get(name);
+
+      return field !== undefined && matchesType(field, fieldType);
+    });
+  }
+
+  if (type.kind === "reference") {
+    return isReference(value);
+  }
+
+  return type.kind === "bool" ? typeof value === "boolean" : type.kind === "string" ? typeof value === "string" : typeof value === "number";
 }

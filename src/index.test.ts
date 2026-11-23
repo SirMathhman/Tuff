@@ -552,3 +552,11 @@ test("interpretTuff: a plain number written into an I32 array element returns Ok
 test("interpretTuff: 3000000000 is I32 returns Ok(0), since is reports an out-of-range plain number as not matching", () => {
   expect(interpretTuff("3000000000 is I32")).toEqual(ok(0));
 });
+
+test("interpretTuff: fn Wrapper() => { this } Wrapper() is Wrapper returns Ok(1), since a function name tests against its result type", () => {
+  expect(interpretTuff("fn Wrapper() => { this } Wrapper() is Wrapper")).toEqual(ok(1));
+});
+
+test("interpretTuff: 1 is F returns Ok(1) when F's declared result type is I32", () => {
+  expect(interpretTuff("fn F() => 1I32; 1 is F")).toEqual(ok(1));
+});

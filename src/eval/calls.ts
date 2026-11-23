@@ -199,7 +199,7 @@ export function invokeFunction(
     return typeMismatchAt(where, argumentCount(decl.params.length), argumentCount(args.length));
   }
 
-  const root: Scope = { name: "", cell: { value: 0, moved: false }, mutable: false, structs: structTableOf(scope), functions: callee.visible };
+  const root: Scope = { name: "", cell: { value: 0, moved: false }, mutable: false, structs: structTableOf(scope), functions: callee.visible, returnTypes: outermost(scope)?.returnTypes };
   const frame = bindArguments(decl.params, args, where, scope, evaluateRule, root);
 
   if (!frame.ok) {

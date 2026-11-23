@@ -24,9 +24,10 @@ import {
   asNumber,
   asBoolean,
   isVoid,
+  matchesType,
 } from "./values.ts";
 import { apply, applyInteger } from "./operators/operators.ts";
-import { findCell, matchesAnnotation, structTableOf } from "./bindings.ts";
+import { findCell, matchesAnnotation, outermost, structTableOf } from "./bindings.ts";
 import { evaluateBlock } from "./statements.ts";
 import { bitwiseOutOfRangeAt, divisionByZeroAt, integerOutOfRangeAt, resultTooLargeAt, typeMismatchAt, undeclaredTypeAt, useAfterMoveAt } from "../error-builders.ts";
 import { type EvalRule } from "./bindings.ts";
@@ -378,8 +379,11 @@ function evaluateThis(where: ErrorWhere, scope: Scope | undefined): Result<Value
 
 // A type test: the struct name must be declared, a Void value is not a type, and otherwise the answer is whether the value matches.
 function evaluateIs(value: Expr, annotation: Annotation, where: ErrorWhere, scope: Scope | undefined, evaluateRule: EvalRule): Result<Value, TuffError> {
-  if (typeof annotation !== "string" && annotation.kind === "struct" && !structTableOf(scope).has(annotation.name)) {
-    return undeclaredTypeAt(where, annotation.name);
+  const named = typeof annotation !== "string" && annotation.kind === "struct" && !structTableOf(scope).has(annotation.name) ? annotation.name : undefined;
+  const result = named === undefined ? undefined : outermost(scope)?.returnTypes?.get(named);
+
+  if (named !== undefined && result === undefined) {
+    return undeclaredTypeAt(where, named);
   }
 
   // A type test only looks at its operand, so a name is read without moving it.
@@ -391,6 +395,10 @@ function evaluateIs(value: Expr, annotation: Annotation, where: ErrorWhere, scop
 
   if (isVoid(operand.value)) {
     return typeMismatchAt(where, "a value other than Void", "a Void");
+  }
+
+  if (result !== undefined) {
+    return ok(matchesType(operand.value, result));
   }
 
   const fitted = fitAnnotation(operand.value, annotation, where);

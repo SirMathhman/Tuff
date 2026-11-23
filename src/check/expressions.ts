@@ -1,4 +1,4 @@
-import { type CompareOp, type Expr, type Link, type RecordField, type Statement } from "../ast.ts";
+import { type Annotation, type CompareOp, type Expr, type Link, type RecordField, type Statement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { fieldNotFoundAt, immutableAssignmentAt, missingFieldAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt, undefinedStructAt } from "../error-builders.ts";
 import { type Env, lookupFrame, visibleFrames, withTarget } from "./env.ts";
@@ -127,17 +127,7 @@ function typeOfStructured(expr: Expr, env: Env, rules: CheckRules): Result<SType
   }
 
   if (expr.kind === "is") {
-    if (typeof expr.annotation !== "string" && expr.annotation.kind === "struct" && !env.structs.has(expr.annotation.name)) {
-      return undeclaredTypeAt(expr.where, expr.annotation.name);
-    }
-
-    const operand = typeOf(expr.value, env, rules);
-
-    if (!operand.ok) {
-      return operand;
-    }
-
-    return operand.value.kind === "void" ? typeMismatchAt(expr.where, "a value other than Void", "a Void") : ok({ kind: "bool" });
+    return isType(expr.value, expr.annotation, expr.where, env, rules);
   }
 
   if (expr.kind === "call") {
@@ -505,4 +495,31 @@ function isObjectType(type: SType): boolean {
 
 function argumentCount(count: number): string {
   return count === 1 ? "1 argument" : `${count} arguments`;
+}
+
+// A type test: a declared struct name, or a function name standing for its result type. A Void operand is a TypeMismatch.
+function isType(value: Expr, annotation: Annotation, where: ErrorWhere, env: Env, rules: CheckRules): Result<SType, TuffError> {
+  const named = typeof annotation !== "string" && annotation.kind === "struct" && !env.structs.has(annotation.name) ? annotation.name : undefined;
+
+  if (named !== undefined && !env.functions.some((decl) => decl.name === named)) {
+    return undeclaredTypeAt(where, named);
+  }
+
+  const operand = typeOf(value, env, rules);
+
+  if (!operand.ok) {
+    return operand;
+  }
+
+  if (operand.value.kind === "void") {
+    return typeMismatchAt(where, "a value other than Void", "a Void");
+  }
+
+  const result = named === undefined ? undefined : env.returnTypes.get(named);
+
+  if (named !== undefined && (result === undefined || result.kind === "unknown" || result.kind === "function")) {
+    return typeMismatchAt(where, "a function with a known result type that is not a function", named);
+  }
+
+  return ok({ kind: "bool" });
 }

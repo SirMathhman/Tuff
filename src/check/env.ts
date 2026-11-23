@@ -52,6 +52,8 @@ export interface Env {
   functions: FunctionDecl[];
   /** Where a return statement would leave to. */
   target: ReturnTarget;
+  /** The result type of each function declared before this point, by name. */
+  returnTypes: Map<string, SType>;
 }
 
 /**
