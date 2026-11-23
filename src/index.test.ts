@@ -491,3 +491,31 @@ test("interpretTuff: (1 + 1U8) is U8 returns Ok(1)", () => {
 test("interpretTuff: 300 + 1U8 is an IntegerOutOfRange error, since 300 is outside U8", () => {
   expectErrorKind("300 + 1U8", "IntegerOutOfRange");
 });
+
+test("interpretTuff: -1 + 1U8 is an IntegerOutOfRange error, since the plain number is below U8", () => {
+  expectErrorKind("-1 + 1U8", "IntegerOutOfRange");
+});
+
+test("interpretTuff: 1 + 1U8 + 1U16 is a TypeMismatch error, since a second sized type does not mix", () => {
+  expectErrorKind("1 + 1U8 + 1U16", "TypeMismatch");
+});
+
+test("interpretTuff: 1 == 1U8 is a TypeMismatch error, since comparisons never promote", () => {
+  expectErrorKind("1 == 1U8", "TypeMismatch");
+});
+
+test("interpretTuff: let x : U16 = 1 + 1U8; x is a TypeMismatch error, since the sum is a U8", () => {
+  expectErrorKind("let x : U16 = 1 + 1U8; x", "TypeMismatch");
+});
+
+test("interpretTuff: 1 << 2U8 returns Ok(4), with a sized shift amount and a plain left operand", () => {
+  expect(interpretTuff("1 << 2U8")).toEqual(ok(4));
+});
+
+test("interpretTuff: 1 | 1U8 returns Ok(1), with bitwise promotion", () => {
+  expect(interpretTuff("1 | 1U8")).toEqual(ok(1));
+});
+
+test("interpretTuff: if (false) 300 + 1U8 else 0 returns Ok(0), since the static check reports no value-range error", () => {
+  expect(interpretTuff("if (false) 300 + 1U8 else 0")).toEqual(ok(0));
+});
