@@ -1417,3 +1417,15 @@ test("interpretTuff: an unannotated function passed where a function type is exp
 test("interpretTuff: an empty function body is an InvalidTerm error", () => {
   expectErrorKind("fn f() => {} f()", "InvalidTerm");
 });
+
+test("interpretTuff: fn doNothing() : Void => {} doNothing() returns Ok(0)", () => {
+  expect(interpretTuff("fn doNothing() : Void => {} doNothing()")).toEqual(ok(0));
+});
+
+test("interpretTuff: a number returned from a Void function is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => 1I32; f()", "TypeMismatch");
+});
+
+test("interpretTuff: using a Void result in arithmetic is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} f() + 1", "TypeMismatch");
+});

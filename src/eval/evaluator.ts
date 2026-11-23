@@ -37,6 +37,7 @@ import {
   isFunction,
   isInteger,
   isRecord,
+  isVoid,
   isReference,
   escapes,
   typeName,
@@ -299,7 +300,15 @@ function invokeFunction(
     return referenceEscapesAt(where);
   }
 
-  if (decl.returns === undefined || matchesScalar(result.value, decl.returns)) {
+  if (decl.returns === undefined) {
+    return result;
+  }
+
+  if (decl.returns === "Void") {
+    return isVoid(result.value) ? result : typeMismatchAt(where, "a Void", typeName(result.value));
+  }
+
+  if (matchesScalar(result.value, decl.returns)) {
     return result;
   }
 
@@ -881,6 +890,7 @@ function evaluateThis(where: ErrorWhere, scope: Scope | undefined): Result<Value
 
 // One rule per expression kind. The interface makes the table cover every kind.
 interface KindRules {
+  void: KindRule<"void">;
   this: KindRule<"this">;
   call: KindRule<"call">;
   construct: KindRule<"construct">;
@@ -905,6 +915,7 @@ interface KindRules {
 }
 
 const RULES: KindRules = {
+  void: () => ok<Value>({ kind: "void" }),
   this: (expr, scope) => evaluateThis(expr.where, scope),
   call: (expr, scope) =>
     evaluateCall(expr.name, expr.args, expr.where, scope, evaluate),

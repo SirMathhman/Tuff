@@ -96,7 +96,7 @@ function parseFunction(
 
   const returns: Result<ReturnTypeParsed, TuffError> =
     textAt(tokens, params.value.next) === ":"
-      ? parseScalarType(tokens, params.value.next + 1)
+      ? parseReturnType(tokens, params.value.next + 1)
       : ok({ type: undefined, next: params.value.next });
 
   if (!returns.ok) {
@@ -114,7 +114,7 @@ function parseFunction(
 
   const bodyStart = returns.value.next + 1;
 
-  const body = textAt(tokens, bodyStart) === "{" ? parseBlockBody(tokens, bodyStart, expr) : expr(tokens, bodyStart, 0);
+  const body = textAt(tokens, bodyStart) === "{" ? parseBlockBody(tokens, bodyStart, expr, returns.value.type) : expr(tokens, bodyStart, 0);
 
   if (!body.ok) {
     return body;
@@ -143,9 +143,15 @@ function parseFunction(
   });
 }
 
-// A block body. It may end without a final expression, in which case the body gives 0.
-function parseBlockBody(tokens: Token[], pos: number, expr: ExprRule): Parse {
-  const inner = blockBody(tokens, pos + 1, 1, expr, true);
+// A block body. It may end without a final expression: a Void body then gives the Void value, and any other body gives 0.
+function parseBlockBody(tokens: Token[], pos: number, expr: ExprRule, returns: ScalarAnnotation | "Void" | undefined): Parse {
+  const isVoid = returns === "Void";
+
+  if (isVoid && textAt(tokens, pos + 1) === "}") {
+    return ok({ value: { kind: "void" }, next: pos + 2 });
+  }
+
+  const inner = blockBody(tokens, pos + 1, 1, expr, isVoid ? { kind: "void" } : { kind: "number", value: 0 });
 
   if (!inner.ok) {
     return inner;
@@ -159,7 +165,7 @@ function parseBlockBody(tokens: Token[], pos: number, expr: ExprRule): Parse {
 }
 
 interface ReturnTypeParsed {
-  type: ScalarAnnotation | undefined;
+  type: ScalarAnnotation | "Void" | undefined;
   next: number;
 }
 
@@ -235,6 +241,15 @@ function parseParams(
 
     next += 1;
   }
+}
+
+// A return type: Void, or a sized integer type or Bool.
+function parseReturnType(tokens: Token[], start: number): Result<ReturnTypeParsed, TuffError> {
+  if (textAt(tokens, start) === "Void") {
+    return ok({ type: "Void", next: start + 1 });
+  }
+
+  return parseScalarType(tokens, start);
 }
 
 interface ScalarParsed {

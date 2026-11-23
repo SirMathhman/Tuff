@@ -10,7 +10,7 @@ import { invalidAt, whereAt } from "./parse-errors.ts";
 import { parseExpr } from "./parser.ts";
 import { blockBody } from "./statements.ts";
 import { evaluate } from "./eval/evaluator.ts";
-import { isFunction, isInteger, isRecord, type Scope } from "./eval/values.ts";
+import { isFunction, isInteger, isRecord, isVoid, type Scope } from "./eval/values.ts";
 import { parseStructs } from "./declarations/structs.ts";
 import { parseFunctions } from "./declarations/functions.ts";
 
@@ -99,6 +99,10 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
     return digits >= -safe && digits <= safe
       ? ok(Number(digits))
       : programResultTooLargeAt(whereAt(tokens, 0), digits);
+  }
+
+  if (isVoid(result.value)) {
+    return ok(0);
   }
 
   const found = Array.isArray(result.value)

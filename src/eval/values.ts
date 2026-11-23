@@ -72,7 +72,8 @@ export type Value =
   | Value[]
   | Reference
   | RecordValue
-  | FunctionValue;
+  | FunctionValue
+  | VoidValue;
 
 /**
  * Reports whether a value is a record.
@@ -227,6 +228,10 @@ export function typeName(value: Value): string {
     return "a reference";
   }
 
+  if (isVoid(value)) {
+    return "a Void";
+  }
+
   if (isFunction(value)) {
     return "a function";
   }
@@ -266,6 +271,10 @@ export function sameType(left: Value, right: Value): boolean {
 
   if (isReference(left) || isReference(right)) {
     return isReference(left) && isReference(right);
+  }
+
+  if (isVoid(left) || isVoid(right)) {
+    return isVoid(left) && isVoid(right);
   }
 
   if (isFunction(left) || isFunction(right)) {
@@ -387,7 +396,7 @@ export function signatureMatches(
         expected !== undefined && sameAnnotation(param.annotation, expected)
       );
     }) &&
-    decl.returns !== undefined && sameAnnotation(decl.returns, annotation.returns)
+    decl.returns === annotation.returns
   );
 }
 
@@ -411,6 +420,23 @@ export function sameSignature(
         sameAnnotation(param.annotation, other.annotation)
       );
     }) &&
-    (left.returns === undefined ? right.returns === undefined : right.returns !== undefined && sameAnnotation(left.returns, right.returns))
+    left.returns === right.returns
   );
+}
+
+/**
+ * The value a function declared with return type Void gives. It is not a number, so using it as one is a TypeMismatch.
+ */
+export interface VoidValue {
+  /** The discriminant: always "void". */
+  kind: "void";
+}
+
+/**
+ * Reports whether a value is the Void value.
+ * @param value - The value to test.
+ * @returns True when the value is a VoidValue.
+ */
+export function isVoid(value: Value): value is VoidValue {
+  return typeof value === "object" && !Array.isArray(value) && value.kind === "void";
 }

@@ -1108,7 +1108,7 @@ function parseStatementList(
  * @param pos - The index of the first token of the body.
  * @param depth - The number of groups enclosing this position.
  * @param expr - The expression rule used for values and the final expression.
- * @param zeroResult - True for a function body, which may end without a final expression and then gives 0.
+ * @param emptyResult - The value a body gives when it ends without a final expression, or undefined when that is an error.
  * @returns The body as an expression, or a block when it has statements.
  */
 export function blockBody(
@@ -1116,7 +1116,7 @@ export function blockBody(
   pos: number,
   depth: number,
   expr: ExprRule,
-  zeroResult = false,
+  emptyResult?: Expr,
 ): Parse {
   const list = parseStatementList(tokens, pos, depth, expr);
 
@@ -1141,9 +1141,9 @@ export function blockBody(
     });
   }
 
-  if (zeroResult && textAt(tokens, list.value.next) === "}" && statements.length > 0) {
+  if (emptyResult !== undefined && textAt(tokens, list.value.next) === "}" && statements.length > 0) {
     return ok({
-      value: { kind: "block", statements, result: { kind: "number", value: 0 } },
+      value: { kind: "block", statements, result: emptyResult },
       next: list.value.next,
     });
   }

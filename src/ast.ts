@@ -400,7 +400,7 @@ export interface FunctionDecl {
   /** The parameters in declaration order. */
   params: FunctionParam[];
   /** The type the body's value must have, or undefined when the declaration has no return type and takes the type its call gives. */
-  returns: ScalarAnnotation | undefined;
+  returns: ScalarAnnotation | "Void" | undefined;
   /** The expression computed by a call. */
   body: Expr;
 }
@@ -419,7 +419,16 @@ interface ThisNode {
   where: ErrorWhere;
 }
 
+/**
+ * The empty value of a Void function body that ends without a final expression.
+ */
+interface VoidNode {
+  /** The expression kind: always void. */
+  kind: "void";
+}
+
 export type Expr =
+  | VoidNode
   | ThisNode
   | CallNode
   | ArrayNode
