@@ -22,3 +22,15 @@ test("interpretTuff: a function body whose value differs from its return type is
 test("interpretTuff: a program that only runs checked code still returns Ok", () => {
   expect(interpretTuff("let mut x = 0; if (true) { x = 1; } x")).toEqual(ok(1));
 });
+
+test("interpretTuff: a call with the wrong argument count inside an untaken branch is a TypeMismatch error", () => {
+  expectErrorKind("fn f(a : I32) : I32 => a; if (false) { let y = f(1I32, 2I32); } 1", "TypeMismatch");
+});
+
+test("interpretTuff: a Void function whose body is a number is a TypeMismatch error even when it is never called", () => {
+  expectErrorKind("fn f() : Void => 0; 1", "TypeMismatch");
+});
+
+test("interpretTuff: a call to a function with an omitted return type never fails statically: if (false) { f(1I32) } else 2 returns Ok(2)", () => {
+  expect(interpretTuff("fn f(x : I32) => x; if (false) { f(1I32) } else 2")).toEqual(ok(2));
+});
