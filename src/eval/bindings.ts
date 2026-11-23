@@ -1,4 +1,4 @@
-import { type Annotation, type ScalarAnnotation, type StructDecl, type Expr } from "../ast.ts";
+import { type Annotation, type ScalarAnnotation, type StructDecl, type Expr, PLAIN_NUMBER_DEFAULT } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { type Cell, type Scope, type Value, isFunction, isInteger, isRecord, matchesType, sameType, signatureMatches, typeName } from "./values.ts";
 import { fromAnnotation } from "../types.ts";
@@ -113,9 +113,12 @@ export function annotationName(annotation: Annotation): string {
  * @returns True when the binding accepts the value.
  */
 export function acceptsValue(cell: Cell, value: Value): boolean {
-  return cell.annotation === undefined
-    ? sameType(cell.value, value)
-    : matchesAnnotation(value, cell.annotation);
+  if (cell.annotation !== undefined) {
+    return matchesAnnotation(value, cell.annotation);
+  }
+
+  // A plain number is I32 by default, so a plain-number binding also accepts an I32 value.
+  return sameType(cell.value, value) || (typeof cell.value === "number" && isInteger(value) && value.type === PLAIN_NUMBER_DEFAULT);
 }
 
 /**

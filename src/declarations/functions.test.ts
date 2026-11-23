@@ -317,3 +317,15 @@ test("interpretTuff: two Counter records keep separate values, so b.add() once t
 test("interpretTuff: reading a field of a binding moved by a whole-name use is a UseAfterMove error", () => {
   expectErrorKind("let a = [1, 2]; let r = this; let c = a; r.a[0]", "UseAfterMove");
 });
+
+test("interpretTuff: reassigning a moved array restores a read through a record built by this, returning Ok(7)", () => {
+  expect(interpretTuff("let mut a = [1]; let r = this; let c = a; a = [7]; r.a[0]")).toEqual(ok(7));
+});
+
+test("interpretTuff: a field call on a nested record, outer.m.inc(1I32), returns Ok(1)", () => {
+  expect(interpretTuff("fn Mk() => { fn inc(n : I32) : I32 => n; this } let outer = { m : Mk() }; outer.m.inc(1I32)")).toEqual(ok(1));
+});
+
+test("interpretTuff: a plain-number binding accepts an I32 value, so v = 2I32; v returns Ok(2)", () => {
+  expect(interpretTuff("let mut v = 1; let n = 2I32; v = n; v")).toEqual(ok(2));
+});

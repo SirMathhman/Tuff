@@ -251,7 +251,7 @@ export function useAfterMoveAt(where: ErrorWhere): Err<TuffError> {
   return err({
     where,
     fix: `Assign ${where.text} a new value before using it again.`,
-    why: `${where.text} was moved by an earlier use of the whole array.`,
+    why: `${where.text} was moved by an earlier use of the whole array or record.`,
     kind: "UseAfterMove",
   });
 }

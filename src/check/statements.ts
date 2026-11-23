@@ -1,4 +1,4 @@
-import { type Annotation, type Expr, type FunctionDecl, type Statement } from "../ast.ts";
+import { type Annotation, type Expr, type FunctionDecl, type Statement, PLAIN_NUMBER_DEFAULT } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { fieldNotFoundAt, immutableAssignmentAt, immutableFieldAt, referenceEscapesAt, returnOutsideFunctionAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt } from "../error-builders.ts";
 import { type CheckRules, typeOf } from "./expressions.ts";
@@ -309,6 +309,11 @@ function storesOuter(value: SType, holderDepth: number): boolean {
 
 // An annotated binding keeps its array length; an unannotated one only keeps its element type.
 function acceptsType(frame: Frame, value: SType): boolean {
+  // A plain-number binding also accepts an I32 value, since a plain number is I32 by default.
+  if (frame.type.kind === "number" && value.kind === "int" && value.type === PLAIN_NUMBER_DEFAULT) {
+    return true;
+  }
+
   return frame.annotated ? matchesAnnotationType(value, frame.type) : compatible(value, frame.type);
 }
 

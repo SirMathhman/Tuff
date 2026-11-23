@@ -246,7 +246,9 @@ export function assignField(
     return referenceEscapesAt(statement.where);
   }
 
+  // The field's cell may be shared with a binding that was moved, so the write clears moved, as a whole-name assignment does.
   old.value = fitted.value;
+  old.moved = false;
 
   return ok(scope);
 }
