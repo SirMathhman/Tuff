@@ -1,7 +1,7 @@
 import { type AssignStatement, type Expr, type FieldAssignStatement, type Statement, type BranchStatement, type LetStatement, type ReturnStatement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok, typeMismatchAt, undeclaredTypeAt, referenceEscapesAt, undefinedNameAt, immutableAssignmentAt, indexOutOfRangeAt, useAfterMoveAt, fieldNotFoundAt, immutableFieldAt, returnOutsideFunctionAt } from "../errors.ts";
 import { structTableOf, matchesAnnotation, annotationName, lookup, acceptsValue, expectedName, findCell } from "./bindings.ts";
-import { type Scope, type Value, typeName, escapes, asNumber, sameType, isRecord, isReference } from "./values.ts";
+import { type Scope, type Value, typeName, escapes, asNumber, sameType, isRecord, isReference, isVoid } from "./values.ts";
 
 export type EvalRule = (
   expr: Expr,
@@ -148,12 +148,17 @@ function declareLet(statement: LetStatement, scope: Scope | undefined, evaluateR
     return value;
   }
 
+
   if (statement.annotation !== undefined && typeof statement.annotation !== "string" && statement.annotation.kind === "struct" && !structTableOf(scope).has(statement.annotation.name)) {
     return undeclaredTypeAt(statement.where, statement.annotation.name);
   }
 
   if (statement.annotation !== undefined && !matchesAnnotation(value.value, statement.annotation)) {
     return typeMismatchAt(statement.where, annotationName(statement.annotation), typeName(value.value));
+  }
+
+  if (isVoid(value.value)) {
+    return typeMismatchAt(statement.where, "a value other than Void", "a Void");
   }
 
   if (escapes(value.value, scope)) {

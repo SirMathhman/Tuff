@@ -8,9 +8,10 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 
 - **Source**: the text of a Tuff program. Always untrusted.
 - **Entry point**: `interpretTuff(source)`, the only public function.
-- **Value**: a number, a sized integer, a boolean, a one-character string, an array, a record, a reference, or a function value. Every object-shaped value carries a `kind` tag, so its variant is read from the tag and never inferred from its properties. A number is a safe integer and is never negative zero. A sized integer has one of eight types (U8, U16, U32, U64, I8, I16, I32, I64), written with its suffix, such as `100U8` or `-5I32`; its value is exact and never equals a plain number. An array's element type is part of its type: `[[1], [2]]` is an array of arrays of numbers, and every element and every assignment must match it. A program evaluates to a number; a boolean result is 1 or 0, a string result is its Unicode code point, and a sized integer result is a number only when it lies within ±(2^53-1).
+- **Value**: a number, a sized integer, a boolean, a one-character string, an array, a record, a reference, a function value, or the Void value. Every object-shaped value carries a `kind` tag, so its variant is read from the tag and never inferred from its properties. A number is a safe integer and is never negative zero. A sized integer has one of eight types (U8, U16, U32, U64, I8, I16, I32, I64), written with its suffix, such as `100U8` or `-5I32`; its value is exact and never equals a plain number. An array's element type is part of its type: `[[1], [2]]` is an array of arrays of numbers, and every element and every assignment must match it. A program evaluates to a number; a boolean result is 1 or 0, a string result is its Unicode code point, a Void result is 0, and a sized integer result is a number only when it lies within ±(2^53-1).
+- **Void**: the return type `Void` of a function declared `fn name() : Void => ...`. Its only value is the Void value, which is not a number. It is a return type only: a binding, parameter, field, or array element cannot be Void.
 - **Struct**: a named record type declared at the start of a program, such as `struct Point { x : I32, y : I32 }`. Its name starts with a capital letter. A struct value is a record tagged with its struct name, and the tag survives every copy, field write, and move.
-- **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer or Bool, inferred from its body when omitted. A function sees its parameters, the structs, and the functions declared before it, never a caller's bindings.
+- **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer, Bool, or Void, inferred from its body when omitted. A function sees its parameters, the structs, and the functions declared before it, never a caller's bindings.
 - **Function value**: a declared function held as a value, made by `&name` and typed by a function type such as `&(I32, I32) => I32`. It captures the functions declared before its declaration and no bindings, so it is pure and cannot reach or change caller state.
 - **Token**: a kind and its text. Kinds are punctuation, keyword, number, name, string, and unclosed string. A quoted literal is one string token; an unclosed quote is its own kind. Source spans come with the near-term item below.
 
@@ -21,7 +22,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Scope**: the bindings visible at a point, innermost first. Inner names shadow outer ones.
 - **This record**: the value of the expression `this`, a read-only record of the scope keyed by name. The innermost binding of each name wins. The record is never written; `this.x = value;` writes the binding `x` instead.
 - **Reference**: a borrow of a binding, read-only (`&x`) or writable (`&mut x`). It is a live alias of that binding. A reference may be stored only in a binding or array slot that lives no longer than its target, so it never outlives its target.
-- **Block**: bindings followed by one result expression. A function body may end after its statements instead, and then gives 0.
+- **Block**: bindings followed by one result expression. A function body may end after its statements instead, and then gives 0, or the Void value when its return type is Void.
 
 ### Errors and purity
 
@@ -108,7 +109,7 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 ### Blocks as values
 
 - A block used as a value ends in a final expression.
-- A function body may end without one, after its statements and at its closing brace, and then gives 0.
+- A function body may end without one, after its statements and at its closing brace, and then gives 0, or the Void value when its return type is Void.
 - A program made only of statements evaluates to 0.
 
 ### Names and numbers
@@ -139,20 +140,20 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 
 ### Functions
 
-- A program declares its functions after its structs and before its body. Each declaration is `fn name(p : Type, ...) : Type => expr;`. A braced body `{ ... }` ends the declaration at its closing brace, with no `;`. A parameter type is a sized integer, Bool, or a function type; a return type is a sized integer or Bool, and may be omitted.
-- A function type `&(Type, ...) => Type` takes scalar parameter types and a scalar result type. It nests: a parameter may itself be a function type, so `&(&(I32) => I32) => I32` is valid. Nested parsing receives the annotation rule as a parameter, so the parser has no mutual recursion.
-- `&name` of a declared function that no binding shadows yields a function value. `&mut name` of a function is a TypeMismatch.
-- A call `name(args)` first looks up a binding named `name` and calls the function value it holds, innermost binding first. Otherwise it calls the declared function of that name.
-- A declared function's body runs in a fresh scope holding only the structs and the functions declared before it. A function value's body runs with the list of functions captured by its `&name`.
-- A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature. A function with an omitted return type matches no function type until its return type is inferred.
-- Arguments must match each parameter's type exactly, and the argument count must match. The result must match the return type when one is declared, and an omitted return type accepts any value. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
-- Parameters are immutable bindings with their annotations. A body cannot call itself or a later function.
+- A program declares its functions after its structs and before its body. Each declaration is `fn name(p : Type, ...) : Type => expr;`. A braced body `{ ... }` ends the declaration at its closing brace, with no `;`. A parameter type is a sized integer, Bool, or a function type; a return type is a sized integer, Bool, or Void, and may be omitted. A Void function's result must be the Void value, and a non-Void result is a TypeMismatch.
 
 ### Return
 
 - `return value;` is a statement. It may stand in any statement position of a function body, including an unbraced `if` or `while` branch, and it ends the call with its value, so the rest of the body does not run.
 - A return outside a function body, including inside an expression block or at the top level, is a ReturnOutsideFunction error.
 - A returned value may not hold a reference to a binding of its function (ReferenceEscapes).
+- A function type `&(Type, ...) => Type` takes scalar parameter types and a scalar result type. It nests: a parameter may itself be a function type, so `&(&(I32) => I32) => I32` is valid. Nested parsing receives the annotation rule as a parameter, so the parser has no mutual recursion.
+- `&name` of a declared function that no binding shadows yields a function value. `&mut name` of a function is a TypeMismatch.
+- A call `name(args)` first looks up a binding named `name` and calls the function value it holds, innermost binding first. Otherwise it calls the declared function of that name.
+- A declared function's body runs in a fresh scope holding only the structs and the functions declared before it. A function value's body runs with the list of functions captured by its `&name`.
+- A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature. A function with an omitted return type matches no function type until its return type is inferred.
+- Arguments must match each parameter's type exactly, and the argument count must match. The result must match the return type when one is declared, and an omitted return type accepts any value. A Void return type accepts only the Void value, and a function type cannot have a Void result. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
+- Parameters are immutable bindings with their annotations. A body cannot call itself or a later function.
 
 ### The this record
 

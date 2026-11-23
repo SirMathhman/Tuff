@@ -662,6 +662,10 @@ function evaluateArray(
       return referenceEscapesAt(where);
     }
 
+    if (isVoid(value.value)) {
+      return typeMismatchAt(where, "a value other than Void", "a Void");
+    }
+
     const first = acc.value[0];
 
     if (first !== undefined && !sameType(first, value.value)) {
@@ -747,6 +751,10 @@ function evaluateRecord(
 
       if (!value.ok) {
         return value;
+      }
+
+      if (isVoid(value.value)) {
+        return typeMismatchAt(where, "a value other than Void", "a Void");
       }
 
       if (escapes(value.value, scope)) {

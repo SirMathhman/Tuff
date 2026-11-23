@@ -347,6 +347,15 @@ export function undeclaredTypeAt(
   where: ErrorWhere,
   name: string,
 ): Err<TuffError> {
+  if (name === "Void") {
+    return err({
+      where,
+      fix: "Use Void only as a return type, such as fn name() : Void => ...;.",
+      why: "Void is a return type, so it cannot annotate a binding.",
+      kind: "InvalidTerm",
+    });
+  }
+
   return err({
     where,
     fix: `Declare struct ${name} { ... } at the start of the program, or use a sized integer type, Bool, or an array type.`,
