@@ -10,6 +10,8 @@ import { type FunctionType, UNKNOWN, compatible, describeType, fieldTypes, fromA
 export interface CheckRules {
   /** Checks a statement list in an environment, and returns the environment the list leaves behind. */
   statements: (statements: Statement[], env: Env) => Result<Env, TuffError>;
+  /** Checks a nested statement list, such as a block expression's, whose plain-number bindings may be assigned inside it. */
+  nested: (statements: Statement[], env: Env) => Result<Env, TuffError>;
 }
 
 const STATEMENT_FUNCTION = "a function declared among statements";
@@ -109,7 +111,7 @@ function typeOfStructured(expr: Expr, env: Env, rules: CheckRules): Result<SType
   }
 
   if (expr.kind === "block") {
-    const inner = rules.statements(expr.statements, withTarget(env, { kind: "none" }));
+    const inner = rules.nested(expr.statements, withTarget(env, { kind: "none" }));
 
     return inner.ok ? typeOf(expr.result, inner.value, rules) : inner;
   }

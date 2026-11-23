@@ -1,11 +1,11 @@
-import { type Expr, type FunctionDecl, type StructDecl } from "../ast.ts";
+import { type Expr, type FunctionDecl, type Statement, type StructDecl } from "../ast.ts";
 import { type Result, type TuffError, ok } from "../errors.ts";
 import { type CheckRules, typeOf } from "./expressions.ts";
 import { type Env } from "./env.ts";
 import { checkDeclaration, checkStatements } from "./statements.ts";
 import { type SType } from "../types.ts";
 
-const RULES: CheckRules = { statements: checkStatements };
+const RULES: CheckRules = { statements: checkStatements, nested: checkStatements };
 
 /**
  * Checks a whole program statically: every function body and the program's own body, including code that does not run. It also records the result type of every function, declared or inferred from the body.
@@ -30,7 +30,9 @@ export function checkProgram(structs: StructDecl[], functions: FunctionDecl[], b
     return checked;
   }
 
-  const program = typeOf(body, { frame: undefined, structs: table, functions, target: { kind: "none" }, returnTypes: checked.value }, RULES);
+  const start: Env = { frame: undefined, structs: table, functions, target: { kind: "none" }, returnTypes: checked.value };
+  // The program's own statements are not nested: a plain-number binding assigned at the top level keeps its narrowed type.
+  const program = body.kind === "block" ? programBlock(body.statements, body.result, start) : typeOf(body, start, RULES);
 
   return program.ok ? ok(checked.value) : program;
 }
@@ -40,4 +42,10 @@ function checkFunction(decl: FunctionDecl, visible: FunctionDecl[], structs: Map
   const start: Env = { frame: undefined, structs, functions: visible, target: { kind: "none" }, returnTypes };
 
   return checkDeclaration(decl, start, RULES);
+}
+
+function programBlock(statements: Statement[], result: Expr, env: Env): Result<SType, TuffError> {
+  const inner = checkStatements(statements, env);
+
+  return inner.ok ? typeOf(result, inner.value, RULES) : inner;
 }

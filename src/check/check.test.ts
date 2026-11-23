@@ -46,3 +46,19 @@ test("interpretTuff: a Void function whose body is a number is a TypeMismatch er
 test("interpretTuff: a call to a function with an omitted return type never fails statically: if (false) { f(1I32) } else 2 returns Ok(2)", () => {
   expect(interpretTuff("fn f(x : I32) => x; if (false) { f(1I32) } else 2")).toEqual(ok(2));
 });
+
+test("interpretTuff: after a plain-number binding takes an I32 value, comparing it with a plain number is a TypeMismatch", () => {
+  expectErrorKind("let mut x = 1; x = 5I32; x < 3", "TypeMismatch");
+});
+
+test("interpretTuff: after a plain-number binding takes an I32 value, comparing it with an I32 value returns Ok(1)", () => {
+  expect(interpretTuff("let mut x = 1; x = 5I32; x == 5I32")).toEqual(ok(1));
+});
+
+test("interpretTuff: an untaken branch that assigns an I32 value leaves a later plain-number assignment valid, returning Ok(7)", () => {
+  expect(interpretTuff("let mut x = 1; if (false) { x = 5I32; } x = 7; x")).toEqual(ok(7));
+});
+
+test("interpretTuff: reading a field of a struct after its binding was moved is a UseAfterMove error", () => {
+  expectErrorKind("struct P { mut x : I32 } let mut p : P = P { x : 1I32 }; let q = p; p.x = 2I32; p", "UseAfterMove");
+});

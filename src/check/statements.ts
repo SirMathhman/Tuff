@@ -15,7 +15,14 @@ export function checkStatements(statements: Statement[], env: Env): Result<Env, 
   return statements.reduce<Result<Env, TuffError>>((acc, statement) => (acc.ok ? checkStatement(statement, acc.value, RULES) : acc), ok(env));
 }
 
-const RULES: CheckRules = { statements: checkStatements };
+const RULES: CheckRules = { statements: checkStatements, nested: checkNested };
+
+// A nested statement list may run or not, so the plain-number bindings it may assign are unknown inside it.
+function checkNested(statements: Statement[], env: Env): Result<Env, TuffError> {
+  markAssigned(statements, env);
+
+  return checkStatements(statements, env);
+}
 
 function checkStatement(statement: Statement, env: Env, rules: CheckRules): Result<Env, TuffError> {
   if (statement.kind === "let") {
@@ -277,6 +284,9 @@ function checkBranch(condition: Expr, then: Statement[], otherwise: Statement[],
 }
 
 function checkWhile(condition: Expr, body: Statement[], where: ErrorWhere, env: Env, rules: CheckRules): Result<Env, TuffError> {
+  // The condition runs again after each pass of the body, so the body's assignments are unknown in it too.
+  markAssigned(body, env);
+
   const test = checkCondition(condition, where, env, rules);
 
   return test.ok ? checkBody(body, env, rules) : test;
