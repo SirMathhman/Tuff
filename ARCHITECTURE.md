@@ -7,8 +7,8 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 ### Program terms
 
 - **Source**: the text of a Tuff program. Always untrusted.
-- **Entry points**: `interpretTuff(source)` runs one program, and `interpretTuffModules(entry, sources)` runs the module named `entry` from a map of module sources. They are the only public functions.
-- **Module**: a named source text in the map given to `interpretTuffModules`. Lookup uses own keys only, so `toString` is not a module unless it is a key. Modules have no import syntax yet.
+- **Entry points**: `interpretTuff(source)` runs one program. `interpretTuffModules(entry, sources)` compiles every other source as a module, then runs the program `entry` with those modules visible. They are the only public functions.
+- **Module**: a named source text in the map given to `interpretTuffModules`, whose exported record holds the names it marks with `out`. `out` marks only a top-level `let`, and the entry reads an export as `name.x`. A name the module does not mark out is an UndefinedField error. Lookup uses own keys only, so `toString` is not a module unless it is a key. Modules have no import syntax yet, and a module cannot read another module.
 - **Value**: a number, a sized integer, a boolean, a one-character string, an array, a record, a reference, a function value, or the Void value. Every object-shaped value carries a `kind` tag, so its variant is read from the tag and never inferred from its properties. A number is a safe integer and is never negative zero. A sized integer has one of eight types (U8, U16, U32, U64, I8, I16, I32, I64), written with its suffix, such as `100U8` or `-5I32`; its value is exact and never equals a plain number. An array's element type is part of its type: `[[1], [2]]` is an array of arrays of numbers, and every element and every assignment must match it. A program evaluates to a number; a boolean result is 1 or 0, a string result is its Unicode code point, a Void result is 0, and a sized integer result is a number only when it lies within ±(2^53-1).
 - **Default type**: a plain number has type I32 in every I32 position: an annotation, an argument, a function result, a constructor field, a write to a place declared I32 or holding an I32, and the operand of `is`. The conversion checks the range and fails with IntegerOutOfRange outside it. No other sized type takes a plain number. A binding that holds a plain number also takes an I32 value, and from then on has type I32 in both the check and at run time, so comparing it with a plain number is a TypeMismatch. A branch, loop, or function body that may assign such a binding leaves its type unknown to the check, so the check defers to run time there. Arithmetic promotion is a separate rule.
 - **Void**: the return type `Void` of a function declared `fn name() : Void => ...`. Its only value is the Void value, which is not a number. It is a return type only: a binding, parameter, field, or array element cannot be Void.
@@ -41,7 +41,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 ### Layers
 
 1. Entry points: REPL and file runner. The only layer allowed to do I/O.
-2. Public API: `src/index.ts`, which exports `interpretTuff`, `interpretTuffModules`, and their types. It composes the stages and nothing else.
+2. Public API: `src/index.ts`, which exports `interpretTuff`, `interpretTuffModules`, and their types. It composes the stages and `modules.ts`, and nothing else.
 3. Stages: `lex/`, then `parse/`, then `declarations/` and `check/`, then `eval/`. Each stage depends only on the core and on the stages beneath it. `check/` and `eval/` each need only the core, so neither sits above the other, and `check/` sits beside `declarations/`.
 4. Core: `errors.ts` (Result, TuffError, ErrorWhere, describeError), `error-builders.ts` (one constructor per error kind), `ast.ts` (AST types and the operator set), and `types.ts` (the static types, shared by the checker and the evaluator). The core depends on nothing above it.
 
@@ -56,12 +56,14 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 ### Shared rules
 
 - `ast.ts` holds AST types, so the evaluator depends on the AST rather than on the parser.
+- The program path and the module path share the declaration front end, `parseDeclarations` in `parse/source.ts`, which parses the struct and function declarations. Each caller then parses its own statements. `checkDeclarations` in `check/program.ts` does the same for the declaration check, so `checkProgram` and `checkModule` cannot disagree about it.
 - Each error kind has one constructor in `error-builders.ts`, which every stage calls.
 - Static types live in core's `types.ts`, so the checker and the evaluator's type tests read one set of rules.
 
 ### Dependency rules
 
 - A stage imports the core, the stages beneath it, and earlier modules of its own stage in the order above.
+- `modules.ts` compiles one module to its exported record. It imports the stages and the core, never `index.ts`, and `index.ts` imports it, so no cycle forms. Its `rootScope` builds the outermost scope that both paths use.
 - `check/` and `eval/` import the core and their own modules, and never each other. The expression rules receive the statement-list rule as a `CheckRules` parameter.
 - A rule that would close a cycle receives the other rule as a parameter. No parser module imports the expression parser.
 - The shape of a statement-level `if` is recognized by one function that statement-block detection, statement lists, and the body parser all share, so they cannot disagree about it.
@@ -157,6 +159,8 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 - `return value;` is a statement. It may stand in any statement position of a function body, including an unbraced `if` or `while` branch, and it ends the call with its value, so the rest of the body does not run.
 - A return outside a function body, including inside an expression block or at the top level, is a ReturnOutsideFunction error.
 - A returned value may not hold a reference to a binding of its function (ReferenceEscapes). A plain number returned from a function whose return type is I32 converts to I32, with a range check.
+### Function types and calls
+
 - A function type `&(Type, ...) => Type` takes scalar parameter types and a scalar result type. It nests: a parameter may itself be a function type, so `&(&(I32) => I32) => I32` is valid. Nested parsing receives the annotation rule as a parameter, so the parser has no mutual recursion.
 - `&name` of a declared function that no binding shadows yields a function value. `&mut name` of a function is a TypeMismatch.
 - A call `name(args)` first looks up a binding named `name` and calls the function value it holds, innermost binding first. Otherwise it calls the declared function of that name.
@@ -226,6 +230,11 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 
 - The layer order in Structure is enforced only by cycle detection. An import that points upward without closing a cycle passes lint, so it needs review.
 
+### Modules
+
+- Every module is compiled and run when `interpretTuffModules` is called, even one the entry never reads, so an unused module that fails fails the whole program.
+- A module runs before the entry is checked, so a module's runtime error can come before an entry static error. All static errors, of every source, should come before any runtime error.
+
 ### Growth
 
 - Dispatch functions grow with every new expression kind. Each kind should get its own rule instead.
@@ -261,6 +270,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 - A function declared among statements may reuse the name of a declared function, and then shadows it from its declaration on.
 - A function declared among statements can leave its block inside a record built by `this`, so its captured bindings live as long as that record. A call nested deeper than MAX_CALL_DEPTH is a CallTooDeep error, so no call overflows the JavaScript stack.
 - The static check reports ReferenceEscapes only for a reference stored by `let` or by a whole-name assignment. A store through `*name =`, `name[i] =`, or `name.field =` is checked only when it runs.
+- Module sources are untrusted input too. Every one is parsed, checked, and run, including modules the entry never names.
 
 ### State changes
 
@@ -279,6 +289,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 7. Allow struct-typed fields, so a struct can name another struct as a field type.
 8. Report a wrong argument count as an ArityMismatch and an unknown function as an UndefinedFunction, instead of reusing TypeMismatch and UndefinedName.
 9. Decide whether a record built by `this` should copy its arrays, since its fields now share the bindings' cells.
+10. Report a name a module does not mark out as NotExported, instead of UndefinedField.
 
 ### Later
 

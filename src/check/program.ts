@@ -29,19 +29,27 @@ function checkFunctions(table: Map<string, StructDecl>, functions: FunctionDecl[
  * @returns The result type of each function by name, or the first static error.
  */
 export function checkProgram(structs: StructDecl[], functions: FunctionDecl[], body: Expr, modules: Map<string, RecordType> = new Map()): Result<Map<string, SType>, TuffError> {
-  const table = new Map(structs.map((decl) => [decl.name, decl] as const));
-  const checked = checkFunctions(table, functions);
+  const declared = checkDeclarations(structs, functions);
 
-  if (!checked.ok) {
-    return checked;
+  if (!declared.ok) {
+    return declared;
   }
 
-  const outer: Env = { frame: undefined, structs: table, functions, target: { kind: "none" }, returnTypes: checked.value };
-  const start = [...modules].reduce((env, [name, type]) => bind(env, name, type, false, false), outer);
+  const start = [...modules].reduce((env, [name, type]) => bind(env, name, type, false, false), declared.value);
   // The program's own statements are not nested: a plain-number binding assigned at the top level keeps its narrowed type.
   const program = body.kind === "block" ? programBlock(body.statements, body.result, start) : typeOf(body, start, RULES);
 
-  return program.ok ? ok(checked.value) : program;
+  return program.ok ? ok(declared.value.returnTypes) : program;
+}
+
+// The environment of the declarations: the structs, the functions, and each function's result type.
+function checkDeclarations(structs: StructDecl[], functions: FunctionDecl[]): Result<Env, TuffError> {
+  const table = new Map(structs.map((decl) => [decl.name, decl] as const));
+  const checked = checkFunctions(table, functions);
+
+  return checked.ok
+    ? ok({ frame: undefined, structs: table, functions, target: { kind: "none" }, returnTypes: checked.value })
+    : checked;
 }
 
 /**
@@ -68,15 +76,13 @@ export function checkModule(
   statements: Statement[],
   exported: string[],
 ): Result<ModuleCheck, TuffError> {
-  const table = new Map(structs.map((decl) => [decl.name, decl] as const));
-  const checked = checkFunctions(table, functions);
+  const declared = checkDeclarations(structs, functions);
 
-  if (!checked.ok) {
-    return checked;
+  if (!declared.ok) {
+    return declared;
   }
 
-  const start: Env = { frame: undefined, structs: table, functions, target: { kind: "none" }, returnTypes: checked.value };
-  const inner = checkStatements(statements, start);
+  const inner = checkStatements(statements, declared.value);
 
   if (!inner.ok) {
     return inner;
@@ -89,7 +95,7 @@ export function checkModule(
     return frame === undefined ? [] : [[name, frame.type] as const];
   }));
 
-  return ok({ returnTypes: checked.value, exports });
+  return ok({ returnTypes: declared.value.returnTypes, exports });
 }
 
 // A function body sees its parameters, the structs, and the functions declared before it, exactly as at run time.

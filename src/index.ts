@@ -10,8 +10,7 @@ import { parseExpr } from "./parse/expressions/parser.ts";
 import { blockBody } from "./parse/statements.ts";
 import { evaluate } from "./eval/evaluator.ts";
 import { isFunction, isInteger, isRecord, isVoid, type Scope, type Value } from "./eval/values.ts";
-import { parseStructs } from "./declarations/structs.ts";
-import { parseFunctions } from "./declarations/functions.ts";
+import { parseDeclarations } from "./parse/source.ts";
 import { checkProgram } from "./check/program.ts";
 import { programResultTooLargeAt, typeMismatchAt, undefinedModuleAt } from "./error-builders.ts";
 import { type CompiledModule, compileModule, rootScope } from "./modules.ts";
@@ -80,19 +79,13 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
 // Runs a program in which each module's exported record is a visible name.
 function interpretProgram(tuffSource: string, modules: CompiledModule[]): Result<number, TuffError> {
   const tokens = tokenize(tuffSource);
-  const declared = parseStructs(tokens);
+  const declared = parseDeclarations(tokens);
 
   if (!declared.ok) {
     return declared;
   }
 
-  const functions = parseFunctions(tokens, declared.value.next, parseExpr, blockBody);
-
-  if (!functions.ok) {
-    return functions;
-  }
-
-  const parsed = blockBody(tokens, functions.value.next, 0, parseExpr);
+  const parsed = blockBody(tokens, declared.value.next, 0, parseExpr);
 
   if (!parsed.ok) {
     return parsed;
@@ -109,7 +102,7 @@ function interpretProgram(tuffSource: string, modules: CompiledModule[]): Result
 
   const checked = checkProgram(
     declared.value.structs,
-    functions.value.functions,
+    declared.value.functions,
     parsed.value.value,
     new Map(modules.map((mod) => [mod.name, mod.type] as const)),
   );
@@ -121,7 +114,7 @@ function interpretProgram(tuffSource: string, modules: CompiledModule[]): Result
   // Each module is a binding in front of the outermost scope, so a name in the program finds it before the root.
   const scope = modules.reduce<Scope>(
     (parent, mod) => ({ name: mod.name, cell: { value: mod.value, moved: false }, mutable: false, parent }),
-    rootScope(declared.value.structs, functions.value.functions, checked.value),
+    rootScope(declared.value.structs, declared.value.functions, checked.value),
   );
   const result = evaluate(parsed.value.value, scope);
 

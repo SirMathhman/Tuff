@@ -3,9 +3,8 @@ import { err, ok, type Result, type TuffError } from "./errors.ts";
 import { tokenize } from "./lex/tokenizer.ts";
 import { invalidAt, whereAt } from "./parse/parse-errors.ts";
 import { parseExpr } from "./parse/expressions/parser.ts";
-import { blockBody, moduleStatements } from "./parse/statements.ts";
-import { parseStructs } from "./declarations/structs.ts";
-import { parseFunctions } from "./declarations/functions.ts";
+import { moduleStatements } from "./parse/statements.ts";
+import { parseDeclarations } from "./parse/source.ts";
 import { checkModule } from "./check/program.ts";
 import { evaluate } from "./eval/evaluator.ts";
 import { type RecordValue, type Scope, isRecord, typeName } from "./eval/values.ts";
@@ -58,19 +57,13 @@ export function compileModule(name: string, source: string): Result<CompiledModu
 
 function compileSource(source: string): Result<CompiledModule, TuffError> {
   const tokens = tokenize(source);
-  const declared = parseStructs(tokens);
+  const declared = parseDeclarations(tokens);
 
   if (!declared.ok) {
     return declared;
   }
 
-  const functions = parseFunctions(tokens, declared.value.next, parseExpr, blockBody);
-
-  if (!functions.ok) {
-    return functions;
-  }
-
-  const parsed = moduleStatements(tokens, functions.value.next, parseExpr);
+  const parsed = moduleStatements(tokens, declared.value.next, parseExpr);
 
   if (!parsed.ok) {
     return parsed;
@@ -86,7 +79,7 @@ function compileSource(source: string): Result<CompiledModule, TuffError> {
   }
 
   const { statements, exports } = parsed.value;
-  const checked = checkModule(declared.value.structs, functions.value.functions, statements, exports);
+  const checked = checkModule(declared.value.structs, declared.value.functions, statements, exports);
 
   if (!checked.ok) {
     return checked;
@@ -94,7 +87,7 @@ function compileSource(source: string): Result<CompiledModule, TuffError> {
 
   // The module's value is the record of all its bindings; only the names it marks out are kept.
   const body: Expr = { kind: "block", statements, result: { kind: "this", where: whereAt(tokens, 0) } };
-  const scope = rootScope(declared.value.structs, functions.value.functions, checked.value.returnTypes);
+  const scope = rootScope(declared.value.structs, declared.value.functions, checked.value.returnTypes);
   const evaluated = evaluate(body, scope);
 
   if (!evaluated.ok) {
