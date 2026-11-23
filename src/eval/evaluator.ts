@@ -35,8 +35,10 @@ import {
 } from "./values.ts";
 import { apply, applyInteger, numericCompare } from "./operators.ts";
 import { lookup, findCell, matchesScalar, matchesAnnotation, annotationName, outermost, structTableOf } from "./bindings.ts";
-import { type EvalRule, evaluateBlock, resolveSlot, evaluateFunctionBody } from "./statements.ts";
+import { evaluateBlock, evaluateFunctionBody } from "./statements.ts";
 import { bitwiseOutOfRangeAt, missingFieldAt, undefinedStructAt, divisionByZeroAt, immutableAssignmentAt, fieldNotFoundAt, integerOutOfRangeAt, referenceEscapesAt, resultTooLargeAt, typeMismatchAt, undefinedNameAt, useAfterMoveAt } from "../error-builders.ts";
+import { type EvalRule } from "./bindings.ts";
+import { resolveSlot } from "./assignments.ts";
 
 // Runs a list of statements, returning the scope they leave behind.
 

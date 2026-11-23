@@ -1,4 +1,4 @@
-import { type Annotation, type ScalarAnnotation, type StructDecl } from "../ast.ts";
+import { type Annotation, type ScalarAnnotation, type StructDecl, type Expr } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { type Cell, type Scope, type Value, isFunction, isInteger, isRecord, sameType, signatureMatches, typeName } from "./values.ts";
 import { undefinedNameAt, useAfterMoveAt } from "../error-builders.ts";
@@ -156,3 +156,8 @@ export function outermost(scope: Scope | undefined): Scope | undefined {
 export function structTableOf(scope: Scope | undefined): Map<string, StructDecl> {
   return outermost(scope)?.structs ?? new Map<string, StructDecl>();
 }
+
+export type EvalRule = (
+  expr: Expr,
+  scope: Scope | undefined,
+) => Result<Value, TuffError>;
