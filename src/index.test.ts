@@ -524,3 +524,31 @@ test("interpretTuff: 1 | 1U8 returns Ok(1), with bitwise promotion", () => {
 test("interpretTuff: if (false) 300 + 1U8 else 0 returns Ok(0), since the static check reports no value-range error", () => {
   expect(interpretTuff("if (false) 300 + 1U8 else 0")).toEqual(ok(0));
 });
+
+test("interpretTuff: a plain number written into a U8 place of unknown type is a TypeMismatch error", () => {
+  expectErrorKind("fn f() => 1U8; let mut x = f(); x = 5; x", "TypeMismatch");
+});
+
+test("interpretTuff: a plain number written into an array element of unknown U8 type is a TypeMismatch error", () => {
+  expectErrorKind("fn f() => 1U8; let mut a = [f()]; a[0] = 5; a[0]", "TypeMismatch");
+});
+
+test("interpretTuff: a plain number past U8's range written into a U8 place of unknown type is a TypeMismatch error", () => {
+  expectErrorKind("fn f() => 1U8; let mut x = f(); x = 300; x", "TypeMismatch");
+});
+
+test("interpretTuff: a plain number written into an I32 place of unknown type gives it the I32 type, returning Ok(5)", () => {
+  expect(interpretTuff("fn f() => 1I32; let mut x = f(); x = 5; x")).toEqual(ok(5));
+});
+
+test("interpretTuff: 3000000000 written into an I32 place is an IntegerOutOfRange error", () => {
+  expectErrorKind("fn f() => 1I32; let mut x = f(); x = 3000000000; x", "IntegerOutOfRange");
+});
+
+test("interpretTuff: a plain number written into an I32 array element returns Ok(5)", () => {
+  expect(interpretTuff("let mut a = [1I32]; a[0] = 5; a[0]")).toEqual(ok(5));
+});
+
+test("interpretTuff: 3000000000 is I32 returns Ok(0), since is reports an out-of-range plain number as not matching", () => {
+  expect(interpretTuff("3000000000 is I32")).toEqual(ok(0));
+});
