@@ -27,10 +27,12 @@ export type Result<T, E> = Ok<T> | Err<E>;
  * Where in the token list an error occurred.
  */
 export interface ErrorWhere {
-  /** Index of the token in the token list. */
+  /** Index of the token in the token list, or -1 when no token is the cause (text then names the module). */
   index: number;
   /** Text of the token, or the empty string at the end of the input. */
   text: string;
+  /** The module the token belongs to, set when the error comes from a module passed to interpretTuffModules. */
+  module?: string;
 }
 
 /**
@@ -240,9 +242,15 @@ export type TuffError =
   | UndefinedModule;
 
 function describeWhere(where: ErrorWhere): string {
-  return where.text === ""
+  if (where.index < 0) {
+    return `the module ${JSON.stringify(where.text)}`;
+  }
+
+  const place = where.text === ""
     ? "the end of the input"
     : `${JSON.stringify(where.text)} at index ${where.index}`;
+
+  return where.module === undefined ? place : `${place} in module ${JSON.stringify(where.module)}`;
 }
 
 /**

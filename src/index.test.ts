@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { interpretTuff, interpretTuffModules, type TuffError } from "./index.ts";
+import { describeError, interpretTuff, interpretTuffModules, type TuffError } from "./index.ts";
 import { ok } from "./errors.ts";
 import { expectErrorKind, expectWhere } from "./test-support.ts";
 
@@ -598,4 +598,26 @@ test("interpretTuffModules('app', { main: '1' }) is an UndefinedModule error", (
 
   expect(!result.ok && result.error.kind).toBe("UndefinedModule");
   expect(!result.ok && result.error.where.text).toBe("app");
+});
+
+test("interpretTuffModules('toString', { main: '1' }) is an UndefinedModule error", () => {
+  const result = interpretTuffModules("toString", { main: "1" });
+
+  expect(!result.ok && result.error.kind).toBe("UndefinedModule");
+});
+
+test("interpretTuffModules('__proto__', {}) is an UndefinedModule error", () => {
+  const result = interpretTuffModules("__proto__", {});
+
+  expect(!result.ok && result.error.kind).toBe("UndefinedModule");
+});
+
+test("describeError of interpretTuffModules('app', { main: '1' }) names the module, not index 0", () => {
+  const result = interpretTuffModules("app", { main: "1" });
+
+  expect(result.ok).toBe(false);
+
+  if (!result.ok) {
+    expect(describeError(result.error)).not.toContain("index 0");
+  }
 });

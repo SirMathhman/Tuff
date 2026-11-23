@@ -1,4 +1,5 @@
 import {
+  err,
   ok,
   type Result,
   type TuffError,
@@ -45,10 +46,16 @@ export function interpretTuffModules(
   const source = Object.hasOwn(sources, entry) ? sources[entry] : undefined;
 
   if (source === undefined) {
-    return undefinedModuleAt({ index: 0, text: entry }, entry);
+    return undefinedModuleAt(entry);
   }
 
-  return interpretTuff(source);
+  const result = interpretTuff(source);
+
+  if (result.ok) {
+    return result;
+  }
+
+  return err({ ...result.error, where: { ...result.error.where, module: entry } });
 }
 
 /**

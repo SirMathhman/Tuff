@@ -7,7 +7,8 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 ### Program terms
 
 - **Source**: the text of a Tuff program. Always untrusted.
-- **Entry point**: `interpretTuff(source)`, the only public function.
+- **Entry points**: `interpretTuff(source)` runs one program, and `interpretTuffModules(entry, sources)` runs the module named `entry` from a map of module sources. They are the only public functions.
+- **Module**: a named source text in the map given to `interpretTuffModules`. Lookup uses own keys only, so `toString` is not a module unless it is a key. Modules have no import syntax yet.
 - **Value**: a number, a sized integer, a boolean, a one-character string, an array, a record, a reference, a function value, or the Void value. Every object-shaped value carries a `kind` tag, so its variant is read from the tag and never inferred from its properties. A number is a safe integer and is never negative zero. A sized integer has one of eight types (U8, U16, U32, U64, I8, I16, I32, I64), written with its suffix, such as `100U8` or `-5I32`; its value is exact and never equals a plain number. An array's element type is part of its type: `[[1], [2]]` is an array of arrays of numbers, and every element and every assignment must match it. A program evaluates to a number; a boolean result is 1 or 0, a string result is its Unicode code point, a Void result is 0, and a sized integer result is a number only when it lies within ±(2^53-1).
 - **Default type**: a plain number has type I32 in every I32 position: an annotation, an argument, a function result, a constructor field, a write to a place declared I32 or holding an I32, and the operand of `is`. The conversion checks the range and fails with IntegerOutOfRange outside it. No other sized type takes a plain number. A binding that holds a plain number also takes an I32 value, and from then on has type I32 in both the check and at run time, so comparing it with a plain number is a TypeMismatch. A branch, loop, or function body that may assign such a binding leaves its type unknown to the check, so the check defers to run time there. Arithmetic promotion is a separate rule.
 - **Void**: the return type `Void` of a function declared `fn name() : Void => ...`. Its only value is the Void value, which is not a number. It is a return type only: a binding, parameter, field, or array element cannot be Void.
@@ -28,7 +29,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 ### Errors and purity
 
 - **Result**: a tagged union, `ok` or `err`, used instead of throwing.
-- **TuffError**: a structured enum stating what failed, where, why, and how to fix it.
+- **TuffError**: a structured enum stating what failed, where, why, and how to fix it. Its where names the module when the error comes from `interpretTuffModules`; an error with no token cause has index -1 and names the module instead.
 - **Pure core**: no I/O, no dynamic code evaluation, no reads of ambient state.
 - **Return**: the statement `return value;`, which ends the function body that holds it and gives its value as the call's value. Outside a function body it is an error.
 - **Static check**: the pass that reports every error decidable without running the program, in all code, including code that never runs. It is pure and ends before evaluation starts. It also records each function's result type, which the evaluator reads for `is F`.
@@ -40,7 +41,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 ### Layers
 
 1. Entry points: REPL and file runner. The only layer allowed to do I/O.
-2. Public API: `src/index.ts`, which exports `interpretTuff` and its types. It composes the stages and nothing else.
+2. Public API: `src/index.ts`, which exports `interpretTuff`, `interpretTuffModules`, and their types. It composes the stages and nothing else.
 3. Stages: `lex/`, then `parse/`, then `declarations/` and `check/`, then `eval/`. Each stage depends only on the core and on the stages beneath it. `check/` and `eval/` each need only the core, so neither sits above the other, and `check/` sits beside `declarations/`.
 4. Core: `errors.ts` (Result, TuffError, ErrorWhere, describeError), `error-builders.ts` (one constructor per error kind), `ast.ts` (AST types and the operator set), and `types.ts` (the static types, shared by the checker and the evaluator). The core depends on nothing above it.
 
@@ -286,6 +287,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 3. Add resource limits (source size, depth, steps) as interpreter options with safe defaults.
 4. Accept compound assignment on array elements and through references, as `a[0] += 1;` and `*r += 1;`.
 5. Allow nested function types in parameters, and function types as return types and struct fields, parsing nested types with the annotation rule passed as a parameter.
+6. Let a module import another module by name, with cycle detection over the import graph, since madge cannot see imports inside a program.
 
 ## Performance
 
