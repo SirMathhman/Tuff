@@ -45,7 +45,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 1. `tokenizer.ts`: a character scanner that emits typed tokens, each with its kind and text.
 2. `declarations/`: parses the declarations at the start of a program, in order: structs, then functions. Each parser takes the expression rule as a parameter, and reads `statements.ts` only for annotations. The directory keeps `src/` under its file cap.
 3. `parser.ts` parses expressions by precedence, including calls; `statements.ts` parses statements and blocks.
-4. `eval/evaluator.ts`: a fold over the AST. The outermost scope carries the struct and function tables that constructors, struct annotations, and calls read. `eval/values.ts` holds the value model and type checks; `eval/operators.ts` holds the operator tables. Cells change in place for assignment and moves until Future Work item 2 lands.
+4. `eval/evaluator.ts`: a fold over the AST, with each expression kind in its own rule. The outermost scope carries the struct and function tables that constructors, struct annotations, and calls read. `eval/statements.ts` runs statements, one rule per statement kind, and receives the expression rule as a parameter. `eval/bindings.ts` holds the lookup and annotation checks that both read. The evaluator depends on the other two modules, never the reverse. `eval/values.ts` holds the value model and type checks; `eval/operators.ts` holds the operator tables. Cells change in place for assignment and moves until Future Work item 2 lands.
 
 ### Shared rules
 
@@ -62,7 +62,8 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 ### Size limits
 
 - No directory holds more than 10 files; `scripts/check-file-count.ts` enforces this in `lint`.
-- Functions, files, and directories stay under the limits in `eslint.config.js`; exceeding one is a split signal.
+- A file over 500 lines, a function over 100 lines, or a function with complexity above 15 is a split signal; ESLint warns on each.
+- A `.ts` file over 2000 code lines is a hard failure. Code lines exclude comments and blank lines; `scripts/check-file-length.ts` enforces this in `lint`.
 
 ### Tests
 
@@ -231,7 +232,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 ### Later
 
 1. Add a REPL that prints `TuffError` values in full.
-2. Tune size limits in `eslint.config.js`; they are warnings today.
+2. Move every size limit into one config, so the 500-line warning and the 2000-code-line error cannot drift apart.
 3. Add resource limits (source size, depth, steps) as interpreter options with safe defaults.
 4. Accept compound assignment on array elements and through references, as `a[0] += 1;` and `*r += 1;`.
 5. Allow nested function types in parameters, and function types as return types and struct fields, parsing nested types with the annotation rule passed as a parameter.

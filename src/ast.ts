@@ -63,13 +63,20 @@ interface ChainNode {
   links: Link[];
 }
 
-interface LetStatement {
-  kind: "let";
-  name: string;
-  mutable: boolean;
-  annotation?: Annotation;
-  value: Expr;
-  where: ErrorWhere;
+/** A let statement: a binding of a name to the value of an expression, with an optional annotation. */
+export interface LetStatement {
+  /** The statement kind: always let. */
+    kind: "let";
+  /** The name the statement binds. */
+    name: string;
+  /** True when the binding was declared with mut. */
+    mutable: boolean;
+  /** The type the binding must keep, when it is annotated. */
+    annotation?: Annotation;
+  /** The expression whose value the binding holds. */
+    value: Expr;
+  /** Where the name appears in the token list. */
+    where: ErrorWhere;
 }
 
 interface RefNode {
@@ -111,12 +118,18 @@ interface ScopeStatement {
   statements: Statement[];
 }
 
-interface BranchStatement {
-  kind: "branch";
-  condition: Expr;
-  then: Statement[];
-  otherwise: Statement[];
-  where: ErrorWhere;
+/** An if statement: the condition chooses one of two statement lists to run. */
+export interface BranchStatement {
+  /** The statement kind: always branch. */
+    kind: "branch";
+  /** The boolean condition. */
+    condition: Expr;
+  /** The statements run when the condition holds. */
+    then: Statement[];
+  /** The statements run when it does not. */
+    otherwise: Statement[];
+  /** Where the if appears in the token list. */
+    where: ErrorWhere;
 }
 
 /**

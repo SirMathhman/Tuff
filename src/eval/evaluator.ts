@@ -2,14 +2,11 @@ import {
   ok,
   bitwiseOutOfRangeAt,
   missingFieldAt,
-  immutableFieldAt,
-  undeclaredTypeAt,
   undefinedStructAt,
   type Err,
   divisionByZeroAt,
   immutableAssignmentAt,
   fieldNotFoundAt,
-  indexOutOfRangeAt,
   integerOutOfRangeAt,
   referenceEscapesAt,
   resultTooLargeAt,
@@ -22,26 +19,18 @@ import {
 } from "../errors.ts";
 import {
   INT_RANGES,
-  type Annotation,
   type FunctionDecl,
   type FunctionParam,
-  type ScalarAnnotation,
-  type StructDecl,
-  type AssignStatement,
   type CompareOp,
   type Expr,
-  type FieldAssignStatement,
   type Link,
   type LogicalOp,
   type RecordField,
-  type Statement,
 } from "../ast.ts";
 import {
-  type Cell,
   type FunctionValue,
   type Integer,
   type RecordValue,
-  type Reference,
   type Scope,
   type Value,
   copyValue,
@@ -50,26 +39,16 @@ import {
   isRecord,
   isReference,
   escapes,
-  isVisible,
-  signatureMatches,
   typeName,
   sameType,
   asNumber,
   asBoolean,
 } from "./values.ts";
 import { apply, applyInteger, numericCompare } from "./operators.ts";
-
-type EvalRule = (
-  expr: Expr,
-  scope: Scope | undefined,
-) => Result<Value, TuffError>;
+import { lookup, findCell, matchesScalar, matchesAnnotation, annotationName, outermost, structTableOf } from "./bindings.ts";
+import { type EvalRule, evaluateBlock, resolveSlot } from "./statements.ts";
 
 // Runs a list of statements, returning the scope they leave behind.
-type StatementsRunner = (
-  statements: Statement[],
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-) => Result<Scope | undefined, TuffError>;
 
 function isInt32(value: number): boolean {
   return value >= -2147483648 && value <= 2147483647;
@@ -160,35 +139,7 @@ function negateInteger(
     : integerOutOfRangeAt(where, negated, value.type, range.min, range.max);
 }
 
-function lookup(name: string, scope: Scope | undefined): Scope | undefined {
-  let current = scope;
-
-  while (current !== undefined && current.name !== name) {
-    current = current.parent;
-  }
-
-  return current;
-}
-
 // The cell of a name that is declared and not moved.
-function findCell(
-  name: string,
-  where: ErrorWhere,
-  scope: Scope | undefined,
-): Result<Cell, TuffError> {
-  const found = lookup(name, scope);
-
-  if (found === undefined) {
-    return undefinedNameAt(where);
-  }
-
-  if (found.cell.moved) {
-    return useAfterMoveAt(where);
-  }
-
-  return ok(found.cell);
-}
-
 // Using a whole array by name moves it: a second use is an error until the name is assigned again.
 function readWhole(
   name: string,
@@ -208,191 +159,10 @@ function readWhole(
   return ok(cell.value.value);
 }
 
-function assign(
-  statement: AssignStatement,
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-): Result<Scope | undefined, TuffError> {
-  const target = lookup(statement.name, scope);
-
-  if (target === undefined) {
-    return undefinedNameAt(statement.where);
-  }
-
-  if (!target.mutable) {
-    return immutableAssignmentAt(statement.where);
-  }
-
-  const value = evaluateRule(statement.value, scope);
-
-  if (!value.ok) {
-    return value;
-  }
-
-  if (!acceptsValue(target.cell, value.value)) {
-    return typeMismatchAt(
-      statement.where,
-      expectedName(target.cell),
-      typeName(value.value),
-    );
-  }
-
-  if (escapes(value.value, target)) {
-    return referenceEscapesAt(statement.where);
-  }
-
-  target.cell.value = value.value;
-  target.cell.moved = false;
-
-  return ok(scope);
-}
-
 // The position of an element: a number inside an array of the given length.
-function resolveSlot(
-  index: Expr,
-  length: number,
-  where: ErrorWhere,
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-): Result<number, TuffError> {
-  const position = evaluateRule(index, scope);
-
-  if (!position.ok) {
-    return position;
-  }
-
-  const slot = asNumber(position.value, where);
-
-  if (!slot.ok) {
-    return slot;
-  }
-
-  if (slot.value < 0 || slot.value >= length) {
-    return indexOutOfRangeAt(where, slot.value, length);
-  }
-
-  return ok(slot.value);
-}
-
-function assignElement(
-  name: string,
-  index: Expr,
-  value: Expr,
-  where: ErrorWhere,
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-): Result<Scope | undefined, TuffError> {
-  const target = lookup(name, scope);
-
-  if (target === undefined) {
-    return undefinedNameAt(where);
-  }
-
-  if (!target.mutable) {
-    return immutableAssignmentAt(where);
-  }
-
-  if (target.cell.moved) {
-    return useAfterMoveAt(where);
-  }
-
-  const array = target.cell.value;
-
-  if (!Array.isArray(array)) {
-    return typeMismatchAt(where, "an array", typeName(array));
-  }
-
-  const slot = resolveSlot(index, array.length, where, scope, evaluateRule);
-
-  if (!slot.ok) {
-    return slot;
-  }
-
-  const replacement = evaluateRule(value, scope);
-
-  if (!replacement.ok) {
-    return replacement;
-  }
-
-  const current = array[slot.value];
-
-  if (current !== undefined && !sameType(current, replacement.value)) {
-    return typeMismatchAt(
-      where,
-      typeName(current),
-      typeName(replacement.value),
-    );
-  }
-
-  if (escapes(replacement.value, target)) {
-    return referenceEscapesAt(where);
-  }
-
-  array[slot.value] = replacement.value;
-
-  return ok(scope);
-}
-
 // A let annotation matches a value of exactly its type: a sized integer of that type, or a boolean for Bool.
-function matchesScalar(value: Value, annotation: ScalarAnnotation): boolean {
-  if (annotation === "Bool") {
-    return typeof value === "boolean";
-  }
-
-  return isInteger(value) && value.type === annotation;
-}
-
 // An array annotation matches an array of exactly its length whose elements all match its element type.
-function matchesAnnotation(value: Value, annotation: Annotation): boolean {
-  if (typeof annotation === "string") {
-    return matchesScalar(value, annotation);
-  }
-
-  if (annotation.kind === "struct") {
-    return isRecord(value) && value.struct === annotation.name;
-  }
-
-  if (annotation.kind === "function") {
-    return isFunction(value) && signatureMatches(value.decl, annotation);
-  }
-
-  return (
-    Array.isArray(value) &&
-    value.length === annotation.length &&
-    value.every((element) => matchesScalar(element, annotation.element))
-  );
-}
-
-function annotationName(annotation: Annotation): string {
-  if (typeof annotation === "string") {
-    return `a ${annotation}`;
-  }
-
-  if (annotation.kind === "struct") {
-    return `a ${annotation.name}`;
-  }
-
-  if (annotation.kind === "function") {
-    return `&(${annotation.params.join(", ")}) => ${annotation.returns}`;
-  }
-
-  return `[${annotation.element}; ${annotation.length}]`;
-}
-
 // The struct and function declarations are kept on the outermost scope of the program.
-function outermost(scope: Scope | undefined): Scope | undefined {
-  let current = scope;
-
-  while (current !== undefined && current.parent !== undefined) {
-    current = current.parent;
-  }
-
-  return current;
-}
-
-function structTableOf(scope: Scope | undefined): Map<string, StructDecl> {
-  return outermost(scope)?.structs ?? new Map<string, StructDecl>();
-}
 
 function functionsOf(scope: Scope | undefined): FunctionDecl[] {
   return outermost(scope)?.functions ?? [];
@@ -612,195 +382,8 @@ function evaluateConstruct(
 }
 
 // A binding with an annotation keeps it, so an assignment must match the annotation, not just the old element type.
-function acceptsValue(cell: Cell, value: Value): boolean {
-  return cell.annotation === undefined
-    ? sameType(cell.value, value)
-    : matchesAnnotation(value, cell.annotation);
-}
-
-function expectedName(cell: Cell): string {
-  return cell.annotation === undefined
-    ? typeName(cell.value)
-    : annotationName(cell.annotation);
-}
-
 // Runs the body while the condition is true. The body's bindings end with each pass, and its
 // changes to outer mut names persist. The loop is iterative, so long loops do not deepen the call stack.
-function runWhile(
-  condition: Expr,
-  body: Statement[],
-  where: ErrorWhere,
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-  runBody: StatementsRunner,
-): Result<Scope | undefined, TuffError> {
-  while (true) {
-    const test = evaluateRule(condition, scope);
-
-    if (!test.ok) {
-      return test;
-    }
-
-    if (typeof test.value !== "boolean") {
-      return typeMismatchAt(where, "a boolean condition", typeName(test.value));
-    }
-
-    if (!test.value) {
-      return ok(scope);
-    }
-
-    const inner = runBody(body, scope, evaluateRule);
-
-    if (!inner.ok) {
-      return inner;
-    }
-  }
-}
-
-function runStatements(
-  statements: Statement[],
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-): Result<Scope | undefined, TuffError> {
-  return statements.reduce<Result<Scope | undefined, TuffError>>(
-    (acc, statement) => {
-      if (!acc.ok) {
-        return acc;
-      }
-
-      if (statement.kind === "assign") {
-        return assign(statement, acc.value, evaluateRule);
-      }
-
-      if (statement.kind === "derefAssign") {
-        return assignThroughReference(
-          statement.name,
-          statement.value,
-          statement.where,
-          acc.value,
-          evaluateRule,
-        );
-      }
-
-      if (statement.kind === "element") {
-        return assignElement(
-          statement.name,
-          statement.index,
-          statement.value,
-          statement.where,
-          acc.value,
-          evaluateRule,
-        );
-      }
-
-      if (statement.kind === "scope") {
-        const inner = runStatements(
-          statement.statements,
-          acc.value,
-          evaluateRule,
-        );
-
-        return inner.ok ? ok(acc.value) : inner;
-      }
-
-      if (statement.kind === "branch") {
-        const condition = evaluateRule(statement.condition, acc.value);
-
-        if (!condition.ok) {
-          return condition;
-        }
-
-        if (typeof condition.value !== "boolean") {
-          return typeMismatchAt(
-            statement.where,
-            "a boolean condition",
-            typeName(condition.value),
-          );
-        }
-
-        const chosen = runStatements(
-          condition.value ? statement.then : statement.otherwise,
-          acc.value,
-          evaluateRule,
-        );
-
-        return chosen.ok ? ok(acc.value) : chosen;
-      }
-
-      if (statement.kind === "while") {
-        return runWhile(
-          statement.condition,
-          statement.body,
-          statement.where,
-          acc.value,
-          evaluateRule,
-          runStatements,
-        );
-      }
-
-      if (statement.kind === "fieldAssign") {
-        return assignField(statement, acc.value, evaluateRule);
-      }
-
-      const value = evaluateRule(statement.value, acc.value);
-
-      if (!value.ok) {
-        return value;
-      }
-
-      if (
-        statement.annotation !== undefined &&
-        typeof statement.annotation !== "string" &&
-        statement.annotation.kind === "struct" &&
-        !structTableOf(acc.value).has(statement.annotation.name)
-      ) {
-        return undeclaredTypeAt(statement.where, statement.annotation.name);
-      }
-
-      if (
-        statement.annotation !== undefined &&
-        !matchesAnnotation(value.value, statement.annotation)
-      ) {
-        return typeMismatchAt(
-          statement.where,
-          annotationName(statement.annotation),
-          typeName(value.value),
-        );
-      }
-
-      if (escapes(value.value, acc.value)) {
-        return referenceEscapesAt(statement.where);
-      }
-
-      return ok({
-        name: statement.name,
-        cell: {
-          value: value.value,
-          moved: false,
-          annotation: statement.annotation,
-        },
-        mutable: statement.mutable,
-        parent: acc.value,
-      });
-    },
-    ok(scope),
-  );
-}
-
-function evaluateBlock(
-  statements: Statement[],
-  result: Expr,
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-): Result<Value, TuffError> {
-  const inner = runStatements(statements, scope, evaluateRule);
-
-  if (!inner.ok) {
-    return inner;
-  }
-
-  return evaluateRule(result, inner.value);
-}
 
 function evaluateUnary(
   operand: Expr,
@@ -1210,81 +793,6 @@ function evaluateField(
 }
 
 // pt.x = value; replaces the record in its mut binding with a copy that has the new field value.
-function assignField(
-  statement: FieldAssignStatement,
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-): Result<Scope | undefined, TuffError> {
-  const holder = lookup(statement.name, scope);
-
-  if (holder === undefined) {
-    return undefinedNameAt(statement.where);
-  }
-
-  if (!holder.mutable) {
-    return immutableAssignmentAt(statement.where);
-  }
-
-  const cell = findCell(statement.name, statement.where, scope);
-
-  if (!cell.ok) {
-    return cell;
-  }
-
-  const record = cell.value.value;
-
-  if (!isRecord(record)) {
-    return typeMismatchAt(statement.where, "a record", typeName(record));
-  }
-
-  const old = record.fields.get(statement.field);
-
-  if (old === undefined) {
-    return fieldNotFoundAt(statement.where, statement.field, [
-      ...record.fields.keys(),
-    ]);
-  }
-
-  const declared =
-    record.struct === undefined
-      ? undefined
-      : structTableOf(scope)
-          .get(record.struct)
-          ?.fields.find((field) => field.name === statement.field);
-
-  if (declared === undefined || !declared.mutable) {
-    return immutableFieldAt(statement.where, statement.field, record.struct);
-  }
-
-  const replacement = evaluateRule(statement.value, scope);
-
-  if (!replacement.ok) {
-    return replacement;
-  }
-
-  if (!sameType(old, replacement.value)) {
-    return typeMismatchAt(
-      statement.where,
-      typeName(old),
-      typeName(replacement.value),
-    );
-  }
-
-  if (escapes(replacement.value, holder)) {
-    return referenceEscapesAt(statement.where);
-  }
-
-  cell.value.value = {
-    kind: "record",
-    fields: new Map<string, Value>(record.fields).set(
-      statement.field,
-      replacement.value,
-    ),
-    struct: record.struct,
-  };
-
-  return ok(scope);
-}
 
 function readWithoutMoving(
   name: string,
@@ -1343,55 +851,6 @@ function evaluateDeref(
 }
 
 // *name = value; writes through a mutable reference held by name.
-function assignThroughReference(
-  name: string,
-  value: Expr,
-  where: ErrorWhere,
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-): Result<Scope | undefined, TuffError> {
-  const holder = lookup(name, scope);
-
-  if (holder === undefined) {
-    return undefinedNameAt(where);
-  }
-
-  if (!isReference(holder.cell.value)) {
-    return typeMismatchAt(where, "a reference", typeName(holder.cell.value));
-  }
-
-  const reference = holder.cell.value;
-
-  if (!reference.mutable) {
-    return immutableAssignmentAt({ index: where.index, text: name });
-  }
-
-  const replacement = evaluateRule(value, scope);
-
-  if (!replacement.ok) {
-    return replacement;
-  }
-
-  const target = reference.target;
-
-  if (!acceptsValue(target.cell, replacement.value)) {
-    return typeMismatchAt(
-      where,
-      expectedName(target.cell),
-      typeName(replacement.value),
-    );
-  }
-
-  if (escapes(replacement.value, target)) {
-    return referenceEscapesAt(where);
-  }
-
-  target.cell.value = replacement.value;
-  target.cell.moved = false;
-
-  return ok(scope);
-}
-
 // A rule receives the node of one expression kind and the scope, and evaluates its children with evaluate.
 interface HasKind<K extends string> {
   kind: K;
