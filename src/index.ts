@@ -12,7 +12,7 @@ import { isFunction, isInteger, isRecord, isVoid, type Scope, type Value } from 
 import { parseStructs } from "./declarations/structs.ts";
 import { parseFunctions } from "./declarations/functions.ts";
 import { checkProgram } from "./check/program.ts";
-import { programResultTooLargeAt, typeMismatchAt } from "./error-builders.ts";
+import { programResultTooLargeAt, typeMismatchAt, undefinedModuleAt } from "./error-builders.ts";
 
 export { describeError } from "./errors.ts";
 export type {
@@ -29,7 +29,27 @@ export type {
   UndefinedName,
   ImmutableAssignment,
   TypeMismatch,
+  UndefinedModule,
 } from "./errors.ts";
+
+/**
+ * Interprets the entry module of a set of Tuff module sources and returns its numeric value.
+ * @param entry - The key of the module to run.
+ * @param sources - The source text of each module, keyed by module name.
+ * @returns The entry module's result, or a structured error if the entry is missing or the module fails.
+ */
+export function interpretTuffModules(
+  entry: string,
+  sources: Record<string, string>,
+): Result<number, TuffError> {
+  const source = Object.hasOwn(sources, entry) ? sources[entry] : undefined;
+
+  if (source === undefined) {
+    return undefinedModuleAt({ index: 0, text: entry }, entry);
+  }
+
+  return interpretTuff(source);
+}
 
 /**
  * Interprets Tuff source text and returns its numeric value.

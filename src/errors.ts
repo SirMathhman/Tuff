@@ -110,6 +110,14 @@ export interface TypeMismatch extends TuffErrorDetails {
 }
 
 /**
+ * The entry name given to interpretTuffModules is not a key of the module sources.
+ */
+export interface UndefinedModule extends TuffErrorDetails {
+  /** The error kind. */
+  kind: "UndefinedModule";
+}
+
+/**
  * Any error that interpretTuff can return.
  */
 /**
@@ -228,7 +236,8 @@ export type TuffError =
   | UndefinedField
   | UndefinedStruct
   | MissingField
-  | ReturnOutsideFunction;
+  | ReturnOutsideFunction
+  | UndefinedModule;
 
 function describeWhere(where: ErrorWhere): string {
   return where.text === ""

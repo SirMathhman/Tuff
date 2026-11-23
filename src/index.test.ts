@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { interpretTuff, type TuffError } from "./index.ts";
+import { interpretTuff, interpretTuffModules, type TuffError } from "./index.ts";
 import { ok } from "./errors.ts";
 import { expectErrorKind, expectWhere } from "./test-support.ts";
 
@@ -587,4 +587,15 @@ test("interpretTuff: a type test names only functions declared before it, so a l
 
 test("interpretTuff: fn Wrapper() => { let x = 1; this } Wrapper().x is I32 returns Ok(1), since the field is a plain number, which is I32", () => {
   expect(interpretTuff("fn Wrapper() => { let x = 1; this } Wrapper().x is I32")).toEqual(ok(1));
+});
+
+test("interpretTuffModules('main', { main: '1' }) returns Ok(1)", () => {
+  expect(interpretTuffModules("main", { main: "1" })).toEqual(ok(1));
+});
+
+test("interpretTuffModules('app', { main: '1' }) is an UndefinedModule error", () => {
+  const result = interpretTuffModules("app", { main: "1" });
+
+  expect(!result.ok && result.error.kind).toBe("UndefinedModule");
+  expect(!result.ok && result.error.where.text).toBe("app");
 });

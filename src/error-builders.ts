@@ -271,6 +271,21 @@ export function returnOutsideFunctionAt(where: ErrorWhere): Err<TuffError> {
 }
 
 /**
+ * Builds an UndefinedModule error for an entry name that has no module source.
+ * @param where - The token that holds the entry name.
+ * @param name - The entry name that was used.
+ * @returns An Err result holding the UndefinedModule error.
+ */
+export function undefinedModuleAt(where: ErrorWhere, name: string): Err<TuffError> {
+  return err({
+    where,
+    fix: `Pass the source of ${JSON.stringify(name)} under that key, or use the name of a module that is passed.`,
+    why: `${JSON.stringify(name)} is not a key of the modules, so there is no source to run.`,
+    kind: "UndefinedModule",
+  });
+}
+
+/**
  * Builds an UndefinedName error for a reference to an undeclared name.
  * @param where - The token where the name is referenced.
  * @returns An Err result holding the UndefinedName error.
