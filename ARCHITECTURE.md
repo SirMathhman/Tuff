@@ -150,6 +150,7 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 
 - `this` is a reserved word that reads as a record of every binding visible at its point. `this.x` reads the binding `x`, and `this` alone is a record, which cannot be compared or returned as a program result.
 - Reading `this` copies each visible array and moves nothing. A visible binding that was moved is a UseAfterMove error, so `this` never changes any name's moved state.
+- `this.x = value;` assigns the binding `x` exactly as `x = value;` does, so `x` must be mut and the value must match its type. It is not a field write, and the record itself is never changed.
 
 ### Tokens
 

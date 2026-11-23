@@ -1348,3 +1348,11 @@ test("interpretTuff: a reference to a binding that ends with its block cannot es
 test("interpretTuff: this.x + 1 returns Ok(2)", () => {
   expect(interpretTuff("let x = 1; this.x + 1")).toEqual(ok(2));
 });
+
+test("interpretTuff: let mut x = 0; this.x = 1; x returns Ok(1)", () => {
+  expect(interpretTuff("let mut x = 0; this.x = 1; x")).toEqual(ok(1));
+});
+
+test("interpretTuff: this.x = 1; on a binding not declared mut is an ImmutableAssignment error", () => {
+  expectErrorKind("let x = 0; this.x = 1; x", "ImmutableAssignment");
+});

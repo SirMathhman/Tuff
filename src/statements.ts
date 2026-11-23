@@ -571,6 +571,16 @@ function isFieldAssign(tokens: Token[], pos: number): boolean {
   );
 }
 
+// this.x = 5; assigns the binding x, exactly as x = 5; does.
+function isThisAssign(tokens: Token[], pos: number): boolean {
+  return (
+    textAt(tokens, pos) === "this" &&
+    textAt(tokens, pos + 1) === "." &&
+    isIdentifier(textAt(tokens, pos + 2)) &&
+    textAt(tokens, pos + 3) === "="
+  );
+}
+
 function parseFieldAssign(
   tokens: Token[],
   pos: number,
@@ -615,6 +625,7 @@ function startsStatement(tokens: Token[], pos: number): boolean {
   return (
     token === "let" ||
     token === "while" ||
+    isThisAssign(tokens, pos) ||
     (token !== undefined &&
       isIdentifier(token) &&
       (textAt(tokens, pos + 1) === "=" ||
@@ -1014,6 +1025,10 @@ function parseOneStatement(
 
   if (isCompoundAssign(tokens, pos)) {
     return parseCompoundAssign(tokens, pos, depth, expr);
+  }
+
+  if (isThisAssign(tokens, pos)) {
+    return parseAssign(tokens, pos + 2, depth, expr);
   }
 
   if (isFieldAssign(tokens, pos)) {
