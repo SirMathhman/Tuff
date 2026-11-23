@@ -1,4 +1,4 @@
-import { type Annotation, type FunctionDecl, type IntType, INT_RANGES, type ScalarAnnotation, type StructDecl } from "../ast.ts";
+import { type Annotation, type FunctionDecl, type IntType, INT_RANGES, PLAIN_NUMBER_DEFAULT, type ScalarAnnotation, type StructDecl } from "../ast.ts";
 
 /**
  * A type the static checker knows. Unknown stands for any type the checker cannot decide without running the program, and no check that involves it fails.
@@ -192,7 +192,7 @@ export function compatible(actual: SType, expected: SType): boolean {
     return true;
   }
 
-  if (actual.kind === "number" && expected.kind === "int" && expected.type === "I32") {
+  if (actual.kind === "number" && expected.kind === "int" && expected.type === PLAIN_NUMBER_DEFAULT) {
     return true;
   }
 

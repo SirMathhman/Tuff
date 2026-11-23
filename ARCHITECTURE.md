@@ -9,6 +9,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Source**: the text of a Tuff program. Always untrusted.
 - **Entry point**: `interpretTuff(source)`, the only public function.
 - **Value**: a number, a sized integer, a boolean, a one-character string, an array, a record, a reference, a function value, or the Void value. Every object-shaped value carries a `kind` tag, so its variant is read from the tag and never inferred from its properties. A number is a safe integer and is never negative zero. A sized integer has one of eight types (U8, U16, U32, U64, I8, I16, I32, I64), written with its suffix, such as `100U8` or `-5I32`; its value is exact and never equals a plain number. An array's element type is part of its type: `[[1], [2]]` is an array of arrays of numbers, and every element and every assignment must match it. A program evaluates to a number; a boolean result is 1 or 0, a string result is its Unicode code point, a Void result is 0, and a sized integer result is a number only when it lies within ±(2^53-1).
+- **Default type**: a plain number has type I32 in every I32 position: an annotation, an argument, a function result, a constructor field, a write to a place declared I32 or holding an I32, and the operand of `is`. The conversion checks the range and fails with IntegerOutOfRange outside it. No other sized type takes a plain number. Arithmetic promotion is a separate rule.
 - **Void**: the return type `Void` of a function declared `fn name() : Void => ...`. Its only value is the Void value, which is not a number. It is a return type only: a binding, parameter, field, or array element cannot be Void.
 - **Struct**: a named record type declared at the start of a program, such as `struct Point { x : I32, y : I32 }`. Its name starts with a capital letter. A struct value is a record tagged with its struct name, and the tag survives every copy, field write, and move.
 - **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer, Bool, or Void, inferred from its body when omitted. A function sees its parameters, the structs, and the functions declared before it, never a caller's bindings.
@@ -18,7 +19,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 ### Bindings and scope
 
 - **Binding**: a name paired with a value, introduced by `let`. `let mut` allows reassignment. A binding keeps its annotation for its whole life, so reassignment checks the annotation itself, not only the type of the value it replaces. An annotated array keeps its length.
-- **Annotation**: an optional type after the name: a sized integer type, `Bool`, an array type `[Type; length]` such as `[Bool; 3]`, where the type is a sized integer or `Bool`, a function type `&(Type, ...) => Type` whose parameter and result types are scalar, or a declared struct name such as `Point`. Examples: `let x : U8 = 100U8;`, `let x : Bool = true;`, `let x : [Bool; 3] = [true, true, true];`, `let p : Point = Point { x : 1I32, y : 2I32 };`. The value must have exactly that type when the binding is made, and reassignment must keep it.
+- **Annotation**: an optional type after the name: a sized integer type, `Bool`, an array type `[Type; length]` such as `[Bool; 3]`, where the type is a sized integer or `Bool`, a function type `&(Type, ...) => Type` whose parameter and result types are scalar, or a declared struct name such as `Point`. Examples: `let x : U8 = 100U8;`, `let x : Bool = true;`, `let x : [Bool; 3] = [true, true, true];`, `let p : Point = Point { x : 1I32, y : 2I32 };`. The value must have exactly that type when the binding is made, except that a plain number takes the default type I32 in an I32 annotation. Reassignment must keep the type.
 - **Scope**: the bindings visible at a point, innermost first. Inner names shadow outer ones.
 - **This record**: the value of the expression `this`, a read-only record of the scope keyed by name. The innermost binding of each name wins. The record is never written; `this.x = value;` writes the binding `x` instead.
 - **Reference**: a borrow of a binding, read-only (`&x`) or writable (`&mut x`). It is a live alias of that binding. A reference may be stored only in a binding or array slot that lives no longer than its target, so it never outlives its target.
@@ -49,7 +50,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 2. `parse/`: `expressions/` parses expressions by precedence (`parser.ts`), primaries and literals (`primary.ts`, `literals.ts`), and the `( expr )` condition (`conditions.ts`). `statements.ts` dispatches statements, `blocks.ts` parses statement lists and branches, `block-ends.ts` finds where a body ends, `assignments.ts` parses assignment statements, `annotations.ts` parses types, and `parse-errors.ts` holds the parser helpers.
 3. `declarations/`: `structs.ts`, then `functions.ts`. They parse the declarations at the start of a program in order, and each takes the expression rule as a parameter.
 4. `check/`: `program.ts` checks each function body, with only the functions declared before it visible, and then the program body. `expressions.ts` gives the static type of an expression, `statements.ts` checks statements and branches, `env.ts` holds the static bindings and the return target, and `types.ts` holds the static types and compatibility. A failed check stops the pipeline before evaluation.
-5. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model and type checks) and `operators/` (operator tables, the plain-number promotion rule, and comparison rules) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
+5. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model and type checks) and `operators/` (operator tables, `compare.ts` for comparison rules, and `promote.ts` for the plain-number default and promotion helpers) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
 
 ### Shared rules
 
@@ -62,6 +63,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 - `check/` imports `ast.ts`, `errors.ts`, `error-builders.ts`, and its own modules, and nothing from `eval/`. The expression rules receive the statement-list rule as a `CheckRules` parameter.
 - A rule that would close a cycle receives the other rule as a parameter. No parser module imports the expression parser.
 - The shape of a statement-level `if` is recognized by one function that statement-block detection, statement lists, and the body parser all share, so they cannot disagree about it.
+- The default type of a plain number, I32, is declared once in `ast.ts`. `check/` and `eval/` both read it from there, so the static and runtime rules cannot disagree about it.
 - The binary operator set is declared once in `ast.ts`. The tokenizer, the parser, and the statement-or-expression rule all read that set, so no operator can be known to one and missing from another.
 
 ### Size limits
@@ -95,7 +97,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 
 - `||` binds loosest, then `&&`. Both short-circuit and take booleans. The static check covers the right side even when it does not run, so `false && 1` is a TypeMismatch.
 - Comparisons `<`, `<=`, `>`, `>=`, `==`, and `!=` bind tighter than `&&`, do not chain, and yield booleans. Ordering takes two numbers or two sized integers of one type; equality takes two values of one type. Comparisons never promote a plain number to a sized type, so `1 == 1U8` is a TypeMismatch.
-- A type test `value is Type` sits at the comparison level, does not chain, and yields a Bool: true when the value has exactly the annotated type, so `2U8 is U8` is true and `2 is U8` is false. The type takes the same forms as a let annotation. An undeclared struct name is an InvalidTerm error, and a Void operand is a TypeMismatch. The test reads its operand without moving it, so `a is [I32; 2]` leaves `a` usable.
+- A type test `value is Type` sits at the comparison level, does not chain, and yields a Bool: true when the value has exactly the annotated type, so `2U8 is U8` is true and `2 is U8` is false. A plain number tests as I32 only when it lies in I32's range, so `1 is I32` is true and `3000000000 is I32` is false, not an error. The type takes the same forms as a let annotation. An undeclared struct name is an InvalidTerm error, and a Void operand is a TypeMismatch. The test reads its operand without moving it, so `a is [I32; 2]` leaves `a` usable.
 
 ### Arithmetic and unary operators
 
@@ -120,7 +122,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 
 ### Names and numbers
 
-- Names bind with `let`. Undeclared names and assignments to immutable names are errors. A `let` may annotate a sized integer type or `Bool`, as in `let x : U8 = 100U8;` or `let x : Bool = true;`; the value must have exactly that type, so a plain number is a TypeMismatch.
+- Names bind with `let`. Undeclared names and assignments to immutable names are errors. A `let` may annotate a sized integer type or `Bool`, as in `let x : U8 = 100U8;` or `let x : Bool = true;`; the value must have exactly that type, except that a plain number converts to I32 in an I32 annotation. So `let x : I32 = 1;` is valid and `let x : U8 = 1;` is a TypeMismatch.
 - Numbers are JavaScript doubles. Results above 2^53 are rejected, so precision is never lost silently.
 - A sized literal such as `100U64` or `-128I8` is exact and must lie within its type's range, or the literal is IntegerOutOfRange. The suffix is case-sensitive, so `1u64` is an invalid term.
 
@@ -140,7 +142,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 - `pt.x` reads a field, and chains such as `pt.a.b` read nested fields. Reading a field copies any array in it. An unknown field is an UndefinedField error.
 - `pt.x = value;` assigns a field when both the binding is mut and the struct declares that field mut, and the value must have the field's type. An anonymous record's fields cannot be assigned. The record is replaced, not changed in place, and a struct value keeps its struct name through the replacement.
 - A record moves on whole-name use, as an array does, so a later use is a UseAfterMove error. Reading a field does not move it.
-- A struct declaration `struct Point { x : I32, y : I32 }` starts the program and names a record type. Its name starts with a capital letter, and each field has a scalar or array type; a field marked `mut x : I32` may be assigned. A constructor `Point { x : 3I32, y : 4I32 }` builds one value with every field once and each field's type, and plain numbers do not convert to sized types.
+- A struct declaration `struct Point { x : I32, y : I32 }` starts the program and names a record type. Its name starts with a capital letter, and each field has a scalar or array type; a field marked `mut x : I32` may be assigned. A constructor `Point { x : 3I32, y : 4I32 }` builds one value with every field once and each field's type, and a plain number converts to I32 in an I32 field, with a range check, but to no other sized type.
 - A let annotation `: Point` accepts only a value built by Point's constructor, so an anonymous record does not match. An undeclared struct name in an annotation is an InvalidTerm error, and an undeclared constructor is an UndefinedStruct error.
 - Records cannot be compared or returned as a program result. Comparing them reports a TypeMismatch that names the record.
 
@@ -152,13 +154,13 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 
 - `return value;` is a statement. It may stand in any statement position of a function body, including an unbraced `if` or `while` branch, and it ends the call with its value, so the rest of the body does not run.
 - A return outside a function body, including inside an expression block or at the top level, is a ReturnOutsideFunction error.
-- A returned value may not hold a reference to a binding of its function (ReferenceEscapes).
+- A returned value may not hold a reference to a binding of its function (ReferenceEscapes). A plain number returned from a function whose return type is I32 converts to I32, with a range check.
 - A function type `&(Type, ...) => Type` takes scalar parameter types and a scalar result type. It nests: a parameter may itself be a function type, so `&(&(I32) => I32) => I32` is valid. Nested parsing receives the annotation rule as a parameter, so the parser has no mutual recursion.
 - `&name` of a declared function that no binding shadows yields a function value. `&mut name` of a function is a TypeMismatch.
 - A call `name(args)` first looks up a binding named `name` and calls the function value it holds, innermost binding first. Otherwise it calls the declared function of that name.
 - A declared function's body runs in a fresh scope holding only the structs and the functions declared before it. A function value's body runs with the list of functions captured by its `&name`.
 - A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature. A function with an omitted return type matches no function type until its return type is inferred.
-- Arguments must match each parameter's type exactly, and the argument count must match. The result must match the return type when one is declared, and an omitted return type accepts any value. A Void return type accepts only the Void value, and a function type cannot have a Void result. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
+- Arguments must match each parameter's type exactly, except that a plain number converts to I32 for an I32 parameter, and the argument count must match. The result must match the return type when one is declared, with the same I32 conversion for an I32 return type. An omitted return type accepts any value. A Void return type accepts only the Void value, and a function type cannot have a Void result. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
 - Parameters are immutable bindings with their annotations. A body cannot call itself or a later function.
 
 ### The this record
@@ -177,6 +179,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 
 - Every block is checked, including untaken `if` branches, `while` bodies, function bodies that are never called, and the right side of `&&` and `||`.
 - A plain number in an arithmetic or bitwise chain takes the sized type statically, so `300 + 1U8` has type U8 and passes the check. Its range is a value error, reported as IntegerOutOfRange at runtime.
+- A plain number is compatible with an I32 position, so `let x : I32 = 3000000000;` passes the check and fails at runtime. Where the check cannot know a place's type, the I32 conversion happens at runtime only.
 - The check reports type, name, mutability, annotation, arity, signature, Void, and return errors. It never reports value errors, moves, or ReferenceEscapes; those stay runtime-only.
 - An omitted return type is unknown to the check, and unknown matches any type. A function with an omitted return type fails a function-type match, as the runtime also does, until Future Work item 6 lands.
 
@@ -206,7 +209,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 
 - The check is conservative: it reports only errors decidable without running the program, and anything it cannot decide is unknown and fails nothing.
 - Value errors and moves cannot be proven statically, so a program can pass the check and still fail at runtime.
-- The check and the evaluator both encode the compatibility rules. A rule changed in one must change in the other, or the two will disagree.
+- The check and the evaluator both encode the compatibility rules. Only the plain-number default is shared, through `ast.ts`. Any other rule changed in one must change in the other, or the two will disagree.
 - Static errors are reported before any runtime error. The check runs before evaluation, so a non-terminating program still gets its static errors, and the error order follows the checker's order, not the source's.
 
 ### Return types
@@ -285,6 +288,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 - The static check copies the element list for each array element and the field map for each record field, so a literal of n elements costs n squared.
 - A field write rebuilds the record's field map, so its cost grows with the record's field count.
 - Statement-block detection scans forward to the matching `}`, so nested blocks can cost source length times depth.
+- Plain-number conversion copies the array or field map once per element or field, so converting a literal of n elements costs n squared.
 
 ### Scope and loops
 

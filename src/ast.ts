@@ -465,3 +465,8 @@ export type Expr =
   | LogicalNode
   | NotNode
   | BlockNode;
+
+/**
+ * The sized type a plain number takes where an I32 is expected, and the only sized type a plain number converts to implicitly.
+ */
+export const PLAIN_NUMBER_DEFAULT = "I32" as const;

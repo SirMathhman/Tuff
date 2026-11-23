@@ -1,4 +1,4 @@
-import { type Annotation, type IntType, INT_RANGES, type StructField } from "../../ast.ts";
+import { type Annotation, type IntType, INT_RANGES, PLAIN_NUMBER_DEFAULT, type StructField } from "../../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../../errors.ts";
 import { integerOutOfRangeAt } from "../../error-builders.ts";
 import { type Cell, type Integer, type Value, isInteger } from "../values.ts";
@@ -48,7 +48,7 @@ export function promoteTo(value: number, type: IntType, where: ErrorWhere): Resu
  * @returns The value, converted when it is a plain number and the current value is a sized integer.
  */
 export function coerceLike(value: Value, current: Value | undefined, where: ErrorWhere): Result<Value, TuffError> {
-  return typeof value === "number" && current !== undefined && isInteger(current) ? promoteTo(value, current.type, where) : ok(value);
+  return typeof value === "number" && current !== undefined && isInteger(current) && current.type === PLAIN_NUMBER_DEFAULT ? promoteTo(value, current.type, where) : ok(value);
 }
 
 /**
@@ -59,8 +59,8 @@ export function coerceLike(value: Value, current: Value | undefined, where: Erro
  * @returns The value, converted where it is a plain number and the position is I32, or an IntegerOutOfRange error.
  */
 export function fitAnnotation(value: Value, annotation: Annotation | undefined, where: ErrorWhere): Result<Value, TuffError> {
-  if (typeof value === "number" && annotation === "I32") {
-    return promoteTo(value, "I32", where);
+  if (typeof value === "number" && annotation === PLAIN_NUMBER_DEFAULT) {
+    return promoteTo(value, PLAIN_NUMBER_DEFAULT, where);
   }
 
   if (Array.isArray(value) && typeof annotation === "object" && annotation.kind === "array" && annotation.element === "I32") {
