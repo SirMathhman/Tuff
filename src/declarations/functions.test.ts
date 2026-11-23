@@ -289,3 +289,19 @@ test("interpretTuff: calling a function before the statement that declares it is
 test("interpretTuff: a function declared among statements cannot call itself, an UndefinedName error", () => {
   expectErrorKind("let mut x = 0; fn f() => f(); f(); x", "UndefinedName");
 });
+
+test("interpretTuff: assigning a statement-declared function to a binding, then calling it through the binding, is a TypeMismatch error, not a stack overflow", () => {
+  expectErrorKind("fn g() => 1; let mut h = &g; fn f() => h(); h = f; f()", "TypeMismatch");
+});
+
+test("interpretTuff: assigning a function declared in a block to an outer binding is a TypeMismatch error", () => {
+  expectErrorKind("fn g() => 1; let mut h = &g; { let mut z = 0; fn f() => { z += 1; 7 } h = f; } h()", "TypeMismatch");
+});
+
+test("interpretTuff: binding a function declared among statements with let is a TypeMismatch error", () => {
+  expectErrorKind("let mut x = 0; fn f() => { x += 1; } let k = f; 0", "TypeMismatch");
+});
+
+test("interpretTuff: a reference to a block's name stored by a function declared in that block is a ReferenceEscapes error from the static check, even when the function is never called", () => {
+  expectErrorKind("let mut x = 0; let mut r = &x; { let mut z = 0; fn f() => { r = &z; } } x", "ReferenceEscapes");
+});
