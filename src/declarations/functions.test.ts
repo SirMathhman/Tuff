@@ -329,3 +329,7 @@ test("interpretTuff: a field call on a nested record, outer.m.inc(1I32), returns
 test("interpretTuff: a plain-number binding accepts an I32 value, so v = 2I32; v returns Ok(2)", () => {
   expect(interpretTuff("let mut v = 1; let n = 2I32; v = n; v")).toEqual(ok(2));
 });
+
+test("interpretTuff: a field call may follow a call result, so fn Mk() => { fn get() => 1; this } Mk().get() returns Ok(1)", () => {
+  expect(interpretTuff("fn Mk() => { fn get() => 1; this } Mk().get()")).toEqual(ok(1));
+});
