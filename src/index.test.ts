@@ -1356,3 +1356,23 @@ test("interpretTuff: let mut x = 0; this.x = 1; x returns Ok(1)", () => {
 test("interpretTuff: this.x = 1; on a binding not declared mut is an ImmutableAssignment error", () => {
   expectErrorKind("let x = 0; this.x = 1; x", "ImmutableAssignment");
 });
+
+test("interpretTuff: this.x = 1; on a Bool binding is a TypeMismatch error", () => {
+  expectErrorKind("let mut x : Bool = true; this.x = 1; x", "TypeMismatch");
+});
+
+test("interpretTuff: let mut x = 0; if (true) this.x = 2; x returns Ok(2)", () => {
+  expect(interpretTuff("let mut x = 0; if (true) this.x = 2; x")).toEqual(ok(2));
+});
+
+test("interpretTuff: let mut x = 0; this.x = this.x + 1; x returns Ok(1)", () => {
+  expect(interpretTuff("let mut x = 0; this.x = this.x + 1; x")).toEqual(ok(1));
+});
+
+test("interpretTuff: let mut x = 0; this.x.y = 1; x is an InvalidTerm error", () => {
+  expectErrorKind("let mut x = 0; this.x.y = 1; x", "InvalidTerm");
+});
+
+test("interpretTuff: let mut x = 0; this.x += 1; x returns Ok(1)", () => {
+  expect(interpretTuff("let mut x = 0; this.x += 1; x")).toEqual(ok(1));
+});

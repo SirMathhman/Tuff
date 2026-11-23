@@ -150,7 +150,7 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 
 - `this` is a reserved word that reads as a record of every binding visible at its point. `this.x` reads the binding `x`, and `this` alone is a record, which cannot be compared or returned as a program result.
 - Reading `this` copies each visible array and moves nothing. A visible binding that was moved is a UseAfterMove error, so `this` never changes any name's moved state.
-- `this.x = value;` assigns the binding `x` exactly as `x = value;` does, so `x` must be mut and the value must match its type. It is not a field write, and the record itself is never changed.
+- `this.x = value;` assigns the binding `x` exactly as `x = value;` does, so `x` must be mut and the value must match its type. `this.x op= value;` does the same for `+=`, `-=`, `*=`, and `/=`. It is not a field write, and the record itself is never changed.
 
 ### Tokens
 
@@ -235,7 +235,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 1. Add a REPL that prints `TuffError` values in full.
 2. Move every size limit into one config, so the 500-line warning and the 2000-code-line error cannot drift apart.
 3. Add resource limits (source size, depth, steps) as interpreter options with safe defaults.
-4. Accept compound assignment on array elements, through references, and on `this.x`, as `a[0] += 1;`, `*r += 1;`, and `this.x += 1;`.
+4. Accept compound assignment on array elements and through references, as `a[0] += 1;` and `*r += 1;`.
 5. Allow nested function types in parameters, and function types as return types and struct fields, parsing nested types with the annotation rule passed as a parameter.
 
 ## Performance
