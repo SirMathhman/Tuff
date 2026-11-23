@@ -3,12 +3,12 @@ import {
   type Result,
   type TuffError,
 } from "./errors.ts";
-import { tokenize } from "./lex/tokenizer.ts";
+import { type Token, tokenize } from "./lex/tokenizer.ts";
 import { invalidAt, whereAt } from "./parse/parse-errors.ts";
 import { parseExpr } from "./parse/expressions/parser.ts";
 import { blockBody } from "./parse/statements.ts";
 import { evaluate } from "./eval/evaluator.ts";
-import { isFunction, isInteger, isRecord, isVoid, type Scope } from "./eval/values.ts";
+import { isFunction, isInteger, isRecord, isVoid, type Scope, type Value } from "./eval/values.ts";
 import { parseStructs } from "./declarations/structs.ts";
 import { parseFunctions } from "./declarations/functions.ts";
 import { checkProgram } from "./check/program.ts";
@@ -65,6 +65,12 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
     );
   }
 
+  const checked = checkProgram(declared.value.structs, functions.value.functions, parsed.value.value);
+
+  if (!checked.ok) {
+    return checked;
+  }
+
   const root: Scope = {
     name: "",
     cell: { value: 0, moved: false },
@@ -80,26 +86,24 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
     return result;
   }
 
-  const checked = checkProgram(declared.value.structs, functions.value.functions, parsed.value.value);
+  return programResult(result.value, tokens);
+}
 
-  if (!checked.ok) {
-    return checked;
+function programResult(value: Value, tokens: Token[]): Result<number, TuffError> {
+  if (typeof value === "boolean") {
+    return ok(value ? 1 : 0);
   }
 
-  if (typeof result.value === "boolean") {
-    return ok(result.value ? 1 : 0);
+  if (typeof value === "string") {
+    return ok(value.codePointAt(0) ?? 0);
   }
 
-  if (typeof result.value === "string") {
-    return ok(result.value.codePointAt(0) ?? 0);
+  if (typeof value === "number") {
+    return ok(value);
   }
 
-  if (typeof result.value === "number") {
-    return ok(result.value);
-  }
-
-  if (isInteger(result.value)) {
-    const digits = result.value.value;
+  if (isInteger(value)) {
+    const digits = value.value;
     const safe = BigInt(Number.MAX_SAFE_INTEGER);
 
     return digits >= -safe && digits <= safe
@@ -107,15 +111,15 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
       : programResultTooLargeAt(whereAt(tokens, 0), digits);
   }
 
-  if (isVoid(result.value)) {
+  if (isVoid(value)) {
     return ok(0);
   }
 
-  const found = Array.isArray(result.value)
+  const found = Array.isArray(value)
     ? "an array"
-    : isRecord(result.value)
+    : isRecord(value)
       ? "a record"
-      : isFunction(result.value)
+      : isFunction(value)
         ? "a function"
         : "a reference";
 

@@ -60,12 +60,8 @@ function checkLet(name: string, mutable: boolean, annotation: Annotation | undef
     return inferred;
   }
 
-  if (inferred.value.kind === "void") {
-    return typeMismatchAt(where, "a value other than Void", "a Void");
-  }
-
   if (annotation === undefined) {
-    return ok(bind(env, name, inferred.value, mutable, false));
+    return inferred.value.kind === "void" ? typeMismatchAt(where, "a value other than Void", "a Void") : ok(bind(env, name, inferred.value, mutable, false));
   }
 
   if (typeof annotation !== "string" && annotation.kind === "struct" && !env.structs.has(annotation.name)) {

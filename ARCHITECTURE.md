@@ -30,6 +30,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **TuffError**: a structured enum stating what failed, where, why, and how to fix it.
 - **Pure core**: no I/O, no dynamic code evaluation, no reads of ambient state.
 - **Return**: the statement `return value;`, which ends the function body that holds it and gives its value as the call's value. Outside a function body it is an error.
+- **Static check**: the pass that reports every error decidable without running the program, in all code, including code that never runs. It is pure and ends before evaluation starts.
 
 ## Structure
 
@@ -39,7 +40,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 
 1. Entry points: REPL and file runner. The only layer allowed to do I/O.
 2. Public API: `src/index.ts`, which exports `interpretTuff` and its types. It composes the stages and nothing else.
-3. Stages: `lex/`, then `parse/`, then `declarations/` and `eval/`. Each stage depends only on the core and on the stages beneath it.
+3. Stages: `lex/`, then `parse/`, then `declarations/` and `check/`, then `eval/`. Each stage depends only on the core and on the stages beneath it. `check/` needs only the AST, so it sits beside `declarations/`.
 4. Core: `errors.ts` (Result, TuffError, ErrorWhere, describeError), `error-builders.ts` (one constructor per error kind), and `ast.ts` (AST types and the operator set). The core depends on nothing above it.
 
 ### Pipeline
@@ -47,7 +48,8 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 1. `lex/tokenizer.ts`: a character scanner that emits typed tokens, each with its kind and text.
 2. `parse/`: `expressions/` parses expressions by precedence (`parser.ts`), primaries and literals (`primary.ts`, `literals.ts`), and the `( expr )` condition (`conditions.ts`). `statements.ts` dispatches statements, `blocks.ts` parses statement lists and branches, `block-ends.ts` finds where a body ends, `assignments.ts` parses assignment statements, `annotations.ts` parses types, and `parse-errors.ts` holds the parser helpers.
 3. `declarations/`: `structs.ts`, then `functions.ts`. They parse the declarations at the start of a program in order, and each takes the expression rule as a parameter.
-4. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model and type checks) and `operators/` (operator tables and comparison rules) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
+4. `check/`: `program.ts` checks each function body, with only the functions declared before it visible, and then the program body. `expressions.ts` gives the static type of an expression, `statements.ts` checks statements and branches, `env.ts` holds the static bindings and the return target, and `types.ts` holds the static types and compatibility. A failed check stops the pipeline before evaluation.
+5. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model and type checks) and `operators/` (operator tables and comparison rules) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
 
 ### Shared rules
 
@@ -57,6 +59,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 ### Dependency rules
 
 - A stage imports the core, the stages beneath it, and earlier modules of its own stage in the order above.
+- `check/` imports `ast.ts`, `errors.ts`, `error-builders.ts`, and its own modules, and nothing from `eval/`. The expression rules receive the statement-list rule as a `CheckRules` parameter.
 - A rule that would close a cycle receives the other rule as a parameter. No parser module imports the expression parser.
 - The shape of a statement-level `if` is recognized by one function that statement-block detection, statement lists, and the body parser all share, so they cannot disagree about it.
 - The binary operator set is declared once in `ast.ts`. The tokenizer, the parser, and the statement-or-expression rule all read that set, so no operator can be known to one and missing from another.
@@ -75,7 +78,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 
 ## Recursion
 
-Recursion is limited to the parser, the statement rules, and the evaluator over the AST. Mutual recursion is forbidden, within a file and across files.
+Recursion is limited to the parser, the statement rules, the static checker, and the evaluator over the AST. Mutual recursion is forbidden, within a file and across files.
 
 ### Passing rules as parameters
 
@@ -90,7 +93,7 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 
 ### Logical and comparison operators
 
-- `||` binds loosest, then `&&`. Both short-circuit and take booleans.
+- `||` binds loosest, then `&&`. Both short-circuit and take booleans. The static check covers the right side even when it does not run, so `false && 1` is a TypeMismatch.
 - Comparisons `<`, `<=`, `>`, `>=`, `==`, and `!=` bind tighter than `&&`, do not chain, and yield booleans. Ordering takes two numbers or two sized integers of one type; equality takes two values of one type.
 
 ### Arithmetic and unary operators
@@ -169,6 +172,12 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 - Spaces, tabs, and newlines separate tokens. `true` and `false` are booleans. A single-quoted literal such as `'a'` is a one-character string, with backslash escapes for backslash, single quote, newline, and tab; `==` and `!=` compare strings, and other operators reject them.
 - The parser dispatches on token kind, never on token text. An unclosed quote reports as an unclosed string, never as a bad escape.
 
+### Static checking
+
+- Every block is checked, including untaken `if` branches, `while` bodies, function bodies that are never called, and the right side of `&&` and `||`.
+- The check reports type, name, mutability, annotation, arity, signature, Void, and return errors. It never reports value errors, moves, or ReferenceEscapes; those stay runtime-only.
+- An omitted return type is unknown to the check, and unknown matches any type. A function with an omitted return type fails a function-type match, as the runtime also does, until Future Work item 6 lands.
+
 ### Compatibility
 
 - Number literals follow JavaScript number syntax. Widening the grammar is additive; narrowing it is breaking.
@@ -190,6 +199,13 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 - Operator chains fold with `reduce`, so their length never depends on the call stack.
 - Exception-based failure paths creep in unless the Result pattern is enforced from the start.
 - Call depth is bounded by the declared functions, so calls cannot exhaust the stack through recursion.
+
+### Static check
+
+- The check is conservative: it reports only errors decidable without running the program, and anything it cannot decide is unknown and fails nothing.
+- Value errors and moves cannot be proven statically, so a program can pass the check and still fail at runtime.
+- The check and the evaluator both encode the compatibility rules. A rule changed in one must change in the other, or the two will disagree.
+- Static errors are reported before any runtime error. The check runs before evaluation, so a non-terminating program still gets its static errors, and the error order follows the checker's order, not the source's.
 
 ### Return types
 
@@ -257,13 +273,14 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 3. Add resource limits (source size, depth, steps) as interpreter options with safe defaults.
 4. Accept compound assignment on array elements and through references, as `a[0] += 1;` and `*r += 1;`.
 5. Allow nested function types in parameters, and function types as return types and struct fields, parsing nested types with the annotation rule passed as a parameter.
-6. Infer each omitted return type from the body when the declaration is checked, so every function has a static type and an unannotated function can be used as a function value.
+6. Infer each omitted return type from the body when the declaration is checked, so every function has a static type. The check then matches function values by signature, and no omitted return type stays unknown.
 
 ## Performance
 
 ### Parsing and evaluation
 
 - Tokenizing and parsing should be linear in source length. Avoid regular expressions with nested quantifiers.
+- The static check copies the element list for each array element and the field map for each record field, so a literal of n elements costs n squared.
 - A field write rebuilds the record's field map, so its cost grows with the record's field count.
 - Statement-block detection scans forward to the matching `}`, so nested blocks can cost source length times depth.
 
