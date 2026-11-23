@@ -17,7 +17,8 @@ import {
 import { parseAnnotation } from "./annotations.ts";
 import { parseStatementValue, parseAssign, parseCompoundAssign, isElementAssign, isDerefAssign, parseDerefAssign, parseElementAssign, isFieldAssign, isThisCompound, isThisAssign, parseFieldAssign, isCompoundAssign } from "./assignments.ts";
 import { type StatementParsed } from "./parse-errors.ts";
-import { parseWhile, startsStatement, isStatementBlock, isIfStatement, parseBody, parseBranchStatement, type StatementsParsed, type StatementsRule, type OneStatementRule } from "./blocks.ts";
+import { parseWhile, parseBody, parseBranchStatement, type StatementsParsed, type StatementsRule } from "./blocks.ts";
+import { startsStatement, isStatementBlock, isIfStatement } from "./block-ends.ts";
 
 // Parses exactly one statement; see parseOneStatement.
 // A function type such as &(I32, I32) => I32: scalar parameter types in parentheses, then a scalar result type.
