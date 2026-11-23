@@ -95,6 +95,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 
 - `||` binds loosest, then `&&`. Both short-circuit and take booleans. The static check covers the right side even when it does not run, so `false && 1` is a TypeMismatch.
 - Comparisons `<`, `<=`, `>`, `>=`, `==`, and `!=` bind tighter than `&&`, do not chain, and yield booleans. Ordering takes two numbers or two sized integers of one type; equality takes two values of one type.
+- A type test `value is Type` sits at the comparison level, does not chain, and yields a Bool: true when the value has exactly the annotated type, so `2U8 is U8` is true and `2 is U8` is false. The type takes the same forms as a let annotation. An undeclared struct name is an InvalidTerm error, and a Void operand is a TypeMismatch. The test reads its operand without moving it, so `a is [I32; 2]` leaves `a` usable.
 
 ### Arithmetic and unary operators
 
@@ -169,7 +170,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 ### Tokens
 
 - Brackets, operators, `=`, `:`, `.`, and `;` are self-delimiting, so spacing never changes meaning.
-- Spaces, tabs, and newlines separate tokens. `true` and `false` are booleans. A single-quoted literal such as `'a'` is a one-character string, with backslash escapes for backslash, single quote, newline, and tab; `==` and `!=` compare strings, and other operators reject them.
+- Spaces, tabs, and newlines separate tokens. `true` and `false` are booleans. Reserved words such as `this` and `is` are keyword tokens and cannot name a binding. A single-quoted literal such as `'a'` is a one-character string, with backslash escapes for backslash, single quote, newline, and tab; `==` and `!=` compare strings, and other operators reject them.
 - The parser dispatches on token kind, never on token text. An unclosed quote reports as an unclosed string, never as a bad escape.
 
 ### Static checking
@@ -260,7 +261,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 2. Track moves as state threaded through the fold instead of flags on cells, so the evaluator stays a pure fold.
 3. Move the expression tests out of `index.test.ts` into the stage test files, so `index.test.ts` covers only the public API.
 4. Retire `U64OutOfRange`: one `IntegerOutOfRange` kind carries the type name and bounds for every sized type, U64 included.
-5. Make every parser rule dispatch on token kind. Rules compare token text through `textAt` today.
+5. Make every parser rule dispatch on token kind. Rules compare token text through `textAt` today, including the `is` check in `parseComparison`.
 6. Derive the annotation names, the `let` type check, and the `let` error hint from one declaration in `ast.ts`, instead of writing `Bool`, the type list, and `annotationName` by hand in several places.
 7. Allow struct-typed fields, so a struct can name another struct as a field type.
 8. Report a wrong argument count as an ArityMismatch and an unknown function as an UndefinedFunction, instead of reusing TypeMismatch and UndefinedName.

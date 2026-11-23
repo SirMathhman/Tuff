@@ -30,7 +30,7 @@ import { evaluateBlock } from "./statements.ts";
 import { bitwiseOutOfRangeAt, divisionByZeroAt, integerOutOfRangeAt, resultTooLargeAt, typeMismatchAt, undeclaredTypeAt, useAfterMoveAt } from "../error-builders.ts";
 import { type EvalRule } from "./bindings.ts";
 import { evaluateCall } from "./calls.ts";
-import { evaluateConstruct, evaluateArray, evaluateIndex, evaluateRecord, evaluateField } from "./containers.ts";
+import { evaluateConstruct, evaluateArray, evaluateIndex, evaluateRecord, evaluateField, readWithoutMoving } from "./containers.ts";
 import { evaluateCompare } from "./operators/compare.ts";
 import { evaluateRef, evaluateDeref } from "./references.ts";
 
@@ -378,7 +378,8 @@ function evaluateIs(value: Expr, annotation: Annotation, where: ErrorWhere, scop
     return undeclaredTypeAt(where, annotation.name);
   }
 
-  const operand = evaluateRule(value, scope);
+  // A type test only looks at its operand, so a name is read without moving it.
+  const operand = value.kind === "reference" ? readWithoutMoving(value.name, value.where, scope) : evaluateRule(value, scope);
 
   if (!operand.ok) {
     return operand;
