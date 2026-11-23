@@ -11,6 +11,7 @@ import { evaluate } from "./eval/evaluator.ts";
 import { isFunction, isInteger, isRecord, isVoid, type Scope } from "./eval/values.ts";
 import { parseStructs } from "./declarations/structs.ts";
 import { parseFunctions } from "./declarations/functions.ts";
+import { checkProgram } from "./check/program.ts";
 import { programResultTooLargeAt, typeMismatchAt } from "./error-builders.ts";
 
 export { describeError } from "./errors.ts";
@@ -77,6 +78,12 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
 
   if (!result.ok) {
     return result;
+  }
+
+  const checked = checkProgram(declared.value.structs, functions.value.functions, parsed.value.value);
+
+  if (!checked.ok) {
+    return checked;
   }
 
   if (typeof result.value === "boolean") {

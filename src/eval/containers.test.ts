@@ -114,12 +114,12 @@ test("interpretTuff: 1 < 2 && 3 < 4 returns Ok(1)", () => {
   expect(interpretTuff("1 < 2 && 3 < 4")).toEqual(ok(1));
 });
 
-test("interpretTuff: false && 1 short-circuits and returns Ok(0)", () => {
-  expect(interpretTuff("false && 1")).toEqual(ok(0));
+test("interpretTuff: false && 1 is a TypeMismatch error, since the right side is checked", () => {
+  expectErrorKind("false && 1", "TypeMismatch");
 });
 
-test("interpretTuff: false && undefinedName short-circuits and returns Ok(0)", () => {
-  expect(interpretTuff("false && undefinedName")).toEqual(ok(0));
+test("interpretTuff: false && undefinedName is an UndefinedName error, since the right side is checked", () => {
+  expectErrorKind("false && undefinedName", "UndefinedName");
 });
 
 test("interpretTuff: 1 && true is a TypeMismatch at the && operator", () => {

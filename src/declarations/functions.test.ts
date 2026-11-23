@@ -11,8 +11,8 @@ test("interpretTuff assigning to an undeclared name is an UndefinedName error", 
   expectErrorKind("x = 1; x", "UndefinedName");
 });
 
-test("interpretTuff: true || undeclared short-circuits and returns Ok(1)", () => {
-  expect(interpretTuff("true || undeclared")).toEqual(ok(1));
+test("interpretTuff: true || undeclared is an UndefinedName error, since the right side is checked", () => {
+  expectErrorKind("true || undeclared", "UndefinedName");
 });
 
 test("interpretTuff: a non-ASCII character is its code point: 'é' returns Ok(233)", () => {
