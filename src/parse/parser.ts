@@ -1,18 +1,14 @@
 import { textAt, type Token } from "./tokenizer.ts";
 import {
   ok,
-  type Result,
-  type TuffError,
 } from "../errors.ts";
 import {
-  INT_RANGES,
   type CompareOp,
   type Expr,
   type Link,
   type LogicalOp,
-  type RecordField,
 } from "../ast.ts";
-import { intLiteralType, isDigits, isIdentifier } from "./tokenizer.ts";
+import { isDigits, isIdentifier } from "./tokenizer.ts";
 import {
   whereAt,
   invalidAt,
@@ -22,9 +18,8 @@ import {
   type Parse,
   type ParseRules,
 } from "./parse-errors.ts";
-import { parseCondition } from "./conditions.ts";
 import { blockBody } from "./statements.ts";
-import { emptyArrayAt, integerOutOfRangeAt } from "../error-builders.ts";
+import { parseString, parseIf, parseArray, parseCall, isRecordLiteral, parseFields, parseRef, literalAt } from "./literals.ts";
 
 // Grammar, implemented by the functions below:
 //   program   := body
@@ -233,212 +228,8 @@ function parsePrimary(
   );
 }
 
-const ESCAPES: [string, string][] = [
-  ["\\", "\\"],
-  ["'", "'"],
-  ["n", "\n"],
-  ["t", "\t"],
-];
-
 // Decodes backslash escapes in the body of a string; undefined for an unknown escape.
-function decodeEscapes(body: string): string | undefined {
-  let text = "";
-  let index = 0;
-
-  while (index < body.length) {
-    if (body.charAt(index) !== "\\") {
-      text += body.charAt(index);
-      index += 1;
-    } else {
-      const escaped = ESCAPES.find(([code]) => code === body.charAt(index + 1));
-
-      if (escaped === undefined) {
-        return undefined;
-      }
-
-      text += escaped[1];
-      index += 2;
-    }
-  }
-
-  return text;
-}
-
-function parseString(tokens: Token[], pos: number): Parse {
-  const text = decodeEscapes(textAt(tokens, pos).slice(1, -1));
-
-  if (text === undefined) {
-    return invalidAt(
-      tokens,
-      pos,
-      "a valid escape: \\\\, \\', \\n, or \\t",
-      "Use only \\\\, \\', \\n, or \\t inside a string.",
-    );
-  }
-
-  if ([...text].length !== 1) {
-    return invalidAt(
-      tokens,
-      pos,
-      "a string of exactly one character",
-      "Put exactly one character between the quotes.",
-    );
-  }
-
-  return ok({ value: { kind: "string", value: text }, next: pos + 1 });
-}
-
-function parseIf(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  rules: ParseRules,
-): Parse {
-  if (depth >= MAX_NESTING_DEPTH) {
-    return nestingTooDeepAt(tokens, pos);
-  }
-
-  const condition = parseCondition(tokens, pos, depth, rules.expr);
-
-  if (!condition.ok) {
-    return condition;
-  }
-
-  const then = rules.expr(tokens, condition.value.next, depth + 1);
-
-  if (!then.ok) {
-    return then;
-  }
-
-  if (textAt(tokens, then.value.next) !== "else") {
-    return invalidAt(
-      tokens,
-      then.value.next,
-      "'else' after the then branch",
-      "Every if needs an else branch.",
-    );
-  }
-
-  const otherwise = rules.comparison(
-    tokens,
-    then.value.next + 1,
-    depth + 1,
-    rules,
-  );
-
-  if (!otherwise.ok) {
-    return otherwise;
-  }
-
-  return ok({
-    value: {
-      kind: "if",
-      condition: condition.value.value,
-      then: then.value.value,
-      otherwise: otherwise.value.value,
-      where: whereAt(tokens, pos),
-    },
-    next: otherwise.value.next,
-  });
-}
-
-function parseArray(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  rules: ParseRules,
-): Parse {
-  if (depth >= MAX_NESTING_DEPTH) {
-    return nestingTooDeepAt(tokens, pos);
-  }
-
-  if (textAt(tokens, pos + 1) === "]") {
-    return emptyArrayAt(whereAt(tokens, pos));
-  }
-
-  const elements: Expr[] = [];
-  let next = pos + 1;
-  let more = true;
-
-  while (more) {
-    const element = rules.expr(tokens, next, depth + 1);
-
-    if (!element.ok) {
-      return element;
-    }
-
-    elements.push(element.value.value);
-    next = element.value.next;
-    more = textAt(tokens, next) === ",";
-    next = more ? next + 1 : next;
-  }
-
-  if (textAt(tokens, next) !== "]") {
-    return invalidAt(
-      tokens,
-      next,
-      "']' to close the array",
-      "Close the array with ']'.",
-    );
-  }
-
-  return ok({
-    value: { kind: "array", elements, where: whereAt(tokens, pos) },
-    next: next + 1,
-  });
-}
-
 // A call such as add(3I32, 4I32): a name, then comma-separated argument expressions in parentheses.
-function parseCall(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  rules: ParseRules,
-): Parse {
-  if (depth >= MAX_NESTING_DEPTH) {
-    return nestingTooDeepAt(tokens, pos);
-  }
-
-  const args: Expr[] = [];
-  let next = pos + 2;
-
-  if (textAt(tokens, next) !== ")") {
-    let more = true;
-
-    while (more) {
-      const arg = rules.expr(tokens, next, depth + 1);
-
-      if (!arg.ok) {
-        return arg;
-      }
-
-      args.push(arg.value.value);
-      next = arg.value.next;
-      more = textAt(tokens, next) === ",";
-      next = more ? next + 1 : next;
-    }
-  }
-
-  if (textAt(tokens, next) !== ")") {
-    return invalidAt(
-      tokens,
-      next,
-      "')' to close the call",
-      "Close the argument list with ')'.",
-    );
-  }
-
-  return ok({
-    value: {
-      kind: "call",
-      name: textAt(tokens, pos),
-      args,
-      where: whereAt(tokens, pos),
-    },
-    next: next + 1,
-  });
-}
-
 // A primary followed by any number of index suffixes, as in grid[0][1].
 function parseIndexed(
   tokens: Token[],
@@ -505,145 +296,10 @@ function parseIndexed(
 }
 
 // A record literal starts with "{", a field name, and ":", which no block can begin with.
-function isRecordLiteral(tokens: Token[], pos: number): boolean {
-  return (
-    textAt(tokens, pos) === "{" &&
-    isIdentifier(textAt(tokens, pos + 1)) &&
-    textAt(tokens, pos + 2) === ":"
-  );
-}
-
 // { name : value, name : value }: each field name is used once. Returns the fields and the index after "}".
-interface FieldsParsed {
-  fields: RecordField[];
-  next: number;
-}
-
-function parseFields(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  rules: ParseRules,
-): Result<FieldsParsed, TuffError> {
-  if (depth >= MAX_NESTING_DEPTH) {
-    return nestingTooDeepAt(tokens, pos);
-  }
-
-  const fields: RecordField[] = [];
-  let next = pos + 1;
-
-  while (true) {
-    const name = textAt(tokens, next);
-
-    if (!isIdentifier(name)) {
-      return invalidAt(
-        tokens,
-        next,
-        "a field name",
-        "Write a field as name : value.",
-      );
-    }
-
-    if (textAt(tokens, next + 1) !== ":") {
-      return invalidAt(
-        tokens,
-        next + 1,
-        "':' after the field name",
-        "Write each field as name : value.",
-      );
-    }
-
-    if (fields.some((field) => field.name === name)) {
-      return invalidAt(
-        tokens,
-        next,
-        "a field name not used before in this record",
-        "Give each field a different name.",
-      );
-    }
-
-    const value = rules.expr(tokens, next + 2, depth + 1);
-
-    if (!value.ok) {
-      return value;
-    }
-
-    fields.push({ name, value: value.value.value });
-    next = value.value.next;
-
-    if (textAt(tokens, next) === "}") {
-      return ok({ fields, next: next + 1 });
-    }
-
-    if (textAt(tokens, next) !== ",") {
-      return invalidAt(
-        tokens,
-        next,
-        "',' or '}' after the field",
-        "Separate fields with ',' and close the record with '}'.",
-      );
-    }
-
-    next += 1;
-  }
-}
-
 // A borrow of a declared name: &name, or &mut name for a writable reference.
-function parseRef(tokens: Token[], pos: number): Parse {
-  const mutable = textAt(tokens, pos + 1) === "mut";
-  const nameIndex = mutable ? pos + 2 : pos + 1;
-  const name = textAt(tokens, nameIndex);
-
-  if (!isIdentifier(name)) {
-    return invalidAt(
-      tokens,
-      nameIndex,
-      "a name after '&'",
-      "Write the name of the value to borrow after '&'.",
-    );
-  }
-
-  return ok({
-    value: { kind: "ref", name, mutable, where: whereAt(tokens, pos) },
-    next: nameIndex + 1,
-  });
-}
-
 // A sized literal such as 100U8 at pos. A minus sign folds into a signed literal, so -128I8 is in range,
 // but a minus before an unsigned literal stays a unary operator, which rejects unsigned values.
-function literalAt(
-  tokens: Token[],
-  pos: number,
-  negative: boolean,
-): Parse | undefined {
-  const token = textAt(tokens, pos);
-  const type = intLiteralType(token);
-
-  if (type === undefined) {
-    return undefined;
-  }
-
-  const range = INT_RANGES[type];
-
-  if (negative && range.min === 0n) {
-    return undefined;
-  }
-
-  const magnitude = BigInt(token.slice(0, -type.length));
-  const value = negative ? -magnitude : magnitude;
-
-  if (value < range.min || value > range.max) {
-    return integerOutOfRangeAt(
-      whereAt(tokens, pos),
-      value,
-      type,
-      range.min,
-      range.max,
-    );
-  }
-
-  return ok({ value: { kind: "int", type, value }, next: pos + 1 });
-}
 
 function parseFactor(
   tokens: Token[],
