@@ -274,6 +274,18 @@ export interface FieldAssignStatement {
   where: ErrorWhere;
 }
 
+/**
+ * A return statement, such as return value;, which leaves the function whose body holds it.
+ */
+export interface ReturnStatement {
+  /** The statement kind. */
+  kind: "return";
+  /** The value the function call gives. */
+  value: Expr;
+  /** Where the return keyword appears. */
+  where: ErrorWhere;
+}
+
 export type Statement =
   | LetStatement
   | AssignStatement
@@ -282,7 +294,8 @@ export type Statement =
   | ElementStatement
   | DerefAssignStatement
   | WhileStatement
-  | FieldAssignStatement;
+  | FieldAssignStatement
+  | ReturnStatement;
 
 interface BlockNode {
   kind: "block";
@@ -386,8 +399,8 @@ export interface FunctionDecl {
   name: string;
   /** The parameters in declaration order. */
   params: FunctionParam[];
-  /** The type the body's value must have. */
-  returns: ScalarAnnotation;
+  /** The type the body's value must have, or undefined when the declaration has no return type and takes the type its call gives. */
+  returns: ScalarAnnotation | undefined;
   /** The expression computed by a call. */
   body: Expr;
 }

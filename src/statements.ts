@@ -635,6 +635,7 @@ function startsStatement(tokens: Token[], pos: number): boolean {
   return (
     token === "let" ||
     token === "while" ||
+    token === "return" ||
     isThisAssign(tokens, pos) ||
     isThisCompound(tokens, pos) ||
     (token !== undefined &&
@@ -1022,6 +1023,19 @@ function parseOneStatement(
     });
   }
 
+  if (token === "return") {
+    const value = parseStatementValue(tokens, pos + 1, depth, expr, "return");
+
+    if (!value.ok) {
+      return value;
+    }
+
+    return ok({
+      statement: { kind: "return", value: value.value.value, where: whereAt(tokens, pos) },
+      next: value.value.next,
+    });
+  }
+
   if (token === "let") {
     return parseLet(tokens, pos, depth, expr);
   }
@@ -1094,6 +1108,7 @@ function parseStatementList(
  * @param pos - The index of the first token of the body.
  * @param depth - The number of groups enclosing this position.
  * @param expr - The expression rule used for values and the final expression.
+ * @param zeroResult - True for a function body, which may end without a final expression and then gives 0.
  * @returns The body as an expression, or a block when it has statements.
  */
 export function blockBody(
@@ -1101,6 +1116,7 @@ export function blockBody(
   pos: number,
   depth: number,
   expr: ExprRule,
+  zeroResult = false,
 ): Parse {
   const list = parseStatementList(tokens, pos, depth, expr);
 
@@ -1121,6 +1137,13 @@ export function blockBody(
         statements,
         result: { kind: "number", value: 0 },
       },
+      next: list.value.next,
+    });
+  }
+
+  if (zeroResult && textAt(tokens, list.value.next) === "}" && statements.length > 0) {
+    return ok({
+      value: { kind: "block", statements, result: { kind: "number", value: 0 } },
       next: list.value.next,
     });
   }

@@ -387,7 +387,7 @@ export function signatureMatches(
         expected !== undefined && sameAnnotation(param.annotation, expected)
       );
     }) &&
-    sameAnnotation(decl.returns, annotation.returns)
+    decl.returns !== undefined && sameAnnotation(decl.returns, annotation.returns)
   );
 }
 
@@ -411,6 +411,6 @@ export function sameSignature(
         sameAnnotation(param.annotation, other.annotation)
       );
     }) &&
-    sameAnnotation(left.returns, right.returns)
+    (left.returns === undefined ? right.returns === undefined : right.returns !== undefined && sameAnnotation(left.returns, right.returns))
   );
 }

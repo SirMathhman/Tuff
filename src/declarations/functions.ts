@@ -5,8 +5,8 @@ import {
   type FunctionParam,
   type ScalarAnnotation,
 } from "../ast.ts";
-import { invalidAt, type ExprRule } from "../parse-errors.ts";
-import { parseAnnotation } from "../statements.ts";
+import { invalidAt, type ExprRule, type Parse } from "../parse-errors.ts";
+import { blockBody, parseAnnotation } from "../statements.ts";
 
 /**
  * The function declarations after the structs, and the index just after them.
@@ -94,16 +94,10 @@ function parseFunction(
     return params;
   }
 
-  if (textAt(tokens, params.value.next) !== ":") {
-    return invalidAt(
-      tokens,
-      params.value.next,
-      "':' before the return type",
-      "Write the return type after ')', such as : I32.",
-    );
-  }
-
-  const returns = parseScalarType(tokens, params.value.next + 1);
+  const returns: Result<ReturnTypeParsed, TuffError> =
+    textAt(tokens, params.value.next) === ":"
+      ? parseScalarType(tokens, params.value.next + 1)
+      : ok({ type: undefined, next: params.value.next });
 
   if (!returns.ok) {
     return returns;
@@ -118,18 +112,22 @@ function parseFunction(
     );
   }
 
-  const body = expr(tokens, returns.value.next + 1, 0);
+  const bodyStart = returns.value.next + 1;
+
+  const body = textAt(tokens, bodyStart) === "{" ? parseBlockBody(tokens, bodyStart, expr) : expr(tokens, bodyStart, 0);
 
   if (!body.ok) {
     return body;
   }
 
-  if (textAt(tokens, body.value.next) !== ";") {
+  const separator = textAt(tokens, body.value.next);
+
+  if (separator !== ";" && textAt(tokens, body.value.next - 1) !== "}") {
     return invalidAt(
       tokens,
       body.value.next,
       "';' after the function body",
-      "End the function declaration with ';'.",
+      "End the function declaration with ';', or end a block body with '}'.",
     );
   }
 
@@ -140,8 +138,28 @@ function parseFunction(
       returns: returns.value.type,
       body: body.value.value,
     },
-    next: body.value.next + 1,
+    next: separator === ";" ? body.value.next + 1 : body.value.next,
   });
+}
+
+// A block body. It may end without a final expression, in which case the body gives 0.
+function parseBlockBody(tokens: Token[], pos: number, expr: ExprRule): Parse {
+  const inner = blockBody(tokens, pos + 1, 1, expr, true);
+
+  if (!inner.ok) {
+    return inner;
+  }
+
+  if (textAt(tokens, inner.value.next) !== "}") {
+    return invalidAt(tokens, inner.value.next, "'}' to close the body", "Close the function body with '}'.");
+  }
+
+  return ok({ value: inner.value.value, next: inner.value.next + 1 });
+}
+
+interface ReturnTypeParsed {
+  type: ScalarAnnotation | undefined;
+  next: number;
 }
 
 interface ParamsParsed {

@@ -1376,3 +1376,23 @@ test("interpretTuff: let mut x = 0; this.x.y = 1; x is an InvalidTerm error", ()
 test("interpretTuff: let mut x = 0; this.x += 1; x returns Ok(1)", () => {
   expect(interpretTuff("let mut x = 0; this.x += 1; x")).toEqual(ok(1));
 });
+
+test("interpretTuff: fn get() => { return 1; } get() returns Ok(1)", () => {
+  expect(interpretTuff("fn get() => { return 1; } get()")).toEqual(ok(1));
+});
+
+test("interpretTuff: a return inside an if leaves the function before the rest of its body", () => {
+  expect(interpretTuff("fn f(v : I32) : I32 => { if (v == 1I32) { return 10I32; } 20I32 } f(1I32)")).toEqual(ok(10));
+});
+
+test("interpretTuff: a return value that differs from an annotated return type is a TypeMismatch error", () => {
+  expectErrorKind("fn get() : Bool => { return 1; } get()", "TypeMismatch");
+});
+
+test("interpretTuff: a return outside any function body is a ReturnOutsideFunction error", () => {
+  expectErrorKind("let x = 1; return x;", "ReturnOutsideFunction");
+});
+
+test("interpretTuff: a function body that ends without a return gives 0", () => {
+  expect(interpretTuff("fn f() => { let a = 1; } f()")).toEqual(ok(0));
+});

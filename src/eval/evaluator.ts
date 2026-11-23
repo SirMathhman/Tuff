@@ -46,7 +46,7 @@ import {
 } from "./values.ts";
 import { apply, applyInteger, numericCompare } from "./operators.ts";
 import { lookup, findCell, matchesScalar, matchesAnnotation, annotationName, outermost, structTableOf } from "./bindings.ts";
-import { type EvalRule, evaluateBlock, resolveSlot } from "./statements.ts";
+import { type EvalRule, evaluateBlock, resolveSlot, evaluateFunctionBody } from "./statements.ts";
 
 // Runs a list of statements, returning the scope they leave behind.
 
@@ -279,46 +279,31 @@ function invokeFunction(
   const { decl } = callee;
 
   if (args.length !== decl.params.length) {
-    return typeMismatchAt(
-      where,
-      argumentCount(decl.params.length),
-      argumentCount(args.length),
-    );
+    return typeMismatchAt(where, argumentCount(decl.params.length), argumentCount(args.length));
   }
 
-  const root: Scope = {
-    name: "",
-    cell: { value: 0, moved: false },
-    mutable: false,
-    structs: structTableOf(scope),
-    functions: callee.visible,
-  };
-  const frame = bindArguments(
-    decl.params,
-    args,
-    where,
-    scope,
-    evaluateRule,
-    root,
-  );
+  const root: Scope = { name: "", cell: { value: 0, moved: false }, mutable: false, structs: structTableOf(scope), functions: callee.visible };
+  const frame = bindArguments(decl.params, args, where, scope, evaluateRule, root);
 
   if (!frame.ok) {
     return frame;
   }
 
-  const result = evaluateRule(decl.body, frame.value);
+  const result = decl.body.kind === "block" ? evaluateFunctionBody(decl.body.statements, decl.body.result, frame.value, evaluateRule) : evaluateRule(decl.body, frame.value);
 
   if (!result.ok) {
     return result;
   }
 
-  return matchesScalar(result.value, decl.returns)
-    ? result
-    : typeMismatchAt(
-        where,
-        annotationName(decl.returns),
-        typeName(result.value),
-      );
+  if (escapes(result.value, scope)) {
+    return referenceEscapesAt(where);
+  }
+
+  if (decl.returns === undefined || matchesScalar(result.value, decl.returns)) {
+    return result;
+  }
+
+  return typeMismatchAt(where, annotationName(decl.returns), typeName(result.value));
 }
 
 // A constructor builds a record of a declared struct: every field once, each with its declared type.

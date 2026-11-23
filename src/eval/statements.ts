@@ -1,5 +1,5 @@
-import { type AssignStatement, type Expr, type FieldAssignStatement, type Statement, type BranchStatement, type LetStatement } from "../ast.ts";
-import { type ErrorWhere, type Result, type TuffError, ok, typeMismatchAt, undeclaredTypeAt, referenceEscapesAt, undefinedNameAt, immutableAssignmentAt, indexOutOfRangeAt, useAfterMoveAt, fieldNotFoundAt, immutableFieldAt } from "../errors.ts";
+import { type AssignStatement, type Expr, type FieldAssignStatement, type Statement, type BranchStatement, type LetStatement, type ReturnStatement } from "../ast.ts";
+import { type ErrorWhere, type Result, type TuffError, ok, typeMismatchAt, undeclaredTypeAt, referenceEscapesAt, undefinedNameAt, immutableAssignmentAt, indexOutOfRangeAt, useAfterMoveAt, fieldNotFoundAt, immutableFieldAt, returnOutsideFunctionAt } from "../errors.ts";
 import { structTableOf, matchesAnnotation, annotationName, lookup, acceptsValue, expectedName, findCell } from "./bindings.ts";
 import { type Scope, type Value, typeName, escapes, asNumber, sameType, isRecord, isReference } from "./values.ts";
 
@@ -9,11 +9,34 @@ export type EvalRule = (
 ) => Result<Value, TuffError>;
 
 // Runs a list of statements, returning the scope they leave behind.
-type StatementsRunner = (
-  statements: Statement[],
-  scope: Scope | undefined,
-  evaluateRule: EvalRule,
-) => Result<Scope | undefined, TuffError>;
+/**
+ * What a statement leaves behind: the scope to keep running in, or a return that ends the function body.
+ */
+type Flow = ContinueFlow | ReturnFlow;
+
+/**
+ * The statements ran to their end, and the scope they leave behind is the one to keep using.
+ */
+interface ContinueFlow {
+  /** The discriminant: always "continue". */
+  kind: "continue";
+  /** The scope the statements leave behind. */
+  scope: Scope | undefined;
+}
+
+/**
+ * A return statement ran, so the rest of the function body does not.
+ */
+interface ReturnFlow {
+  /** The discriminant: always "return". */
+  kind: "return";
+  /** The value the return statement gave. */
+  value: Value;
+  /** Where the return keyword appears. */
+  where: ErrorWhere;
+}
+
+type StatementsRunner = (statements: Statement[], scope: Scope | undefined, evaluateRule: EvalRule) => Result<Flow, TuffError>;
 
 // Runs the body while the condition is true. The body's bindings end with each pass, and its
 // changes to outer mut names persist. The loop is iterative, so long loops do not deepen the call stack.
@@ -24,7 +47,7 @@ function runWhile(
   scope: Scope | undefined,
   evaluateRule: EvalRule,
   runBody: StatementsRunner,
-): Result<Scope | undefined, TuffError> {
+): Result<Flow, TuffError> {
   while (true) {
     const test = evaluateRule(condition, scope);
 
@@ -37,12 +60,12 @@ function runWhile(
     }
 
     if (!test.value) {
-      return ok(scope);
+      return ok(continueIn(scope));
     }
 
     const inner = runBody(body, scope, evaluateRule);
 
-    if (!inner.ok) {
+    if (!inner.ok || inner.value.kind === "return") {
       return inner;
     }
   }
@@ -52,22 +75,22 @@ function runStatements(
   statements: Statement[],
   scope: Scope | undefined,
   evaluateRule: EvalRule,
-): Result<Scope | undefined, TuffError> {
-  return statements.reduce<Result<Scope | undefined, TuffError>>((acc, statement) => (acc.ok ? runStatement(statement, acc.value, evaluateRule, runStatements) : acc), ok(scope));
+): Result<Flow, TuffError> {
+  return statements.reduce<Result<Flow, TuffError>>((acc, statement) => (acc.ok && acc.value.kind === "continue" ? runStatement(statement, acc.value.scope, evaluateRule, runStatements) : acc), ok(continueIn(scope)));
 }
 
 // Runs one statement. Statements that hold other statements receive runBody, the statement-list runner, as a parameter.
-function runStatement(statement: Statement, scope: Scope | undefined, evaluateRule: EvalRule, runBody: StatementsRunner): Result<Scope | undefined, TuffError> {
+function runStatement(statement: Statement, scope: Scope | undefined, evaluateRule: EvalRule, runBody: StatementsRunner): Result<Flow, TuffError> {
   if (statement.kind === "assign") {
-    return assign(statement, scope, evaluateRule);
+    return continuing(assign(statement, scope, evaluateRule));
   }
 
   if (statement.kind === "derefAssign") {
-    return assignThroughReference(statement.name, statement.value, statement.where, scope, evaluateRule);
+    return continuing(assignThroughReference(statement.name, statement.value, statement.where, scope, evaluateRule));
   }
 
   if (statement.kind === "element") {
-    return assignElement(statement.name, statement.index, statement.value, statement.where, scope, evaluateRule);
+    return continuing(assignElement(statement.name, statement.index, statement.value, statement.where, scope, evaluateRule));
   }
 
   if (statement.kind === "scope") {
@@ -83,21 +106,25 @@ function runStatement(statement: Statement, scope: Scope | undefined, evaluateRu
   }
 
   if (statement.kind === "fieldAssign") {
-    return assignField(statement, scope, evaluateRule);
+    return continuing(assignField(statement, scope, evaluateRule));
   }
 
-  return declareLet(statement, scope, evaluateRule);
+  if (statement.kind === "return") {
+    return runReturn(statement, scope, evaluateRule);
+  }
+
+  return continuing(declareLet(statement, scope, evaluateRule));
 }
 
 // A nested statement block runs in the current scope, and the bindings it declares end with it.
-function runScope(statements: Statement[], scope: Scope | undefined, evaluateRule: EvalRule, runBody: StatementsRunner): Result<Scope | undefined, TuffError> {
+function runScope(statements: Statement[], scope: Scope | undefined, evaluateRule: EvalRule, runBody: StatementsRunner): Result<Flow, TuffError> {
   const inner = runBody(statements, scope, evaluateRule);
 
-  return inner.ok ? ok(scope) : inner;
+  return inner.ok && inner.value.kind === "continue" ? ok(continueIn(scope)) : inner;
 }
 
 // An if statement runs the branch its condition selects, in the current scope.
-function runBranch(statement: BranchStatement, scope: Scope | undefined, evaluateRule: EvalRule, runBody: StatementsRunner): Result<Scope | undefined, TuffError> {
+function runBranch(statement: BranchStatement, scope: Scope | undefined, evaluateRule: EvalRule, runBody: StatementsRunner): Result<Flow, TuffError> {
   const condition = evaluateRule(statement.condition, scope);
 
   if (!condition.ok) {
@@ -110,7 +137,7 @@ function runBranch(statement: BranchStatement, scope: Scope | undefined, evaluat
 
   const chosen = runBody(condition.value ? statement.then : statement.otherwise, scope, evaluateRule);
 
-  return chosen.ok ? ok(scope) : chosen;
+  return chosen.ok && chosen.value.kind === "continue" ? ok(continueIn(scope)) : chosen;
 }
 
 // A let statement adds a binding whose value must match its annotation and must not hold a reference that would escape.
@@ -423,5 +450,54 @@ export function evaluateBlock(
     return inner;
   }
 
-  return evaluateRule(result, inner.value);
+  if (inner.value.kind === "return") {
+    return returnOutsideFunctionAt(inner.value.where);
+  }
+
+  return evaluateRule(result, inner.value.scope);
+}
+
+// The scope a statement list leaves behind, when it did not return.
+function continueIn(scope: Scope | undefined): ContinueFlow {
+  return { kind: "continue", scope };
+}
+
+// A statement that only changes bindings: its scope is kept, and it never returns.
+function continuing(result: Result<Scope | undefined, TuffError>): Result<Flow, TuffError> {
+  return result.ok ? ok(continueIn(result.value)) : result;
+}
+
+// A return statement: its value is computed in the current scope, and the rest of the body is skipped.
+function runReturn(statement: ReturnStatement, scope: Scope | undefined, evaluateRule: EvalRule): Result<Flow, TuffError> {
+  const value = evaluateRule(statement.value, scope);
+
+  if (!value.ok) {
+    return value;
+  }
+
+  const flow: ReturnFlow = { kind: "return", value: value.value, where: statement.where };
+
+  return ok(flow);
+}
+
+/**
+ * Runs a function body: its statements, then its result, unless a return statement leaves the body first.
+ * @param statements - The statements of the body.
+ * @param result - The expression that gives the body its value when no return runs.
+ * @param scope - The scope the body starts in.
+ * @param evaluateRule - The expression rule used for the statements and the result.
+ * @returns The value the body gives, or the first error.
+ */
+export function evaluateFunctionBody(statements: Statement[], result: Expr, scope: Scope | undefined, evaluateRule: EvalRule): Result<Value, TuffError> {
+  const inner = runStatements(statements, scope, evaluateRule);
+
+  if (!inner.ok) {
+    return inner;
+  }
+
+  if (inner.value.kind === "return") {
+    return ok(inner.value.value);
+  }
+
+  return evaluateRule(result, inner.value.scope);
 }

@@ -121,6 +121,14 @@ export interface UseAfterMove extends TuffErrorDetails {
 }
 
 /**
+ * A return statement outside any function body, which has no function to leave.
+ */
+export interface ReturnOutsideFunction extends TuffErrorDetails {
+  /** The error kind. */
+  kind: "ReturnOutsideFunction";
+}
+
+/**
  * An array literal has no elements, so its element type cannot be checked.
  */
 export interface EmptyArrayLiteral extends TuffErrorDetails {
@@ -210,7 +218,8 @@ export type TuffError =
   | IntegerOutOfRange
   | UndefinedField
   | UndefinedStruct
-  | MissingField;
+  | MissingField
+  | ReturnOutsideFunction;
 
 function describeWhere(where: ErrorWhere): string {
   return where.text === ""
@@ -477,6 +486,20 @@ export function useAfterMoveAt(where: ErrorWhere): Err<TuffError> {
     fix: `Assign ${where.text} a new value before using it again.`,
     why: `${where.text} was moved by an earlier use of the whole array.`,
     kind: "UseAfterMove",
+  });
+}
+
+/**
+ * Builds a ReturnOutsideFunction error for a return statement that is not inside a function body.
+ * @param where - The token of the return keyword.
+ * @returns An Err result holding the ReturnOutsideFunction error.
+ */
+export function returnOutsideFunctionAt(where: ErrorWhere): Err<TuffError> {
+  return err({
+    where,
+    fix: "Move the return into a function body, or remove it.",
+    why: "return leaves a function, and this return is not inside one.",
+    kind: "ReturnOutsideFunction",
   });
 }
 
