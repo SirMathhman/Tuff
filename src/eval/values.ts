@@ -387,6 +387,7 @@ export function sameAnnotation(left: Annotation, right: Annotation): boolean {
  * Reports whether a declaration has the signature a function type names.
  * @param decl - The declaration.
  * @param annotation - The function type.
+ * @param inferred - The inferred result type, used when the declaration omits its return type.
  * @returns True when the parameter and result types match.
  */
 export function signatureMatches(
