@@ -10,7 +10,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Entry point**: `interpretTuff(source)`, the only public function.
 - **Value**: a number, a sized integer, a boolean, a one-character string, an array, a record, a reference, or a function value. Every object-shaped value carries a `kind` tag, so its variant is read from the tag and never inferred from its properties. A number is a safe integer and is never negative zero. A sized integer has one of eight types (U8, U16, U32, U64, I8, I16, I32, I64), written with its suffix, such as `100U8` or `-5I32`; its value is exact and never equals a plain number. An array's element type is part of its type: `[[1], [2]]` is an array of arrays of numbers, and every element and every assignment must match it. A program evaluates to a number; a boolean result is 1 or 0, a string result is its Unicode code point, and a sized integer result is a number only when it lies within ±(2^53-1).
 - **Struct**: a named record type declared at the start of a program, such as `struct Point { x : I32, y : I32 }`. Its name starts with a capital letter. A struct value is a record tagged with its struct name, and the tag survives every copy, field write, and move.
-- **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer or Bool. A function sees its parameters, the structs, and the functions declared before it, never a caller's bindings.
+- **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer or Bool, inferred from its body when omitted. A function sees its parameters, the structs, and the functions declared before it, never a caller's bindings.
 - **Function value**: a declared function held as a value, made by `&name` and typed by a function type such as `&(I32, I32) => I32`. It captures the functions declared before its declaration and no bindings, so it is pure and cannot reach or change caller state.
 - **Token**: a kind and its text. Kinds are punctuation, keyword, number, name, string, and unclosed string. A quoted literal is one string token; an unclosed quote is its own kind. Source spans come with the near-term item below.
 
@@ -21,13 +21,14 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Scope**: the bindings visible at a point, innermost first. Inner names shadow outer ones.
 - **This record**: the value of the expression `this`, a read-only record of the scope keyed by name. The innermost binding of each name wins. The record is never written; `this.x = value;` writes the binding `x` instead.
 - **Reference**: a borrow of a binding, read-only (`&x`) or writable (`&mut x`). It is a live alias of that binding. A reference may be stored only in a binding or array slot that lives no longer than its target, so it never outlives its target.
-- **Block**: bindings followed by one result expression.
+- **Block**: bindings followed by one result expression. A function body may end after its statements instead, and then gives 0.
 
 ### Errors and purity
 
 - **Result**: a tagged union, `ok` or `err`, used instead of throwing.
 - **TuffError**: a structured enum stating what failed, where, why, and how to fix it.
 - **Pure core**: no I/O, no dynamic code evaluation, no reads of ambient state.
+- **Return**: the statement `return value;`, which ends the function body that holds it and gives its value as the call's value. Outside a function body it is an error.
 
 ## Structure
 
@@ -45,7 +46,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 1. `tokenizer.ts`: a character scanner that emits typed tokens, each with its kind and text.
 2. `declarations/`: parses the declarations at the start of a program, in order: structs, then functions. Each parser takes the expression rule as a parameter, and reads `statements.ts` only for annotations. The directory keeps `src/` under its file cap.
 3. `parser.ts` parses expressions by precedence, including calls; `statements.ts` parses statements and blocks.
-4. `eval/evaluator.ts`: a fold over the AST, with each expression kind in its own rule. The outermost scope carries the struct and function tables that constructors, struct annotations, and calls read. `eval/statements.ts` runs statements, one rule per statement kind, and receives the expression rule as a parameter. `eval/bindings.ts` holds the lookup and annotation checks that both read. The evaluator depends on the other two modules, never the reverse. `eval/values.ts` holds the value model and type checks; `eval/operators.ts` holds the operator tables. Cells change in place for assignment and moves until Future Work item 2 lands.
+4. `eval/evaluator.ts`: a fold over the AST, with each expression kind in its own rule. The outermost scope carries the struct and function tables that constructors, struct annotations, and calls read. `eval/statements.ts` runs statements, one rule per statement kind, and receives the expression rule as a parameter. Each statement list yields a flow: continue in a scope, or return a value out of the function body. `eval/bindings.ts` holds the lookup and annotation checks that both read. The evaluator depends on the other two modules, never the reverse. `eval/values.ts` holds the value model and type checks; `eval/operators.ts` holds the operator tables. Cells change in place for assignment and moves until Future Work item 2 lands.
 
 ### Shared rules
 
@@ -107,6 +108,7 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 ### Blocks as values
 
 - A block used as a value ends in a final expression.
+- A function body may end without one, after its statements and at its closing brace, and then gives 0.
 - A program made only of statements evaluates to 0.
 
 ### Names and numbers
@@ -137,14 +139,20 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 
 ### Functions
 
-- A program declares its functions after its structs and before its body. Each declaration is `fn name(p : Type, ...) : Type => expr;`. A parameter type is a sized integer, Bool, or a function type; a return type is a sized integer or Bool.
+- A program declares its functions after its structs and before its body. Each declaration is `fn name(p : Type, ...) : Type => expr;`. A braced body `{ ... }` ends the declaration at its closing brace, with no `;`. A parameter type is a sized integer, Bool, or a function type; a return type is a sized integer or Bool, and may be omitted.
 - A function type `&(Type, ...) => Type` takes scalar parameter types and a scalar result type. It nests: a parameter may itself be a function type, so `&(&(I32) => I32) => I32` is valid. Nested parsing receives the annotation rule as a parameter, so the parser has no mutual recursion.
 - `&name` of a declared function that no binding shadows yields a function value. `&mut name` of a function is a TypeMismatch.
 - A call `name(args)` first looks up a binding named `name` and calls the function value it holds, innermost binding first. Otherwise it calls the declared function of that name.
 - A declared function's body runs in a fresh scope holding only the structs and the functions declared before it. A function value's body runs with the list of functions captured by its `&name`.
-- A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature.
-- Arguments must match each parameter's type exactly, and the argument count must match. The result must match the return type. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
+- A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature. A function with an omitted return type matches no function type until its return type is inferred.
+- Arguments must match each parameter's type exactly, and the argument count must match. The result must match the return type when one is declared, and an omitted return type accepts any value. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
 - Parameters are immutable bindings with their annotations. A body cannot call itself or a later function.
+
+### Return
+
+- `return value;` is a statement. It may stand in any statement position of a function body, including an unbraced `if` or `while` branch, and it ends the call with its value, so the rest of the body does not run.
+- A return outside a function body, including inside an expression block or at the top level, is a ReturnOutsideFunction error.
+- A returned value may not hold a reference to a binding of its function (ReferenceEscapes).
 
 ### The this record
 
@@ -180,6 +188,11 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 - Exception-based failure paths creep in unless the Result pattern is enforced from the start.
 - Call depth is bounded by the declared functions, so calls cannot exhaust the stack through recursion.
 
+### Return types
+
+- An omitted return type is checked only at runtime, when the call returns, so a wrong type surfaces at the call and not at the declaration.
+- Until return types are inferred, an unannotated function cannot be passed as a function value, and the error reads as a TypeMismatch.
+
 ### Growth
 
 - Dispatch functions grow with every new expression kind. Each kind should get its own rule instead.
@@ -193,6 +206,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 
 - No `eval`, `Function`, or dynamic import of anything derived from source.
 - No filesystem, network, process, or global access. Host capabilities are passed in explicitly and absent by default.
+- A return cannot hand a reference out of its function, so a call never aliases the caller's bindings through its result.
 - A function body is a pure expression over its parameters and earlier functions, so a call reads no caller state and performs no host access.
 - A function value captures declared functions only, never a caller's bindings, so passing one cannot leak mutable state.
 - `this` copies the bindings visible at its point and reads no host state. `this.x = value;` changes only the binding `x`, under the same mut, type, and move rules as `x = value;`, and no host state.
@@ -237,6 +251,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 3. Add resource limits (source size, depth, steps) as interpreter options with safe defaults.
 4. Accept compound assignment on array elements and through references, as `a[0] += 1;` and `*r += 1;`.
 5. Allow nested function types in parameters, and function types as return types and struct fields, parsing nested types with the annotation rule passed as a parameter.
+6. Infer each omitted return type from the body when the declaration is checked, so every function has a static type and an unannotated function can be used as a function value.
 
 ## Performance
 
