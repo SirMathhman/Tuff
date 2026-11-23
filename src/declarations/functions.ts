@@ -121,8 +121,9 @@ function parseFunction(
   }
 
   const separator = textAt(tokens, body.value.next);
+  const braced = textAt(tokens, bodyStart) === "{";
 
-  if (separator !== ";" && textAt(tokens, body.value.next - 1) !== "}") {
+  if (separator !== ";" && !braced) {
     return invalidAt(
       tokens,
       body.value.next,

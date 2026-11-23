@@ -1396,3 +1396,24 @@ test("interpretTuff: a return outside any function body is a ReturnOutsideFuncti
 test("interpretTuff: a function body that ends without a return gives 0", () => {
   expect(interpretTuff("fn f() => { let a = 1; } f()")).toEqual(ok(0));
 });
+
+test("interpretTuff: a function body that is not a block needs ';' before the next term, an InvalidTerm error", () => {
+  expectErrorKind("struct P { x : I32 } fn f() => P { x : 1I32 } 1", "InvalidTerm");
+});
+
+test("interpretTuff: a function body that is not a block and ends with ';' returns Ok(1)", () => {
+  expect(interpretTuff("struct P { x : I32 } fn f() => P { x : 1I32 }; 1")).toEqual(ok(1));
+});
+
+test("interpretTuff: a block body with return gives Ok(1) with or without a trailing ';'", () => {
+  expect(interpretTuff("fn f() => { return 1; } f()")).toEqual(ok(1));
+  expect(interpretTuff("fn f() => { return 1; }; f()")).toEqual(ok(1));
+});
+
+test("interpretTuff: an unannotated function passed where a function type is expected is a TypeMismatch error", () => {
+  expectErrorKind("fn k() => 5I32; fn g(h : &() => I32) : I32 => h(); g(&k)", "TypeMismatch");
+});
+
+test("interpretTuff: an empty function body is an InvalidTerm error", () => {
+  expectErrorKind("fn f() => {} f()", "InvalidTerm");
+});
