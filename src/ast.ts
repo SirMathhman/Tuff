@@ -459,10 +459,25 @@ interface IsNode {
   where: ErrorWhere;
 }
 
+/** A call of a function held in a record field, such as counter.add(). */
+export interface FieldCallNode {
+  /** The discriminant: always fieldCall. */
+  kind: "fieldCall";
+  /** The expression that yields the record. */
+  target: Expr;
+  /** The field holding the function. */
+  name: string;
+  /** The argument expressions. */
+  args: Expr[];
+  /** Where the field name appears in the token list. */
+  where: ErrorWhere;
+}
+
 export type Expr =
   | IsNode
   | VoidNode
   | ThisNode
+  | FieldCallNode
   | CallNode
   | ArrayNode
   | IndexNode

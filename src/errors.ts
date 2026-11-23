@@ -70,6 +70,14 @@ export interface ResultTooLarge extends TuffErrorDetails {
 }
 
 /**
+ * Calls are nested deeper than the evaluator allows, which only a recursive function can cause.
+ */
+export interface CallTooDeep extends TuffErrorDetails {
+  /** The error kind. */
+  kind: "CallTooDeep";
+}
+
+/**
  * Groups are nested deeper than the parser allows.
  */
 export interface NestingTooDeep extends TuffErrorDetails {
@@ -205,6 +213,7 @@ export type TuffError =
   | TermTooLarge
   | ResultTooLarge
   | NestingTooDeep
+  | CallTooDeep
   | UndefinedName
   | ImmutableAssignment
   | TypeMismatch

@@ -21,7 +21,7 @@ import {
 } from "./values.ts";
 import { lookup, matchesScalar, matchesAnnotation, annotationName, outermost, structTableOf } from "./bindings.ts";
 import { evaluateFunctionBody } from "./statements.ts";
-import { referenceEscapesAt, typeMismatchAt, undefinedNameAt } from "../error-builders.ts";
+import { MAX_CALL_DEPTH, callTooDeepAt, referenceEscapesAt, typeMismatchAt, undefinedNameAt } from "../error-builders.ts";
 import { type EvalRule } from "./bindings.ts";
 
 // The position of an element: a number inside an array of the given length.
@@ -176,6 +176,17 @@ export function functionReference(
     : ok({ kind: "function", decl, visible: declared.slice(0, index), result: outermost(scope)?.returnTypes?.get(decl.name) });
 }
 
+// The number of calls the scope is nested in: the nearest call's root scope that the scope sits under.
+function callDepthOf(scope: Scope | undefined): number {
+  let current = scope;
+
+  while (current !== undefined && current.calls === undefined) {
+    current = current.parent;
+  }
+
+  return current?.calls ?? 0;
+}
+
 // Runs a function value's body on the arguments. The body sees its parameters, the structs, and the functions the value was declared after, and for a function declared among statements, the bindings where it appears.
 /**
  * Runs a function value's body on the arguments, then checks the result against its return type.
@@ -199,7 +210,13 @@ export function invokeFunction(
     return typeMismatchAt(where, argumentCount(decl.params.length), argumentCount(args.length));
   }
 
-  const root: Scope = { name: "", cell: { value: 0, moved: false }, mutable: false, structs: structTableOf(scope), functions: callee.visible, returnTypes: outermost(scope)?.returnTypes, parent: callee.captured };
+  const depth = callDepthOf(scope) + 1;
+
+  if (depth > MAX_CALL_DEPTH) {
+    return callTooDeepAt(where);
+  }
+
+  const root: Scope = { name: "", cell: { value: 0, moved: false }, mutable: false, structs: structTableOf(scope), functions: callee.visible, returnTypes: outermost(scope)?.returnTypes, parent: callee.captured, calls: depth };
   const frame = bindArguments(decl.params, args, where, scope, evaluateRule, root);
 
   if (!frame.ok) {

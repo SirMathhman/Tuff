@@ -263,11 +263,21 @@ export function startsStatement(tokens: Token[], pos: number): boolean {
  * @returns True when the tokens there are a call that ends with ';'.
  */
 export function isCallStatement(tokens: Token[], pos: number): boolean {
-  if (!isIdentifier(textAt(tokens, pos) ?? "") || textAt(tokens, pos + 1) !== "(") {
+  if (!isIdentifier(textAt(tokens, pos) ?? "")) {
     return false;
   }
 
-  const close = closingOf(tokens, pos + 1, "(", ")");
+  let next = pos + 1;
+
+  while (textAt(tokens, next) === "." && isIdentifier(textAt(tokens, next + 1) ?? "")) {
+    next += 2;
+  }
+
+  if (textAt(tokens, next) !== "(") {
+    return false;
+  }
+
+  const close = closingOf(tokens, next, "(", ")");
 
   return close !== undefined && textAt(tokens, close + 1) === ";";
 }

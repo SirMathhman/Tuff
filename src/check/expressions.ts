@@ -1,4 +1,4 @@
-import { type Annotation, type CompareOp, type Expr, type Link, type RecordField, type Statement } from "../ast.ts";
+import { type Annotation, type CompareOp, type Expr, type FieldCallNode, type Link, type RecordField, type Statement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { fieldNotFoundAt, immutableAssignmentAt, missingFieldAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt, undefinedStructAt } from "../error-builders.ts";
 import { type Env, lookupFrame, visibleFrames, withTarget } from "./env.ts";
@@ -43,13 +43,17 @@ export function typeOf(expr: Expr, env: Env, rules: CheckRules): Result<SType, T
   }
 
   if (expr.kind === "this") {
-    return ok({ kind: "record", struct: undefined, fields: new Map<string, SType>(visibleFrames(env).filter((frame) => !frame.callOnly).map((frame) => [frame.name, frame.type] as const)) });
+    return ok({ kind: "record", struct: undefined, fields: new Map<string, SType>(visibleFrames(env).map((frame) => [frame.name, frame.type] as const)) });
   }
 
   return typeOfComposite(expr, env, rules);
 }
 
 function typeOfComposite(expr: Expr, env: Env, rules: CheckRules): Result<SType, TuffError> {
+  if (expr.kind === "fieldCall") {
+    return fieldCallType(expr, env, rules);
+  }
+
   if (expr.kind === "reference") {
     const frame = lookupFrame(env, expr.name);
 
@@ -430,6 +434,31 @@ function fieldType(target: Expr, name: string, where: ErrorWhere, env: Env, rule
   const field = record.value.fields.get(name);
 
   return field === undefined ? fieldNotFoundAt(where, name, [...record.value.fields.keys()]) : ok(field);
+}
+
+// A call of a function held in a record field: the field must be a function type, and the arguments must match it.
+function fieldCallType(expr: FieldCallNode, env: Env, rules: CheckRules): Result<SType, TuffError> {
+  const target = typeOf(expr.target, env, rules);
+
+  if (!target.ok) {
+    return target;
+  }
+
+  if (target.value.kind === "unknown") {
+    return checkArguments(expr.args, env, rules);
+  }
+
+  if (target.value.kind !== "record") {
+    return typeMismatchAt(expr.where, "a record", describeType(target.value));
+  }
+
+  const field = target.value.fields.get(expr.name);
+
+  if (field === undefined) {
+    return fieldNotFoundAt(expr.where, expr.name, [...target.value.fields.keys()]);
+  }
+
+  return field.kind === "function" ? checkCall(field, expr.args, expr.where, env, rules) : typeMismatchAt(expr.where, "a function", describeType(field));
 }
 
 function callType(name: string, args: Expr[], where: ErrorWhere, env: Env, rules: CheckRules): Result<SType, TuffError> {

@@ -12,7 +12,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Default type**: a plain number has type I32 in every I32 position: an annotation, an argument, a function result, a constructor field, a write to a place declared I32 or holding an I32, and the operand of `is`. The conversion checks the range and fails with IntegerOutOfRange outside it. No other sized type takes a plain number. Arithmetic promotion is a separate rule.
 - **Void**: the return type `Void` of a function declared `fn name() : Void => ...`. Its only value is the Void value, which is not a number. It is a return type only: a binding, parameter, field, or array element cannot be Void.
 - **Struct**: a named record type declared at the start of a program, such as `struct Point { x : I32, y : I32 }`. Its name starts with a capital letter. A struct value is a record tagged with its struct name, and the tag survives every copy, field write, and move.
-- **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer, Bool, or Void, inferred from its body when omitted. A declared function sees its parameters, the structs, and the functions declared before it, never a caller's bindings. A function declared among statements also sees the bindings in scope where it appears, and can read and write the `mut` ones; it binds its name there, so it cannot call itself or a later function. It is not a value: it cannot be copied, assigned, or passed, so its captured bindings never outlive its block.
+- **Function**: a named expression declared after the structs, such as `fn add(first : I32, second : I32) : I32 => first + second;`. Its parameters are sized integers, Bool, or function types, and its return type is a sized integer, Bool, Void, or a record when omitted, inferred from its body. A declared function sees its parameters, the structs, and the functions declared before it, never a caller's bindings. A function declared among statements also sees the bindings in scope where it appears, and can read and write the `mut` ones; it binds its name there, so it cannot call itself or a later function. It is not a value by name: it cannot be copied, assigned, or passed by name. A `this` record may hold it, and then its captured bindings live as long as that record.
 - **Function value**: a declared function held as a value, made by `&name` and typed by a function type such as `&(I32, I32) => I32`. It captures the functions declared before its declaration and no bindings, so it is pure and cannot reach or change caller state.
 - **Token**: a kind and its text. Kinds are punctuation, keyword, number, name, string, and unclosed string. A quoted literal is one string token; an unclosed quote is its own kind. Source spans come with the near-term item below.
 
@@ -21,7 +21,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **Binding**: a name paired with a value, introduced by `let`. `let mut` allows reassignment. A binding keeps its annotation for its whole life, so reassignment checks the annotation itself, not only the type of the value it replaces. An annotated array keeps its length.
 - **Annotation**: an optional type after the name: a sized integer type, `Bool`, an array type `[Type; length]` such as `[Bool; 3]`, where the type is a sized integer or `Bool`, a function type `&(Type, ...) => Type` whose parameter and result types are scalar, or a declared struct name such as `Point`. Examples: `let x : U8 = 100U8;`, `let x : Bool = true;`, `let x : [Bool; 3] = [true, true, true];`, `let p : Point = Point { x : 1I32, y : 2I32 };`. The value must have exactly that type when the binding is made, except that a plain number takes the default type I32 in an I32 annotation. Reassignment must keep the type.
 - **Scope**: the bindings visible at a point, innermost first. Inner names shadow outer ones.
-- **This record**: the value of the expression `this`, a read-only record of the scope keyed by name. The innermost binding of each name wins. The record is never written; `this.x = value;` writes the binding `x` instead.
+- **This record**: the value of the expression `this`, a record of the scope keyed by name, with the innermost binding of each name winning. Each field is that binding's own cell, so a field read sees later changes, and a function declared among statements is a field too. `this.x = value;` writes the binding `x` instead.
 - **Reference**: a borrow of a binding, read-only (`&x`) or writable (`&mut x`). It is a live alias of that binding. A reference may be stored only in a binding or array slot that lives no longer than its target, so it never outlives its target.
 - **Block**: bindings followed by one result expression. A function body may end after its statements instead, and then gives 0, or the Void value when its return type is Void.
 
@@ -90,7 +90,7 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 
 ### Acyclic calls
 
-- A declared function's body sees only earlier declared functions. A function declared among statements sees only earlier functions and the bindings where it appears, and it is never copied into a binding, so the call graph has no cycles and no call recurses. Call depth is bounded by the number of function declarations in the program.
+- A declared function's body sees only earlier declared functions. A function declared among statements sees only earlier functions and the bindings where it appears, and it is never copied into a binding by name, so the call graph has no cycles and no call recurses by name. A record built by `this` may hold it, and calls are bounded by the call-depth limit: a call nested deeper is a CallTooDeep error.
 
 ## Grammar
 
@@ -141,7 +141,7 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 
 - A record literal `{ name : value, name : value }` has named fields, each holding any value. A field name is used once. A `{` followed by a name and `:` is a record, never a block.
 - `pt.x` reads a field, and chains such as `pt.a.b` read nested fields. Reading a field copies any array in it. An unknown field is an UndefinedField error.
-- `pt.x = value;` assigns a field when both the binding is mut and the struct declares that field mut, and the value must have the field's type. An anonymous record's fields cannot be assigned. The record is replaced, not changed in place, and a struct value keeps its struct name through the replacement.
+- `pt.x = value;` assigns a field when both the binding is mut and the struct declares that field mut, and the value must have the field's type. An anonymous record's fields cannot be assigned. A field write changes the field's cell in place, so every record holding that cell sees it, and a struct value keeps its struct name.
 - A record moves on whole-name use, as an array does, so a later use is a UseAfterMove error. Reading a field does not move it.
 - A struct declaration `struct Point { x : I32, y : I32 }` starts the program and names a record type. Its name starts with a capital letter, and each field has a scalar or array type; a field marked `mut x : I32` may be assigned. A constructor `Point { x : 3I32, y : 4I32 }` builds one value with every field once and each field's type, and a plain number converts to I32 in an I32 field, with a range check, but to no other sized type.
 - A let annotation `: Point` accepts only a value built by Point's constructor, so an anonymous record does not match. An undeclared struct name in an annotation is an InvalidTerm error, and an undeclared constructor is an UndefinedStruct error.
@@ -159,6 +159,7 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 - A function type `&(Type, ...) => Type` takes scalar parameter types and a scalar result type. It nests: a parameter may itself be a function type, so `&(&(I32) => I32) => I32` is valid. Nested parsing receives the annotation rule as a parameter, so the parser has no mutual recursion.
 - `&name` of a declared function that no binding shadows yields a function value. `&mut name` of a function is a TypeMismatch.
 - A call `name(args)` first looks up a binding named `name` and calls the function value it holds, innermost binding first. Otherwise it calls the declared function of that name.
+- A call `name.field(args)` calls the function held in a record field. As a statement it ends with `;`, as `name(args);` does.
 - A declared function's body runs in a fresh scope holding only the structs and the functions declared before it. A function value's body runs with the list of functions captured by its `&name`. A function declared among statements runs in a scope over the one it appears in.
 - A call followed by `;`, such as `add();`, is a statement whose value is discarded.
 - A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature. A function with an omitted return type matches a function type by its inferred signature.
@@ -168,7 +169,7 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 ### The this record
 
 - `this` is a reserved word that reads as a record of every binding visible at its point. `this.x` reads the binding `x`, and `this` alone is a record, which cannot be compared or returned as a program result.
-- Reading `this` copies each visible array and moves nothing. A visible binding that was moved is a UseAfterMove error, so `this` never changes any name's moved state.
+- Reading `this` copies no array and moves nothing. A visible binding that was moved is a UseAfterMove error, so `this` never changes any name's moved state.
 - `this.x = value;` assigns the binding `x` exactly as `x = value;` does, so `x` must be mut and the value must match its type. `this.x op= value;` does the same for `+=`, `-=`, `*=`, and `/=`. It is not a field write, and the record itself is never changed.
 
 ### Tokens
@@ -205,7 +206,7 @@ Recursion is limited to the parser, the statement rules, the static checker, the
 
 - Operator chains fold with `reduce`, so their length never depends on the call stack.
 - Exception-based failure paths creep in unless the Result pattern is enforced from the start.
-- Call depth is bounded by the declared functions, so calls cannot exhaust the stack through recursion.
+- Call depth is bounded by MAX_CALL_DEPTH (200), so calls cannot exhaust the stack; a deeper call is a CallTooDeep error.
 
 ### Static check
 
@@ -240,7 +241,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 - A return cannot hand a reference out of its function, so a call never aliases the caller's bindings through its result.
 - A declared function's body is a pure expression over its parameters and earlier functions. A function declared among statements also reads and writes the bindings where it appears and stays inside that block, but it performs no host access.
 - A function value captures declared functions only, never a caller's bindings, so passing one cannot leak mutable state.
-- `this` copies the bindings visible at its point and reads no host state. `this.x = value;` changes only the binding `x`, under the same mut, type, and move rules as `x = value;`, and no host state.
+- `this` shares the bindings visible at its point and reads no host state. `this.x = value;` changes only the binding `x`, under the same mut, type, and move rules as `x = value;`, and no host state.
 
 ### Input tokens
 
@@ -257,7 +258,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 - Model-driven prompt injection reaches the evaluator through source text. The host-capability whitelist must be designed before any host function exists.
 - A function declared among statements cannot be tested with `is`, which is an InvalidTerm error, and `&name` of it is a TypeMismatch error.
 - A function declared among statements may reuse the name of a declared function, and then shadows it from its declaration on.
-- A function declared among statements is never copied into a binding, so its captured bindings end with their block. Recursion through a copy of such a function therefore cannot arise, and no call can overflow the JavaScript stack.
+- A function declared among statements can leave its block inside a record built by `this`, so its captured bindings live as long as that record. A call nested deeper than MAX_CALL_DEPTH is a CallTooDeep error, so no call overflows the JavaScript stack.
 - The static check reports ReferenceEscapes only for a reference stored by `let` or by a whole-name assignment. A store through `*name =`, `name[i] =`, or `name.field =` is checked only when it runs.
 
 ### State changes
@@ -276,7 +277,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 6. Derive the annotation names, the `let` type check, and the `let` error hint from one declaration in `ast.ts`, instead of writing `Bool`, the type list, and `annotationName` by hand in several places.
 7. Allow struct-typed fields, so a struct can name another struct as a field type.
 8. Report a wrong argument count as an ArityMismatch and an unknown function as an UndefinedFunction, instead of reusing TypeMismatch and UndefinedName.
-9. Copy nested records as well as arrays when a value is read or `this` is built, so no record can alias a binding. `copyValue` copies arrays only today.
+9. Decide whether a record built by `this` should copy its arrays, since its fields now share the bindings' cells.
 
 ### Later
 
@@ -292,7 +293,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 
 - Tokenizing and parsing should be linear in source length. Avoid regular expressions with nested quantifiers.
 - The static check copies the element list for each array element and the field map for each record field, so a literal of n elements costs n squared.
-- A field write rebuilds the record's field map, so its cost grows with the record's field count.
+- A field write changes one cell, so its cost does not depend on the record's size.
 - Statement-block detection scans forward to the matching `}`, so nested blocks can cost source length times depth.
 - Plain-number conversion copies the array or field map once per element or field, so converting a literal of n elements costs n squared.
 - Recording result types copies the function map once per function, so checking n functions costs n squared.
@@ -301,7 +302,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 
 - Scope lookup walks bindings in order, so many `let` statements can make evaluation quadratic. A map by name avoids this.
 - Each call builds a new root scope and each `&name` copies the list of earlier functions, so both cost time in the number of declared functions.
-- `this` copies every visible array on each read, so its cost grows with the total size of the arrays in scope.
+- `this` builds one field per visible binding on each read, so its cost grows with the number of bindings in scope.
 - Step limits will guard unbounded loops, which the language will eventually need.
 
 ### Arrays

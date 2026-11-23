@@ -228,16 +228,16 @@ export function assignField(
     return replacement;
   }
 
-  const fitted = coerceLike(replacement.value, old, statement.where);
+  const fitted = coerceLike(replacement.value, old.value, statement.where);
 
   if (!fitted.ok) {
     return fitted;
   }
 
-  if (!sameType(old, fitted.value)) {
+  if (!sameType(old.value, fitted.value)) {
     return typeMismatchAt(
       statement.where,
-      typeName(old),
+      typeName(old.value),
       typeName(fitted.value),
     );
   }
@@ -246,14 +246,7 @@ export function assignField(
     return referenceEscapesAt(statement.where);
   }
 
-  cell.value.value = {
-    kind: "record",
-    fields: new Map<string, Value>(record.fields).set(
-      statement.field,
-      fitted.value,
-    ),
-    struct: record.struct,
-  };
+  old.value = fitted.value;
 
   return ok(scope);
 }

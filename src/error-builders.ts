@@ -20,6 +20,23 @@ export function indexOutOfRangeAt(
   });
 }
 
+/** The deepest a call may nest before the evaluator reports CallTooDeep. */
+export const MAX_CALL_DEPTH = 200;
+
+/**
+ * Builds a CallTooDeep error for a call nested deeper than MAX_CALL_DEPTH.
+ * @param where - The token of the call that goes too deep.
+ * @returns An Err result holding the CallTooDeep error.
+ */
+export function callTooDeepAt(where: ErrorWhere): Err<TuffError> {
+  return err({
+    kind: "CallTooDeep",
+    why: `Calls nest deeper than ${MAX_CALL_DEPTH} levels.`,
+    where,
+    fix: "Stop the recursion, or call the function fewer times.",
+  });
+}
+
 /**
  * Builds a ReferenceEscapes error for a reference stored where its target is out of scope.
  * @param where - The token that would store the reference.

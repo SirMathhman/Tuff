@@ -10,15 +10,18 @@ import {
   type RecordField,
 } from "../ast.ts";
 import {
+  type Cell,
   type RecordValue,
   type Scope,
   type Value,
+  cellsOf,
   copyValue,
   isRecord,
   isVoid,
   escapes,
   typeName,
   sameType,
+  valuesOf,
 } from "./values.ts";
 import { findCell, matchesAnnotation, annotationName, structTableOf } from "./bindings.ts";
 import { missingFieldAt, undefinedStructAt, fieldNotFoundAt, referenceEscapesAt, typeMismatchAt } from "../error-builders.ts";
@@ -63,7 +66,7 @@ export function evaluateConstruct(
     return record;
   }
 
-  const given = record.value.fields;
+  const given = valuesOf(record.value.fields);
   const missing = decl.fields
     .filter((field) => !given.has(field.name))
     .map((field) => field.name);
@@ -106,7 +109,7 @@ export function evaluateConstruct(
     );
   }
 
-  return ok({ kind: "record", fields: converted.value, struct: name });
+  return ok({ kind: "record", fields: cellsOf(converted.value), struct: name });
 }
 
 // Each element must have the type of the first element, so an array has one element type.
@@ -272,13 +275,13 @@ export function evaluateRecord(
 
       return ok({
         kind: "record",
-        fields: new Map<string, Value>([
+        fields: new Map<string, Cell>([
           ...acc.value.fields,
-          [field.name, value.value],
+          [field.name, { value: value.value, moved: false }],
         ]),
       });
     },
-    ok({ kind: "record", fields: new Map<string, Value>() }),
+    ok({ kind: "record", fields: new Map<string, Cell>() }),
   );
 }
 
@@ -308,7 +311,7 @@ export function evaluateField(
 
     return field === undefined
       ? fieldNotFoundAt(where, name, [...container.fields.keys()])
-      : ok(copyValue(field));
+      : ok(copyValue(field.value));
   });
 }
 

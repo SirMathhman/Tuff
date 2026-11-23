@@ -43,13 +43,13 @@ export interface Integer {
  * A runtime value: a plain number, a sized integer, a boolean, a one-character string, an array, or a reference.
  */
 /**
- * A record: named fields, each holding a value. A record is never changed in place; a field write makes a new record.
+ * A record: named fields, each a cell. A field write changes its cell in place, and every record holding that cell sees it.
  */
 export interface RecordValue {
   /** The discriminant: always "record". */
   kind: "record";
-  /** The fields, keyed by name, in declaration order. */
-  fields: Map<string, Value>;
+  /** The fields, keyed by name, in declaration order. Each field is a cell, so every copy of a record shares its fields. */
+  fields: Map<string, Cell>;
   /** The struct this record was built from by a constructor. An anonymous record has none. */
   struct?: string;
 }
@@ -113,6 +113,24 @@ export function copyValue(value: Value): Value {
 }
 
 /**
+ * Wraps each value of a record in a cell.
+ * @param values - The values, by field name.
+ * @returns The cells, by field name.
+ */
+export function cellsOf(values: Map<string, Value>): Map<string, Cell> {
+  return new Map([...values].map(([name, value]) => [name, { value, moved: false }] as const));
+}
+
+/**
+ * Reads the current value of each record field.
+ * @param cells - The field cells, by name.
+ * @returns The values, by field name.
+ */
+export function valuesOf(cells: Map<string, Cell>): Map<string, Value> {
+  return new Map([...cells].map(([name, cell]) => [name, cell.value] as const));
+}
+
+/**
  * Reports whether a value is a sized integer.
  * @param value - The value to test.
  * @returns True when the value is an Integer.
@@ -151,7 +169,7 @@ export function escapes(value: Value, holder: Scope | undefined): boolean {
   }
 
   if (isRecord(value)) {
-    return [...value.fields.values()].some((field) => escapes(field, holder));
+    return [...value.fields.values()].some((field) => escapes(field.value, holder));
   }
 
   if (Array.isArray(value)) {
@@ -205,6 +223,8 @@ export interface Scope {
   mutable: boolean;
   /** The enclosing binding, or undefined for the outermost one. */
   parent?: Scope;
+  /** The number of nested calls that built this scope. Only a call's root scope carries it. */
+  calls?: number;
   /** The struct declarations of the program. Only the outermost scope carries them. */
   structs?: Map<string, StructDecl>;
   /** The function declarations a call may name. Only the outermost scope carries them. */
@@ -281,7 +301,7 @@ export function sameType(left: Value, right: Value): boolean {
       [...left.fields].every(([name, field]) => {
         const other = right.fields.get(name);
 
-        return other !== undefined && sameType(field, other);
+        return other !== undefined && sameType(field.value, other.value);
       })
     );
   }
@@ -487,7 +507,7 @@ export function matchesType(value: Value, type: SType): boolean {
     return isRecord(value) && value.struct === type.struct && value.fields.size === type.fields.size && [...type.fields].every(([name, fieldType]) => {
       const field = value.fields.get(name);
 
-      return field !== undefined && matchesType(field, fieldType);
+      return field !== undefined && matchesType(field.value, fieldType);
     });
   }
 

@@ -16,7 +16,7 @@ import {
   type ParseRules,
 } from "../parse-errors.ts";
 import { blockBody } from "../statements.ts";
-import { parseString, parseIf, parseArray, parseCall, isRecordLiteral, parseFields, parseRef, literalAt } from "./literals.ts";
+import { parseString, parseIf, parseArray, parseCall, parseArguments, isRecordLiteral, parseFields, parseRef, literalAt } from "./literals.ts";
 
 /**
  * Parses a primary expression: a literal, a name, a call, a group, a block, an if, an array, or a record.
@@ -203,6 +203,24 @@ export function parseIndexed(
           "a field name after '.'",
           "Write the name of a field after the '.'.",
         );
+      }
+
+      if (textAt(tokens, next + 2) === "(") {
+        const args = parseArguments(tokens, next + 2, depth, rules);
+
+        if (!args.ok) {
+          return args;
+        }
+
+        target = {
+          kind: "fieldCall",
+          target,
+          name: field,
+          args: args.value.args,
+          where: whereAt(tokens, next),
+        };
+        next = args.value.next + 1;
+        continue;
       }
 
       target = {

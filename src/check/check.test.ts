@@ -19,12 +19,12 @@ test("interpretTuff: fn W() : I32 => { let x = 1; this } 0 is a TypeMismatch err
   expectErrorKind("fn W() : I32 => { let x = 1; this } 0", "TypeMismatch");
 });
 
-test("interpretTuff: fn W() => { let x = 1; this } W().x is U8 is a TypeMismatch error, since a function with an omitted return type may not return a record", () => {
-  expectErrorKind("fn W() => { let x = 1; this } W().x is U8", "TypeMismatch");
+test("interpretTuff: fn W() => { let x = 1; this } W().x is U8 returns Ok(0), since the field is a plain number, which is not U8", () => {
+  expect(interpretTuff("fn W() => { let x = 1; this } W().x is U8")).toEqual(ok(0));
 });
 
-test("interpretTuff: fn W() => { let x = 1; this } W().y is a TypeMismatch error, since a function with an omitted return type may not return a record", () => {
-  expectErrorKind("fn W() => { let x = 1; this } W().y", "TypeMismatch");
+test("interpretTuff: fn W() => { let x = 1; this } W().y is an UndefinedField error, since the record has no field y", () => {
+  expectErrorKind("fn W() => { let x = 1; this } W().y", "UndefinedField");
 });
 
 test("interpretTuff: a function body whose value differs from its return type is reported even when the function is never called", () => {

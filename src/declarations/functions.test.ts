@@ -225,8 +225,12 @@ test("interpretTuff: a function body that is not a block needs ';' before the ne
   expectErrorKind("struct P { x : I32 } fn f() => P { x : 1I32 } 1", "InvalidTerm");
 });
 
-test("interpretTuff: a function body that is not a block and ends with ';' parses, then is a TypeMismatch error, since a function with an omitted return type may not return a record", () => {
-  expectErrorKind("struct P { x : I32 } fn f() => P { x : 1I32 }; 1", "TypeMismatch");
+test("interpretTuff: a function body that is not a block and ends with ';' returns Ok(1), since a function may return a struct record", () => {
+  expect(interpretTuff("struct P { x : I32 } fn f() => P { x : 1I32 }; 1")).toEqual(ok(1));
+});
+
+test("interpretTuff: the Counter program returns Ok(1), since a field call changes the binding that the record's field shares", () => {
+  expect(interpretTuff("fn Counter() => { let mut value = 0; fn add() => { value += 1; } this } let counter = Counter(); counter.add(); counter.value")).toEqual(ok(1));
 });
 
 test("interpretTuff: a block body with return gives Ok(1) with or without a trailing ';'", () => {

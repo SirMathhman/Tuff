@@ -222,8 +222,47 @@ export function parseCall(
     return nestingTooDeepAt(tokens, pos);
   }
 
+  const args = parseArguments(tokens, pos + 1, depth, rules);
+
+  if (!args.ok) {
+    return args;
+  }
+
+  return ok({
+    value: {
+      kind: "call",
+      name: textAt(tokens, pos),
+      args: args.value.args,
+      where: whereAt(tokens, pos),
+    },
+    next: args.value.next + 1,
+  });
+}
+
+/** The arguments of a call, and the index of the ")" that closes them. */
+export interface ArgumentsParsed {
+  /** The argument expressions, in order. */
+  args: Expr[];
+  /** The index of the closing ")". */
+  next: number;
+}
+
+/**
+ * Parses an argument list from its "(" through its closing ")".
+ * @param tokens - The token list being parsed.
+ * @param open - The index of the "(" token.
+ * @param depth - The number of groups enclosing this position.
+ * @param rules - The expression rules.
+ * @returns The arguments and the index of the closing ")", or the first error.
+ */
+export function parseArguments(
+  tokens: Token[],
+  open: number,
+  depth: number,
+  rules: ParseRules,
+): Result<ArgumentsParsed, TuffError> {
   const args: Expr[] = [];
-  let next = pos + 2;
+  let next = open + 1;
 
   if (textAt(tokens, next) !== ")") {
     let more = true;
@@ -251,15 +290,7 @@ export function parseCall(
     );
   }
 
-  return ok({
-    value: {
-      kind: "call",
-      name: textAt(tokens, pos),
-      args,
-      where: whereAt(tokens, pos),
-    },
-    next: next + 1,
-  });
+  return ok({ args, next });
 }
 
 // A record literal starts with "{", a field name, and ":", which no block can begin with.

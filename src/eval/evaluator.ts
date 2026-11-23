@@ -8,6 +8,7 @@ import {
 import {
   INT_RANGES,
   type Expr,
+  type FieldCallNode,
   type Link,
   type LogicalOp,
   type Annotation,
@@ -17,7 +18,8 @@ import {
   type Integer,
   type Scope,
   type Value,
-  copyValue,
+  type Cell,
+  isFunction,
   isInteger,
   isRecord,
   isStatementFunction,
@@ -32,7 +34,7 @@ import { findCell, matchesAnnotation, outermost, structTableOf } from "./binding
 import { evaluateBlock } from "./statements.ts";
 import { bitwiseOutOfRangeAt, divisionByZeroAt, integerOutOfRangeAt, resultTooLargeAt, typeMismatchAt, undeclaredTypeAt, useAfterMoveAt } from "../error-builders.ts";
 import { type EvalRule } from "./bindings.ts";
-import { evaluateCall } from "./calls.ts";
+import { evaluateCall, invokeFunction } from "./calls.ts";
 import { evaluateConstruct, evaluateArray, evaluateIndex, evaluateRecord, evaluateField, readWithoutMoving } from "./containers.ts";
 import { fitAnnotation, promotePlainNumber } from "./operators/promote.ts";
 import { evaluateCompare } from "./operators/compare.ts";
@@ -369,17 +371,31 @@ function visibleBindings(scope: Scope | undefined): Scope[] {
 
 // this is a read-only record of the visible bindings. Reading it copies arrays and moves nothing, so a moved binding is a UseAfterMove error.
 function evaluateThis(where: ErrorWhere, scope: Scope | undefined): Result<Value, TuffError> {
-  const bindings = visibleBindings(scope).filter((binding) => !isStatementFunction(binding.cell.value));
+  const bindings = visibleBindings(scope);
   const moved = bindings.find((binding) => binding.cell.moved);
 
   if (moved !== undefined) {
     return useAfterMoveAt({ index: where.index, text: moved.name });
   }
 
+  // The fields are the bindings' own cells, so a field read sees later changes to the binding.
   return ok({
     kind: "record",
-    fields: new Map<string, Value>(bindings.map((binding) => [binding.name, copyValue(binding.cell.value)] as const)),
+    fields: new Map<string, Cell>(bindings.map((binding) => [binding.name, binding.cell] as const)),
   });
+}
+
+// A call of a function held in a record field: the field is read, then the function runs on the arguments.
+function evaluateFieldCall(expr: FieldCallNode, scope: Scope | undefined): Result<Value, TuffError> {
+  const callee = evaluateField(expr.target, expr.name, expr.where, scope, evaluate);
+
+  if (!callee.ok) {
+    return callee;
+  }
+
+  return isFunction(callee.value)
+    ? invokeFunction(callee.value, expr.args, expr.where, scope, evaluate)
+    : typeMismatchAt(expr.where, "a function", typeName(callee.value));
 }
 
 // A type test: the struct name must be declared, a Void value is not a type, and otherwise the answer is whether the value matches.
@@ -416,6 +432,7 @@ interface KindRules {
   is: KindRule<"is">;
   void: KindRule<"void">;
   this: KindRule<"this">;
+  fieldCall: KindRule<"fieldCall">;
   call: KindRule<"call">;
   construct: KindRule<"construct">;
   number: KindRule<"number">;
@@ -442,6 +459,7 @@ const RULES: KindRules = {
   is: (expr, scope) => evaluateIs(expr.value, expr.annotation, expr.where, scope, evaluate),
   void: () => ok<Value>({ kind: "void" }),
   this: (expr, scope) => evaluateThis(expr.where, scope),
+  fieldCall: (expr, scope) => evaluateFieldCall(expr, scope),
   call: (expr, scope) =>
     evaluateCall(expr.name, expr.args, expr.where, scope, evaluate),
   number: (expr) => ok(expr.value),
