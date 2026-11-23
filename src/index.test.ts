@@ -560,3 +560,27 @@ test("interpretTuff: fn Wrapper() => { this } Wrapper() is Wrapper returns Ok(1)
 test("interpretTuff: 1 is F returns Ok(1) when F's declared result type is I32", () => {
   expect(interpretTuff("fn F() => 1I32; 1 is F")).toEqual(ok(1));
 });
+
+test("interpretTuff: 1 is F, where F returns an inferred plain number, is true", () => {
+  expect(interpretTuff("fn F() => 1; 1 is F")).toEqual(ok(1));
+});
+
+test("interpretTuff: 3000000000 is F, where F returns I32, is false rather than an error", () => {
+  expect(interpretTuff("fn F() : I32 => 1; 3000000000 is F")).toEqual(ok(0));
+});
+
+test("interpretTuff: 1U8 is F, where F returns I32, is false", () => {
+  expect(interpretTuff("fn F() : I32 => 1; 1U8 is F")).toEqual(ok(0));
+});
+
+test("interpretTuff: V() is V, where V returns Void, is a TypeMismatch error", () => {
+  expectErrorKind("fn V() : Void => {} V() is V", "TypeMismatch");
+});
+
+test("interpretTuff: H() is H, where H returns a function, is a TypeMismatch error", () => {
+  expectErrorKind("fn G() : I32 => 1; fn H() => &G; H() is H", "TypeMismatch");
+});
+
+test("interpretTuff: a type test names only functions declared before it, so a later name is an InvalidTerm error", () => {
+  expectErrorKind("fn F() : Bool => 1 is G; fn G() : I32 => 1; 0", "InvalidTerm");
+});
