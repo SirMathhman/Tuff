@@ -241,6 +241,15 @@ function parseOneStatement(
   return parseAssign(tokens, pos, depth, expr);
 }
 
+// True when a statement of any kind begins at pos.
+function startsAnyStatement(tokens: Token[], pos: number): boolean {
+  return startsStatement(tokens, pos) ||
+    isElementAssign(tokens, pos) ||
+    isDerefAssign(tokens, pos) ||
+    isStatementBlock(tokens, pos) ||
+    isIfStatement(tokens, pos);
+}
+
 function parseStatementList(
   tokens: Token[],
   pos: number,
@@ -250,13 +259,7 @@ function parseStatementList(
   const statements: Statement[] = [];
   let next = pos;
 
-  while (
-    startsStatement(tokens, next) ||
-    isElementAssign(tokens, next) ||
-    isDerefAssign(tokens, next) ||
-    isStatementBlock(tokens, next) ||
-    isIfStatement(tokens, next)
-  ) {
+  while (startsAnyStatement(tokens, next)) {
     const parsed = parseOneStatement(
       tokens,
       next,
@@ -274,6 +277,67 @@ function parseStatementList(
   }
 
   return ok({ statements, next });
+}
+
+/**
+ * The statements of a module at the top level, where a let may be marked out to export it.
+ */
+export interface ModuleStatements {
+  /** The statements, in source order. */
+  statements: Statement[];
+  /** The names of the let statements marked out, in source order. */
+  exports: string[];
+  /** The index just after the last statement. */
+  next: number;
+}
+
+/**
+ * Parses the statements of a module from pos to the first token that starts no statement. Only top-level lets may be marked out.
+ * @param tokens - The token list to parse.
+ * @param pos - The index of the first statement.
+ * @param expr - The expression rule used for values.
+ * @returns The statements, the exported names, and the index after them, or the first error.
+ */
+export function moduleStatements(
+  tokens: Token[],
+  pos: number,
+  expr: ExprRule,
+): Result<ModuleStatements, TuffError> {
+  const statements: Statement[] = [];
+  const exports: string[] = [];
+  let next = pos;
+
+  while (textAt(tokens, next) === "out" || startsAnyStatement(tokens, next)) {
+    const exported = textAt(tokens, next) === "out";
+    const start = exported ? next + 1 : next;
+
+    if (exported && textAt(tokens, start) !== "let") {
+      return invalidAt(
+        tokens,
+        start,
+        "'let' after 'out'",
+        "Write out before a let statement, such as out let x = 1;.",
+      );
+    }
+
+    const parsed = parseOneStatement(tokens, start, 0, expr, parseStatementList);
+
+    if (!parsed.ok) {
+      return parsed;
+    }
+
+    const { statement } = parsed.value;
+
+    statements.push(statement);
+
+    if (exported && statement.kind === "let") {
+      exports.push(statement.name);
+    }
+
+    next = parsed.value.next;
+  }
+
+  return ok({ statements, exports, next });
 }
 
 /**

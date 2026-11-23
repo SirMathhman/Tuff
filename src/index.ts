@@ -14,6 +14,7 @@ import { parseStructs } from "./declarations/structs.ts";
 import { parseFunctions } from "./declarations/functions.ts";
 import { checkProgram } from "./check/program.ts";
 import { programResultTooLargeAt, typeMismatchAt, undefinedModuleAt } from "./error-builders.ts";
+import { type CompiledModule, compileModule, rootScope } from "./modules.ts";
 
 export { describeError } from "./errors.ts";
 export type {
@@ -49,7 +50,16 @@ export function interpretTuffModules(
     return undefinedModuleAt(entry);
   }
 
-  const result = interpretTuff(source);
+  const compiled = Object.entries(sources)
+    .filter(([name]) => name !== entry)
+    .map(([name, text]) => compileModule(name, text));
+  const failure = compiled.find((module) => !module.ok);
+
+  if (failure !== undefined && !failure.ok) {
+    return failure;
+  }
+
+  const result = interpretProgram(source, compiled.flatMap((module) => (module.ok ? [module.value] : [])));
 
   if (result.ok) {
     return result;
@@ -64,6 +74,11 @@ export function interpretTuffModules(
  * @returns The computed value, or a structured error describing the first problem.
  */
 export function interpretTuff(tuffSource: string): Result<number, TuffError> {
+  return interpretProgram(tuffSource, []);
+}
+
+// Runs a program in which each module's exported record is a visible name.
+function interpretProgram(tuffSource: string, modules: CompiledModule[]): Result<number, TuffError> {
   const tokens = tokenize(tuffSource);
   const declared = parseStructs(tokens);
 
@@ -92,23 +107,23 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
     );
   }
 
-  const checked = checkProgram(declared.value.structs, functions.value.functions, parsed.value.value);
+  const checked = checkProgram(
+    declared.value.structs,
+    functions.value.functions,
+    parsed.value.value,
+    new Map(modules.map((mod) => [mod.name, mod.type] as const)),
+  );
 
   if (!checked.ok) {
     return checked;
   }
 
-  const root: Scope = {
-    name: "",
-    cell: { value: 0, moved: false },
-    mutable: false,
-    structs: new Map(
-      declared.value.structs.map((decl) => [decl.name, decl] as const),
-    ),
-    functions: functions.value.functions,
-    returnTypes: checked.value,
-  };
-  const result = evaluate(parsed.value.value, root);
+  // Each module is a binding in front of the outermost scope, so a name in the program finds it before the root.
+  const scope = modules.reduce<Scope>(
+    (parent, mod) => ({ name: mod.name, cell: { value: mod.value, moved: false }, mutable: false, parent }),
+    rootScope(declared.value.structs, functions.value.functions, checked.value),
+  );
+  const result = evaluate(parsed.value.value, scope);
 
   if (!result.ok) {
     return result;
