@@ -256,8 +256,8 @@ test('interpretTuff: "100U64" => 100', () => {
   expect(interpretTuff("100U64")).toEqual(ok(100));
 });
 
-test("interpretTuff: 1U64 + 1 is a TypeMismatch error", () => {
-  expectErrorKind("1U64 + 1", "TypeMismatch");
+test("interpretTuff: 1U64 + 1 is a U64 with value 2, since a plain number takes the sized type", () => {
+  expect(interpretTuff("1U64 + 1")).toEqual(ok(2));
 });
 
 test("interpretTuff: 0U64 - 1U64 is a U64OutOfRange error", () => {
@@ -482,4 +482,12 @@ test("interpretTuff: an array name survives two type tests in one expression, re
 
 test("the static check reports no UseAfterMove for a type test followed by an array read", () => {
   expect(interpretTuff("let a : [I32; 2] = [1I32, 2I32]; let b : Bool = a is [I32; 2]; a[0]")).not.toEqual(expect.objectContaining({ ok: false, error: expect.objectContaining({ kind: "UseAfterMove" }) }));
+});
+
+test("interpretTuff: (1 + 1U8) is U8 returns Ok(1)", () => {
+  expect(interpretTuff("(1 + 1U8) is U8")).toEqual(ok(1));
+});
+
+test("interpretTuff: 300 + 1U8 is an IntegerOutOfRange error, since 300 is outside U8", () => {
+  expectErrorKind("300 + 1U8", "IntegerOutOfRange");
 });

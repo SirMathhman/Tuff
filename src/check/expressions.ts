@@ -213,8 +213,12 @@ function combineTypes(link: Link, left: SType, right: SType): Result<SType, Tuff
   }
 
   if (left.kind === "int" || right.kind === "int") {
-    if (left.kind === "int" && right.kind === "int" && left.type === right.type) {
+    if (left.kind === "int" && (right.kind === "number" || (right.kind === "int" && right.type === left.type))) {
       return ok(left);
+    }
+
+    if (right.kind === "int" && left.kind === "number") {
+      return ok(right);
     }
 
     return typeMismatchAt(link.where, describeType(left), describeType(right));
