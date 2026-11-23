@@ -553,8 +553,8 @@ test("interpretTuff: 3000000000 is I32 returns Ok(0), since is reports an out-of
   expect(interpretTuff("3000000000 is I32")).toEqual(ok(0));
 });
 
-test("interpretTuff: fn Wrapper() => { this } Wrapper() is Wrapper returns Ok(1), since a function name tests against its result type", () => {
-  expect(interpretTuff("fn Wrapper() => { this } Wrapper() is Wrapper")).toEqual(ok(1));
+test("interpretTuff: fn Wrapper() => { this } Wrapper() is Wrapper is a TypeMismatch error, since a function with an omitted return type may not return a record", () => {
+  expectErrorKind("fn Wrapper() => { this } Wrapper() is Wrapper", "TypeMismatch");
 });
 
 test("interpretTuff: 1 is F returns Ok(1) when F's declared result type is I32", () => {
@@ -585,6 +585,6 @@ test("interpretTuff: a type test names only functions declared before it, so a l
   expectErrorKind("fn F() : Bool => 1 is G; fn G() : I32 => 1; 0", "InvalidTerm");
 });
 
-test("interpretTuff: fn Wrapper() => { let x = 1; this } Wrapper().x is I32 returns Ok(1), since the field is a plain number, which is I32", () => {
-  expect(interpretTuff("fn Wrapper() => { let x = 1; this } Wrapper().x is I32")).toEqual(ok(1));
+test("interpretTuff: fn Wrapper() => { let x = 1; this } Wrapper().x is I32 is a TypeMismatch error, since a function with an omitted return type may not return a record", () => {
+  expectErrorKind("fn Wrapper() => { let x = 1; this } Wrapper().x is I32", "TypeMismatch");
 });

@@ -60,9 +60,13 @@ function blockResult(statements: Statement[], result: Expr, env: Env): Result<ST
   return inner.ok ? typeOf(result, inner.value, RULES) : inner;
 }
 
-// A declared result type must match the body's value; a Void result must be the Void value. An omitted type accepts any value.
+// A declared result type must match the body's value; a Void result must be the Void value. An omitted type accepts any value except a record.
 function checkResult(result: SType, returns: SType | undefined, location: ErrorWhere): Result<undefined, TuffError> {
-  if (returns === undefined || result.kind === "unknown") {
+  if (returns === undefined) {
+    return result.kind === "record" ? typeMismatchAt(location, "a number, Bool, or Void result", describeType(result)) : ok(undefined);
+  }
+
+  if (result.kind === "unknown") {
     return ok(undefined);
   }
 

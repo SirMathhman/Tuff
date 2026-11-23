@@ -15,6 +15,18 @@ test("interpretTuff: an undefined name inside an untaken while body is reported"
   expectErrorKind("let x = 1; while (false) { y = 2; } x", "UndefinedName");
 });
 
+test("interpretTuff: fn W() : I32 => { let x = 1; this } 0 is a TypeMismatch error, since a declared scalar result rejects a record", () => {
+  expectErrorKind("fn W() : I32 => { let x = 1; this } 0", "TypeMismatch");
+});
+
+test("interpretTuff: fn W() => { let x = 1; this } W().x is U8 is a TypeMismatch error, since a function with an omitted return type may not return a record", () => {
+  expectErrorKind("fn W() => { let x = 1; this } W().x is U8", "TypeMismatch");
+});
+
+test("interpretTuff: fn W() => { let x = 1; this } W().y is a TypeMismatch error, since a function with an omitted return type may not return a record", () => {
+  expectErrorKind("fn W() => { let x = 1; this } W().y", "TypeMismatch");
+});
+
 test("interpretTuff: a function body whose value differs from its return type is reported even when the function is never called", () => {
   expectErrorKind("fn f() : Bool => 1I32; 1", "TypeMismatch");
 });
