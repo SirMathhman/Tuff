@@ -427,7 +427,22 @@ interface VoidNode {
   kind: "void";
 }
 
+/**
+ * A type test, such as value is Type: true when the value has the annotated type.
+ */
+interface IsNode {
+  /** The expression kind: always is. */
+  kind: "is";
+  /** The value being tested. */
+  value: Expr;
+  /** The type the value is tested against. */
+  annotation: Annotation;
+  /** Where the is keyword appears. */
+  where: ErrorWhere;
+}
+
 export type Expr =
+  | IsNode
   | VoidNode
   | ThisNode
   | CallNode

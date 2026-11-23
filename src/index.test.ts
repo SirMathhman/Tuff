@@ -451,3 +451,19 @@ test("interpretTuff: a body result past the parameter's type range is an Integer
     "IntegerOutOfRange",
   );
 });
+
+test("interpretTuff: 2U8 is U8 returns Ok(1)", () => {
+  expect(interpretTuff("2U8 is U8")).toEqual(ok(1));
+});
+
+test("interpretTuff: 2 is U8 returns Ok(0), since a plain number is not a sized integer", () => {
+  expect(interpretTuff("2 is U8")).toEqual(ok(0));
+});
+
+test("interpretTuff: a Void value cannot be tested with is, a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} f() is I32", "TypeMismatch");
+});
+
+test("interpretTuff: testing against an undeclared struct name is an InvalidTerm error", () => {
+  expectErrorKind("2 is Q", "InvalidTerm");
+});

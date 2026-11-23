@@ -10,6 +10,7 @@ import {
   type Expr,
   type Link,
   type LogicalOp,
+  type Annotation,
 } from "../ast.ts";
 import {
   type Integer,
@@ -21,11 +22,12 @@ import {
   typeName,
   asNumber,
   asBoolean,
+  isVoid,
 } from "./values.ts";
 import { apply, applyInteger } from "./operators/operators.ts";
-import { findCell } from "./bindings.ts";
+import { findCell, matchesAnnotation, structTableOf } from "./bindings.ts";
 import { evaluateBlock } from "./statements.ts";
-import { bitwiseOutOfRangeAt, divisionByZeroAt, integerOutOfRangeAt, resultTooLargeAt, typeMismatchAt, useAfterMoveAt } from "../error-builders.ts";
+import { bitwiseOutOfRangeAt, divisionByZeroAt, integerOutOfRangeAt, resultTooLargeAt, typeMismatchAt, undeclaredTypeAt, useAfterMoveAt } from "../error-builders.ts";
 import { type EvalRule } from "./bindings.ts";
 import { evaluateCall } from "./calls.ts";
 import { evaluateConstruct, evaluateArray, evaluateIndex, evaluateRecord, evaluateField } from "./containers.ts";
@@ -370,8 +372,28 @@ function evaluateThis(where: ErrorWhere, scope: Scope | undefined): Result<Value
   });
 }
 
+// A type test: the struct name must be declared, a Void value is not a type, and otherwise the answer is whether the value matches.
+function evaluateIs(value: Expr, annotation: Annotation, where: ErrorWhere, scope: Scope | undefined, evaluateRule: EvalRule): Result<Value, TuffError> {
+  if (typeof annotation !== "string" && annotation.kind === "struct" && !structTableOf(scope).has(annotation.name)) {
+    return undeclaredTypeAt(where, annotation.name);
+  }
+
+  const operand = evaluateRule(value, scope);
+
+  if (!operand.ok) {
+    return operand;
+  }
+
+  if (isVoid(operand.value)) {
+    return typeMismatchAt(where, "a value other than Void", "a Void");
+  }
+
+  return ok(matchesAnnotation(operand.value, annotation));
+}
+
 // One rule per expression kind. The interface makes the table cover every kind.
 interface KindRules {
+  is: KindRule<"is">;
   void: KindRule<"void">;
   this: KindRule<"this">;
   call: KindRule<"call">;
@@ -397,6 +419,7 @@ interface KindRules {
 }
 
 const RULES: KindRules = {
+  is: (expr, scope) => evaluateIs(expr.value, expr.annotation, expr.where, scope, evaluate),
   void: () => ok<Value>({ kind: "void" }),
   this: (expr, scope) => evaluateThis(expr.where, scope),
   call: (expr, scope) =>

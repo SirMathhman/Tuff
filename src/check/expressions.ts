@@ -1,6 +1,6 @@
 import { type CompareOp, type Expr, type Link, type RecordField, type Statement } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
-import { fieldNotFoundAt, immutableAssignmentAt, missingFieldAt, typeMismatchAt, undefinedNameAt, undefinedStructAt } from "../error-builders.ts";
+import { fieldNotFoundAt, immutableAssignmentAt, missingFieldAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt, undefinedStructAt } from "../error-builders.ts";
 import { type Env, lookupFrame, visibleFrames, withTarget } from "./env.ts";
 import { type FunctionType, UNKNOWN, compatible, describeType, fieldTypes, fromAnnotation, isUnsigned, matchesAnnotationType, scalarType, signatureOf, type SType } from "./types.ts";
 
@@ -124,6 +124,20 @@ function typeOfStructured(expr: Expr, env: Env, rules: CheckRules): Result<SType
 
   if (expr.kind === "field") {
     return fieldType(expr.target, expr.name, expr.where, env, rules);
+  }
+
+  if (expr.kind === "is") {
+    if (typeof expr.annotation !== "string" && expr.annotation.kind === "struct" && !env.structs.has(expr.annotation.name)) {
+      return undeclaredTypeAt(expr.where, expr.annotation.name);
+    }
+
+    const operand = typeOf(expr.value, env, rules);
+
+    if (!operand.ok) {
+      return operand;
+    }
+
+    return operand.value.kind === "void" ? typeMismatchAt(expr.where, "a value other than Void", "a Void") : ok({ kind: "bool" });
   }
 
   if (expr.kind === "call") {

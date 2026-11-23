@@ -13,6 +13,7 @@ import {
   type ParseRules,
 } from "../parse-errors.ts";
 import { parseFactor } from "./primary.ts";
+import { parseAnnotation } from "../annotations.ts";
 
 // Grammar, implemented by the functions below:
 //   program   := body
@@ -147,6 +148,24 @@ function parseComparison(
 
   if (!left.ok) {
     return left;
+  }
+
+  if (textAt(tokens, left.value.next) === "is") {
+    const annotation = parseAnnotation(tokens, left.value.next + 1);
+
+    if (!annotation.ok) {
+      return annotation;
+    }
+
+    return ok({
+      value: {
+        kind: "is",
+        value: left.value.value,
+        annotation: annotation.value.annotation,
+        where: whereAt(tokens, left.value.next),
+      },
+      next: annotation.value.next,
+    });
   }
 
   const op = comparisonAt(textAt(tokens, left.value.next));
