@@ -467,3 +467,19 @@ test("interpretTuff: a Void value cannot be tested with is, a TypeMismatch error
 test("interpretTuff: testing against an undeclared struct name is an InvalidTerm error", () => {
   expectErrorKind("2 is Q", "InvalidTerm");
 });
+
+test("interpretTuff: a type test does not move an array name, so a[0] after it returns Ok(1)", () => {
+  expect(interpretTuff("let a : [I32; 2] = [1I32, 2I32]; let b : Bool = a is [I32; 2]; a[0]")).toEqual(ok(1));
+});
+
+test("interpretTuff: a type test does not move a struct name, so p.x after it returns Ok(1)", () => {
+  expect(interpretTuff("struct P { x : I32 } let p : P = P { x : 1I32 }; let b = p is P; p.x")).toEqual(ok(1));
+});
+
+test("interpretTuff: an array name survives two type tests in one expression, returning Ok(1)", () => {
+  expect(interpretTuff("let a : [I32; 2] = [1I32, 2I32]; a is [I32; 2] && a is [I32; 2]")).toEqual(ok(1));
+});
+
+test("the static check reports no UseAfterMove for a type test followed by an array read", () => {
+  expect(interpretTuff("let a : [I32; 2] = [1I32, 2I32]; let b : Bool = a is [I32; 2]; a[0]")).not.toEqual(expect.objectContaining({ ok: false, error: expect.objectContaining({ kind: "UseAfterMove" }) }));
+});
