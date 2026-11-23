@@ -1,4 +1,4 @@
-import { type CompareOp, type Link } from "../ast.ts";
+import { type CompareOp, type Link } from "../../ast.ts";
 
 // Each operator is listed once. The Record type makes the compiler reject a missing operator.
 // Numbers are safe integers, and bitwise operators treat them as 32-bit values.

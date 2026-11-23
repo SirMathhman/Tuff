@@ -1,0 +1,278 @@
+import { expect, test } from "bun:test";
+import { interpretTuff } from "../index.ts";
+import { ok } from "../errors.ts";
+import { expectErrorKind } from "../test-support.ts";
+
+test("interpretTuff assigning to a name declared without mut is an ImmutableAssignment error", () => {
+  expectErrorKind("let x = 0; x = 1; x", "ImmutableAssignment");
+});
+
+test("interpretTuff assigning to an undeclared name is an UndefinedName error", () => {
+  expectErrorKind("x = 1; x", "UndefinedName");
+});
+
+test("interpretTuff: true || undeclared short-circuits and returns Ok(1)", () => {
+  expect(interpretTuff("true || undeclared")).toEqual(ok(1));
+});
+
+test("interpretTuff: a non-ASCII character is its code point: 'é' returns Ok(233)", () => {
+  expect(interpretTuff("'é'")).toEqual(ok(233));
+});
+
+test("interpretTuff: a struct with I32 fields, built with I32 values, returns the sum of its fields", () => {
+  expect(
+    interpretTuff(
+      "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3I32, y : 4I32 }; pt.x + pt.y",
+    ),
+  ).toEqual(ok(7));
+});
+
+test("interpretTuff: a struct constructor with plain number fields is a TypeMismatch error", () => {
+  expectErrorKind(
+    "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y",
+    "TypeMismatch",
+  );
+});
+
+test("interpretTuff: a struct keeps its struct name when one of its fields is written", () => {
+  expect(
+    interpretTuff(
+      "struct Point { mut x : I32, y : I32 } let mut p : Point = Point { x : 1I32, y : 2I32 }; p.x = 5I32; let q : Point = p; q.x",
+    ),
+  ).toEqual(ok(5));
+});
+
+test("interpretTuff: an anonymous record does not match a struct annotation even with the same fields", () => {
+  expectErrorKind(
+    "struct Point { mut x : I32, y : I32 } let mut p : Point = Point { x : 1I32, y : 2I32 }; p.x = 5I32; let q : Point = { x : 5I32, y : 2I32 }; 1",
+    "TypeMismatch",
+  );
+});
+
+test("interpretTuff: assigning a struct field the declaration does not mark mut is an ImmutableAssignment error", () => {
+  expectErrorKind(
+    "struct Point { mut x : I32, y : I32 } let mut p : Point = Point { x : 1I32, y : 2I32 }; p.y = 5I32; p.y",
+    "ImmutableAssignment",
+  );
+});
+
+test("interpretTuff: assigning a mut struct field through a binding that is not mut is an ImmutableAssignment error", () => {
+  expectErrorKind(
+    "struct P { mut x : I32 } let p : P = P { x : 1I32 }; p.x = 2I32; p.x",
+    "ImmutableAssignment",
+  );
+});
+
+test("interpretTuff: assigning a mut struct field through a mut binding returns the new value", () => {
+  expect(
+    interpretTuff(
+      "struct P { mut x : I32 } let mut p : P = P { x : 1I32 }; p.x = 2I32; p.x",
+    ),
+  ).toEqual(ok(2));
+});
+
+test("interpretTuff: a struct constructor that leaves out a field is a MissingField error", () => {
+  expectErrorKind(
+    "struct Point { x : I32, y : I32 } let pt = Point { x : 3I32 }; pt.x",
+    "MissingField",
+  );
+});
+
+test("interpretTuff: fn add(first : I32, second : I32) : I32 => first + second; add(3I32, 4I32) returns Ok(7)", () => {
+  expect(
+    interpretTuff(
+      "fn add(first : I32, second : I32) : I32 => first + second; add(3I32, 4I32)",
+    ),
+  ).toEqual(ok(7));
+});
+
+test("interpretTuff: a call with the wrong number of arguments is a TypeMismatch error", () => {
+  expectErrorKind(
+    "fn add(first : I32, second : I32) : I32 => first + second; add(3I32)",
+    "TypeMismatch",
+  );
+});
+
+test("interpretTuff: a body whose value differs from the return type is a TypeMismatch error", () => {
+  expectErrorKind("fn f(first : I32) : Bool => first; f(1I32)", "TypeMismatch");
+});
+
+test("interpretTuff: a function body cannot read a name that is not its parameter", () => {
+  expectErrorKind(
+    "fn f(first : I32) : I32 => second; f(1I32)",
+    "UndefinedName",
+  );
+});
+
+test("interpretTuff: a function cannot call itself", () => {
+  expectErrorKind(
+    "fn f(first : I32) : I32 => f(first); f(1I32)",
+    "UndefinedName",
+  );
+});
+
+test("interpretTuff: a function cannot call a function declared after it", () => {
+  expectErrorKind(
+    "fn f(first : I32) : I32 => g(first); fn g(second : I32) : I32 => second; f(1I32)",
+    "UndefinedName",
+  );
+});
+
+test("interpretTuff: two functions with one name are an InvalidTerm error", () => {
+  expectErrorKind(
+    "fn f(first : I32) : I32 => first; fn f(second : I32) : I32 => second; f(1I32)",
+    "InvalidTerm",
+  );
+});
+
+test("interpretTuff: a struct type as a parameter is an InvalidTerm error", () => {
+  expectErrorKind(
+    "struct P { x : I32 } fn f(p : P) : I32 => 1I32; f(P { x : 1I32 })",
+    "InvalidTerm",
+  );
+});
+
+test("interpretTuff: a function body without a closing ';' is an InvalidTerm error", () => {
+  expectErrorKind("fn f(first : I32) : I32 => first f(1I32)", "InvalidTerm");
+});
+
+test("interpretTuff: a let holding &add calls it, returning Ok(7)", () => {
+  expect(
+    interpretTuff(
+      "fn add(first : I32, second : I32) : I32 => first + second; let foo : &(I32, I32) => I32 = &add; foo(3I32, 4I32)",
+    ),
+  ).toEqual(ok(7));
+});
+
+test("interpretTuff: a function value passed as a parameter is called in the body, returning Ok(7)", () => {
+  expect(
+    interpretTuff(
+      "fn add(first : I32, second : I32) : I32 => first + second; fn apply(g : &(I32, I32) => I32, a : I32, b : I32) : I32 => g(a, b); apply(&add, 3I32, 4I32)",
+    ),
+  ).toEqual(ok(7));
+});
+
+test("interpretTuff: a mut function let can be reassigned to another function of the same type, returning Ok(3)", () => {
+  expect(
+    interpretTuff(
+      "fn add(first : I32, second : I32) : I32 => first + second; fn sub(first : I32, second : I32) : I32 => first - second; let mut foo : &(I32, I32) => I32 = &add; foo = &sub; foo(5I32, 2I32)",
+    ),
+  ).toEqual(ok(3));
+});
+
+test("interpretTuff: a function whose signature differs from its let annotation is a TypeMismatch error", () => {
+  expectErrorKind(
+    "fn add(first : I32, second : I32) : I32 => first + second; let foo : &(Bool) => I32 = &add; 1",
+    "TypeMismatch",
+  );
+});
+
+test("interpretTuff: a function value as the program result is a TypeMismatch error", () => {
+  expectErrorKind(
+    "fn add(first : I32, second : I32) : I32 => first + second; &add",
+    "TypeMismatch",
+  );
+});
+
+test("interpretTuff: a struct with fields named decl and visible is still a record, returning Ok(1)", () => {
+  expect(
+    interpretTuff(
+      "struct P { decl : I32, visible : I32 } let p : P = P { decl : 1I32, visible : 2I32 }; p.decl",
+    ),
+  ).toEqual(ok(1));
+});
+
+test("interpretTuff: &name of a name that is neither bound nor declared is an UndefinedName error", () => {
+  expectErrorKind(
+    "fn add(first : I32, second : I32) : I32 => first + second; &missing",
+    "UndefinedName",
+  );
+});
+
+test("interpretTuff: passing a function value whose signature differs from a function-typed parameter is a TypeMismatch error", () => {
+  expectErrorKind(
+    "fn add(first : I32, second : I32) : I32 => first + second; fn apply(g : &(Bool) => I32) : I32 => 1I32; apply(&add)",
+    "TypeMismatch",
+  );
+});
+
+test("interpretTuff: a let annotated with a nested function type is an InvalidTerm error", () => {
+  expectErrorKind("let foo : &(&(I32) => I32) => I32 = 1I32; 1", "InvalidTerm");
+});
+
+test("interpretTuff: this.x = 1; on a binding not declared mut is an ImmutableAssignment error", () => {
+  expectErrorKind("let x = 0; this.x = 1; x", "ImmutableAssignment");
+});
+
+test("interpretTuff: fn get() => { return 1; } get() returns Ok(1)", () => {
+  expect(interpretTuff("fn get() => { return 1; } get()")).toEqual(ok(1));
+});
+
+test("interpretTuff: a return inside an if leaves the function before the rest of its body", () => {
+  expect(interpretTuff("fn f(v : I32) : I32 => { if (v == 1I32) { return 10I32; } 20I32 } f(1I32)")).toEqual(ok(10));
+});
+
+test("interpretTuff: a return value that differs from an annotated return type is a TypeMismatch error", () => {
+  expectErrorKind("fn get() : Bool => { return 1; } get()", "TypeMismatch");
+});
+
+test("interpretTuff: a return outside any function body is a ReturnOutsideFunction error", () => {
+  expectErrorKind("let x = 1; return x;", "ReturnOutsideFunction");
+});
+
+test("interpretTuff: a function body that ends without a return gives 0", () => {
+  expect(interpretTuff("fn f() => { let a = 1; } f()")).toEqual(ok(0));
+});
+
+test("interpretTuff: a function body that is not a block needs ';' before the next term, an InvalidTerm error", () => {
+  expectErrorKind("struct P { x : I32 } fn f() => P { x : 1I32 } 1", "InvalidTerm");
+});
+
+test("interpretTuff: a function body that is not a block and ends with ';' returns Ok(1)", () => {
+  expect(interpretTuff("struct P { x : I32 } fn f() => P { x : 1I32 }; 1")).toEqual(ok(1));
+});
+
+test("interpretTuff: a block body with return gives Ok(1) with or without a trailing ';'", () => {
+  expect(interpretTuff("fn f() => { return 1; } f()")).toEqual(ok(1));
+  expect(interpretTuff("fn f() => { return 1; }; f()")).toEqual(ok(1));
+});
+
+test("interpretTuff: an unannotated function passed where a function type is expected is a TypeMismatch error", () => {
+  expectErrorKind("fn k() => 5I32; fn g(h : &() => I32) : I32 => h(); g(&k)", "TypeMismatch");
+});
+
+test("interpretTuff: an empty function body is an InvalidTerm error", () => {
+  expectErrorKind("fn f() => {} f()", "InvalidTerm");
+});
+
+test("interpretTuff: fn doNothing() : Void => {} doNothing() returns Ok(0)", () => {
+  expect(interpretTuff("fn doNothing() : Void => {} doNothing()")).toEqual(ok(0));
+});
+
+test("interpretTuff: a number returned from a Void function is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => 1I32; f()", "TypeMismatch");
+});
+
+test("interpretTuff: using a Void result in arithmetic is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} f() + 1", "TypeMismatch");
+});
+
+test("interpretTuff: let x = f(); where f returns Void is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} let x = f(); x", "TypeMismatch");
+});
+
+test("interpretTuff: an array element that is a Void value is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} [f()]", "TypeMismatch");
+});
+
+test("interpretTuff: let x : Void = f(); 1 is an InvalidTerm error that does not mention struct", () => {
+  const result = interpretTuff("fn f() : Void => {} let x : Void = f(); 1");
+
+  expect(result.ok).toBe(false);
+  expect(!result.ok && result.error.kind).toBe("InvalidTerm");
+  expect(!result.ok && result.error.fix).not.toContain("struct");
+});
+
+test("interpretTuff: comparing two Void values is a TypeMismatch error", () => {
+  expectErrorKind("fn f() : Void => {} fn g() : Void => {} f() == g()", "TypeMismatch");
+});

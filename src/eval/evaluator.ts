@@ -22,14 +22,14 @@ import {
   asNumber,
   asBoolean,
 } from "./values.ts";
-import { apply, applyInteger } from "./operators.ts";
+import { apply, applyInteger } from "./operators/operators.ts";
 import { findCell } from "./bindings.ts";
 import { evaluateBlock } from "./statements.ts";
 import { bitwiseOutOfRangeAt, divisionByZeroAt, integerOutOfRangeAt, resultTooLargeAt, typeMismatchAt, useAfterMoveAt } from "../error-builders.ts";
 import { type EvalRule } from "./bindings.ts";
 import { evaluateCall } from "./calls.ts";
 import { evaluateConstruct, evaluateArray, evaluateIndex, evaluateRecord, evaluateField } from "./containers.ts";
-import { evaluateCompare } from "./compare.ts";
+import { evaluateCompare } from "./operators/compare.ts";
 import { evaluateRef, evaluateDeref } from "./references.ts";
 
 // Runs a list of statements, returning the scope they leave behind.

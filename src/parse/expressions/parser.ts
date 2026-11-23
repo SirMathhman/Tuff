@@ -1,17 +1,17 @@
-import { textAt, type Token } from "../lex/tokenizer.ts";
+import { textAt, type Token } from "../../lex/tokenizer.ts";
 import {
   ok,
-} from "../errors.ts";
+} from "../../errors.ts";
 import {
   type CompareOp,
   type Link,
   type LogicalOp,
-} from "../ast.ts";
+} from "../../ast.ts";
 import {
   whereAt,
   type Parse,
   type ParseRules,
-} from "./parse-errors.ts";
+} from "../parse-errors.ts";
 import { parseFactor } from "./primary.ts";
 
 // Grammar, implemented by the functions below:

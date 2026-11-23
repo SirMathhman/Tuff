@@ -1,6 +1,6 @@
-import { textAt, type Token } from "../lex/tokenizer.ts";
-import { ok } from "../errors.ts";
-import { invalidAt, type Parse, type ExprRule } from "./parse-errors.ts";
+import { textAt, type Token } from "../../lex/tokenizer.ts";
+import { ok } from "../../errors.ts";
+import { invalidAt, type Parse, type ExprRule } from "../parse-errors.ts";
 
 /**
  * Parses the parenthesized condition that follows an if keyword.

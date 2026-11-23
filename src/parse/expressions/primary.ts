@@ -1,11 +1,11 @@
-import { textAt, type Token } from "../lex/tokenizer.ts";
+import { textAt, type Token } from "../../lex/tokenizer.ts";
 import {
   ok,
-} from "../errors.ts";
+} from "../../errors.ts";
 import {
   type Expr,
-} from "../ast.ts";
-import { isDigits, isIdentifier } from "../lex/tokenizer.ts";
+} from "../../ast.ts";
+import { isDigits, isIdentifier } from "../../lex/tokenizer.ts";
 import {
   whereAt,
   invalidAt,
@@ -14,8 +14,8 @@ import {
   MAX_NESTING_DEPTH,
   type Parse,
   type ParseRules,
-} from "./parse-errors.ts";
-import { blockBody } from "./statements.ts";
+} from "../parse-errors.ts";
+import { blockBody } from "../statements.ts";
 import { parseString, parseIf, parseArray, parseCall, isRecordLiteral, parseFields, parseRef, literalAt } from "./literals.ts";
 
 /**

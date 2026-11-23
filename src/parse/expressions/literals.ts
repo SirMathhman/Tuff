@@ -1,15 +1,15 @@
-import { textAt, type Token } from "../lex/tokenizer.ts";
+import { textAt, type Token } from "../../lex/tokenizer.ts";
 import {
   ok,
   type Result,
   type TuffError,
-} from "../errors.ts";
+} from "../../errors.ts";
 import {
   INT_RANGES,
   type Expr,
   type RecordField,
-} from "../ast.ts";
-import { intLiteralType, isIdentifier } from "../lex/tokenizer.ts";
+} from "../../ast.ts";
+import { intLiteralType, isIdentifier } from "../../lex/tokenizer.ts";
 import {
   whereAt,
   invalidAt,
@@ -17,9 +17,9 @@ import {
   MAX_NESTING_DEPTH,
   type Parse,
   type ParseRules,
-} from "./parse-errors.ts";
+} from "../parse-errors.ts";
 import { parseCondition } from "./conditions.ts";
-import { emptyArrayAt, integerOutOfRangeAt } from "../error-builders.ts";
+import { emptyArrayAt, integerOutOfRangeAt } from "../../error-builders.ts";
 
 export const ESCAPES: [string, string][] = [
   ["\\", "\\"],

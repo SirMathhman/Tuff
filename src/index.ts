@@ -5,7 +5,7 @@ import {
 } from "./errors.ts";
 import { tokenize } from "./lex/tokenizer.ts";
 import { invalidAt, whereAt } from "./parse/parse-errors.ts";
-import { parseExpr } from "./parse/parser.ts";
+import { parseExpr } from "./parse/expressions/parser.ts";
 import { blockBody } from "./parse/statements.ts";
 import { evaluate } from "./eval/evaluator.ts";
 import { isFunction, isInteger, isRecord, isVoid, type Scope } from "./eval/values.ts";

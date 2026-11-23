@@ -3,21 +3,21 @@ import {
   type ErrorWhere,
   type Result,
   type TuffError,
-} from "../errors.ts";
+} from "../../errors.ts";
 import {
   type CompareOp,
   type Expr,
-} from "../ast.ts";
+} from "../../ast.ts";
 import {
   type Scope,
   type Value,
   isInteger,
   typeName,
   asNumber,
-} from "./values.ts";
+} from "../values.ts";
 import { numericCompare } from "./operators.ts";
-import { typeMismatchAt } from "../error-builders.ts";
-import { type EvalRule } from "./bindings.ts";
+import { typeMismatchAt } from "../../error-builders.ts";
+import { type EvalRule } from "../bindings.ts";
 
 // Sized integers compare only with a value of their own type.
 /**

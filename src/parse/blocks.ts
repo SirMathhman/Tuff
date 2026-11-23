@@ -11,7 +11,7 @@ import {
   MAX_NESTING_DEPTH,
   type ExprRule,
 } from "./parse-errors.ts";
-import { parseCondition } from "./conditions.ts";
+import { parseCondition } from "./expressions/conditions.ts";
 import { type StatementParsed } from "./parse-errors.ts";
 
 /** A parsed statement list and the index after it. */
