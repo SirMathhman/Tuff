@@ -1,11 +1,8 @@
 import { textAt, type Token } from "./tokenizer.ts";
 import { ok, type Result, type TuffError } from "../errors.ts";
 import {
-  INT_TYPES,
   type Annotation,
   type Expr,
-  type Link,
-  type ScalarAnnotation,
   type Statement,
 } from "../ast.ts";
 import { intLiteralType, isDigits, isIdentifier } from "./tokenizer.ts";
@@ -18,11 +15,10 @@ import {
   type ExprRule,
 } from "./parse-errors.ts";
 import { parseCondition } from "./conditions.ts";
-
-interface StatementParsed {
-  statement: Statement;
-  next: number;
-}
+import { parseAnnotation } from "./annotations.ts";
+import { parseStatementValue, parseAssign, parseCompoundAssign, isElementAssign, isDerefAssign, parseDerefAssign, parseElementAssign, isFieldAssign, isThisCompound, isThisAssign, parseFieldAssign, isCompoundAssign } from "./assignments.ts";
+import { type StatementParsed } from "./parse-errors.ts";
+import { closingOf } from "./tokenizer.ts";
 
 interface StatementsParsed {
   statements: Statement[];
@@ -44,213 +40,7 @@ type OneStatementRule = (
   expr: ExprRule,
   statementsRule: StatementsRule,
 ) => Result<StatementParsed, TuffError>;
-
-function parseStatementValue(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  expr: ExprRule,
-  keyword: string,
-): Parse {
-  const value = expr(tokens, pos, depth);
-
-  if (!value.ok) {
-    return value;
-  }
-
-  if (textAt(tokens, value.value.next) !== ";") {
-    return invalidAt(
-      tokens,
-      value.value.next,
-      "';' after the value",
-      `End the ${keyword} with ';'.`,
-    );
-  }
-
-  return ok({ value: value.value.value, next: value.value.next + 1 });
-}
-
-function scalarAnnotationAt(
-  text: string | undefined,
-): ScalarAnnotation | undefined {
-  return text === "Bool"
-    ? "Bool"
-    : INT_TYPES.find((candidate) => candidate === text);
-}
-
-/**
- * Reports whether a token can name a struct: an identifier that starts with a capital letter.
- * @param text - The token to test.
- * @returns True when the token starts with A to Z and is a valid name.
- */
-export function isStructName(text: string): boolean {
-  return isIdentifier(text) && text.charAt(0) >= "A" && text.charAt(0) <= "Z";
-}
-
-/**
- * A parsed let annotation.
- */
-export interface AnnotationParsed {
-  /** The type the annotation names. */
-  annotation: Annotation;
-  /** The index just after the annotation. */
-  next: number;
-}
-
 // A function type such as &(I32, I32) => I32: scalar parameter types in parentheses, then a scalar result type.
-function parseFunctionAnnotation(
-  tokens: Token[],
-  start: number,
-): Result<AnnotationParsed, TuffError> {
-  if (textAt(tokens, start + 1) !== "(") {
-    return invalidAt(
-      tokens,
-      start + 1,
-      "'(' after '&'",
-      "Write a function type as &(Type, Type) => Type.",
-    );
-  }
-
-  const params: ScalarAnnotation[] = [];
-  let next = start + 2;
-
-  if (textAt(tokens, next) !== ")") {
-    let more = true;
-
-    while (more) {
-      const param = scalarAnnotationAt(textAt(tokens, next));
-
-      if (param === undefined) {
-        return invalidAt(
-          tokens,
-          next,
-          "a sized integer type or Bool",
-          "Write each parameter type of a function type as a sized integer or Bool.",
-        );
-      }
-
-      params.push(param);
-      next += 1;
-      more = textAt(tokens, next) === ",";
-      next = more ? next + 1 : next;
-    }
-  }
-
-  if (textAt(tokens, next) !== ")") {
-    return invalidAt(
-      tokens,
-      next,
-      "')' after the parameter types",
-      "Close the parameter types with ')'.",
-    );
-  }
-
-  if (textAt(tokens, next + 1) !== "=>") {
-    return invalidAt(
-      tokens,
-      next + 1,
-      "'=>' before the result type",
-      "Write the result type after '=>', such as &(I32) => I32.",
-    );
-  }
-
-  const returns = scalarAnnotationAt(textAt(tokens, next + 2));
-
-  if (returns === undefined) {
-    return invalidAt(
-      tokens,
-      next + 2,
-      "a sized integer type or Bool",
-      "Write the result type of a function type as a sized integer or Bool.",
-    );
-  }
-
-  return ok({
-    annotation: { kind: "function", params, returns },
-    next: next + 3,
-  });
-}
-
-/**
- * Parses a type annotation: a scalar type, an array type [Type; length], or a struct name.
- * @param tokens - The token list being parsed.
- * @param start - The index of the first token of the annotation.
- * @returns The annotation and the index after it, or a structured error.
- */
-export function parseAnnotation(
-  tokens: Token[],
-  start: number,
-): Result<AnnotationParsed, TuffError> {
-  if (textAt(tokens, start) === "&") {
-    return parseFunctionAnnotation(tokens, start);
-  }
-
-  if (textAt(tokens, start) !== "[") {
-    const scalar = scalarAnnotationAt(textAt(tokens, start));
-
-    if (scalar !== undefined) {
-      return ok({ annotation: scalar, next: start + 1 });
-    }
-
-    const name = textAt(tokens, start);
-
-    if (isStructName(name)) {
-      return ok({ annotation: { kind: "struct", name }, next: start + 1 });
-    }
-
-    return invalidAt(
-      tokens,
-      start,
-      "a type such as U8, Bool, [Bool; 3], or a struct name",
-      "Write a sized integer type, Bool, [Type; length], or a struct name that starts with a capital letter after ':'.",
-    );
-  }
-
-  const element = scalarAnnotationAt(textAt(tokens, start + 1));
-
-  if (element === undefined) {
-    return invalidAt(
-      tokens,
-      start + 1,
-      "an element type such as U8 or Bool",
-      "Write a sized integer type or Bool as the element type.",
-    );
-  }
-
-  if (textAt(tokens, start + 2) !== ";") {
-    return invalidAt(
-      tokens,
-      start + 2,
-      "';' after the element type",
-      "Write the array type as [Type; length].",
-    );
-  }
-
-  const length = textAt(tokens, start + 3);
-
-  if (!isDigits(length)) {
-    return invalidAt(
-      tokens,
-      start + 3,
-      "the number of elements",
-      "Write the number of elements after ';'.",
-    );
-  }
-
-  if (textAt(tokens, start + 4) !== "]") {
-    return invalidAt(
-      tokens,
-      start + 4,
-      "']' after the length",
-      "Close the array type with ']'.",
-    );
-  }
-
-  return ok({
-    annotation: { kind: "array", element, length: Number(length) },
-    next: start + 5,
-  });
-}
 
 function parseLet(
   tokens: Token[],
@@ -319,74 +109,7 @@ function parseLet(
   });
 }
 
-function parseAssign(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  expr: ExprRule,
-): Result<StatementParsed, TuffError> {
-  const name = textAt(tokens, pos) ?? "";
-  const value = parseStatementValue(tokens, pos + 2, depth, expr, "assignment");
-
-  if (!value.ok) {
-    return value;
-  }
-
-  return ok({
-    statement: {
-      kind: "assign",
-      name,
-      value: value.value.value,
-      where: whereAt(tokens, pos),
-    },
-    next: value.value.next,
-  });
-}
-
 // x op= value; reads x, applies op, and assigns the result: the same as x = x op value;.
-function parseCompoundAssign(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  expr: ExprRule,
-): Result<StatementParsed, TuffError> {
-  const op = compoundOpAt(textAt(tokens, pos + 1));
-
-  if (op === undefined) {
-    return invalidAt(
-      tokens,
-      pos + 1,
-      "a compound operator",
-      "Use +=, -=, *=, or /=.",
-    );
-  }
-
-  const value = parseStatementValue(tokens, pos + 2, depth, expr, "assignment");
-
-  if (!value.ok) {
-    return value;
-  }
-
-  const name = textAt(tokens, pos);
-  const where = whereAt(tokens, pos);
-  const read = { kind: "reference" as const, name, where };
-  const link = {
-    op,
-    operand: value.value.value,
-    where: whereAt(tokens, pos + 1),
-  };
-
-  return ok({
-    statement: {
-      kind: "assign",
-      name,
-      value: { kind: "chain", first: read, links: [link] },
-      where,
-    },
-    next: value.value.next,
-  });
-}
-
 // The "(condition)" after if or while, then its body.
 interface ConditionBody {
   condition: Expr;
@@ -461,173 +184,11 @@ function parseWhile(
 }
 
 // An assignment to one element, as in array[0] = 5; : a name, a bracketed index, and "=".
-function isElementAssign(tokens: Token[], pos: number): boolean {
-  if (!isIdentifier(textAt(tokens, pos)) || textAt(tokens, pos + 1) !== "[") {
-    return false;
-  }
-
-  const closing = closingOf(tokens, pos + 1, "[", "]");
-
-  return closing !== undefined && textAt(tokens, closing + 1) === "=";
-}
-
 // A write through a reference: *name = expr;
-function isDerefAssign(tokens: Token[], pos: number): boolean {
-  return (
-    textAt(tokens, pos) === "*" &&
-    isIdentifier(textAt(tokens, pos + 1)) &&
-    textAt(tokens, pos + 2) === "="
-  );
-}
-
-function parseDerefAssign(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  expr: ExprRule,
-): Result<StatementParsed, TuffError> {
-  const value = parseStatementValue(tokens, pos + 3, depth, expr, "assignment");
-
-  if (!value.ok) {
-    return value;
-  }
-
-  return ok({
-    statement: {
-      kind: "derefAssign",
-      name: textAt(tokens, pos + 1),
-      value: value.value.value,
-      where: whereAt(tokens, pos),
-    },
-    next: value.value.next,
-  });
-}
-
-function parseElementAssign(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  expr: ExprRule,
-): Result<StatementParsed, TuffError> {
-  const closing = closingOf(tokens, pos + 1, "[", "]") ?? pos + 1;
-  const index = expr(tokens, pos + 2, depth + 1);
-
-  if (!index.ok) {
-    return index;
-  }
-
-  if (index.value.next !== closing) {
-    return invalidAt(
-      tokens,
-      index.value.next,
-      "']' after the index",
-      "Close the index with ']'.",
-    );
-  }
-
-  const value = parseStatementValue(
-    tokens,
-    closing + 2,
-    depth,
-    expr,
-    "element assignment",
-  );
-
-  if (!value.ok) {
-    return value;
-  }
-
-  return ok({
-    statement: {
-      kind: "element",
-      name: textAt(tokens, pos),
-      index: index.value.value,
-      value: value.value.value,
-      where: whereAt(tokens, pos),
-    },
-    next: value.value.next,
-  });
-}
-
-function compoundOpAt(token: string | undefined): Link["op"] | undefined {
-  return token === "+="
-    ? "+"
-    : token === "-="
-      ? "-"
-      : token === "*="
-        ? "*"
-        : token === "/="
-          ? "/"
-          : undefined;
-}
-
 // A field assignment such as pt.x = 5; : a name, a field name, and "=" after the dot.
-function isFieldAssign(tokens: Token[], pos: number): boolean {
-  return (
-    isIdentifier(textAt(tokens, pos)) &&
-    textAt(tokens, pos + 1) === "." &&
-    isIdentifier(textAt(tokens, pos + 2)) &&
-    textAt(tokens, pos + 3) === "="
-  );
-}
-
 // this.x += 5; (or -=, *=, /=) changes the binding x, exactly as x += 5; does.
-function isThisCompound(tokens: Token[], pos: number): boolean {
-  return (
-    textAt(tokens, pos) === "this" &&
-    textAt(tokens, pos + 1) === "." &&
-    isIdentifier(textAt(tokens, pos + 2)) &&
-    compoundOpAt(textAt(tokens, pos + 3)) !== undefined
-  );
-}
-
 // this.x = 5; assigns the binding x, exactly as x = 5; does.
-function isThisAssign(tokens: Token[], pos: number): boolean {
-  return (
-    textAt(tokens, pos) === "this" &&
-    textAt(tokens, pos + 1) === "." &&
-    isIdentifier(textAt(tokens, pos + 2)) &&
-    textAt(tokens, pos + 3) === "="
-  );
-}
-
-function parseFieldAssign(
-  tokens: Token[],
-  pos: number,
-  depth: number,
-  expr: ExprRule,
-): Result<StatementParsed, TuffError> {
-  const value = parseStatementValue(
-    tokens,
-    pos + 4,
-    depth,
-    expr,
-    "field assignment",
-  );
-
-  if (!value.ok) {
-    return value;
-  }
-
-  return ok({
-    statement: {
-      kind: "fieldAssign",
-      name: textAt(tokens, pos),
-      field: textAt(tokens, pos + 2),
-      value: value.value.value,
-      where: whereAt(tokens, pos),
-    },
-    next: value.value.next,
-  });
-}
-
 // A compound assignment such as x += 1; : a name followed by an operator and "=".
-function isCompoundAssign(tokens: Token[], pos: number): boolean {
-  return (
-    isIdentifier(textAt(tokens, pos)) &&
-    compoundOpAt(textAt(tokens, pos + 1)) !== undefined
-  );
-}
 
 function startsStatement(tokens: Token[], pos: number): boolean {
   const token = textAt(tokens, pos);
@@ -644,36 +205,6 @@ function startsStatement(tokens: Token[], pos: number): boolean {
         isCompoundAssign(tokens, pos) ||
         isFieldAssign(tokens, pos)))
   );
-}
-
-function closingOf(
-  tokens: Token[],
-  open: number,
-  opener: string,
-  closer: string,
-): number | undefined {
-  let level = 0;
-  let index = open;
-
-  while (index < tokens.length) {
-    const token = textAt(tokens, index);
-
-    if (token === opener) {
-      level += 1;
-    }
-
-    if (token === closer) {
-      level -= 1;
-    }
-
-    if (level === 0) {
-      return index;
-    }
-
-    index += 1;
-  }
-
-  return undefined;
 }
 
 function canFollowStatementBlock(token: string | undefined): boolean {

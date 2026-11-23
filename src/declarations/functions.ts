@@ -6,7 +6,8 @@ import {
   type ScalarAnnotation,
 } from "../ast.ts";
 import { invalidAt, type ExprRule, type Parse } from "../parse/parse-errors.ts";
-import { blockBody, parseAnnotation } from "../parse/statements.ts";
+import { blockBody } from "../parse/statements.ts";
+import { parseAnnotation } from "../parse/annotations.ts";
 
 /**
  * The function declarations after the structs, and the index just after them.

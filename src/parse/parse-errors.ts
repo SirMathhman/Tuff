@@ -7,6 +7,7 @@ import {
   type TuffError,
 } from "../errors.ts";
 import { type Expr } from "../ast.ts";
+import { type Statement } from "../ast.ts";
 
 export const MAX_NESTING_DEPTH = 1000;
 
@@ -109,3 +110,14 @@ export function nestingTooDeepAt(
     fix: `Reduce the nesting to at most ${MAX_NESTING_DEPTH} levels.`,
   });
 }
+
+/**
+ * A parsed statement and the index after it.
+ */
+export interface StatementParsed {
+  /** The parsed statement. */
+  statement: Statement;
+  /** The index just after the statement. */
+  next: number;
+}
+

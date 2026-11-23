@@ -181,3 +181,39 @@ export function isIdentifier(text: string): boolean {
     chars.every((char) => isLetterOrUnderscore(char) || isDigit(char))
   );
 }
+
+/**
+ * The index of the closer that matches the opener at a position, counting nested openers, or undefined when it is never closed.
+ * @param tokens - The token list.
+ * @param open - The index of the opening token.
+ * @param opener - The opening token text.
+ * @param closer - The closing token text.
+ * @returns The index of the matching closer, or undefined.
+ */
+export function closingOf(tokens: Token[], open: number, opener: string, closer: string): number | undefined {
+
+let level = 0;
+let index = open;
+
+while (index < tokens.length) {
+  const token = textAt(tokens, index);
+
+  if (token === opener) {
+    level += 1;
+  }
+
+  if (token === closer) {
+    level -= 1;
+  }
+
+  if (level === 0) {
+    return index;
+  }
+
+  index += 1;
+}
+
+return undefined;
+
+}
+

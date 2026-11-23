@@ -2,7 +2,8 @@ import { textAt, isIdentifier, type Token } from "../parse/tokenizer.ts";
 import { ok, type Result, type TuffError } from "../errors.ts";
 import { type StructDecl, type StructField } from "../ast.ts";
 import { invalidAt } from "../parse/parse-errors.ts";
-import { isStructName, parseAnnotation } from "../parse/statements.ts";
+import { isStructName, parseAnnotation } from "../parse/annotations.ts";
+
 // One declaration at pos. Parameters and the return type are scalar types, and the body is one expression.
 // The parameters from pos through the closing ')': name : Type, separated by commas, each name used once.
 // A parameter or return type: a sized integer type or Bool. Struct and array types are not allowed here yet.
