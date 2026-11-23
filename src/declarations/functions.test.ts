@@ -309,3 +309,11 @@ test("interpretTuff: binding a function declared among statements with let is a 
 test("interpretTuff: a reference to a block's name stored by a function declared in that block is a ReferenceEscapes error from the static check, even when the function is never called", () => {
   expectErrorKind("let mut x = 0; let mut r = &x; { let mut z = 0; fn f() => { r = &z; } } x", "ReferenceEscapes");
 });
+
+test("interpretTuff: two Counter records keep separate values, so b.add() once then b.value returns Ok(1)", () => {
+  expect(interpretTuff("fn Counter() => { let mut value = 0; fn add() => { value += 1; } this } let mut a = Counter(); a.add(); a.add(); let mut b = Counter(); b.add(); b.value")).toEqual(ok(1));
+});
+
+test("interpretTuff: reading a field of a binding moved by a whole-name use is a UseAfterMove error", () => {
+  expectErrorKind("let a = [1, 2]; let r = this; let c = a; r.a[0]", "UseAfterMove");
+});

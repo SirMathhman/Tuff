@@ -24,7 +24,7 @@ import {
   valuesOf,
 } from "./values.ts";
 import { findCell, matchesAnnotation, annotationName, structTableOf } from "./bindings.ts";
-import { missingFieldAt, undefinedStructAt, fieldNotFoundAt, referenceEscapesAt, typeMismatchAt } from "../error-builders.ts";
+import { missingFieldAt, undefinedStructAt, fieldNotFoundAt, referenceEscapesAt, typeMismatchAt, useAfterMoveAt } from "../error-builders.ts";
 import { type EvalRule } from "./bindings.ts";
 import { resolveSlot } from "./assignments.ts";
 
@@ -309,9 +309,12 @@ export function evaluateField(
 
     const field = container.fields.get(name);
 
-    return field === undefined
-      ? fieldNotFoundAt(where, name, [...container.fields.keys()])
-      : ok(copyValue(field.value));
+    if (field === undefined) {
+      return fieldNotFoundAt(where, name, [...container.fields.keys()]);
+    }
+
+    // A field shares its binding's cell, so a field of a moved binding is moved too.
+    return field.moved ? useAfterMoveAt({ index: where.index, text: name }) : ok(copyValue(field.value));
   });
 }
 
