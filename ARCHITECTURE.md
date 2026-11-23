@@ -31,7 +31,7 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 - **TuffError**: a structured enum stating what failed, where, why, and how to fix it.
 - **Pure core**: no I/O, no dynamic code evaluation, no reads of ambient state.
 - **Return**: the statement `return value;`, which ends the function body that holds it and gives its value as the call's value. Outside a function body it is an error.
-- **Static check**: the pass that reports every error decidable without running the program, in all code, including code that never runs. It is pure and ends before evaluation starts.
+- **Static check**: the pass that reports every error decidable without running the program, in all code, including code that never runs. It is pure and ends before evaluation starts. It also records each function's result type, which the evaluator reads for `is F`.
 
 ## Structure
 
@@ -41,26 +41,27 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 
 1. Entry points: REPL and file runner. The only layer allowed to do I/O.
 2. Public API: `src/index.ts`, which exports `interpretTuff` and its types. It composes the stages and nothing else.
-3. Stages: `lex/`, then `parse/`, then `declarations/` and `check/`, then `eval/`. Each stage depends only on the core and on the stages beneath it. `check/` needs only the AST, so it sits beside `declarations/`.
-4. Core: `errors.ts` (Result, TuffError, ErrorWhere, describeError), `error-builders.ts` (one constructor per error kind), and `ast.ts` (AST types and the operator set). The core depends on nothing above it.
+3. Stages: `lex/`, then `parse/`, then `declarations/` and `check/`, then `eval/`. Each stage depends only on the core and on the stages beneath it. `check/` and `eval/` each need only the core, so neither sits above the other, and `check/` sits beside `declarations/`.
+4. Core: `errors.ts` (Result, TuffError, ErrorWhere, describeError), `error-builders.ts` (one constructor per error kind), `ast.ts` (AST types and the operator set), and `types.ts` (the static types, shared by the checker and the evaluator). The core depends on nothing above it.
 
 ### Pipeline
 
 1. `lex/tokenizer.ts`: a character scanner that emits typed tokens, each with its kind and text.
 2. `parse/`: `expressions/` parses expressions by precedence (`parser.ts`), primaries and literals (`primary.ts`, `literals.ts`), and the `( expr )` condition (`conditions.ts`). `statements.ts` dispatches statements, `blocks.ts` parses statement lists and branches, `block-ends.ts` finds where a body ends, `assignments.ts` parses assignment statements, `annotations.ts` parses types, and `parse-errors.ts` holds the parser helpers.
 3. `declarations/`: `structs.ts`, then `functions.ts`. They parse the declarations at the start of a program in order, and each takes the expression rule as a parameter.
-4. `check/`: `program.ts` checks each function body, with only the functions declared before it visible, and then the program body. `expressions.ts` gives the static type of an expression, `statements.ts` checks statements and branches, `env.ts` holds the static bindings and the return target, and `types.ts` holds the static types and compatibility. A failed check stops the pipeline before evaluation.
-5. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model and type checks) and `operators/` (operator tables, `compare.ts` for comparison rules, and `promote.ts` for the plain-number default and promotion helpers) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
+4. `check/`: `program.ts` checks each function body, with only the functions declared before it visible, records each function's result type (declared, or inferred from the body), and then checks the program body. `expressions.ts` gives the static type of an expression, `statements.ts` checks statements and branches, and `env.ts` holds the static bindings, the return target, and the result types of earlier functions. A failed check stops the pipeline before evaluation.
+5. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model, and the type tests against core's static types) and `operators/` (operator tables, `compare.ts` for comparison rules, and `promote.ts` for the plain-number default and promotion helpers) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
 
 ### Shared rules
 
 - `ast.ts` holds AST types, so the evaluator depends on the AST rather than on the parser.
 - Each error kind has one constructor in `error-builders.ts`, which every stage calls.
+- Static types live in core's `types.ts`, so the checker and the evaluator's type tests read one set of rules.
 
 ### Dependency rules
 
 - A stage imports the core, the stages beneath it, and earlier modules of its own stage in the order above.
-- `check/` imports `ast.ts`, `errors.ts`, `error-builders.ts`, and its own modules, and nothing from `eval/`. The expression rules receive the statement-list rule as a `CheckRules` parameter.
+- `check/` and `eval/` import the core and their own modules, and never each other. The expression rules receive the statement-list rule as a `CheckRules` parameter.
 - A rule that would close a cycle receives the other rule as a parameter. No parser module imports the expression parser.
 - The shape of a statement-level `if` is recognized by one function that statement-block detection, statement lists, and the body parser all share, so they cannot disagree about it.
 - The default type of a plain number, I32, is declared once in `ast.ts`. `check/` and `eval/` both read it from there, so the static and runtime rules cannot disagree about it.
@@ -80,7 +81,7 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 
 ## Recursion
 
-Recursion is limited to the parser, the statement rules, the static checker, and the evaluator over the AST. Mutual recursion is forbidden, within a file and across files.
+Recursion is limited to the parser, the statement rules, the static checker, the evaluator over the AST, and the type tests over nested types. Mutual recursion is forbidden, within a file and across files.
 
 ### Passing rules as parameters
 
@@ -97,7 +98,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 
 - `||` binds loosest, then `&&`. Both short-circuit and take booleans. The static check covers the right side even when it does not run, so `false && 1` is a TypeMismatch.
 - Comparisons `<`, `<=`, `>`, `>=`, `==`, and `!=` bind tighter than `&&`, do not chain, and yield booleans. Ordering takes two numbers or two sized integers of one type; equality takes two values of one type. Comparisons never promote a plain number to a sized type, so `1 == 1U8` is a TypeMismatch.
-- A type test `value is Type` sits at the comparison level, does not chain, and yields a Bool: true when the value has exactly the annotated type, so `2U8 is U8` is true and `2 is U8` is false. A plain number tests as I32 only when it lies in I32's range, so `1 is I32` is true and `3000000000 is I32` is false, not an error. The type takes the same forms as a let annotation. An undeclared struct name is an InvalidTerm error, and a Void operand is a TypeMismatch. The test reads its operand without moving it, so `a is [I32; 2]` leaves `a` usable.
+- A type test `value is Type` sits at the comparison level, does not chain, and yields a Bool: true when the value has exactly the annotated type, so `2U8 is U8` is true and `2 is U8` is false. A plain number tests as I32 only when it lies in I32's range, so `1 is I32` is true and `3000000000 is I32` is false, not an error. The type takes the same forms as a let annotation, or is the name of a function declared before the test, which tests the value against that function's result type. An undeclared name is an InvalidTerm error, a Void operand is a TypeMismatch, and a function whose result type is unknown or is itself a function type is a TypeMismatch. The test reads its operand without moving it, so `a is [I32; 2]` leaves `a` usable.
 
 ### Arithmetic and unary operators
 
@@ -159,8 +160,8 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 - `&name` of a declared function that no binding shadows yields a function value. `&mut name` of a function is a TypeMismatch.
 - A call `name(args)` first looks up a binding named `name` and calls the function value it holds, innermost binding first. Otherwise it calls the declared function of that name.
 - A declared function's body runs in a fresh scope holding only the structs and the functions declared before it. A function value's body runs with the list of functions captured by its `&name`.
-- A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature. A function with an omitted return type matches no function type until its return type is inferred.
-- Arguments must match each parameter's type exactly, except that a plain number converts to I32 for an I32 parameter, and the argument count must match. The result must match the return type when one is declared, with the same I32 conversion for an I32 return type. An omitted return type accepts any value. A Void return type accepts only the Void value, and a function type cannot have a Void result. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
+- A function value matches a function type when its parameter and result types are equal. A `mut` binding of a function type may be reassigned to any function value of that signature. A function with an omitted return type matches a function type by its inferred signature.
+- Arguments must match each parameter's type exactly, except that a plain number converts to I32 for an I32 parameter, and the argument count must match. The result must match the return type when one is declared, with the same I32 conversion for an I32 return type. An omitted return type accepts only its inferred type. A Void return type accepts only the Void value, and a function type cannot have a Void result. A mismatch is a TypeMismatch, and an unknown name is an UndefinedName.
 - Parameters are immutable bindings with their annotations. A body cannot call itself or a later function.
 
 ### The this record
@@ -181,7 +182,7 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 - A plain number in an arithmetic or bitwise chain takes the sized type statically, so `300 + 1U8` has type U8 and passes the check. Its range is a value error, reported as IntegerOutOfRange at runtime.
 - A plain number is compatible with an I32 position, so `let x : I32 = 3000000000;` passes the check and fails at runtime. Where the check cannot know a place's type, the I32 conversion happens at runtime only.
 - The check reports type, name, mutability, annotation, arity, signature, Void, and return errors. It never reports value errors, moves, or ReferenceEscapes; those stay runtime-only.
-- An omitted return type is unknown to the check, and unknown matches any type. A function with an omitted return type fails a function-type match, as the runtime also does, until Future Work item 6 lands.
+- An omitted return type is inferred from the body. It is unknown only when the body depends on running the program, and unknown matches any type.
 
 ### Compatibility
 
@@ -209,13 +210,14 @@ Recursion is limited to the parser, the statement rules, the static checker, and
 
 - The check is conservative: it reports only errors decidable without running the program, and anything it cannot decide is unknown and fails nothing.
 - Value errors and moves cannot be proven statically, so a program can pass the check and still fail at runtime.
-- The check and the evaluator both encode the compatibility rules. Only the plain-number default is shared, through `ast.ts`. Any other rule changed in one must change in the other, or the two will disagree.
+- The check and the evaluator both encode the compatibility rules. Static types and the plain-number default are shared through core, but the runtime type tests are a second encoding until Future Work item 10 lands, so a rule changed in one must change in the other.
 - Static errors are reported before any runtime error. The check runs before evaluation, so a non-terminating program still gets its static errors, and the error order follows the checker's order, not the source's.
+- The evaluator reads each function's result type from the checker's map, so it runs only on a program the checker has accepted.
 
 ### Return types
 
-- An omitted return type is checked only at runtime, when the call returns, so a wrong type surfaces at the call and not at the declaration.
-- Until return types are inferred, an unannotated function cannot be passed as a function value, and the error reads as a TypeMismatch.
+- An omitted return type is inferred statically, so a wrong type surfaces where the function is declared, unless the body depends on running the program.
+- Function-type matches compare the inferred signature, and `signatureOf` and `is F` must read the same inferred result type, or a function value and a type test could disagree.
 
 ### Layering
 
@@ -278,7 +280,6 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 3. Add resource limits (source size, depth, steps) as interpreter options with safe defaults.
 4. Accept compound assignment on array elements and through references, as `a[0] += 1;` and `*r += 1;`.
 5. Allow nested function types in parameters, and function types as return types and struct fields, parsing nested types with the annotation rule passed as a parameter.
-6. Infer each omitted return type from the body when the declaration is checked, so every function has a static type. The check then matches function values by signature, and no omitted return type stays unknown.
 
 ## Performance
 
@@ -289,6 +290,7 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 - A field write rebuilds the record's field map, so its cost grows with the record's field count.
 - Statement-block detection scans forward to the matching `}`, so nested blocks can cost source length times depth.
 - Plain-number conversion copies the array or field map once per element or field, so converting a literal of n elements costs n squared.
+- Recording result types copies the function map once per function, so checking n functions costs n squared.
 
 ### Scope and loops
 

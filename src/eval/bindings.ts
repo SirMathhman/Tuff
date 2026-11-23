@@ -1,6 +1,7 @@
 import { type Annotation, type ScalarAnnotation, type StructDecl, type Expr } from "../ast.ts";
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
-import { type Cell, type Scope, type Value, isFunction, isInteger, isRecord, sameType, signatureMatches, typeName } from "./values.ts";
+import { type Cell, type Scope, type Value, isFunction, isInteger, isRecord, matchesType, sameType, signatureMatches, typeName } from "./values.ts";
+import { fromAnnotation } from "../types.ts";
 import { undefinedNameAt, useAfterMoveAt } from "../error-builders.ts";
 
 /**
@@ -68,8 +69,8 @@ export function matchesScalar(value: Value, annotation: ScalarAnnotation): boole
  * @returns True when the value matches the annotation.
  */
 export function matchesAnnotation(value: Value, annotation: Annotation): boolean {
-  if (typeof annotation === "string") {
-    return matchesScalar(value, annotation);
+  if (typeof annotation === "string" || annotation.kind === "array") {
+    return matchesType(value, fromAnnotation(annotation, new Map()));
   }
 
   if (annotation.kind === "struct") {
@@ -77,14 +78,10 @@ export function matchesAnnotation(value: Value, annotation: Annotation): boolean
   }
 
   if (annotation.kind === "function") {
-    return isFunction(value) && signatureMatches(value.decl, annotation);
+    return isFunction(value) && signatureMatches(value.decl, annotation, value.result);
   }
 
-  return (
-    Array.isArray(value) &&
-    value.length === annotation.length &&
-    value.every((element) => matchesScalar(element, annotation.element))
-  );
+  return matchesType(value, fromAnnotation(annotation, new Map()));
 }
 
 /**

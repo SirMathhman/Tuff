@@ -4,7 +4,7 @@ import { typeMismatchAt } from "../error-builders.ts";
 import { type CheckRules, typeOf } from "./expressions.ts";
 import { type Env, bind } from "./env.ts";
 import { checkStatements } from "./statements.ts";
-import { type SType, compatible, describeType, fromAnnotation, scalarType } from "./types.ts";
+import { type SType, compatible, describeType, fromAnnotation, scalarType } from "../types.ts";
 
 const RULES: CheckRules = { statements: checkStatements };
 

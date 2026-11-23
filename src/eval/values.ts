@@ -1,5 +1,5 @@
-import { INT_RANGES, PLAIN_NUMBER_DEFAULT } from "../ast.ts";
-import { type SType } from "../check/types.ts";
+import { INT_RANGES, PLAIN_NUMBER_DEFAULT, type ScalarAnnotation } from "../ast.ts";
+import { type SType } from "../types.ts";
 import {
   type Annotation,
   type FunctionAnnotation,
@@ -64,6 +64,8 @@ export interface FunctionValue {
   decl: FunctionDecl;
   /** The functions declared before this one, which its body may call. */
   visible: FunctionDecl[];
+  /** The inferred result type, when the declaration omits its return type. */
+  result?: SType;
 }
 
 export type Value =
@@ -390,6 +392,7 @@ export function sameAnnotation(left: Annotation, right: Annotation): boolean {
 export function signatureMatches(
   decl: FunctionDecl,
   annotation: FunctionAnnotation,
+  inferred?: SType,
 ): boolean {
   return (
     decl.params.length === annotation.params.length &&
@@ -400,7 +403,7 @@ export function signatureMatches(
         expected !== undefined && sameAnnotation(param.annotation, expected)
       );
     }) &&
-    decl.returns === annotation.returns
+    decl.returns === undefined ? inferred !== undefined && resultMatches(inferred, annotation.returns) : decl.returns === annotation.returns
   );
 }
 
@@ -481,4 +484,9 @@ export function matchesType(value: Value, type: SType): boolean {
   }
 
   return type.kind === "bool" ? typeof value === "boolean" : type.kind === "string" ? typeof value === "string" : typeof value === "number";
+}
+
+// A scalar result annotation names exactly the inferred scalar type.
+function resultMatches(result: SType, annotation: ScalarAnnotation): boolean {
+  return result.kind === "bool" ? annotation === "Bool" : result.kind === "int" && result.type === annotation;
 }

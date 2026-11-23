@@ -1,5 +1,5 @@
 import { type FunctionDecl, type StructDecl } from "../ast.ts";
-import { type SType } from "./types.ts";
+import { type SType } from "../types.ts";
 
 /**
  * One binding the checker tracks: its static type, whether it is mut, and whether its type was annotated.

@@ -3,7 +3,7 @@ import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { fieldNotFoundAt, immutableAssignmentAt, immutableFieldAt, returnOutsideFunctionAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt } from "../error-builders.ts";
 import { type CheckRules, typeOf } from "./expressions.ts";
 import { type Env, type Frame, bind, lookupFrame } from "./env.ts";
-import { type SType, compatible, describeType, fromAnnotation, matchesAnnotationType } from "./types.ts";
+import { type SType, compatible, describeType, fromAnnotation, matchesAnnotationType } from "../types.ts";
 
 /**
  * Checks a statement list: every statement is checked, including those in branches and loop bodies that do not run.

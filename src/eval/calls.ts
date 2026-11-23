@@ -173,7 +173,7 @@ export function functionReference(
 
   return mutable
     ? typeMismatchAt(where, "a binding", "a function")
-    : ok({ kind: "function", decl, visible: declared.slice(0, index) });
+    : ok({ kind: "function", decl, visible: declared.slice(0, index), result: outermost(scope)?.returnTypes?.get(decl.name) });
 }
 
 // Runs a function value's body on the arguments. The body sees only its parameters, the structs, and the functions the value was declared after.

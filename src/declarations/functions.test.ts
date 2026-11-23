@@ -234,8 +234,8 @@ test("interpretTuff: a block body with return gives Ok(1) with or without a trai
   expect(interpretTuff("fn f() => { return 1; }; f()")).toEqual(ok(1));
 });
 
-test("interpretTuff: an unannotated function passed where a function type is expected is a TypeMismatch error", () => {
-  expectErrorKind("fn k() => 5I32; fn g(h : &() => I32) : I32 => h(); g(&k)", "TypeMismatch");
+test("interpretTuff: an unannotated function passed where a function type is expected matches its inferred result type, returning Ok(5)", () => {
+  expect(interpretTuff("fn k() => 5I32; fn g(h : &() => I32) : I32 => h(); g(&k)")).toEqual(ok(5));
 });
 
 test("interpretTuff: an empty function body is an InvalidTerm error", () => {

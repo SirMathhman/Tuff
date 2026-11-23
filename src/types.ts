@@ -1,4 +1,4 @@
-import { type Annotation, type FunctionDecl, type IntType, INT_RANGES, PLAIN_NUMBER_DEFAULT, type ScalarAnnotation, type StructDecl } from "../ast.ts";
+import { type Annotation, type FunctionDecl, type IntType, INT_RANGES, PLAIN_NUMBER_DEFAULT, type ScalarAnnotation, type StructDecl } from "./ast.ts";
 
 /**
  * A type the static checker knows. Unknown stands for any type the checker cannot decide without running the program, and no check that involves it fails.
@@ -153,10 +153,11 @@ export function fromAnnotation(annotation: Annotation, structs: Map<string, Stru
  * The static type of a function declaration's signature.
  * @param decl - The function declaration.
  * @param structs - The struct declarations of the program.
+ * @param inferred - The inferred result type, used when the declaration omits its return type.
  * @returns The parameter and result types.
  */
-export function signatureOf(decl: FunctionDecl, structs: Map<string, StructDecl>): FunctionType {
-  const returns = decl.returns === undefined ? undefined : decl.returns === "Void" ? { kind: "void" as const } : scalarType(decl.returns);
+export function signatureOf(decl: FunctionDecl, structs: Map<string, StructDecl>, inferred?: SType): FunctionType {
+  const returns = decl.returns === undefined ? inferred : decl.returns === "Void" ? { kind: "void" as const } : scalarType(decl.returns);
 
   return { kind: "function", params: decl.params.map((param) => fromAnnotation(param.annotation, structs)), returns };
 }

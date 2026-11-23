@@ -2,7 +2,7 @@ import { type Annotation, type CompareOp, type Expr, type Link, type RecordField
 import { type ErrorWhere, type Result, type TuffError, ok } from "../errors.ts";
 import { fieldNotFoundAt, immutableAssignmentAt, missingFieldAt, typeMismatchAt, undeclaredTypeAt, undefinedNameAt, undefinedStructAt } from "../error-builders.ts";
 import { type Env, lookupFrame, visibleFrames, withTarget } from "./env.ts";
-import { type FunctionType, UNKNOWN, compatible, describeType, fieldTypes, fromAnnotation, isUnsigned, matchesAnnotationType, scalarType, signatureOf, type SType } from "./types.ts";
+import { type FunctionType, UNKNOWN, compatible, describeType, fieldTypes, fromAnnotation, isUnsigned, matchesAnnotationType, scalarType, signatureOf, type SType } from "../types.ts";
 
 /**
  * The statement-list check a block uses. It is passed in rather than imported, so the expression rules and the statement rules never call each other by name.
@@ -154,7 +154,7 @@ function borrowType(name: string, mutable: boolean, where: ErrorWhere, env: Env)
     return undefinedNameAt(where);
   }
 
-  return mutable ? typeMismatchAt(where, "a binding", "a function") : ok(signatureOf(decl, env.structs));
+  return mutable ? typeMismatchAt(where, "a binding", "a function") : ok(signatureOf(decl, env.structs, env.returnTypes.get(decl.name)));
 }
 
 function derefType(operand: Expr, where: ErrorWhere, env: Env, rules: CheckRules): Result<SType, TuffError> {
@@ -435,7 +435,7 @@ function callType(name: string, args: Expr[], where: ErrorWhere, env: Env, rules
 
   const decl = env.functions.find((candidate) => candidate.name === name);
 
-  return decl === undefined ? undefinedNameAt(where) : checkCall(signatureOf(decl, env.structs), args, where, env, rules);
+  return decl === undefined ? undefinedNameAt(where) : checkCall(signatureOf(decl, env.structs, env.returnTypes.get(decl.name)), args, where, env, rules);
 }
 
 function checkCall(signature: FunctionType, args: Expr[], where: ErrorWhere, env: Env, rules: CheckRules): Result<SType, TuffError> {
