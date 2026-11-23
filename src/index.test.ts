@@ -1316,3 +1316,23 @@ test("interpretTuff: passing a function value whose signature differs from a fun
 test("interpretTuff: a let annotated with a nested function type is an InvalidTerm error", () => {
   expectErrorKind("let foo : &(&(I32) => I32) => I32 = 1I32; 1", "InvalidTerm");
 });
+
+test("interpretTuff: let x = 1; this.x returns Ok(1)", () => {
+  expect(interpretTuff("let x = 1; this.x")).toEqual(ok(1));
+});
+
+test("interpretTuff: this.x reads the innermost binding of x", () => {
+  expect(interpretTuff("let x = 1; let x = 2; this.x")).toEqual(ok(2));
+});
+
+test("interpretTuff: this.y for an unbound y is an UndefinedField error", () => {
+  expectErrorKind("let x = 1; this.y", "UndefinedField");
+});
+
+test("interpretTuff: this is reserved, so let this = 1 is an InvalidTerm error", () => {
+  expectErrorKind("let this = 1; 1", "InvalidTerm");
+});
+
+test("interpretTuff: this after a binding was moved is a UseAfterMove error", () => {
+  expectErrorKind("let a = [1]; let b = a; this", "UseAfterMove");
+});

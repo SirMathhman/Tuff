@@ -172,6 +172,7 @@ export function isIdentifier(text: string): boolean {
     text !== "while" &&
     text !== "struct" &&
     text !== "fn" &&
+    text !== "this" &&
     text !== "true" &&
     text !== "false" &&
     chars.length > 0 &&

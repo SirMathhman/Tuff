@@ -387,7 +387,14 @@ interface CallNode {
   where: ErrorWhere;
 }
 
+// The record of the bindings visible at this point, written this.
+interface ThisNode {
+  kind: "this";
+  where: ErrorWhere;
+}
+
 export type Expr =
+  | ThisNode
   | CallNode
   | ArrayNode
   | IndexNode

@@ -215,6 +215,10 @@ function parsePrimary(
     return parseCall(tokens, pos, depth, rules);
   }
 
+  if (token === "this") {
+    return ok({ value: { kind: "this", where: whereAt(tokens, pos) }, next: pos + 1 });
+  }
+
   if (token !== undefined && isIdentifier(token)) {
     return ok({
       value: { kind: "reference", name: token, where: whereAt(tokens, pos) },

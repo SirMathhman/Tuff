@@ -1402,8 +1402,42 @@ type KindRule<K extends Expr["kind"]> = (
   scope: Scope | undefined,
 ) => Result<Value, TuffError>;
 
+// The bindings visible from scope, innermost first, with an inner binding hiding an outer one of the same name.
+function visibleBindings(scope: Scope | undefined): Scope[] {
+  const found: Scope[] = [];
+  const names = new Set<string>();
+  let current = scope;
+
+  while (current !== undefined) {
+    if (current.name !== "" && !names.has(current.name)) {
+      names.add(current.name);
+      found.push(current);
+    }
+
+    current = current.parent;
+  }
+
+  return found;
+}
+
+// this is a read-only record of the visible bindings. Reading it copies arrays and moves nothing, so a moved binding is a UseAfterMove error.
+function evaluateThis(where: ErrorWhere, scope: Scope | undefined): Result<Value, TuffError> {
+  const bindings = visibleBindings(scope);
+  const moved = bindings.find((binding) => binding.cell.moved);
+
+  if (moved !== undefined) {
+    return useAfterMoveAt({ index: where.index, text: moved.name });
+  }
+
+  return ok({
+    kind: "record",
+    fields: new Map<string, Value>(bindings.map((binding) => [binding.name, copyValue(binding.cell.value)] as const)),
+  });
+}
+
 // One rule per expression kind. The interface makes the table cover every kind.
 interface KindRules {
+  this: KindRule<"this">;
   call: KindRule<"call">;
   construct: KindRule<"construct">;
   number: KindRule<"number">;
@@ -1427,6 +1461,7 @@ interface KindRules {
 }
 
 const RULES: KindRules = {
+  this: (expr, scope) => evaluateThis(expr.where, scope),
   call: (expr, scope) =>
     evaluateCall(expr.name, expr.args, expr.where, scope, evaluate),
   number: (expr) => ok(expr.value),
