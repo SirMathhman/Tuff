@@ -1,4 +1,4 @@
-import { INT_TYPES, type IntType } from "./ast.ts";
+import { INT_TYPES, type IntType } from "../ast.ts";
 
 /**
  * One token of Tuff source text.

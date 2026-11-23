@@ -5,7 +5,7 @@ import {
   ok,
   type Result,
   type TuffError,
-} from "./errors.ts";
+} from "../errors.ts";
 import {
   INT_RANGES,
   type CompareOp,
@@ -13,7 +13,7 @@ import {
   type Link,
   type LogicalOp,
   type RecordField,
-} from "./ast.ts";
+} from "../ast.ts";
 import { intLiteralType, isDigits, isIdentifier } from "./tokenizer.ts";
 import {
   whereAt,

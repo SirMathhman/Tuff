@@ -5,8 +5,8 @@ import {
   type ErrorWhere,
   type Result,
   type TuffError,
-} from "./errors.ts";
-import { type Expr } from "./ast.ts";
+} from "../errors.ts";
+import { type Expr } from "../ast.ts";
 
 export const MAX_NESTING_DEPTH = 1000;
 

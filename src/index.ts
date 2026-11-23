@@ -5,10 +5,10 @@ import {
   type Result,
   type TuffError,
 } from "./errors.ts";
-import { tokenize } from "./tokenizer.ts";
-import { invalidAt, whereAt } from "./parse-errors.ts";
-import { parseExpr } from "./parser.ts";
-import { blockBody } from "./statements.ts";
+import { tokenize } from "./parse/tokenizer.ts";
+import { invalidAt, whereAt } from "./parse/parse-errors.ts";
+import { parseExpr } from "./parse/parser.ts";
+import { blockBody } from "./parse/statements.ts";
 import { evaluate } from "./eval/evaluator.ts";
 import { isFunction, isInteger, isRecord, isVoid, type Scope } from "./eval/values.ts";
 import { parseStructs } from "./declarations/structs.ts";

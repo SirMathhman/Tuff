@@ -1,5 +1,5 @@
 import { textAt, type Token } from "./tokenizer.ts";
-import { ok } from "./errors.ts";
+import { ok } from "../errors.ts";
 import { invalidAt, type Parse, type ExprRule } from "./parse-errors.ts";
 
 /**

@@ -1,5 +1,5 @@
 import { textAt, type Token } from "./tokenizer.ts";
-import { ok, type Result, type TuffError } from "./errors.ts";
+import { ok, type Result, type TuffError } from "../errors.ts";
 import {
   INT_TYPES,
   type Annotation,
@@ -7,7 +7,7 @@ import {
   type Link,
   type ScalarAnnotation,
   type Statement,
-} from "./ast.ts";
+} from "../ast.ts";
 import { intLiteralType, isDigits, isIdentifier } from "./tokenizer.ts";
 import {
   whereAt,
