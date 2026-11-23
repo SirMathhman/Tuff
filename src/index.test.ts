@@ -1336,3 +1336,15 @@ test("interpretTuff: this is reserved, so let this = 1 is an InvalidTerm error",
 test("interpretTuff: this after a binding was moved is a UseAfterMove error", () => {
   expectErrorKind("let a = [1]; let b = a; this", "UseAfterMove");
 });
+
+test("interpretTuff: this as a program result is a TypeMismatch error naming a record", () => {
+  expectErrorKind("let x = 5; this", "TypeMismatch");
+});
+
+test("interpretTuff: a reference to a binding that ends with its block cannot escape through this", () => {
+  expectErrorKind("let k = { let y = 5; let r = &y; this }; k.r", "ReferenceEscapes");
+});
+
+test("interpretTuff: this.x + 1 returns Ok(2)", () => {
+  expect(interpretTuff("let x = 1; this.x + 1")).toEqual(ok(2));
+});
