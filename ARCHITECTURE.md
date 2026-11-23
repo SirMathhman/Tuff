@@ -33,30 +33,30 @@ The ideal architecture: a small, pure, layered interpreter whose failures are st
 
 ## Structure
 
-Dependency direction is strictly downward. No cycles exist; `madge --circular` in `lint` enforces this.
+Dependency direction is strictly downward. No cycles exist; `madge --circular` in `lint` enforces this. Each stage is a folder under `src/`, and no folder holds more than 10 files.
 
 ### Layers
 
 1. Entry points: REPL and file runner. The only layer allowed to do I/O.
-2. Public API: `interpretTuff` and its exported types, from `index.ts`. It composes the pipeline and nothing else.
-3. Pipeline: the stage modules listed below. Each depends only on the layers beneath it.
-4. Shared core (`errors.ts`): `Result`, `TuffError`, `ErrorWhere`. Depends on nothing else.
+2. Public API: `src/index.ts`, which exports `interpretTuff` and its types. It composes the stages and nothing else.
+3. Stages: `lex/`, then `parse/`, then `declarations/` and `eval/`. Each stage depends only on the core and on the stages beneath it.
+4. Core: `errors.ts` (Result, TuffError, ErrorWhere, describeError), `error-builders.ts` (one constructor per error kind), and `ast.ts` (AST types and the operator set). The core depends on nothing above it.
 
 ### Pipeline
 
-1. `tokenizer.ts`: a character scanner that emits typed tokens, each with its kind and text.
-2. `declarations/`: parses the declarations at the start of a program, in order: structs, then functions. Each parser takes the expression rule as a parameter, and reads `statements.ts` only for annotations. The directory keeps `src/` under its file cap.
-3. `parser.ts` parses expressions by precedence, including calls; `statements.ts` parses statements and blocks.
-4. `eval/evaluator.ts`: a fold over the AST, with each expression kind in its own rule. The outermost scope carries the struct and function tables that constructors, struct annotations, and calls read. `eval/statements.ts` runs statements, one rule per statement kind, and receives the expression rule as a parameter. Each statement list yields a flow: continue in a scope, or return a value out of the function body. `eval/bindings.ts` holds the lookup and annotation checks that both read. The evaluator depends on the other two modules, never the reverse. `eval/values.ts` holds the value model and type checks; `eval/operators.ts` holds the operator tables. Cells change in place for assignment and moves until Future Work item 2 lands.
+1. `lex/tokenizer.ts`: a character scanner that emits typed tokens, each with its kind and text.
+2. `parse/`: `expressions/` parses expressions by precedence (`parser.ts`), primaries and literals (`primary.ts`, `literals.ts`), and the `( expr )` condition (`conditions.ts`). `statements.ts` dispatches statements, `blocks.ts` parses statement lists and branches, `block-ends.ts` finds where a body ends, `assignments.ts` parses assignment statements, `annotations.ts` parses types, and `parse-errors.ts` holds the parser helpers.
+3. `declarations/`: `structs.ts`, then `functions.ts`. They parse the declarations at the start of a program in order, and each takes the expression rule as a parameter.
+4. `eval/`: evaluates the AST in layers, bottom first. `values.ts` (the value model and type checks) and `operators/` (operator tables and comparison rules) come first. Then `bindings.ts` (lookup, annotation checks, the rule type), then `assignments.ts`, `statements.ts` (one rule per statement kind, yielding a flow), `calls.ts`, `references.ts`, and `containers.ts`. `evaluator.ts`, the expression dispatch table and `evaluate`, comes last. Each module depends only on modules before it in this order. Cells change in place for assignment and moves until Future Work item 2 lands.
 
 ### Shared rules
 
-- `conditions.ts` holds the `( expr )` condition rule. `parse-errors.ts` holds error constructors and position helpers.
 - `ast.ts` holds AST types, so the evaluator depends on the AST rather than on the parser.
+- Each error kind has one constructor in `error-builders.ts`, which every stage calls.
 
 ### Dependency rules
 
-- Stage modules import only the core, `tokenizer.ts`, `parse-errors.ts`, `ast.ts`, and each other.
+- A stage imports the core, the stages beneath it, and earlier modules of its own stage in the order above.
 - A rule that would close a cycle receives the other rule as a parameter. No parser module imports the expression parser.
 - The shape of a statement-level `if` is recognized by one function that statement-block detection, statement lists, and the body parser all share, so they cannot disagree about it.
 - The binary operator set is declared once in `ast.ts`. The tokenizer, the parser, and the statement-or-expression rule all read that set, so no operator can be known to one and missing from another.
@@ -66,10 +66,12 @@ Dependency direction is strictly downward. No cycles exist; `madge --circular` i
 - No directory holds more than 10 files; `scripts/check-file-count.ts` enforces this in `lint`.
 - A file over 500 lines, a function over 100 lines, or a function with complexity above 15 is a split signal; ESLint warns on each.
 - A `.ts` file over 2000 code lines is a hard failure. Code lines exclude comments and blank lines; `scripts/check-file-length.ts` enforces this in `lint`.
+- The duplication check (`cpd`) scans every file under `src/`, so no new file escapes it.
 
 ### Tests
 
-- Tests live beside their code (`*.test.ts`), exercising the public API first and the stages second.
+- Tests live beside their code (`*.test.ts`). Each stage's test file covers that stage's rules, and `index.test.ts` covers only the public API.
+- Tests import the public API and `test-support.ts`, never a stage's internals beyond their own folder.
 
 ## Recursion
 
@@ -194,6 +196,10 @@ Recursion is limited to the parser, the statement rules, and the evaluator over 
 - An omitted return type is checked only at runtime, when the call returns, so a wrong type surfaces at the call and not at the declaration.
 - Until return types are inferred, an unannotated function cannot be passed as a function value, and the error reads as a TypeMismatch.
 
+### Layering
+
+- The layer order in Structure is enforced only by cycle detection. An import that points upward without closing a cycle passes lint, so it needs review.
+
 ### Growth
 
 - Dispatch functions grow with every new expression kind. Each kind should get its own rule instead.
@@ -236,14 +242,13 @@ Source is untrusted input. It arrives from the REPL, from files, and from a mode
 
 1. Add character spans to typed tokens, replacing the token-index `where` of each `TuffError`.
 2. Track moves as state threaded through the fold instead of flags on cells, so the evaluator stays a pure fold.
-3. Shrink `eval/evaluator.ts`, `parser.ts`, `statements.ts`, `errors.ts`, and `index.test.ts`, which are over their 500-line limit, and split `src/` into stage subdirectories before adding an eleventh file.
-4. Split the tests by stage, beside their code, so each stage's `*.test.ts` covers its own rules and the public API file covers only the API.
-5. Retire `U64OutOfRange`: one `IntegerOutOfRange` kind carries the type name and bounds for every sized type, U64 included.
-6. Make every parser rule dispatch on token kind. Rules compare token text through `textAt` today.
-7. Derive the annotation names, the `let` type check, and the `let` error hint from one declaration in `ast.ts`, instead of writing `Bool`, the type list, and `annotationName` by hand in several places.
-8. Allow struct-typed fields, so a struct can name another struct as a field type.
-9. Report a wrong argument count as an ArityMismatch and an unknown function as an UndefinedFunction, instead of reusing TypeMismatch and UndefinedName.
-10. Copy nested records as well as arrays when a value is read or `this` is built, so no record can alias a binding. `copyValue` copies arrays only today.
+3. Move the expression tests out of `index.test.ts` into the stage test files, so `index.test.ts` covers only the public API.
+4. Retire `U64OutOfRange`: one `IntegerOutOfRange` kind carries the type name and bounds for every sized type, U64 included.
+5. Make every parser rule dispatch on token kind. Rules compare token text through `textAt` today.
+6. Derive the annotation names, the `let` type check, and the `let` error hint from one declaration in `ast.ts`, instead of writing `Bool`, the type list, and `annotationName` by hand in several places.
+7. Allow struct-typed fields, so a struct can name another struct as a field type.
+8. Report a wrong argument count as an ArityMismatch and an unknown function as an UndefinedFunction, instead of reusing TypeMismatch and UndefinedName.
+9. Copy nested records as well as arrays when a value is read or `this` is built, so no record can alias a binding. `copyValue` copies arrays only today.
 
 ### Later
 
