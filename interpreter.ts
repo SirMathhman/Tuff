@@ -34,5 +34,8 @@ function evaluate(expr: Expression): number {
   if (expr.kind === "int") {
     return expr.value;
   }
-  return expr.terms.reduce((total, term) => total + term.value, 0);
+  return expr.terms.reduce(
+    (total, term) => (term.op === "+" ? total + term.value : total - term.value),
+    0,
+  );
 }

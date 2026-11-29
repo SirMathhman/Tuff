@@ -18,6 +18,10 @@ describe("interpretTuff", () => {
     expect(interpretTuff(" 1 + 2 ")).toEqual({ ok: true, value: 3 });
   });
 
+  test("interprets a sum with subtraction", () => {
+    expect(interpretTuff("2 + 3 - 4")).toEqual({ ok: true, value: 1 });
+  });
+
   test("returns an error for a double plus", () => {
     expect(interpretTuff("1 + +2")).toEqual({
       ok: false,
