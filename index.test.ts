@@ -6,6 +6,10 @@ describe("interpretTuff", () => {
     expect(interpretTuff("1")).toEqual({ ok: true, value: 1 });
   });
 
+  test("interprets a sum of integer literals", () => {
+    expect(interpretTuff("1 + 2")).toEqual({ ok: true, value: 3 });
+  });
+
   test("returns an error for non-integer source", () => {
     expect(interpretTuff("abc")).toEqual({
       ok: false,

@@ -30,19 +30,23 @@ export interface ErrResult<E> {
 export type Result<T, E = string> = OkResult<T> | ErrResult<E>;
 
 /**
- * Interprets a Tuff source string as an integer literal.
+ * Interprets a Tuff source string as a sum of integer literals.
  *
  * @param tuffSource - The Tuff source to interpret.
- * @returns The parsed integer on success, or an error describing the invalid source.
+ * @returns The summed integer on success, or an error describing the invalid source.
  * @purpose Entry point of the Tuff interpreter; turns source text into a result.
  */
 export function interpretTuff(tuffSource: string): Result<number> {
-  const digits = /^(\d+)$/.exec(tuffSource)?.[1];
-  if (digits === undefined) {
-    return {
-      ok: false,
-      error: `invalid Tuff source: expected an integer literal, got ${JSON.stringify(tuffSource)}`,
-    };
+  let total = 0;
+  for (const term of tuffSource.split("+")) {
+    const digits = term.trim();
+    if (!/^\d+$/.test(digits)) {
+      return {
+        ok: false,
+        error: `invalid Tuff source: expected an integer literal, got ${JSON.stringify(tuffSource)}`,
+      };
+    }
+    total += Number(digits);
   }
-  return { ok: true, value: Number(digits) };
+  return { ok: true, value: total };
 }
