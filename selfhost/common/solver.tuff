@@ -6,7 +6,7 @@
 
 let { Vec, vec_new, vec_len, push, get_or, pop_or, vec_clone } = std::vec;
 
-type Num = I64 >= -1099511627776 && <= 1099511627776;
+out type Num = I64 >= -1099511627776 && <= 1099511627776;
 
 out struct LT { v : U32, k : Num }
 trait Copy satisfies LT;
@@ -50,14 +50,14 @@ out fn lin_var(v : U32, k : Num) : Lin => {
   }
 }
 
-fn term_at(l : Lin, i : USize) : LT => {
+out fn term_at(l : Lin, i : USize) : LT => {
   let t = l.t;
   if (i < t.length) *(t + i) else LT { v : 0, k : 0 }
 }
 
-fn nterms(l : Lin) : USize => (l.t).length;
+out fn nterms(l : Lin) : USize => (l.t).length;
 
-fn lin_is_const(l : Lin) : Bool => nterms(l) == 0;
+out fn lin_is_const(l : Lin) : Bool => nterms(l) == 0;
 
 // Sorted merge; coefficients that cancel are dropped.
 out fn lin_add(a : Lin, b : Lin) : Lin => {
@@ -182,7 +182,7 @@ fn normalize(l : Lin) : Lin => {
 
 // ---- formulas ----
 
-fn node(s : *S, id : U32) : FNode => get_or(&s.nodes, id as USize, FNode { kind : 0, lin : lin_const(0), kids : 0, n : 0 });
+out fn node(s : *S, id : U32) : FNode => get_or(&s.nodes, id as USize, FNode { kind : 0, lin : lin_const(0), kids : 0, n : 0 });
 
 fn mk_node(s : *mut S, kind : U32, lin : Lin, kids : U32, n : U32) : U32 => {
   let id = to32(vec_len(&s.nodes));
@@ -199,7 +199,7 @@ out fn f_le(s : *mut S, l : Lin) : U32 => {
   }
 }
 
-fn kid(s : *S, f : FNode, i : USize) : U32 => get_or(&s.kids, add_idx(f.kids as USize, i), 0);
+out fn kid(s : *S, f : FNode, i : USize) : U32 => get_or(&s.kids, add_idx(f.kids as USize, i), 0);
 
 fn add_idx(a : USize, b : USize) : USize => if (a > 4611686018427387903 || b > 4611686018427387903) 4611686018427387903 else a + b;
 
@@ -635,4 +635,73 @@ out fn new_state(fuel : U64) : S => {
   push(&mut s.nodes, FNode { kind : F_TRUE, lin : lin_const(0), kids : 0, n : 0 });
   push(&mut s.nodes, FNode { kind : F_FALSE, lin : lin_const(0), kids : 0, n : 0 });
   s
+}
+
+// ---- helpers used by the checker's context (ctx.tuff) ----
+
+fn clamp31(x : Num) : I64 >= -2147483648 && <= 2147483648 => if (x > 2147483648) 2147483648 else if (x < -2147483648) -2147483648 else x;
+
+// k * a (coefficients beyond 2^31 are saturated first, which the solver never reaches).
+out fn lin_scale(a : Lin, k : Num) : Lin => {
+  if (k == 0) {
+    lin_const(0)
+  } else {
+    let n = nterms(a);
+    let t = alloc[LT](n);
+    let kk = clamp31(k);
+    let mut i : USize = 0;
+    while (i < n && i < t.length) {
+      let x = term_at(a, i);
+      *(t + i) = LT { v : x.v, k : clampn(clamp31(x.k) * kk) };
+      i = i + 1;
+    }
+    Lin { t : t, c : clampn(clamp31(a.c) * kk) }
+  }
+}
+
+out fn lin_sub(a : Lin, b : Lin) : Lin => lin_add(a, lin_neg(b));
+
+// `a <= b` and `a >= b` as formulas.
+out fn f_leq(s : *mut S, a : Lin, b : Lin) : U32 => f_le(s, lin_sub(a, b));
+
+// The variable of a lin that is exactly `1 * v`: (ok, v).
+out struct OptVar { ok : Bool, v : U32 }
+trait Copy satisfies OptVar;
+out fn lin_as_var(l : Lin) : OptVar => {
+  if (l.c == 0 && nterms(l) == 1 && (term_at(l, 0)).k == 1) OptVar { ok : true, v : (term_at(l, 0)).v } else OptVar { ok : false, v : 0 }
+}
+
+// Append every variable mentioned by formula `f` (with repeats) to `out`.
+out fn f_vars(s : *S, f : U32, acc : *mut Vec[U32]) : Void => {
+  let fnode = node(s, f);
+  if (fnode.kind == F_LE) {
+    let n = nterms(fnode.lin);
+    let mut i : USize = 0;
+    while (i < n) {
+      push(acc, (term_at(fnode.lin, i)).v);
+      i = i + 1;
+    }
+  } else if (fnode.kind == F_AND || fnode.kind == F_OR) {
+    let m = fnode.n as USize;
+    let mut i : USize = 0;
+    while (i < m) {
+      f_vars(s, kid(s, fnode, i), acc);
+      i = i + 1;
+    }
+  }
+}
+
+// Are the facts jointly unsatisfiable (given fresh fuel)?
+out fn inconsistent(s : *mut S, facts : *Vec[U32], fuel : U64) : Bool => {
+  s.fuel = fuel;
+  s.stop = 0;
+  let atoms : Vec[Lin] = vec_new();
+  unsat(s, facts, &atoms)
+}
+
+// `prove` with a fresh fuel budget.
+out fn prove_with(s : *mut S, facts : *Vec[U32], goal : U32, fuel : U64) : U32 => {
+  s.fuel = fuel;
+  s.stop = 0;
+  prove(s, facts, goal)
 }

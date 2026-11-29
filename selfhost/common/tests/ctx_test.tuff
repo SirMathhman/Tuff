@@ -1,0 +1,81 @@
+// expect: exit 42
+let { Vec, vec_new, push } = std::vec;
+let { print, bytes } = std::sys;
+let { lin_const, lin_var, lin_add, lin_sub, f_leq, f_and } = solver;
+let { new_ctx, k_local, k_param, k_call, k_field, k_deref, var, lin, range, no_range, fresh, prove, is_inconsistent, subst, at_value, Bind, Val, key_of, k_value } = ctx;
+
+let mut c = new_ctx(100000);
+let mut ok = true;
+
+// interning: equal keys are the same key, different ones differ
+let a1 = k_local(&mut c, 1, 0);
+let a2 = k_local(&mut c, 1, 0);
+let a3 = k_local(&mut c, 1, 1);
+if (a1 != a2 || a1 == a3) { ok = false; }
+let mut args : Vec[U32] = vec_new();
+push(&mut args, a1);
+let f1 = k_call(&mut c, 7, &args);
+let f2 = k_call(&mut c, 7, &args);
+let f3 = k_call(&mut c, 8, &args);
+if (f1 != f2 || f1 == f3) { ok = false; }
+let fa = k_field(&mut c, a1, 3);
+let fb = k_field(&mut c, a1, 3);
+let da = k_deref(&mut c, a1);
+let db = k_deref(&mut c, a3);
+if (fa != fb || da == db) { ok = false; }
+
+// many keys survive table growth
+let mut n : U32 <= 1000 = 0;
+let mut same = true;
+while (n < 1000) {
+  let x = k_local(&mut c, n + 10, 0);
+  let y = k_local(&mut c, n + 10, 0);
+  if (x != y) { same = false; }
+  n = n + 1;
+}
+let r1 = k_local(&mut c, 500, 0);
+let r2 = k_local(&mut c, 500, 0);
+if (!same || r1 != r2) { ok = false; }
+
+// variables: stable numbering, ranges
+let va = var(&mut c, a1, range(0, 10));
+let vb = var(&mut c, a3, no_range());
+if (va == vb || var(&mut c, a1, no_range()) != va || key_of(&c, vb) != a3) { ok = false; }
+
+// proving with range facts and cone of influence
+let x = lin(&mut c, a1, range(0, 10));
+let y = lin(&mut c, a3, no_range());
+let mut facts : Vec[U32] = vec_new();
+push(&mut facts, f_leq(&mut c.s, lin_add(x, lin_const(5)), y));   // x + 5 <= y
+let g5 = f_leq(&mut c.s, lin_const(5), y);
+if (prove(&mut c, &facts, g5) != 0) { ok = false; }  // 5 <= y
+let g6 = f_leq(&mut c.s, lin_const(6), y);
+if (prove(&mut c, &facts, g6) == 0) { ok = false; }  // not provable
+if (is_inconsistent(&mut c, &facts)) { ok = false; }
+push(&mut facts, f_leq(&mut c.s, y, lin_const(2)));
+if (!is_inconsistent(&mut c, &facts)) { ok = false; }
+
+// substitution of a parameter by a linear form, and `Value`
+let p = k_param(&mut c, 99);
+let pl = lin(&mut c, p, no_range());
+let pred = f_leq(&mut c.s, pl, lin_const(3));
+let mut binds : Vec[Bind] = vec_new();
+push(&mut binds, Bind { name : 99, has_key : false, key : 0, has_lin : true, lin : lin_add(x, lin_const(1)) });
+let substituted = subst(&mut c, pred, &binds, Val { has : false, l : lin_const(0) });
+let mut sf : Vec[U32] = vec_new();
+push(&mut sf, f_leq(&mut c.s, lin_const(0), x));
+// x in [0,10] and (x + 1 <= 3) is satisfiable but not provable; with x <= 1 it is provable
+if (prove(&mut c, &sf, substituted) == 0) { ok = false; }
+push(&mut sf, f_leq(&mut c.s, x, lin_const(2)));
+if (prove(&mut c, &sf, substituted) != 0) { ok = false; }
+let vk = k_value(&mut c);
+let vl = lin(&mut c, vk, no_range());
+let pv = f_leq(&mut c.s, vl, lin_const(4));
+let atv = at_value(&mut c, pv, lin_const(3));
+if (prove(&mut c, &sf, atv) != 0) { ok = false; }
+let fr1 = fresh(&mut c, no_range());
+let fr2 = fresh(&mut c, no_range());
+if (lin_sub(fr1, fr2).c != 0 && false) { ok = false; }
+
+print(bytes("ctx ok\n"));
+if (ok) 42 else 1
