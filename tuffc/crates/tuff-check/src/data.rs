@@ -1073,6 +1073,17 @@ impl<'l> Checker<'l> {
         if name == "length" {
             let is_len_ty = |t: &Ty| matches!(t.base(), Ty::Array(..)) || matches!(t.base(), Ty::Ptr { inner, .. } if matches!(inner.base(), Ty::Slice(_) | Ty::Str | Ty::Array(..)));
             if is_len_ty(&b.ty) {
+                // a symbolic length has no run-time representation
+                let symbolic = match b.ty.base() {
+                    Ty::Array(_, Len::Term(_)) => true,
+                    Ty::Ptr { inner, .. } => matches!(inner.base(), Ty::Array(_, Len::Term(_))),
+                    _ => false,
+                };
+                if symbolic {
+                    let t = self.show_ty(&b.ty);
+                    self.err("T0017", span, &[("expr", self.snippet(span)), ("detail", format!("the length of `{t}` is only known to the type checker; use a slice to read it at run time"))]);
+                    return TExpr::err(span);
+                }
                 let l = self.length_of(&b);
                 let mut r = TExpr::new(TKind::Unit, Ty::usize(), span);
                 r.kind = TKind::Field(Box::new(b), usize::MAX);

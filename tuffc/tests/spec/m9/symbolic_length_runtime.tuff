@@ -1,0 +1,3 @@
+// expect-error: T0017
+fn f(n : USize, a : *[I32; n]) : USize => a.length;
+0
