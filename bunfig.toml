@@ -1,3 +1,0 @@
-[test]
-# Report line and function coverage on every test run.
-coverage = true
