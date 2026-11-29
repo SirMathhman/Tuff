@@ -1,0 +1,595 @@
+// Use analysis, ported from tuffc/crates/tuff-check/src/uses.rs.
+//
+// `analyze` computes, for every binder (identified by the start offset of its name), the
+// position of its last use, extended to the end of any loop that surrounds the use when
+// the binder was declared before the loop. `item_names` finds the free names mentioned by
+// the functions, types and traits of a module (top-level `let`s named there must be globals).
+
+let { Vec, vec_new, vec_len, push, get_or, set, truncate } = std::vec;
+let { add } = lexer;
+let { P, Node, node, list_item, list_len, E_PATH, E_NEG, E_NOT, E_DEREF, E_FIELD, E_TFIELD, E_PTRTY, E_REF, E_BIN, E_CALL, E_GARGS, E_AS, E_IS, E_REPEAT, E_TUPLE, E_ARRAY, E_STRUCTLIT, E_BLOCK, E_UNSAFE, E_IF, E_WHILE, E_LOOP, E_MATCH, E_LAMBDA, E_RETURN, E_BREAK, PT_LIT, PT_NAME, PT_TUPLE, PT_TYPE, S_LET, S_FN, S_STRUCT, S_TYPE, S_TRAIT, S_IMPORT, S_EXTERN, S_ASSIGN, S_EXPR } = parser;
+
+// A name in scope: its source range and (for binders) where it was declared.
+out struct Ent { s : USize, e : USize, binder : USize }
+trait Copy satisfies Ent;
+
+out struct Pair { a : USize, b : USize }
+trait Copy satisfies Pair;
+
+out struct U {
+  names : Vec[Ent],
+  marks : Vec[USize],
+  loops : Vec[Pair],
+  last : Vec[Pair],
+  used : Vec[USize],
+  free_names : Vec[Ent],
+  fnames : Vec[Ent],
+  fmarks : Vec[USize],
+}
+
+out fn new_u() : U => U { names : vec_new(), marks : vec_new(), loops : vec_new(), last : vec_new(), used : vec_new(), free_names : vec_new(), fnames : vec_new(), fmarks : vec_new() };
+
+fn same_text(src : *[U32], s1 : USize, e1 : USize, s2 : USize, e2 : USize) : Bool => {
+  if (e1 < s1 || e2 < s2 || e1 - s1 != e2 - s2) {
+    false
+  } else {
+    let n = e1 - s1;
+    let mut i : USize = 0;
+    let mut same = true;
+    while (i < n && same) {
+      let x = add(s1, i);
+      let y = add(s2, i);
+      if (x < src.length && y < src.length) {
+        if (*(src + x) != *(src + y)) { same = false; }
+      } else {
+        same = false;
+      }
+      i = i + 1;
+    }
+    same
+  }
+}
+
+// ---- scopes of the use analysis ----
+
+fn push_scope(u : *mut U) : Void => {
+  let n = vec_len(&u.names);
+  push(&mut u.marks, n);
+}
+
+fn pop_scope(u : *mut U) : Void => {
+  let m = vec_len(&u.marks);
+  if (m > 0) {
+    let mark = get_or(&u.marks, m - 1, 0);
+    truncate(&mut u.names, mark);
+    truncate(&mut u.marks, m - 1);
+  }
+}
+
+fn declare(u : *mut U, s : USize, e : USize, at : USize) : Void => {
+  push(&mut u.names, Ent { s : s, e : e, binder : at });
+}
+
+fn set_last(u : *mut U, binder : USize, pos : USize) : Void => {
+  let n = vec_len(&u.last);
+  let mut i : USize = 0;
+  let mut found = false;
+  while (i < n && !found) {
+    let x = get_or(&u.last, i, Pair { a : 0, b : 0 });
+    if (x.a == binder) {
+      found = true;
+      if (pos > x.b) { set(&mut u.last, i, Pair { a : binder, b : pos }); }
+    }
+    i = i + 1;
+  }
+  if (!found) { push(&mut u.last, Pair { a : binder, b : pos }); }
+}
+
+fn use_name(u : *mut U, p : *P, s : USize, e : USize, pos : USize) : Void => {
+  let mut i = vec_len(&u.names);
+  let mut go = true;
+  while (go && i > 0) {
+    let ent = get_or(&u.names, i - 1, Ent { s : 0, e : 0, binder : 0 });
+    if (same_text(p.src, ent.s, ent.e, s, e)) {
+      go = false;
+      push(&mut u.used, ent.binder);
+      let mut end = pos;
+      let nl = vec_len(&u.loops);
+      let mut k : USize = 0;
+      while (k < nl) {
+        let l = get_or(&u.loops, k, Pair { a : 0, b : 0 });
+        if (l.a > ent.binder && l.b > end) { end = l.b; }
+        k = k + 1;
+      }
+      set_last(u, ent.binder, end);
+    }
+    i = i - 1;
+  }
+}
+
+// ---- walking the syntax ----
+
+// The identifier of a single-segment path expression, as (found, start, end).
+struct Seg { ok : Bool, s : USize, e : USize }
+trait Copy satisfies Seg;
+
+fn single_seg(p : *P, id : U32) : Seg => {
+  let n = node(p, id);
+  if (n.kind == E_PATH && list_len(p, n.a) == 1) {
+    let i = node(p, list_item(p, n.a, 0));
+    Seg { ok : true, s : i.s, e : i.e }
+  } else {
+    Seg { ok : false, s : 0, e : 0 }
+  }
+}
+
+fn upat(u : *mut U, p : *P, id : U32) : Void => {
+  if (id != 0) {
+    let n = node(p, id);
+    if (n.kind == PT_LIT) {
+      uexpr(u, p, n.a);
+    } else if (n.kind == PT_NAME) {
+      if (n.b == 0) {
+        let sg = single_seg(p, n.a);
+        if (sg.ok) { declare(u, sg.s, sg.e, (node(p, n.a)).s); }
+      } else {
+        let k = list_len(p, n.b);
+        let mut i : USize = 0;
+        while (i < k) {
+          let f = node(p, list_item(p, n.b, i));
+          if (f.b != 0) {
+            upat(u, p, f.b);
+          } else {
+            let nm = node(p, f.a);
+            declare(u, nm.s, nm.e, f.s);
+          }
+          i = i + 1;
+        }
+      }
+    } else if (n.kind == PT_TUPLE) {
+      ulist_pat(u, p, n.a);
+    } else if (n.kind == PT_TYPE) {
+      uexpr(u, p, n.a);
+    }
+  }
+}
+
+fn ulist_pat(u : *mut U, p : *P, list : U32) : Void => {
+  let k = list_len(p, list);
+  let mut i : USize = 0;
+  while (i < k) {
+    upat(u, p, list_item(p, list, i));
+    i = i + 1;
+  }
+}
+
+fn ulist(u : *mut U, p : *P, list : U32) : Void => {
+  let k = list_len(p, list);
+  let mut i : USize = 0;
+  while (i < k) {
+    uexpr(u, p, list_item(p, list, i));
+    i = i + 1;
+  }
+}
+
+fn ustmts(u : *mut U, p : *P, list : U32) : Void => {
+  let k = list_len(p, list);
+  let mut i : USize = 0;
+  while (i < k) {
+    ustmt(u, p, list_item(p, list, i));
+    i = i + 1;
+  }
+}
+
+fn ufunc(u : *mut U, p : *P, n : Node) : Void => {
+  push_scope(u);
+  let k = list_len(p, n.c);
+  let mut i : USize = 0;
+  while (i < k) {
+    let pm = node(p, list_item(p, n.c, i));
+    uexpr(u, p, pm.b);
+    let nm = node(p, pm.a);
+    declare(u, nm.s, nm.e, pm.s);
+    i = i + 1;
+  }
+  uexpr(u, p, n.d);
+  uexpr(u, p, n.f);
+  pop_scope(u);
+}
+
+fn ustmt(u : *mut U, p : *P, id : U32) : Void => {
+  let n = node(p, id);
+  if (n.kind == S_LET) {
+    uexpr(u, p, n.b);
+    uexpr(u, p, n.c);
+    upat(u, p, n.a);
+  } else if (n.kind == S_FN) {
+    ufunc(u, p, n);
+  } else if (n.kind == S_STRUCT) {
+    let k = list_len(p, n.c);
+    let mut i : USize = 0;
+    while (i < k) {
+      uexpr(u, p, (node(p, list_item(p, n.c, i))).b);
+      i = i + 1;
+    }
+  } else if (n.kind == S_TYPE) {
+    uexpr(u, p, n.c);
+  } else if (n.kind == S_TRAIT) {
+    let k = list_len(p, n.c);
+    let mut i : USize = 0;
+    while (i < k) {
+      ufunc(u, p, node(p, list_item(p, n.c, i)));
+      i = i + 1;
+    }
+  } else if (n.kind == S_IMPORT) {
+    let ka = list_len(p, n.c);
+    let mut i : USize = 0;
+    while (i < ka) {
+      uexpr(u, p, (node(p, list_item(p, n.c, i))).b);
+      i = i + 1;
+    }
+    let ki = list_len(p, n.a);
+    let mut j : USize = 0;
+    while (j < ki) {
+      let it = node(p, list_item(p, n.a, j));
+      let nm = if (it.b != 0) node(p, it.b) else node(p, it.a);
+      declare(u, nm.s, nm.e, it.s);
+      j = j + 1;
+    }
+  } else if (n.kind == S_EXTERN) {
+    let ki = list_len(p, n.a);
+    let mut j : USize = 0;
+    while (j < ki) {
+      let it = node(p, list_item(p, n.a, j));
+      let nm = node(p, it.a);
+      declare(u, nm.s, nm.e, it.s);
+      j = j + 1;
+    }
+  } else if (n.kind == S_ASSIGN) {
+    uexpr(u, p, n.b);
+    uexpr(u, p, n.a);
+  } else if (n.kind == S_EXPR) {
+    uexpr(u, p, n.a);
+  }
+}
+
+fn uexpr(u : *mut U, p : *P, id : U32) : Void => {
+  if (id != 0) {
+    let n = node(p, id);
+    let k = n.kind;
+    if (k == E_PATH) {
+      if (list_len(p, n.a) == 1) {
+        let i = node(p, list_item(p, n.a, 0));
+        use_name(u, p, i.s, i.e, n.s);
+      }
+    } else if (k == E_NEG || k == E_NOT || k == E_DEREF || k == E_FIELD || k == E_TFIELD || k == E_REF) {
+      uexpr(u, p, n.a);
+    } else if (k == E_PTRTY) {
+      if (n.b != 0) {
+        let o = node(p, n.b);
+        use_name(u, p, o.s, o.e, n.s);
+      }
+      uexpr(u, p, n.a);
+    } else if (k == E_BIN || k == E_REPEAT || k == E_AS || k == E_IS) {
+      uexpr(u, p, n.a);
+      uexpr(u, p, n.b);
+    } else if (k == E_CALL || k == E_GARGS) {
+      uexpr(u, p, n.a);
+      ulist(u, p, n.b);
+    } else if (k == E_TUPLE || k == E_ARRAY) {
+      ulist(u, p, n.a);
+    } else if (k == E_STRUCTLIT) {
+      uexpr(u, p, n.a);
+      let kf = list_len(p, n.b);
+      let mut i : USize = 0;
+      while (i < kf) {
+        let f = node(p, list_item(p, n.b, i));
+        if (f.b != 0) {
+          uexpr(u, p, f.b);
+        } else {
+          let nm = node(p, f.a);
+          use_name(u, p, nm.s, nm.e, f.s);
+        }
+        i = i + 1;
+      }
+    } else if (k == E_BLOCK || k == E_UNSAFE) {
+      push_scope(u);
+      ustmts(u, p, n.a);
+      uexpr(u, p, n.b);
+      pop_scope(u);
+    } else if (k == E_IF) {
+      uexpr(u, p, n.a);
+      push_scope(u);
+      uexpr(u, p, n.b);
+      pop_scope(u);
+      if (n.c != 0) {
+        push_scope(u);
+        uexpr(u, p, n.c);
+        pop_scope(u);
+      }
+    } else if (k == E_WHILE) {
+      push(&mut u.loops, Pair { a : n.s, b : n.e });
+      uexpr(u, p, n.a);
+      push_scope(u);
+      uexpr(u, p, n.b);
+      pop_scope(u);
+      let nl = vec_len(&u.loops);
+      if (nl > 0) { truncate(&mut u.loops, nl - 1); }
+    } else if (k == E_LOOP) {
+      push(&mut u.loops, Pair { a : n.s, b : n.e });
+      uexpr(u, p, n.a);
+      let nl = vec_len(&u.loops);
+      if (nl > 0) { truncate(&mut u.loops, nl - 1); }
+    } else if (k == E_MATCH) {
+      uexpr(u, p, n.a);
+      let ka = list_len(p, n.b);
+      let mut i : USize = 0;
+      while (i < ka) {
+        let arm = node(p, list_item(p, n.b, i));
+        push_scope(u);
+        upat(u, p, arm.a);
+        uexpr(u, p, arm.b);
+        uexpr(u, p, arm.c);
+        pop_scope(u);
+        i = i + 1;
+      }
+    } else if (k == E_LAMBDA) {
+      push_scope(u);
+      let kp = list_len(p, n.a);
+      let mut i : USize = 0;
+      while (i < kp) {
+        let lp = node(p, list_item(p, n.a, i));
+        uexpr(u, p, lp.b);
+        if (lp.a != 0) {
+          let nm = node(p, lp.a);
+          declare(u, nm.s, nm.e, lp.s);
+        }
+        i = i + 1;
+      }
+      uexpr(u, p, n.c);
+      pop_scope(u);
+    } else if (k == E_RETURN || k == E_BREAK) {
+      uexpr(u, p, n.a);
+    }
+  }
+}
+
+// ---- free names of items ----
+
+fn fpush(u : *mut U) : Void => {
+  let n = vec_len(&u.fnames);
+  push(&mut u.fmarks, n);
+}
+
+fn fpop(u : *mut U) : Void => {
+  let m = vec_len(&u.fmarks);
+  if (m > 0) {
+    let mark = get_or(&u.fmarks, m - 1, 0);
+    truncate(&mut u.fnames, mark);
+    truncate(&mut u.fmarks, m - 1);
+  }
+}
+
+fn fbind(u : *mut U, s : USize, e : USize) : Void => {
+  if (vec_len(&u.fmarks) > 0) { push(&mut u.fnames, Ent { s : s, e : e, binder : 0 }); }
+}
+
+fn fname(u : *mut U, p : *P, s : USize, e : USize) : Void => {
+  let n = vec_len(&u.fnames);
+  let mut i : USize = 0;
+  let mut found = false;
+  while (i < n && !found) {
+    let x = get_or(&u.fnames, i, Ent { s : 0, e : 0, binder : 0 });
+    if (same_text(p.src, x.s, x.e, s, e)) { found = true; }
+    i = i + 1;
+  }
+  if (!found) { push(&mut u.free_names, Ent { s : s, e : e, binder : 0 }); }
+}
+
+fn flist(u : *mut U, p : *P, list : U32) : Void => {
+  let k = list_len(p, list);
+  let mut i : USize = 0;
+  while (i < k) {
+    fexpr(u, p, list_item(p, list, i));
+    i = i + 1;
+  }
+}
+
+fn ffunc(u : *mut U, p : *P, n : Node) : Void => {
+  fpush(u);
+  let k = list_len(p, n.c);
+  let mut i : USize = 0;
+  while (i < k) {
+    let pm = node(p, list_item(p, n.c, i));
+    fexpr(u, p, pm.b);
+    let nm = node(p, pm.a);
+    fbind(u, nm.s, nm.e);
+    i = i + 1;
+  }
+  let kg = list_len(p, n.b);
+  let mut j : USize = 0;
+  while (j < kg) {
+    let g = node(p, list_item(p, n.b, j));
+    let nm = node(p, g.a);
+    fbind(u, nm.s, nm.e);
+    j = j + 1;
+  }
+  fexpr(u, p, n.d);
+  fexpr(u, p, n.f);
+  fpop(u);
+}
+
+fn fpat(u : *mut U, p : *P, id : U32) : Void => {
+  if (id != 0) {
+    let n = node(p, id);
+    if (n.kind == PT_LIT || n.kind == PT_TYPE) {
+      fexpr(u, p, n.a);
+    } else if (n.kind == PT_NAME) {
+      if (n.b == 0) {
+        let sg = single_seg(p, n.a);
+        if (sg.ok) { fbind(u, sg.s, sg.e); } else { fexpr(u, p, n.a); }
+      } else {
+        fexpr(u, p, n.a);
+        let k = list_len(p, n.b);
+        let mut i : USize = 0;
+        while (i < k) {
+          let f = node(p, list_item(p, n.b, i));
+          if (f.b != 0) {
+            fpat(u, p, f.b);
+          } else {
+            let nm = node(p, f.a);
+            fbind(u, nm.s, nm.e);
+          }
+          i = i + 1;
+        }
+      }
+    } else if (n.kind == PT_TUPLE) {
+      let k = list_len(p, n.a);
+      let mut i : USize = 0;
+      while (i < k) {
+        fpat(u, p, list_item(p, n.a, i));
+        i = i + 1;
+      }
+    }
+  }
+}
+
+fn fstmt(u : *mut U, p : *P, id : U32) : Void => {
+  let n = node(p, id);
+  if (n.kind == S_LET) {
+    fexpr(u, p, n.b);
+    fexpr(u, p, n.c);
+    fpat(u, p, n.a);
+  } else if (n.kind == S_ASSIGN) {
+    fexpr(u, p, n.a);
+    fexpr(u, p, n.b);
+  } else if (n.kind == S_EXPR) {
+    fexpr(u, p, n.a);
+  }
+}
+
+fn fexpr(u : *mut U, p : *P, id : U32) : Void => {
+  if (id != 0) {
+    let n = node(p, id);
+    let k = n.kind;
+    if (k == E_PATH) {
+      if (list_len(p, n.a) > 0) {
+        let i = node(p, list_item(p, n.a, 0));
+        fname(u, p, i.s, i.e);
+      }
+    } else if (k == E_NEG || k == E_NOT || k == E_DEREF || k == E_FIELD || k == E_TFIELD || k == E_REF) {
+      fexpr(u, p, n.a);
+    } else if (k == E_PTRTY) {
+      if (n.b != 0) {
+        let o = node(p, n.b);
+        fname(u, p, o.s, o.e);
+      }
+      fexpr(u, p, n.a);
+    } else if (k == E_BIN || k == E_REPEAT || k == E_AS || k == E_IS) {
+      fexpr(u, p, n.a);
+      fexpr(u, p, n.b);
+    } else if (k == E_CALL || k == E_GARGS) {
+      fexpr(u, p, n.a);
+      flist(u, p, n.b);
+    } else if (k == E_TUPLE || k == E_ARRAY) {
+      flist(u, p, n.a);
+    } else if (k == E_STRUCTLIT) {
+      fexpr(u, p, n.a);
+      let kf = list_len(p, n.b);
+      let mut i : USize = 0;
+      while (i < kf) {
+        let f = node(p, list_item(p, n.b, i));
+        if (f.b != 0) {
+          fexpr(u, p, f.b);
+        } else {
+          let nm = node(p, f.a);
+          fname(u, p, nm.s, nm.e);
+        }
+        i = i + 1;
+      }
+    } else if (k == E_BLOCK || k == E_UNSAFE) {
+      fpush(u);
+      let ks = list_len(p, n.a);
+      let mut i : USize = 0;
+      while (i < ks) {
+        fstmt(u, p, list_item(p, n.a, i));
+        i = i + 1;
+      }
+      fexpr(u, p, n.b);
+      fpop(u);
+    } else if (k == E_IF) {
+      fexpr(u, p, n.a);
+      fexpr(u, p, n.b);
+      fexpr(u, p, n.c);
+    } else if (k == E_WHILE) {
+      fexpr(u, p, n.a);
+      fexpr(u, p, n.b);
+    } else if (k == E_LOOP) {
+      fexpr(u, p, n.a);
+    } else if (k == E_MATCH) {
+      fexpr(u, p, n.a);
+      let ka = list_len(p, n.b);
+      let mut i : USize = 0;
+      while (i < ka) {
+        let arm = node(p, list_item(p, n.b, i));
+        fpush(u);
+        fpat(u, p, arm.a);
+        fexpr(u, p, arm.b);
+        fexpr(u, p, arm.c);
+        fpop(u);
+        i = i + 1;
+      }
+    } else if (k == E_LAMBDA) {
+      fpush(u);
+      let kp = list_len(p, n.a);
+      let mut i : USize = 0;
+      while (i < kp) {
+        let lp = node(p, list_item(p, n.a, i));
+        fexpr(u, p, lp.b);
+        if (lp.a != 0) {
+          let nm = node(p, lp.a);
+          fbind(u, nm.s, nm.e);
+        }
+        i = i + 1;
+      }
+      fexpr(u, p, n.c);
+      fpop(u);
+    } else if (k == E_RETURN || k == E_BREAK) {
+      fexpr(u, p, n.a);
+    }
+  }
+}
+
+// Run both analyses over a parsed module (its statement list and tail expression).
+out fn analyze(u : *mut U, p : *P, stmts : U32, tail : U32) : Void => {
+  push_scope(u);
+  ustmts(u, p, stmts);
+  uexpr(u, p, tail);
+  // free names of the items
+  let k = list_len(p, stmts);
+  let mut i : USize = 0;
+  while (i < k) {
+    let id = list_item(p, stmts, i);
+    let n = node(p, id);
+    if (n.kind == S_FN) {
+      ffunc(u, p, n);
+    } else if (n.kind == S_STRUCT) {
+      let kf = list_len(p, n.c);
+      let mut j : USize = 0;
+      while (j < kf) {
+        fexpr(u, p, (node(p, list_item(p, n.c, j))).b);
+        j = j + 1;
+      }
+    } else if (n.kind == S_TYPE) {
+      fexpr(u, p, n.c);
+    } else if (n.kind == S_TRAIT) {
+      let km = list_len(p, n.c);
+      let mut j : USize = 0;
+      while (j < km) {
+        ffunc(u, p, node(p, list_item(p, n.c, j)));
+        j = j + 1;
+      }
+    }
+    i = i + 1;
+  }
+}

@@ -31,11 +31,13 @@ fn real_main() -> ExitCode {
             }
         };
     }
-    if args.len() == 2 && (args[0] == "dump-tokens" || args[0] == "dump-ast") {
+    if args.len() == 2 && (args[0] == "dump-tokens" || args[0] == "dump-ast" || args[0] == "dump-uses") {
         let ast = args[0] == "dump-ast";
         return match std::fs::read_to_string(&args[1]) {
             Ok(t) => {
-                if ast {
+                if args[0] == "dump-uses" {
+                    print!("{}", tuffc::dump_uses(&t));
+                } else if ast {
                     print!("{}", tuffc::dump_ast(&t));
                 } else {
                     print!("{}", tuffc::dump_tokens(&t));

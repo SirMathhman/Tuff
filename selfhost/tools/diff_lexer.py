@@ -9,7 +9,10 @@ import os, random, subprocess, sys, tempfile
 def run(cmd):
     r = subprocess.run(cmd, capture_output=True)
     text = r.stdout.decode("utf-8", "replace")
-    return r.returncode, "\n".join(text.splitlines()) + "\n"
+    lines = text.splitlines()
+    if os.environ.get("DIFF_SORT"):
+        lines = sorted(set(lines))
+    return r.returncode, "\n".join(lines) + "\n"
 
 def main():
     tuffc, lexdump = sys.argv[1], sys.argv[2]

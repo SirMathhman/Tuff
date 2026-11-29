@@ -8,7 +8,7 @@ use tuff_syntax::parse_module;
 pub mod astdump;
 pub mod solvecmd;
 pub use solvecmd::solve_problem;
-pub use astdump::dump_ast;
+pub use astdump::{dump_ast, dump_uses};
 
 #[derive(Clone, Debug)]
 pub struct Options {

@@ -216,3 +216,29 @@ pub fn dump_ast(text: &str) -> String {
     let _ = (lex, Tok::Eof, &d.out);
     out
 }
+
+/// Canonical dump of the use analysis and the free item names of one module:
+/// `L <binder> <last use>`, `S <binder>` (used), `I <name>`, each sorted.
+pub fn dump_uses(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut diags = Vec::new();
+    let m = parse_module(0, &chars, &mut diags);
+    let u = tuff_check::uses::analyze(&m);
+    let mut last: Vec<(u32, u32)> = u.last_use.iter().map(|(a, b)| (*a, *b)).collect();
+    last.sort();
+    let mut used: Vec<u32> = u.used.iter().copied().collect();
+    used.sort();
+    let mut names: Vec<String> = tuff_check::uses::item_names(&m.stmts).into_iter().collect();
+    names.sort();
+    let mut out = String::new();
+    for (b, p) in last {
+        out.push_str(&format!("L {b} {p}\n"));
+    }
+    for b in used {
+        out.push_str(&format!("S {b}\n"));
+    }
+    for n in names {
+        out.push_str(&format!("I {n}\n"));
+    }
+    out
+}

@@ -81,3 +81,11 @@ out fn vec_clone[T : Copy](this : *Vec[T]) : Vec[T] => {
   }
   r
 }
+
+// Keep only the first `n` elements.
+out fn truncate[T](this : *mut Vec[T], n : USize) : Void => {
+  let m = this.len;
+  if (n < m) {
+    this.len = n;
+  }
+}

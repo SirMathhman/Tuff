@@ -1,0 +1,53 @@
+// Prints the use analysis of a file in the format of tuffc's `dump-uses` (unsorted; the
+// differential script sorts both sides).
+
+let { vec_len, get_or } = std::vec;
+let { arg, read_file } = std::sys;
+let { buf_new, put_str, put_byte, put_u64, flush } = std::fmt;
+let { decode } = lexer;
+let { parse } = parser;
+let { new_u, analyze, Ent, Pair } = uses;
+
+let data = read_file(arg(1));
+let src = decode(data);
+let parsed = parse(src);
+let mut u = new_u();
+analyze(&mut u, &parsed.p, parsed.stmts, parsed.tail);
+let mut b = buf_new();
+
+let nl = vec_len(&u.last);
+let mut i : USize = 0;
+while (i < nl) {
+  let x = get_or(&u.last, i, Pair { a : 0, b : 0 });
+  put_str(&mut b, "L ");
+  put_u64(&mut b, x.a as U64);
+  put_byte(&mut b, 32);
+  put_u64(&mut b, x.b as U64);
+  put_byte(&mut b, 10);
+  i = i + 1;
+}
+let nu = vec_len(&u.used);
+let mut j : USize = 0;
+while (j < nu) {
+  put_str(&mut b, "S ");
+  put_u64(&mut b, get_or(&u.used, j, 0) as U64);
+  put_byte(&mut b, 10);
+  j = j + 1;
+}
+let nf = vec_len(&u.free_names);
+let mut k : USize = 0;
+while (k < nf) {
+  let e = get_or(&u.free_names, k, Ent { s : 0, e : 0, binder : 0 });
+  put_str(&mut b, "I ");
+  let mut m : USize = e.s;
+  while (m < e.e && m < parsed.p.src.length) {
+    // names are ASCII identifiers or UTF-8 chars; emit code points as UTF-8
+    let c = *(parsed.p.src + m);
+    if (c < 128) { put_byte(&mut b, c as U8); }
+    m = m + 1;
+  }
+  put_byte(&mut b, 10);
+  k = k + 1;
+}
+flush(&b);
+0
