@@ -31,6 +31,12 @@ export function formatError(error: TuffError): string {
  */
 export function typeMismatchHint(expected: string, context?: string): string {
   if (context !== undefined) {
+    if (context === "if condition") {
+      return "the if-expression's condition must be a boolean";
+    }
+    if (context === "if branch") {
+      return "both branches of an if-expression must share a type";
+    }
     if (context === "!") {
       return expected === "bool"
         ? "only booleans may be negated with '!' or assigned to boolean variables"

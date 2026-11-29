@@ -3,8 +3,8 @@
 ## Definitions
 
 - **Tuff source**: a string of text that the interpreter accepts as input.
-- **Token**: a positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `MUT`, `TRUE`, `FALSE`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `LOGICAL_OR`, `LOGICAL_AND`, `NOT`, `LT`, `LTE`, `GT`, `GTE`, `EQEQ`, `NEQ`, `EQ`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`). Multi-character operators are lexed with one character of lookahead: `||`, `&&`, `<=`, `>=`, `==`, `!=`; a lone `<`, `>`, `|`, or `&` is a lex error, while a lone `!` is the `NOT` token.
-- **Identifier**: a run of letters, digits, and underscores that does not start with a digit. The words `let`, `mut`, `true`, and `false` are lexed as the `LET`, `MUT`, `TRUE`, and `FALSE` keywords; every other identifier is an `IDENT`.
+- **Token**: a positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `MUT`, `IF`, `ELSE`, `TRUE`, `FALSE`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `LOGICAL_OR`, `LOGICAL_AND`, `NOT`, `LT`, `LTE`, `GT`, `GTE`, `EQEQ`, `NEQ`, `EQ`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`). Multi-character operators are lexed with one character of lookahead: `||`, `&&`, `<=`, `>=`, `==`, `!=`; a lone `<`, `>`, `|`, or `&` is a lex error, while a lone `!` is the `NOT` token.
+- **Identifier**: a run of letters, digits, and underscores that does not start with a digit. The words `let`, `mut`, `if`, `else`, `true`, and `false` are lexed as the `LET`, `MUT`, `IF`, `ELSE`, `TRUE`, and `FALSE` keywords; every other identifier is an `IDENT`.
 - **Mutability**: a property of a binding, not of a name. A binding created by `let` is immutable; one created by `let mut` may be reassigned. Mutability travels with the binding through redeclaration: `let x = 1; let mut x = 2;` yields a mutable binding.
 - **Grouping delimiter**: a matched pair of tokens that delimit a sub-expression (`( )` and `{ }`). Both pairs are interchangeable; the parser validates that a closer matches its opener.
 - **Block**: the AST node for a `{ }`-delimited group of statements followed by an optional trailing expression. A block is itself an expression: its value is the trailing expression, or the last binding when there is none. The parsed program has exactly this shape — the top level is a block without delimiters.
@@ -56,7 +56,7 @@ scripts/check-file-limit.mjs <- maintenance script enforcing the file-count limi
 The ideal AST represents an expression as a tree whose shape encodes operator precedence and scope:
 
 ```
-Expression   = IntLiteral | BoolLiteral | BinaryOp | Comparison | LogicalOr | LogicalAnd | UnaryOp | VarRef | AssignExpression | Block
+Expression   = IntLiteral | BoolLiteral | BinaryOp | Comparison | LogicalOr | LogicalAnd | UnaryOp | IfExpression | VarRef | AssignExpression | Block
 IntLiteral   = { kind: "int"; value: number }
 BoolLiteral  = { kind: "bool"; value: boolean; position: number }
 BinaryOp     = { kind: "binop"; op: BinOp; left: Expression; right: Expression; position: number }
@@ -64,6 +64,7 @@ Comparison   = { kind: "comparison"; op: CompOp; left: Expression; right: Expres
 LogicalOr    = { kind: "logical_or"; left: Expression; right: Expression; position: number }
 LogicalAnd   = { kind: "logical_and"; left: Expression; right: Expression; position: number }
 UnaryOp      = { kind: "unary"; op: "-" | "!"; operand: Expression; position: number }
+IfExpression = { kind: "if"; condition: Expression; thenBranch: Expression; elseBranch: Expression; position: number }
 VarRef       = { kind: "var"; name: string; position: number }
 AssignExpression = { kind: "assign"; target: VarRef; value: Expression; position: number }
 Block        = { kind: "block"; statements: Statement[]; tail: Expression | null; position: number }
@@ -77,6 +78,8 @@ Program      = { statements: Statement[]; tail: Expression | null }
 `UnaryOp` carries either `-` (arithmetic negation, integer operand) or `!` (logical not, boolean operand). The two operators share one node kind because they share shape (one operand, one result) and differ only in the type rule the validator enforces per operator; the evaluator maps `!` over 1/0 values.
 
 `Comparison` is likewise a distinct node kind rather than a `BinOp` case because its type rule differs from arithmetic: ordering comparisons take integers on both sides, equality comparisons take two values of the same type, and the result is always a boolean. The rule is enforced statically by the validator (`checkComparison`); the evaluator only computes the numeric result. Comparisons are left-associative like every other level, so `1 < 2 < 3` parses as `(1 < 2) < 3` and fails validation with a type mismatch — chaining is not a language feature.
+
+`IfExpression` is a distinct node kind because it is the first construct whose evaluation depends on a value: the condition is evaluated, and then exactly one branch is. It sits at factor precedence (tightest), so `1 + if (c) 2 else 3` groups as `1 + (if (c) 2 else 3)` and `if (c) 1 else 2 * 3` groups as `if (c) 1 else (2 * 3)`. Its type rule is the first that relates two sub-expressions to each other rather than to a fixed expected type: the condition must be a boolean, and the two branches must share a type; the expression's type is that shared branch type. Like the short-circuiting logical operators, the validator walks all three sub-expressions unconditionally (a name error in the dead branch is still reported), while the evaluator evaluates only the chosen branch — so `if (true) 1 else 1 / 0` succeeds.
 
 `AssignExpression` appears in the `Expression` union because its evaluation is a value-carrying operation (it yields the assigned value), but the grammar produces it only as a statement — there is no semicolon-less `x = 1` expression form. The evaluator handles both entry points through one shared rule, so the asymmetry costs nothing; if an expression-level assignment is ever added, only the parser changes.
 
@@ -100,7 +103,7 @@ parseRelational   -> parse relational level (left-assoc < <= > >= == !=), foldin
 parseNot          -> parse unary-not level ('!' not | additive)
 parseAdditive     -> parse additive level (left-assoc + / -), folding parseTerm
 parseTerm         -> parse multiplicative level (left-assoc * /), folding parseFactor
-parseFactor       -> parse INT | TRUE | FALSE | IDENT | '-' factor | a grouped parseExpression delimited by `( )` or a block
+parseFactor       -> parse INT | TRUE | FALSE | IDENT | '-' factor | 'if' '(' expression ')' expression 'else' expression | a grouped parseExpression delimited by `( )` or a block
 ```
 
 Logical operators sit at the lowest precedence, with `&&` binding tighter than `||`: `a || b && c` parses as `a || (b && c)`, matching C/JS/Rust. Comparisons sit between arithmetic and the logical levels: `1 < 2 + 3` parses as `1 < (2 + 3)`, and `1 < 2 || 3 > 4` parses as `(1 < 2) || (3 > 4)`. Unary not sits between comparisons and arithmetic: `!1 < 2` parses as `(!1) < 2`, and `!(1 < 2)` groups explicitly. Every binary level is left-associative, so `1 < 2 < 3` parses as `(1 < 2) < 3` — a type mismatch at validation, not a chained comparison.
@@ -111,11 +114,11 @@ This is the industry-standard structure for a small interpreter. It generalizes 
 
 ### Validation is its own module
 
-Validation lives in `validate.ts`, between parse and evaluate. It walks the AST with a binding table (`Map<string, BindingInfo>` mapping names to their inferred type and mutability flag) threaded through every call, mirroring the evaluator's execution order so validation sees exactly the names evaluation would see. It resolves every variable reference and every assignment target against the bindings in scope, infers every expression's type, and enforces every type rule statically: arithmetic and unary minus take integers, the logical operators (`||`, `&&`, `!`) take booleans, comparisons follow their per-operator rule, and an assignment writes a value of the same type into its target. Each diagnostic is positioned at the offending node. It never computes values: `1 / 0` passes validation and fails only when evaluated.
+Validation lives in `validate.ts`, between parse and evaluate. It walks the AST with a binding table (`Map<string, BindingInfo>` mapping names to their inferred type and mutability flag) threaded through every call, mirroring the evaluator's execution order so validation sees exactly the names evaluation would see. It resolves every variable reference and every assignment target against the bindings in scope, infers every expression's type, and enforces every type rule statically: arithmetic and unary minus take integers, the logical operators (`||`, `&&`, `!`) take booleans, comparisons follow their per-operator rule, an if-expression takes a boolean condition and two branches of one shared type, and an assignment writes a value of the same type into its target. Each diagnostic is positioned at the offending node. It never computes values: `1 / 0` passes validation and fails only when evaluated.
 
 Because name resolution is static, the validator also catches forward references (`x + 1; let x = 1`) that an interpreter-only check would miss. Once closures exist, this pass is where name resolution must live anyway; it is the home for future static checks (duplicate bindings, unused names) without touching the evaluator.
 
-**Validation walks both sides of a short-circuiting operator.** The evaluator never evaluates the right side of `a || b` when `a` is true, but the validator resolves names in both sides unconditionally — `true || abc` fails validation with "undefined variable" before evaluation runs. This is deliberate: static analysis cannot know which branches will execute, and reporting a name error on dead code is still correct (the name is undefined regardless). If the language ever gains control flow where a branch is provably unreachable, the validator may skip it — but until then, walk everything.
+**Validation walks both sides of a short-circuiting operator.** The evaluator never evaluates the right side of `a || b` when `a` is true, but the validator resolves names in both sides unconditionally — `true || abc` fails validation with "undefined variable" before evaluation runs. This is deliberate: static analysis cannot know which branches will execute, and reporting a name error on dead code is still correct (the name is undefined regardless). The same rule extends to if-expressions: the validator checks the condition and both branches even though the evaluator runs only the chosen one. If the language ever gains control flow where a branch is provably unreachable, the validator may skip it — but until then, walk everything.
 
 ### Evaluation is its own module
 
@@ -125,6 +128,8 @@ Evaluation lives in `evaluator.ts`, separate from the lex → parse → validate
 
 **Logical operators short-circuit.** `a || b` evaluates `a` first; when `a` is true, `b` is never evaluated (`true || 1 / 0` succeeds). `a && b` likewise skips `b` when `a` is false (`false && 1 / 0` succeeds). Both results are always booleans. The type-mismatch diagnostic is direction-aware: a bool expected where an int was found reads differently from an int expected where a bool was found, so each error names the rule that was broken.
 
+**An if-expression evaluates only its chosen branch.** The condition is evaluated first; when it is true, only the then branch runs, and when it is false, only the else branch runs (`if (true) 1 else 1 / 0` succeeds). This is the first value-dependent control flow in the language, and it is what makes the validator's unconditional walk of both branches (above) a deliberate divergence from the evaluator's behavior.
+
 **Mutability is enforced at validation time.** A `let` statement binds with its own `mutable` flag; redeclaration replaces the binding wholesale, so the new flag wins. The validator checks that every assignment target is defined and mutable before any code runs. The evaluator re-checks the same rule at store time — the two checks must stay in sync, and consolidating them into one shared helper is the obvious cleanup if either branch ever changes.
 
 ## Potential Problems
@@ -133,7 +138,8 @@ Evaluation lives in `evaluator.ts`, separate from the lex → parse → validate
 - **The defined-and-mutable rule is implemented twice.** Once in `validate.ts` (statically) and once in `evaluator.ts` (at store time). The evaluator's copies are defensive: they fire only when a consumer drives `parse` + `evaluateProgram` directly, bypassing `validate`. They must stay in sync with the validator's wording and rules; consolidating them into one shared helper is the obvious cleanup if either branch ever changes.
 - **Shadowing and redefinition are silently allowed.** `let x = 1; let x = 2; x` binds twice and uses the second binding; a block can shadow an outer name. Deliberate for now (like most languages' block scoping), but worth a lint-style warning before the language grows further.
 - **The empty-program diagnostic points at position 0.** `interpretTuff("")` reports "empty program has no value" at position 0, which is correct but imprecise for whitespace-only input; the validation stage is the natural home for pointing at the true end of source.
-- **Keywords collide with identifiers.** `let`, `mut`, `true`, and `false` cannot be used as variable names (`let mut = 1` is a parse error). If more keywords are added, the lexer's keyword table must stay in sync with the parser's expectations.
+- **Keywords collide with identifiers.** `let`, `mut`, `if`, `else`, `true`, and `false` cannot be used as variable names (`let mut = 1` is a parse error). If more keywords are added, the lexer's keyword table must stay in sync with the parser's expectations.
+- **If-expression type-mismatch hints name the wrong construct.** The validator reports an if-expression's condition and branch mismatches through the shared `typeMismatch` helper, which falls back to the logical-or / arithmetic hint wording when no operator context is passed. So `if (1) 2 else 3` reads "only booleans may be combined with '||'…" and `if (true) 1 else true` reads "booleans cannot be used in arithmetic…". The `got X, expected Y` part is correct, but the hint points at constructs the user never wrote, violating the rule that a diagnostic must tell the caller how to make the error go away. The fix is to pass an `"if"` context into `typeMismatch` and teach `typeMismatchHint` if-specific wording (condition must be a boolean; both branches must share a type).
 
 ## Security
 

@@ -202,7 +202,12 @@ function validateExpression(
       return condition;
     }
     if (condition.value !== "bool") {
-      return typeMismatch(condition.value, "bool", expr.position);
+      return typeMismatch(
+        condition.value,
+        "bool",
+        expr.position,
+        "if condition",
+      );
     }
     const thenBranch = validateExpression(expr.thenBranch, bindings);
     if (!thenBranch.ok) {
@@ -213,7 +218,12 @@ function validateExpression(
       return elseBranch;
     }
     if (thenBranch.value !== elseBranch.value) {
-      return typeMismatch(elseBranch.value, thenBranch.value, expr.position);
+      return typeMismatch(
+        elseBranch.value,
+        thenBranch.value,
+        expr.position,
+        "if branch",
+      );
     }
     return { ok: true, value: thenBranch.value };
   }

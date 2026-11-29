@@ -394,7 +394,7 @@ describe("interpretTuff", () => {
     expect(interpretTuff("if (true) 1 else true")).toEqual({
       ok: false,
       error:
-        "invalid Tuff source at position 0: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+        "invalid Tuff source at position 0: type mismatch: got bool, expected int (both branches of an if-expression must share a type)",
     });
     const validated = validateSource("if (true) 1 else true");
     expect(validated.ok).toBe(false);
@@ -407,7 +407,7 @@ describe("interpretTuff", () => {
     expect(interpretTuff("if (1) 2 else 3")).toEqual({
       ok: false,
       error:
-        "invalid Tuff source at position 0: type mismatch: got int, expected bool (only booleans may be combined with '||' or assigned to boolean variables)",
+        "invalid Tuff source at position 0: type mismatch: got int, expected bool (the if-expression's condition must be a boolean)",
     });
   });
 
