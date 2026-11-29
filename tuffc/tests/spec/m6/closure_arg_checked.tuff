@@ -1,0 +1,4 @@
+// expect-error: R0001
+let f = (x : I32 > 0) => x;
+let y : I32 = 0;
+f(y)

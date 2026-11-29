@@ -434,6 +434,15 @@ impl<'l> Checker<'l> {
             self.t0001(rt.span, &lt.ty, &rt.ty, "operands of a comparison must have the same type");
             return TExpr::err(span);
         }
+        // structs and other values compare through a user `Eq` satisfaction
+        if !lt.ty.is_scalar() && !lt.ty.is_float() && !matches!(lt.ty.base(), Ty::Ptr { .. } | Ty::FnPtr(..) | Ty::Void) {
+            if matches!(op, BinOp::Eq | BinOp::Ne) {
+                return self.eq_call(lt, rt, op == BinOp::Ne, span);
+            }
+            let t = self.show_ty(&lt.ty);
+            self.err("T0003", span, &[("type", t), ("trait", "Ord".into()), ("context", "comparison".into())]);
+            return TExpr::err(span);
+        }
         let mut form = None;
         if lt.ty.is_scalar() {
             let (a, b) = if matches!(lt.ty.base(), Ty::Bool) { (Some(self.bool_term(&lt)), Some(self.bool_term(&rt))) } else { (lt.term.clone(), rt.term.clone()) };
@@ -520,8 +529,8 @@ impl<'l> Checker<'l> {
 
     fn arith_term(&mut self, op: BinOp, lt: &TExpr, rt: &TExpr, ity: IntTy, span: Span) -> Lin {
         let (min, max) = (ity.min(), ity.max());
-        let a = lt.term.clone();
-        let b = rt.term.clone();
+        let a = lt.term.as_ref().map(|t| self.fold_lin(t));
+        let b = rt.term.as_ref().map(|t| self.fold_lin(t));
         let text = self.snippet(span);
         let in_range = |t: &Lin| sv::and(vec![sv::ge(t, &Lin::constant(min)), sv::le(t, &Lin::constant(max))]);
         match op {

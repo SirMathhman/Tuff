@@ -1,0 +1,9 @@
+// expect-error: T0003
+trait Sh { fn n(this : *This) : I32; }
+struct P { v : I32 }
+fn n(this : *P) : I32 => 5;
+struct Q { v : I32 }
+fn call_it[T : Sh](x : *T) : I32 => x.n();
+trait Sh satisfies P;
+let q = Q { v : 1 };
+call_it(&q)

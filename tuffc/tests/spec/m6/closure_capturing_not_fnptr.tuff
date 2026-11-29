@@ -1,0 +1,4 @@
+// expect-error: T0001
+let k : I32 = 2;
+let f : *(I32) => I32 = (x : I32) => k;
+0

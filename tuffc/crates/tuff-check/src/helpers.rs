@@ -64,6 +64,60 @@ impl<'l> Checker<'l> {
 
     // ---- facts ----
 
+    /// The constant a variable is known to equal (from equality facts, following chains).
+    pub fn const_of_var(&self, v: u32) -> Option<i128> {
+        self.const_of_var_depth(v, 0)
+    }
+
+    fn const_of_var_depth(&self, v: u32, depth: u32) -> Option<i128> {
+        if depth > 4 {
+            return None;
+        }
+        for f in &self.fx.env.facts {
+            let Formula::And(parts) = f else { continue };
+            let [Formula::Le(a), Formula::Le(b)] = parts.as_slice() else { continue };
+            // an equality is a pair of opposite inequalities
+            if a.neg().terms != b.terms || a.c != -b.c {
+                continue;
+            }
+            let Some((_, coef)) = a.terms.iter().find(|(x, _)| *x == v) else { continue };
+            if coef.abs() != 1 {
+                continue;
+            }
+            // coef*v + rest == 0  =>  v = -rest/coef
+            let mut acc: i128 = a.c;
+            let mut ok = true;
+            for (x, k) in &a.terms {
+                if *x == v {
+                    continue;
+                }
+                match self.const_of_var_depth(*x, depth + 1) {
+                    Some(c) => acc += c * k,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                return Some(-acc / coef);
+            }
+        }
+        None
+    }
+
+    /// Replace variables known to be constants by those constants.
+    pub fn fold_lin(&self, l: &Lin) -> Lin {
+        let mut acc = Lin::constant(l.c);
+        for (v, k) in &l.terms {
+            match self.const_of_var(*v) {
+                Some(c) => acc = acc.add_const(c * k),
+                None => acc = acc.add(&Lin { terms: vec![(*v, *k)], c: 0 }),
+            }
+        }
+        acc
+    }
+
     pub fn add_fact(&mut self, f: Formula) {
         if f != Formula::True {
             self.fx.env.facts.push(f);

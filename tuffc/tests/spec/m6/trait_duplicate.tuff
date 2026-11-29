@@ -1,0 +1,7 @@
+// expect-error: T0010
+trait Sh { fn n(this : *This) : I32; }
+struct P { v : I32 }
+fn n(this : *P) : I32 => 5;
+trait Sh satisfies P;
+trait Sh satisfies P;
+0

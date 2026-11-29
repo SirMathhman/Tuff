@@ -117,7 +117,14 @@ impl<'l> Checker<'l> {
             }
             let _ = origin;
         }
-        // fn pointer from a closure type is handled at call sites
+        // a closure without captures is a function pointer
+        if let (Ty::Closure(id), Ty::FnPtr(tp, tr)) = (te.ty.base().clone(), to.base().clone()) {
+            let (cp, cr) = self.closure_sig(id);
+            let compatible = cp.len() == tp.len() && cp.iter().zip(tp.iter()).all(|(a, b)| self.ty_eq_base(a, b)) && self.ty_eq_base(&cr, &tr);
+            if compatible && self.closure_defs[id].captures.is_empty() {
+                return TExpr::new(TKind::Cast(Box::new(te)), to.clone(), span);
+            }
+        }
         let (e, f) = (self.show_ty(to), self.show_ty(&te.ty));
         self.err("T0001", span, &[("expected", e), ("found", f), ("detail", "the types are not compatible".into())]);
         TExpr::err(span)

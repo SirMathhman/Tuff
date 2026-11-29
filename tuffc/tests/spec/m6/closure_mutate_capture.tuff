@@ -1,0 +1,4 @@
+// expect-error: O0005
+let mut c : I32 = 0;
+let f = () => { c = 1; };
+0
