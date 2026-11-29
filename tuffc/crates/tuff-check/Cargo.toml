@@ -1,0 +1,9 @@
+[package]
+name = "tuff-check"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tuff-diag = { path = "../tuff-diag" }
+tuff-syntax = { path = "../tuff-syntax" }
+tuff-solver = { path = "../tuff-solver" }

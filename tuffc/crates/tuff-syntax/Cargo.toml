@@ -1,0 +1,7 @@
+[package]
+name = "tuff-syntax"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tuff-diag = { path = "../tuff-diag" }

@@ -1,0 +1,6 @@
+[package]
+name = "tuff-solver"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
