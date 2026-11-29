@@ -147,4 +147,24 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 15: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
     });
   });
+
+  test("keeps a boolean's type across a block boundary", () => {
+    expect(interpretTuff("let x = { true }; x + 1")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 20: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+  });
+
+  test("lets a block return a boolean value", () => {
+    expect(interpretTuff("let x = { true }; x")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("keeps a boolean's type across nested blocks", () => {
+    expect(interpretTuff("let x = { { true } }; x + 1")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 24: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+  });
 });

@@ -3,12 +3,14 @@
 ## Definitions
 
 - **Tuff source**: a string of text that the interpreter accepts as input.
-- **Token**: a positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `MUT`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `EQ`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`).
-- **Identifier**: a run of letters, digits, and underscores that does not start with a digit. The words `let` and `mut` are lexed as the `LET` and `MUT` keywords; every other identifier is an `IDENT`.
+- **Token**: a positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `MUT`, `TRUE`, `FALSE`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `EQ`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`).
+- **Identifier**: a run of letters, digits, and underscores that does not start with a digit. The words `let`, `mut`, `true`, and `false` are lexed as the `LET`, `MUT`, `TRUE`, and `FALSE` keywords; every other identifier is an `IDENT`.
 - **Mutability**: a property of a binding, not of a name. A binding created by `let` is immutable; one created by `let mut` may be reassigned. Mutability travels with the binding through redeclaration: `let x = 1; let mut x = 2;` yields a mutable binding.
 - **Grouping delimiter**: a matched pair of tokens that delimit a sub-expression (`( )` and `{ }`). Both pairs are interchangeable; the parser validates that a closer matches its opener.
 - **Block**: the AST node for a `{ }`-delimited group of statements followed by an optional trailing expression. A block is itself an expression: its value is the trailing expression, or the last binding when there is none. The parsed program has exactly this shape — the top level is a block without delimiters.
-- **Environment**: the mapping from variable names to bindings during evaluation. A binding carries a value and its mutability flag. The environment is threaded through the evaluator so references and assignments resolve against the bindings in scope.
+- **Value type**: the primitive types Tuff distinguishes at runtime: `int` and `bool`. Booleans evaluate to 1 and 0 but never participate in arithmetic; a value's type travels with it through bindings and block boundaries.
+- **Environment**: the mapping from variable names to bindings during evaluation. A binding carries a value, its value type, and its mutability flag. The environment is threaded through the evaluator so references and assignments resolve against the bindings in scope.
+- **Validation stage**: the pass between parse and evaluate that walks the AST without executing anything, resolving every variable reference and assignment target against the bindings in scope. Name-related errors surface here as `validate` diagnostics, before any arithmetic runs.
 - **Precedence level**: a rank at which operators bind. Operators at the same level are left-associative; a higher level binds tighter than a lower one (e.g. `*` binds tighter than `+`).
 - **Result monad**: the project's error-handling convention. Every fallible operation returns `Result<T, E>`; `throw` is banned by lint.
 - **Structured diagnostic**: an error value that identifies _what_ failed, _where_ in the source it occurred, _why_ it is an error, and _what the caller can do_ to fix it.
@@ -22,6 +24,7 @@ src/index.ts          <- public API (re-exports only; no logic)
   +-- src/interpreter.ts   <- orchestration: source -> Result<number>
        +-- src/lexer.ts    <- source string -> positioned Token[]
        +-- src/parser.ts   <- Token[] -> Program (recursive descent)
+       +-- src/validate.ts <- Program -> Program (name resolution, no execution)
        +-- src/evaluator.ts <- Program + environment -> number
        +-- src/ast.ts      <- AST node type definitions (leaf)
        +-- src/errors.ts   <- structured diagnostics + formatter (leaf)
@@ -32,17 +35,18 @@ scripts/check-file-limit.mjs <- maintenance script enforcing the file-count limi
 
 **File layout:** source modules live in `src/`, tests in `test/`, and maintenance scripts in `scripts/`. A hard limit of 10 non-hidden files per directory is enforced by `scripts/check-file-limit.mjs`, which runs as part of `npm run lint`; adding an eleventh file to any directory fails the build until the code is reorganized.
 
-**Dependency direction:** `index -> interpreter -> {lexer, parser, evaluator, ast, errors, result}`. No module may import from a module that imports it (no cycles). `ast.ts`, `errors.ts`, and `result.ts` are leaf modules; they import nothing from the package. The evaluator depends only on `ast`, `errors`, and `result` — never on the lexer or parser — so each pipeline stage stays independently testable.
+**Dependency direction:** `index -> interpreter -> {lexer, parser, validate, evaluator, ast, errors, result}`. No module may import from a module that imports it (no cycles). `ast.ts`, `errors.ts`, and `result.ts` are leaf modules; they import nothing from the package. The validator and the evaluator both depend only on `ast`, `errors`, and `result` — neither on the lexer or parser — so each pipeline stage stays independently testable.
 
 ### Module responsibilities
 
 | Module           | Responsibility                                                                                                                                                                        |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `index.ts`       | Re-export the public surface (`interpretTuff`, `lex`, `parse`, `Result`, the AST and diagnostic types). No logic.                                                                     |
-| `interpreter.ts` | Orchestrate lex -> parse -> evaluate. The only module that calls all three.                                                                                                           |
-| `lexer.ts`       | Convert raw source into a flat, positioned token array. Identifiers are letters/digits/underscores not starting with a digit; `let` and `mut` are keywords. Report the first invalid character. |
+| `interpreter.ts` | Orchestrate lex -> parse -> validate -> evaluate. The only module that calls all four.                                                                                                    |
+| `lexer.ts`       | Convert raw source into a flat, positioned token array. Identifiers are letters/digits/underscores not starting with a digit; `let`, `mut`, `true`, and `false` are keywords. Report the first invalid character. |
 | `parser.ts`      | Consume tokens and build a `Program` via recursive descent: let and assignment statements, one function per precedence level, and shared program-body parsing for top-level source and block bodies. |
-| `evaluator.ts`   | Walk a parsed `Program` with a threaded environment and compute its value. Enforce mutability on assignment. Report structured `eval` diagnostics. Depends only on `ast`, `errors`, and `result`. |
+| `validate.ts`    | Walk a parsed `Program` without executing anything: resolve every variable reference and assignment target against the bindings in scope. Report structured `validate` diagnostics. Depends only on `ast`, `errors`, and `result`. |
+| `evaluator.ts`   | Walk a validated `Program` with a threaded environment and compute its value. Track value types so booleans never enter arithmetic or cross type boundaries. Report structured `eval` diagnostics. Depends only on `ast`, `errors`, and `result`. |
 | `ast.ts`         | Define AST node types: expressions form a tree of literals, operators, variable references, assignments, and blocks; programs are statement lists plus an optional tail. Pure type definitions. |
 | `errors.ts`      | Define the structured diagnostic union and its user-facing formatter.                                                                                                                 |
 | `result.ts`      | Define the `Result<T, E>` monad type used by every fallible stage. Pure type definitions.                                                                                             |
@@ -52,8 +56,9 @@ scripts/check-file-limit.mjs <- maintenance script enforcing the file-count limi
 The ideal AST represents an expression as a tree whose shape encodes operator precedence and scope:
 
 ```
-Expression   = IntLiteral | BinaryOp | UnaryOp | VarRef | AssignExpression | Block
+Expression   = IntLiteral | BoolLiteral | BinaryOp | UnaryOp | VarRef | AssignExpression | Block
 IntLiteral   = { kind: "int"; value: number }
+BoolLiteral  = { kind: "bool"; value: boolean; position: number }
 BinaryOp     = { kind: "binop"; op: BinOp; left: Expression; right: Expression; position: number }
 UnaryOp      = { kind: "unary"; op: "-"; operand: Expression; position: number }
 VarRef       = { kind: "var"; name: string; position: number }
@@ -82,27 +87,35 @@ parseLetStatement -> 'let' ['mut'] IDENT '=' expression ';'
 parseAssignStatement -> IDENT '=' expression ';'
 parseExpression   -> parse additive level (left-assoc + / -), folding parseTerm
 parseTerm         -> parse multiplicative level (left-assoc * /), folding parseFactor
-parseFactor       -> parse INT | IDENT | '-' factor | a grouped parseExpression delimited by `( )` or a block
+parseFactor       -> parse INT | TRUE | FALSE | IDENT | '-' factor | a grouped parseExpression delimited by `( )` or a block
 ```
 
 Grouping accepts either delimiter pair. The parser validates that each closer matches its opener — `)` closes `(`, `}` closes `{` — so `( 2 + 3 }` is rejected rather than silently accepted. Adding a third delimiter pair is a few new lexer tokens plus a branch in `parseFactor`.
 
 This is the industry-standard structure for a small interpreter. It generalizes cleanly: a new operator at an existing level is a new token plus a new case in that level's loop; a new precedence level is a new function between two existing ones. The mutual recursion is local to `parser.ts` and bounded by grammar depth, so it does not create cross-file cycles. If the parser ever must be split across files, pass the tighter-level function as a parameter rather than importing it, to keep the dependency direction one-way.
 
+### Validation is its own module
+
+Validation lives in `validate.ts`, between parse and evaluate. It walks the AST with a binding table (`Map<string, boolean>` mapping names to their mutability flag) threaded through every call, mirroring the evaluator's execution order so validation sees exactly the names evaluation would see. It resolves every variable reference and every assignment target against the bindings in scope and reports structured `validate` diagnostics for undefined names and non-mutable assignment targets, each positioned at the offending node. It never computes values: `1 / 0` passes validation and fails only when evaluated.
+
+Because name resolution is static, the validator also catches forward references (`x + 1; let x = 1`) that an interpreter-only check would miss. Once closures exist, this pass is where name resolution must live anyway; it is the home for future static checks (duplicate bindings, unused names, type inference) without touching the evaluator.
+
 ### Evaluation is its own module
 
-Evaluation lives in `evaluator.ts`, separate from the lex → parse orchestration in `interpreter.ts`. The evaluator walks the AST with an explicit environment parameter (`Map<string, Binding>`, where a binding carries a value and its mutability flag) threaded through every call, so future state (closures, functions) extends the binding type without reshaping the call chain. It reports structured `eval` diagnostics for division by zero, undefined variables, and assignment to immutable or undefined targets, each positioned at the offending node.
+Evaluation lives in `evaluator.ts`, separate from the lex → parse → validate orchestration in `interpreter.ts`. The evaluator walks the AST with an explicit environment parameter (`Map<string, Binding>`, where a binding carries a value, its value type, and its mutability flag) threaded through every call, so future state (closures, functions) extends the binding type without reshaping the call chain. It reports structured `eval` diagnostics for division by zero and type mismatches, each positioned at the offending node.
 
-**Mutability is enforced at evaluation time.** A `let` statement binds with its own `mutable` flag; redeclaration replaces the binding wholesale, so the new flag wins. An assignment first evaluates its right-hand side, then checks that the target is defined and mutable before writing — the check happens after the RHS, so `x = 1 / 0` reports the division error, not the mutability one. This ordering matches most languages (the RHS is committed to before the store).
+**Values carry types.** Every evaluated expression yields a typed value: an integer or a boolean. Booleans evaluate to 1 and 0 but are tracked as `bool`, so arithmetic rejects them (`true + true` is a type mismatch), unary minus rejects them, and an assignment refuses to write a value of one type into a binding of another (`let mut x = 0; x = true` is a type mismatch). The public API still returns a plain number; the type tracking is internal to the evaluator.
+
+**Mutability is enforced at validation time.** A `let` statement binds with its own `mutable` flag; redeclaration replaces the binding wholesale, so the new flag wins. The validator checks that every assignment target is defined and mutable before any code runs. The evaluator re-checks the same rule at store time — the two checks must stay in sync, and consolidating them into one shared helper is the obvious cleanup if either branch ever changes.
 
 ## Potential Problems
 
 - **Grouping delimiters are interchangeable but unscoped.** `( { 1 } )` parses because each closer only needs to match its own opener, not the nesting order. Acceptable while grouping is the only use of the delimiters; if braces ever gain a distinct meaning beyond blocks (object literals, map literals), the parser must track a delimiter stack instead of matching openers to closers pairwise.
-- **Name resolution and mutability checks happen at evaluation time.** Undefined variables and assignments to immutable or undefined targets surface as `eval` diagnostics rather than `parse`/validation diagnostics. This is acceptable while the language has no functions (every reference's scope and every binding's mutability are statically decidable from the AST alone); once closures exist, a dedicated name-resolution pass between parse and evaluate becomes necessary, and these errors should move there.
-- **The assignment check is duplicated inside the evaluator.** The "defined and mutable" rule for an assignment target is written twice in `evaluator.ts` — once for the statement form and once for the `assign` expression kind. They must stay in sync; consolidating them into one helper is the obvious cleanup if either branch ever changes.
+- **A boolean crossing a block boundary is silently re-typed as an integer.** The block branch of the evaluator wraps the inner program's result as an `int`, discarding the tracked type: `let x = { true }; x + 1` evaluates to 2 instead of reporting a type mismatch. The invariant "booleans never participate in arithmetic" holds only within a single block body. The block branch must propagate the inner value's type (which requires the internal program-evaluation entry point to return a typed value), so the type travels through blocks exactly as it does through bindings.
+- **The defined-and-mutable rule is implemented twice.** Once in `validate.ts` (statically) and once in `evaluator.ts` (at store time). They must stay in sync; consolidating them into one shared helper is the obvious cleanup if either branch ever changes.
 - **Shadowing and redefinition are silently allowed.** `let x = 1; let x = 2; x` binds twice and uses the second binding; a block can shadow an outer name. Deliberate for now (like most languages' block scoping), but worth a lint-style warning before the language grows further.
-- **The empty-program diagnostic points at position 0.** `interpretTuff("")` reports "empty program has no value" at position 0, which is correct but imprecise for whitespace-only input; a future validation stage can point at the true end of source.
-- **Keywords collide with identifiers.** `let` and `mut` are the only keywords, but neither can be used as a variable name (`let mut = 1` is a parse error). If more keywords are added, the lexer's keyword table must stay in sync with the parser's expectations.
+- **The empty-program diagnostic points at position 0.** `interpretTuff("")` reports "empty program has no value" at position 0, which is correct but imprecise for whitespace-only input; the validation stage is the natural home for pointing at the true end of source.
+- **Keywords collide with identifiers.** `let`, `mut`, `true`, and `false` cannot be used as variable names (`let mut = 1` is a parse error). If more keywords are added, the lexer's keyword table must stay in sync with the parser's expectations.
 
 ## Security
 
@@ -118,8 +131,9 @@ Evaluation lives in `evaluator.ts`, separate from the lex → parse orchestratio
 
 ## Future Work
 
-1. **Introduce a validation stage between parse and evaluate.** With variables and assignment in place, this is the next structural step: a `validate.ts` pass that walks the AST with the same environment shape the evaluator uses, resolving every `VarRef` and every assignment target against the statements in scope. It turns undefined-variable and non-mutable-assignment errors from `eval` diagnostics into `validate` diagnostics (with the same position data), catches forward references (`x + 1; let x = 1`), and gives the language a home for future checks (duplicate bindings, unused names) without touching the evaluator.
-2. **Add function definitions and calls** (`fn name(args) { ... }`), extending the binding's value from a plain number to a value type that can carry closures. The environment parameter threaded through the evaluator exists precisely so this change is additive.
-3. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
-4. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
-5. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.
+1. **Propagate value types through block boundaries.** The internal program-evaluation entry point should return a typed value rather than a bare number, so a boolean bound inside a block keeps its type when it crosses the boundary. This closes the last gap in the "booleans never enter arithmetic" invariant and is the foundation for any richer type system.
+2. **Move type checking into the validation stage.** Today the type rules live in the evaluator and surface as `eval` diagnostics. Once the validator tracks binding types (not just mutability), type mismatches become static `validate` diagnostics — consistent with where name resolution already lives — and the evaluator's dynamic checks shrink to runtime-only failures like division by zero.
+3. **Add function definitions and calls** (`fn name(args) { ... }`), extending the binding's value from a plain number to a value type that can carry closures. The environment parameter threaded through the evaluator exists precisely so this change is additive.
+4. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
+5. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
+6. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.

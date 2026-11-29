@@ -42,13 +42,13 @@ export type Env = Map<string, Binding>;
  *
  * @param program - The program to evaluate.
  * @param env - The variable environment inherited from the enclosing scope.
- * @returns The program's value on success, or an eval diagnostic.
+ * @returns The program's typed value on success, or an eval diagnostic.
  * @purpose Executes each statement in order, then evaluates the trailing expression (or the last statement's value).
  */
 export function evaluateProgram(
   program: Program,
   env: Env,
-): Result<number, TuffError> {
+): Result<Value, TuffError> {
   let lastValue: Result<Value, TuffError> | null = null;
   for (const statement of program.statements) {
     if (statement.kind === "let") {
@@ -102,12 +102,7 @@ export function evaluateProgram(
     }
   }
   const finalValue =
-    program.tail !== null
-      ? evaluate(program.tail, env)
-      : lastValue;
-  if (finalValue !== null && finalValue.ok) {
-    return { ok: true, value: finalValue.value.value };
-  }
+    program.tail !== null ? evaluate(program.tail, env) : lastValue;
   if (finalValue !== null) {
     return finalValue;
   }
@@ -193,14 +188,10 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return value;
   }
   if (expr.kind === "block") {
-    const inner = evaluateProgram(
+    return evaluateProgram(
       { statements: expr.statements, tail: expr.tail },
       env,
     );
-    if (!inner.ok) {
-      return inner;
-    }
-    return { ok: true, value: { value: inner.value, type: "int" } };
   }
   if (expr.kind === "unary") {
     const operand = evaluate(expr.operand, env);

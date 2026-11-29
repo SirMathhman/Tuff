@@ -29,5 +29,5 @@ export function interpretTuff(tuffSource: string): Result<number> {
   if (!evaluated.ok) {
     return { ok: false, error: formatError(evaluated.error) };
   }
-  return { ok: true, value: evaluated.value };
+  return { ok: true, value: evaluated.value.value };
 }
