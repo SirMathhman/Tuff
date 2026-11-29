@@ -4,7 +4,7 @@
  * @purpose Carries a precise, position-annotated error so callers can locate the problem.
  */
 export interface TuffError {
-  kind: "lex" | "parse" | "eval";
+  kind: "lex" | "parse" | "validate" | "eval";
   message: string;
   position: number;
   hint: string;

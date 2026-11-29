@@ -3,6 +3,7 @@ import { evaluateProgram } from "./evaluator.ts";
 import { lex } from "./lexer.ts";
 import { parse } from "./parser.ts";
 import type { Result } from "./result.ts";
+import { validate } from "./validate.ts";
 
 /**
  * Interprets a Tuff source string as a program of let statements and an expression.
@@ -20,7 +21,11 @@ export function interpretTuff(tuffSource: string): Result<number> {
   if (!parsed.ok) {
     return { ok: false, error: formatError(parsed.error) };
   }
-  const evaluated = evaluateProgram(parsed.value, new Map());
+  const validated = validate(parsed.value);
+  if (!validated.ok) {
+    return { ok: false, error: formatError(validated.error) };
+  }
+  const evaluated = evaluateProgram(validated.value, new Map());
   if (!evaluated.ok) {
     return { ok: false, error: formatError(evaluated.error) };
   }
