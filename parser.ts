@@ -1,4 +1,4 @@
-import type { Expression } from "./ast.ts";
+import type { Expression, LetStatement, Program } from "./ast.ts";
 import type { TuffError } from "./errors.ts";
 import type { Token } from "./lexer.ts";
 import type { Result } from "./result.ts";
@@ -36,27 +36,17 @@ function advance(cursor: Cursor): void {
 }
 
 /**
- * Maps an opening grouping delimiter to its matching closer.
- *
- * @purpose Lets the parser accept either `( )` or `{ }` as grouping delimiters.
- */
-const CLOSING_DELIMITER: Record<"LPAREN" | "LBRACE", "RPAREN" | "RBRACE"> = {
-  LPAREN: "RPAREN",
-  LBRACE: "RBRACE",
-};
-
-/**
- * Parses a token stream into a Tuff expression.
+ * Parses a token stream into a Tuff program.
  *
  * @param tokens - The token stream produced by {@link lex}.
- * @returns The parsed expression on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `expression := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | '(' expression ')' | '{' expression '}'`, threading the preceding operator for diagnostics.
+ * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
+ * @purpose Builds the AST for `program := letStmt* expr?`, `letStmt := 'let' IDENT '=' expr ';'`, `expression := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' letStmt* expr? '}'`.
  */
-export function parse(tokens: Token[]): Result<Expression, TuffError> {
+export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
-  const expression = parseExpression(cursor, null);
-  if (!expression.ok) {
-    return expression;
+  const program = parseProgram(cursor);
+  if (!program.ok) {
+    return program;
   }
   const rest = peek(cursor);
   if (rest.type !== "EOF") {
@@ -70,7 +60,93 @@ export function parse(tokens: Token[]): Result<Expression, TuffError> {
       },
     };
   }
-  return { ok: true, value: expression.value };
+  return { ok: true, value: program.value };
+}
+
+/**
+ * Parses a sequence of let statements followed by an optional trailing expression.
+ *
+ * @param cursor - The shared token cursor.
+ * @returns The parsed program shape, or a parse diagnostic.
+ * @purpose Handles both top-level source and the body of a `{ }` block.
+ */
+function parseProgram(cursor: Cursor): Result<Program, TuffError> {
+  const lets: LetStatement[] = [];
+  while (peek(cursor).type === "LET") {
+    const statement = parseLetStatement(cursor);
+    if (!statement.ok) {
+      return statement;
+    }
+    lets.push(statement.value);
+  }
+  let tail: Expression | null = null;
+  if (peek(cursor).type !== "EOF" && peek(cursor).type !== "RPAREN" && peek(cursor).type !== "RBRACE") {
+    const expression = parseExpression(cursor, null);
+    if (!expression.ok) {
+      return expression;
+    }
+    tail = expression.value;
+  }
+  return { ok: true, value: { lets, tail } };
+}
+
+/**
+ * Parses a `let` statement: `'let' IDENT '=' expr ';'`.
+ *
+ * @param cursor - The shared token cursor.
+ * @returns The parsed statement, or a parse diagnostic.
+ * @purpose Binds a name to the value of an initializer expression.
+ */
+function parseLetStatement(cursor: Cursor): Result<LetStatement, TuffError> {
+  const letToken = peek(cursor);
+  advance(cursor);
+  const name = peek(cursor);
+  if (name.type !== "IDENT") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected a variable name after 'let'",
+        position: name.position,
+        hint: "give the variable a name made of letters, digits, and underscores",
+      },
+    };
+  }
+  advance(cursor);
+  const eq = peek(cursor);
+  if (eq.type !== "EQ") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '=' after the variable name",
+        position: eq.position,
+        hint: "assign the variable with 'let name = value'",
+      },
+    };
+  }
+  advance(cursor);
+  const initializer = parseExpression(cursor, null);
+  if (!initializer.ok) {
+    return initializer;
+  }
+  const semi = peek(cursor);
+  if (semi.type !== "SEMICOLON") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ';' after the initializer",
+        position: semi.position,
+        hint: "end the let statement with ';'",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: { kind: "let", name: name.value, initializer: initializer.value, position: letToken.position },
+  };
 }
 
 /**
@@ -135,18 +211,22 @@ function parseTerm(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): R
 }
 
 /**
- * Parses a factor: an integer literal or a grouped expression.
+ * Parses a factor: an integer literal, a variable reference, a negation, a grouped expression, or a block.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this factor, for error messages.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Handles the atomic units of the grammar: literals and grouped sub-expressions.
+ * @purpose Handles the atomic units of the grammar: literals, names, and grouped sub-expressions.
  */
 function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): Result<Expression, TuffError> {
   const token = peek(cursor);
   if (token.type === "INT") {
     advance(cursor);
     return { ok: true, value: { kind: "int", value: Number(token.value) } };
+  }
+  if (token.type === "IDENT") {
+    advance(cursor);
+    return { ok: true, value: { kind: "var", name: token.value, position: token.position } };
   }
   if (token.type === "MINUS") {
     advance(cursor);
@@ -159,20 +239,19 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
       value: { kind: "unary", op: "-", operand: operand.value, position: token.position },
     };
   }
-  if (token.type === "LPAREN" || token.type === "LBRACE") {
-    const closer = CLOSING_DELIMITER[token.type];
+  if (token.type === "LPAREN") {
     advance(cursor);
     const inner = parseExpression(cursor, null);
     if (!inner.ok) {
       return inner;
     }
     const close = peek(cursor);
-    if (close.type !== closer) {
+    if (close.type !== "RPAREN") {
       return {
         ok: false,
         error: {
           kind: "parse",
-          message: `expected ${describeToken({ type: closer, position: 0 })}`,
+          message: "expected ')'",
           position: close.position,
           hint: "add a matching closing delimiter after the grouped expression",
         },
@@ -180,6 +259,30 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
     }
     advance(cursor);
     return { ok: true, value: inner.value };
+  }
+  if (token.type === "LBRACE") {
+    advance(cursor);
+    const body = parseProgram(cursor);
+    if (!body.ok) {
+      return body;
+    }
+    const close = peek(cursor);
+    if (close.type !== "RBRACE") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected '}'",
+          position: close.position,
+          hint: "add a matching closing delimiter after the block",
+        },
+      };
+    }
+    advance(cursor);
+    return {
+      ok: true,
+      value: { kind: "block", lets: body.value.lets, tail: body.value.tail, position: token.position },
+    };
   }
   const message =
     precedingOp !== null
@@ -209,6 +312,10 @@ function describeToken(token: Token): string {
   switch (token.type) {
     case "INT":
       return `integer literal ${JSON.stringify(token.value)}`;
+    case "IDENT":
+      return `variable ${JSON.stringify(token.value)}`;
+    case "LET":
+      return "'let'";
     case "PLUS":
       return "'+'";
     case "MINUS":
@@ -217,6 +324,10 @@ function describeToken(token: Token): string {
       return "'*'";
     case "DIVIDE":
       return "'/'";
+    case "EQ":
+      return "'='";
+    case "SEMICOLON":
+      return "';'";
     case "LPAREN":
       return "'('";
     case "RPAREN":

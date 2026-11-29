@@ -41,8 +41,53 @@ export interface UnaryOp {
 }
 
 /**
+ * A reference to a declared variable.
+ *
+ * @purpose Represents a use of a name bound by a {@link LetStatement}.
+ */
+export interface VarRef {
+  kind: "var";
+  name: string;
+  position: number;
+}
+
+/**
+ * A `let` binding statement.
+ *
+ * @purpose Binds a name to the value of an initializer expression.
+ */
+export interface LetStatement {
+  kind: "let";
+  name: string;
+  initializer: Expression;
+  position: number;
+}
+
+/**
+ * A `{ }`-delimited block of statements.
+ *
+ * @purpose Groups let bindings and a final expression; the block's value is the final expression, or the last binding when there is none.
+ */
+export interface Block {
+  kind: "block";
+  lets: LetStatement[];
+  tail: Expression | null;
+  position: number;
+}
+
+/**
  * A node in the Tuff abstract syntax tree.
  *
  * @purpose The union of all expression node types the parser can produce.
  */
-export type Expression = IntLiteral | BinaryOp | UnaryOp;
+export type Expression = IntLiteral | BinaryOp | UnaryOp | VarRef | Block;
+
+/**
+ * A parsed Tuff program: zero or more let statements followed by an optional expression.
+ *
+ * @purpose The top-level shape of Tuff source; the program's value is the trailing expression, or the last binding when there is none.
+ */
+export interface Program {
+  lets: LetStatement[];
+  tail: Expression | null;
+}

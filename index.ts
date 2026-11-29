@@ -3,7 +3,17 @@
  *
  * @purpose Exposes the abstract syntax tree for consumers of the package.
  */
-export type { BinaryOp, BinOp, Expression, IntLiteral, UnaryOp } from "./ast.ts";
+export type {
+  BinaryOp,
+  BinOp,
+  Block,
+  Expression,
+  IntLiteral,
+  LetStatement,
+  Program,
+  UnaryOp,
+  VarRef,
+} from "./ast.ts";
 
 /**
  * The structured diagnostic type and its formatter.

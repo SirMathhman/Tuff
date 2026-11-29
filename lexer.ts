@@ -9,10 +9,14 @@ import type { Result } from "./result.ts";
 export interface Token {
   type:
     | "INT"
+    | "IDENT"
+    | "LET"
     | "PLUS"
     | "MINUS"
     | "MULTIPLY"
     | "DIVIDE"
+    | "EQ"
+    | "SEMICOLON"
     | "LPAREN"
     | "RPAREN"
     | "LBRACE"
@@ -20,6 +24,17 @@ export interface Token {
     | "EOF";
   value?: string;
   position: number;
+}
+
+/**
+ * Reports whether a character may appear in an identifier.
+ *
+ * @param ch - The character to check.
+ * @returns True when the character is a letter, digit, or underscore.
+ * @purpose Defines the identifier syntax shared by the lexer's scanning loop.
+ */
+function isIdentifierChar(ch: string): boolean {
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch === "_";
 }
 
 /**
@@ -58,6 +73,12 @@ export function lex(source: string): Result<Token[], TuffError> {
     } else if (ch === "}") {
       tokens.push({ type: "RBRACE", position: i });
       i += 1;
+    } else if (ch === "=") {
+      tokens.push({ type: "EQ", position: i });
+      i += 1;
+    } else if (ch === ";") {
+      tokens.push({ type: "SEMICOLON", position: i });
+      i += 1;
     } else if (ch >= "0" && ch <= "9") {
       const start = i;
       while (i < source.length && source[i] >= "0" && source[i] <= "9") {
@@ -66,6 +87,13 @@ export function lex(source: string): Result<Token[], TuffError> {
       tokens.push({ type: "INT", value: source.slice(start, i), position: start });
     } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
       i += 1;
+    } else if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
+      const start = i;
+      while (i < source.length && isIdentifierChar(source[i])) {
+        i += 1;
+      }
+      const word = source.slice(start, i);
+      tokens.push({ type: word === "let" ? "LET" : "IDENT", value: word, position: start });
     } else {
       return {
         ok: false,
@@ -73,7 +101,7 @@ export function lex(source: string): Result<Token[], TuffError> {
           kind: "lex",
           message: `unexpected character ${JSON.stringify(ch)}`,
           position: i,
-          hint: "use only digits, + - * / ( ) { } and whitespace",
+          hint: "use only digits, letters, + - * / = ; ( ) { } and whitespace",
         },
       };
     }
