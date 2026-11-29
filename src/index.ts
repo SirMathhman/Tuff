@@ -12,6 +12,7 @@ export type {
   Expression,
   IntLiteral,
   LetStatement,
+  LogicalOr,
   Program,
   Statement,
   UnaryOp,

@@ -40,6 +40,18 @@ export interface BinaryOp {
 }
 
 /**
+ * A logical-or operation node.
+ *
+ * @purpose Combines two boolean sub-expressions with `||`; the left side is evaluated first and the right side only when the left is false.
+ */
+export interface LogicalOr {
+  kind: "logical_or";
+  left: Expression;
+  right: Expression;
+  position: number;
+}
+
+/**
  * A unary operation node.
  *
  * @purpose Represents a single sub-expression with an operator applied to it, such as negation.
@@ -115,6 +127,7 @@ export type Expression =
   | IntLiteral
   | BoolLiteral
   | BinaryOp
+  | LogicalOr
   | UnaryOp
   | VarRef
   | Block

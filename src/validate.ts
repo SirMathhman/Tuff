@@ -102,6 +102,13 @@ function validateExpression(
   if (expr.kind === "unary") {
     return validateExpression(expr.operand, bindings);
   }
+  if (expr.kind === "logical_or") {
+    const left = validateExpression(expr.left, bindings);
+    if (!left.ok) {
+      return left;
+    }
+    return validateExpression(expr.right, bindings);
+  }
   const left = validateExpression(expr.left, bindings);
   if (!left.ok) {
     return left;

@@ -203,6 +203,29 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     }
     return { ok: true, value: { value: -operand.value.value, type: "int" } };
   }
+  if (expr.kind === "logical_or") {
+    const left = evaluate(expr.left, env);
+    if (!left.ok) {
+      return left;
+    }
+    if (left.value.type !== "bool") {
+      return typeMismatch(left.value.type, "bool", expr.position);
+    }
+    if (left.value.value === 1) {
+      return { ok: true, value: { value: 1, type: "bool" } };
+    }
+    const right = evaluate(expr.right, env);
+    if (!right.ok) {
+      return right;
+    }
+    if (right.value.type !== "bool") {
+      return typeMismatch(right.value.type, "bool", expr.position);
+    }
+    return {
+      ok: true,
+      value: { value: right.value.value, type: "bool" },
+    };
+  }
   const left = evaluate(expr.left, env);
   if (!left.ok) {
     return left;
@@ -276,7 +299,10 @@ function typeMismatch(
       kind: "eval",
       message: `type mismatch: got ${actual}, expected ${expected}`,
       position,
-      hint: "booleans cannot be used in arithmetic or assigned to integer variables",
+      hint:
+        expected === "bool"
+          ? "only booleans may be combined with '||' or assigned to boolean variables"
+          : "booleans cannot be used in arithmetic or assigned to integer variables",
     },
   };
 }

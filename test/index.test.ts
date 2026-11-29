@@ -167,4 +167,29 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 24: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
     });
   });
+
+  test("interprets logical or of boolean literals", () => {
+    expect(interpretTuff("true || false")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("false || false")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("false || true")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("short-circuits logical or when the left side is true", () => {
+    expect(interpretTuff("true || 1 / 0")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("returns an error when an integer enters logical or", () => {
+    expect(interpretTuff("1 || true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 2: type mismatch: got int, expected bool (only booleans may be combined with '||' or assigned to boolean variables)",
+    });
+  });
+
+  test("stores a logical or result in a boolean variable", () => {
+    expect(interpretTuff("let x = true || false; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
 });

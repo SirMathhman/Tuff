@@ -18,6 +18,7 @@ export interface Token {
     | "MINUS"
     | "MULTIPLY"
     | "DIVIDE"
+    | "LOGICAL_OR"
     | "EQ"
     | "SEMICOLON"
     | "LPAREN"
@@ -81,6 +82,21 @@ export function lex(source: string): Result<Token[], TuffError> {
     } else if (ch === "}") {
       tokens.push({ type: "RBRACE", position: i });
       i += 1;
+    } else if (ch === "|") {
+      if (i + 1 < source.length && source[i + 1] === "|") {
+        tokens.push({ type: "LOGICAL_OR", position: i });
+        i += 2;
+      } else {
+        return {
+          ok: false,
+          error: {
+            kind: "lex",
+            message: `unexpected character ${JSON.stringify(ch)}`,
+            position: i,
+            hint: "use '||' for logical or, not a single '|'",
+          },
+        };
+      }
     } else if (ch === "=") {
       tokens.push({ type: "EQ", position: i });
       i += 1;
