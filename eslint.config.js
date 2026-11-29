@@ -6,5 +6,17 @@ export default tseslint.config(
   { ignores: ["node_modules/"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ThrowStatement",
+          message:
+            "Do not use throw statements; return a Result monad instead to simplify control flow.",
+        },
+      ],
+    },
+  },
   prettier,
 );
