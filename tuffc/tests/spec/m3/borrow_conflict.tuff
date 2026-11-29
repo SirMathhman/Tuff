@@ -1,0 +1,6 @@
+// expect-error: O0003
+let mut x = 1;
+let r = &mut x;
+let s = &x;
+*r = 2;
+*s

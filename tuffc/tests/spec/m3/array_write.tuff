@@ -1,0 +1,4 @@
+// expect: exit 7
+let mut a = [0; 4];
+*(&mut a + 2) = 7;
+*(&a + 2)

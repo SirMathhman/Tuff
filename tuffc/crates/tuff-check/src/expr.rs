@@ -947,6 +947,9 @@ impl<'l> Checker<'l> {
                     }
                 } else if let Ty::Union(ms) = ty.base().clone() {
                     self.union_init_facts(id, &te, ms.len());
+                } else {
+                    let k = self.local_key(id);
+                    self.aggregate_facts(&k, &te, 0);
                 }
                 self.record_loans(id, &te);
                 vec![TStmt::Let { local: id, ty, init: Some(te) }]
@@ -1043,6 +1046,9 @@ impl<'l> Checker<'l> {
                     }
                 } else if let Ty::Union(ms) = ty.base().clone() {
                     self.union_init_facts(id, &v, ms.len());
+                } else {
+                    let k = self.local_key(id);
+                    self.aggregate_facts(&k, &v, 0);
                 }
                 self.record_loans(id, &v);
             }

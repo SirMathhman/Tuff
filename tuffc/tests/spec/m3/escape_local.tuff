@@ -1,0 +1,3 @@
+// expect-error: O0004
+fn dang() : *global I32 => { let x = 1; &x };
+0

@@ -277,6 +277,9 @@ impl<'l> Checker<'l> {
                 let tag = self.ctx.lin(Key::Call("#tag".into(), vec![k]), Some((0, ms.len() as i128 - 1)));
                 self.add_fact(sv::eq(&tag, &Lin::constant(*variant as i128)));
             }
+        } else {
+            let k = self.local_key(id);
+            self.aggregate_facts(&k, &te, 0);
         }
         self.record_loans(id, &te);
         let stmt = TStmt::Let { local: id, ty: ty.clone(), init: Some(te) };
@@ -620,6 +623,75 @@ impl<'l> Checker<'l> {
                     binds.push(TStmt::Let { local: id, ty, init: Some(fp) });
                 }
             }
+        }
+    }
+
+    /// Facts about the scalar parts of an aggregate value bound to `key`.
+    pub fn aggregate_facts(&mut self, key: &Key, te: &TExpr, depth: u32) {
+        if depth > 3 || self.fx.sig_mode {
+            return;
+        }
+        match &te.kind {
+            TKind::Str(s) => {
+                let len = self.ctx.lin(Key::Len(Box::new(key.clone())), Some((0, IntTy::USize.max())));
+                self.add_fact(sv::eq(&len, &Lin::constant(s.len() as i128)));
+            }
+            TKind::Wrap(a) => self.aggregate_facts(key, a, depth),
+            TKind::Block(_, Some(tail)) => self.aggregate_facts(key, tail, depth),
+            TKind::Ref { mutable: false, place } => {
+                // a shared borrow of a scalar sees the place's current value
+                if let Ty::Ptr { inner, .. } = te.ty.base() {
+                    if inner.is_scalar() {
+                        let t = if matches!(inner.base(), Ty::Bool) { Some(self.bool_term(place)) } else { place.term.clone() };
+                        if let (Some(t), Some(r)) = (t, inner.range()) {
+                            let var = self.ctx.lin(Key::Deref(Box::new(key.clone())), Some(r));
+                            self.add_fact(sv::eq(&var, &t));
+                        }
+                    }
+                }
+            }
+            TKind::Tuple(vs) | TKind::Struct(vs) => {
+                for (i, v) in vs.iter().enumerate() {
+                    let name = self.field_name(&te.ty, i);
+                    let fk = Key::Field(Box::new(key.clone()), name);
+                    self.field_fact(&fk, v, depth);
+                }
+            }
+            _ => {
+                // copying an aggregate place copies its scalar fields
+                if let Some(sk) = self.place_key(te) {
+                    if sk == *key {
+                        return;
+                    }
+                    let fields: Vec<(String, Ty)> = match te.ty.base() {
+                        Ty::Adt(i, _) => match &self.out.adts[*i].kind {
+                            TAdtKind::Struct { fields, .. } => fields.clone(),
+                            _ => Vec::new(),
+                        },
+                        Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect(),
+                        _ => Vec::new(),
+                    };
+                    for (name, fty) in fields {
+                        if let Some(r) = fty.range() {
+                            let a = self.ctx.lin(Key::Field(Box::new(key.clone()), name.clone()), Some(r));
+                            let b = self.ctx.lin(Key::Field(Box::new(sk.clone()), name), Some(r));
+                            self.add_fact(sv::eq(&a, &b));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn field_fact(&mut self, fk: &Key, v: &TExpr, depth: u32) {
+        if v.ty.is_scalar() {
+            let t = if matches!(v.ty.base(), Ty::Bool) { Some(self.bool_term(v)) } else { v.term.clone() };
+            if let (Some(t), Some(r)) = (t, v.ty.range()) {
+                let var = self.ctx.lin(fk.clone(), Some(r));
+                self.add_fact(sv::eq(&var, &t));
+            }
+        } else {
+            self.aggregate_facts(fk, v, depth + 1);
         }
     }
 

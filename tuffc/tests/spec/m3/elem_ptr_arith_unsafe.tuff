@@ -1,0 +1,6 @@
+// expect-error: U0001
+let a = [1];
+let p = &a;
+let e = p + 0;
+let f = e + 1;
+0

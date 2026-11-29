@@ -1,0 +1,3 @@
+// expect-error: R0003
+fn at(a : *[I32; 3], i : USize) : I32 => *(a + i);
+0

@@ -1,0 +1,2 @@
+// expect: exit 8
+SizeOf[U64] as I32

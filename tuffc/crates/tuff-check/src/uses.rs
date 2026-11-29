@@ -241,3 +241,180 @@ impl W {
         }
     }
 }
+
+/// Free single-segment names mentioned inside the non-statement items (functions, types,
+/// traits) of a module. Top-level `let`s named here must be real globals.
+pub fn item_names(stmts: &[Stmt]) -> HashSet<String> {
+    let mut f = Free { scopes: Vec::new(), out: HashSet::new() };
+    for s in stmts {
+        match s {
+            Stmt::Fn(d) => f.func(d),
+            Stmt::Struct(sd) => sd.fields.iter().for_each(|x| f.expr(&x.ty)),
+            Stmt::TypeAlias(t) => f.expr(&t.ty),
+            Stmt::Trait(t) => t.methods.iter().for_each(|m| f.func(m)),
+            _ => {}
+        }
+    }
+    f.out
+}
+
+struct Free {
+    scopes: Vec<HashSet<String>>,
+    out: HashSet<String>,
+}
+
+impl Free {
+    fn name(&mut self, n: &str) {
+        if !self.scopes.iter().any(|s| s.contains(n)) {
+            self.out.insert(n.to_string());
+        }
+    }
+    fn bind(&mut self, n: &str) {
+        if let Some(s) = self.scopes.last_mut() {
+            s.insert(n.to_string());
+        }
+    }
+    fn func(&mut self, d: &FnDecl) {
+        self.scopes.push(HashSet::new());
+        for p in &d.params {
+            self.expr(&p.ty);
+            self.bind(&p.name);
+        }
+        for g in &d.gparams {
+            self.bind(&g.name);
+        }
+        self.expr(&d.ret);
+        if let Some(b) = &d.body {
+            self.expr(b);
+        }
+        self.scopes.pop();
+    }
+    fn pat(&mut self, p: &Pat) {
+        match &p.kind {
+            PatKind::Lit(e) | PatKind::Type(e) => self.expr(e),
+            PatKind::Name { path, fields } => match fields {
+                None => {
+                    if let ExprKind::Path(s) = &path.kind {
+                        if s.len() == 1 {
+                            self.bind(&s[0]);
+                            return;
+                        }
+                    }
+                    self.expr(path);
+                }
+                Some(fs) => {
+                    self.expr(path);
+                    for (n, sub, _) in fs {
+                        match sub {
+                            Some(x) => self.pat(x),
+                            None => self.bind(n),
+                        }
+                    }
+                }
+            },
+            PatKind::Tuple(ps) => ps.iter().for_each(|x| self.pat(x)),
+            PatKind::Wild => {}
+        }
+    }
+    fn stmt(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Let(l) => {
+                if let Some(t) = &l.ty {
+                    self.expr(t);
+                }
+                if let Some(i) = &l.init {
+                    self.expr(i);
+                }
+                self.pat(&l.pat);
+            }
+            Stmt::Assign { place, value, .. } => {
+                self.expr(place);
+                self.expr(value);
+            }
+            Stmt::Expr { expr, .. } => self.expr(expr),
+            _ => {}
+        }
+    }
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Path(s) => self.name(&s[0]),
+            ExprKind::Unary(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::TupleField(a, _) => self.expr(a),
+            ExprKind::PtrTy { origin, inner, .. } => {
+                if let Some(o) = origin {
+                    self.name(o);
+                }
+                self.expr(inner);
+            }
+            ExprKind::Ref { inner, .. } => self.expr(inner),
+            ExprKind::Binary(_, a, b) | ExprKind::Repeat(a, b) | ExprKind::As(a, b) | ExprKind::Is(a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::Call(f, args) | ExprKind::GArgs(f, args) => {
+                self.expr(f);
+                args.iter().for_each(|a| self.expr(a));
+            }
+            ExprKind::Tuple(v) | ExprKind::Array(v) => v.iter().for_each(|a| self.expr(a)),
+            ExprKind::StructLit { path, fields } => {
+                self.expr(path);
+                for f in fields {
+                    match &f.value {
+                        Some(v) => self.expr(v),
+                        None => self.name(&f.name),
+                    }
+                }
+            }
+            ExprKind::Block(b) | ExprKind::Unsafe(b) => {
+                self.scopes.push(HashSet::new());
+                b.stmts.iter().for_each(|s| self.stmt(s));
+                if let Some(t) = &b.tail {
+                    self.expr(t);
+                }
+                self.scopes.pop();
+            }
+            ExprKind::If { cond, then, els } => {
+                self.expr(cond);
+                self.expr(then);
+                if let Some(e) = els {
+                    self.expr(e);
+                }
+            }
+            ExprKind::While { cond, body } => {
+                self.expr(cond);
+                self.expr(body);
+            }
+            ExprKind::Loop(b) => self.expr(b),
+            ExprKind::Match { scrut, arms } => {
+                self.expr(scrut);
+                for a in arms {
+                    self.scopes.push(HashSet::new());
+                    self.pat(&a.pat);
+                    if let Some(g) = &a.guard {
+                        self.expr(g);
+                    }
+                    self.expr(&a.body);
+                    self.scopes.pop();
+                }
+            }
+            ExprKind::Lambda { params, body, .. } => {
+                self.scopes.push(HashSet::new());
+                for p in params {
+                    if let Some(t) = &p.ty {
+                        self.expr(t);
+                    }
+                    if let Some(n) = &p.name {
+                        self.bind(n);
+                    }
+                }
+                self.expr(body);
+                self.scopes.pop();
+            }
+            ExprKind::Return(v) | ExprKind::Break(v) => {
+                if let Some(v) = v {
+                    self.expr(v);
+                }
+            }
+            _ => {}
+        }
+    }
+}

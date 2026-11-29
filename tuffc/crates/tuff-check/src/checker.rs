@@ -432,6 +432,7 @@ impl<'l> Checker<'l> {
 
     fn collect_module(&mut self, m: usize) {
         let stmts = self.modules[m].stmts.clone();
+        let static_names = uses::item_names(&stmts);
         for st in &stmts {
             match st {
                 Stmt::Fn(f) => {
@@ -496,7 +497,8 @@ impl<'l> Checker<'l> {
                 Stmt::Let(l) => {
                     if let PatKind::Name { path, fields: None } = &l.pat.kind {
                         if let ExprKind::Path(segs) = &path.kind {
-                            if segs.len() == 1 {
+                            let is_static = l.mods.out || l.mods.is_in || static_names.contains(&segs[0]);
+                            if segs.len() == 1 && is_static {
                                 let id = self.globals.len();
                                 let pseudo = self.new_local_id();
                                 let tg = self.out.globals.len();

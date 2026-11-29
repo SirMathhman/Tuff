@@ -1,0 +1,6 @@
+// expect: exit 0
+let a = [1];
+let p = &a;
+let e = p + 0;
+unsafe { let f = e + 1; };
+0

@@ -1,0 +1,5 @@
+// expect: exit 5
+fn set(p : *mut I32) : Void => { *p = 5; };
+let mut v = 0;
+set(&mut v);
+v

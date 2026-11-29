@@ -95,7 +95,18 @@ impl<'l> Checker<'l> {
                     self.run_init(t, false);
                 }
             }
-            Stmt::Let(l) => self.init_global(m, l),
+            Stmt::Let(l) => {
+                let is_global = match &l.pat.kind {
+                    PatKind::Name { path, fields: None } => self.globals.iter().any(|g| g.module == m && g.decl_span == path.span),
+                    _ => false,
+                };
+                if is_global {
+                    self.init_global(m, l);
+                } else {
+                    let ts = self.stmt(st);
+                    self.out.init.extend(ts);
+                }
+            }
             Stmt::Assign { .. } | Stmt::Expr { .. } => {
                 let ts = self.stmt(st);
                 self.out.init.extend(ts);

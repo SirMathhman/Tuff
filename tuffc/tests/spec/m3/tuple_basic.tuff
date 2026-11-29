@@ -1,0 +1,3 @@
+// expect: exit 5
+let t = (2, 3);
+t.0 + t.1

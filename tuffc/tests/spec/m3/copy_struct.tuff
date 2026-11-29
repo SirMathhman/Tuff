@@ -1,0 +1,6 @@
+// expect: exit 2
+struct C { v : I32 }
+trait Copy satisfies C;
+let c = C { v : 1 };
+let d = c;
+c.v + d.v

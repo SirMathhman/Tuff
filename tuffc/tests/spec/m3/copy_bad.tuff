@@ -1,0 +1,4 @@
+// expect-error: T0003
+struct C { v : *mut I32 }
+trait Copy satisfies C;
+0

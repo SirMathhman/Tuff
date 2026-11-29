@@ -1,0 +1,4 @@
+// expect-error: T0016
+struct P { x : I32, y : I32 }
+let p = P { x : 1 };
+0

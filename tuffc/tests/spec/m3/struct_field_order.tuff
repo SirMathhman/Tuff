@@ -1,0 +1,6 @@
+// expect: exit 3
+struct P { x : I32, y : I32 }
+fn one() : I32 == 1 => 1;
+fn two() : I32 == 2 => 2;
+let p = P { y : two(), x : one() };
+p.x + p.y

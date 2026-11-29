@@ -1,0 +1,4 @@
+// expect: exit 3
+struct P { x : I32, y : I32 }
+let P { x, y } = P { x : 1, y : 2 };
+x + y

@@ -1,0 +1,4 @@
+// expect: exit 7
+struct P { x : I32, y : I32 }
+fn getx(p : P) : I32 => p.x;
+getx(P { x : 7, y : 0 })

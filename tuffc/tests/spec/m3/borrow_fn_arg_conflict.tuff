@@ -1,0 +1,5 @@
+// expect-error: O0003
+fn two(a : *mut I32, b : *mut I32) : Void => { *a = 1; *b = 2; };
+let mut v = 0;
+two(&mut v, &mut v);
+0
