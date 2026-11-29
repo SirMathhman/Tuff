@@ -1,0 +1,41 @@
+// expect: exit 42
+let { Vec, vec_new, push } = std::vec;
+let { print, bytes } = std::sys;
+let { new_tys, t_int, t_simple, t_tuple, t_ptr, t_refined, t_array, t_slice, t_eq, t_base, t_kind, t_count, t_item, t_has_infer, t_infer, t_range, t_is_scalar, t_is_unsized, int_from_name, int_max, int_min, TY_INT, TY_BOOL, TY_STR, I_I32, I_U8, I_USIZE } = types;
+
+let mut t = new_tys();
+let i32a = t_int(&mut t, I_I32);
+let i32b = t_int(&mut t, I_I32);
+let u8t = t_int(&mut t, I_U8);
+let b = t_simple(&mut t, TY_BOOL);
+let mut args : Vec[U32] = vec_new();
+push(&mut args, i32a);
+push(&mut args, b);
+let tup1 = t_tuple(&mut t, &args);
+let tup2 = t_tuple(&mut t, &args);
+let r = t_refined(&mut t, i32a, 7);
+let arr = t_array(&mut t, u8t, 16);
+let sl = t_slice(&mut t, u8t);
+let inf = t_infer(&mut t, 3);
+let mut one : Vec[U32] = vec_new();
+push(&mut one, inf);
+let tinf = t_tuple(&mut t, &one);
+let p = t_ptr(&mut t, i32a, 1, 0);
+let st = t_simple(&mut t, TY_STR);
+let mut ok = true;
+if (!t_eq(&t, i32a, i32b)) { ok = false; }
+if (t_eq(&t, i32a, u8t)) { ok = false; }
+if (!t_eq(&t, tup1, tup2)) { ok = false; }
+if (t_eq(&t, tup1, tinf)) { ok = false; }
+if (t_base(&t, r) != i32a) { ok = false; }
+if (t_kind(&t, r) != TY_INT) { ok = false; }
+if (t_count(&t, tup1) != 2 || t_item(&t, tup1, 1) != b) { ok = false; }
+if (!t_has_infer(&t, tinf) || t_has_infer(&t, tup1)) { ok = false; }
+if (!t_is_scalar(&t, r) || t_is_scalar(&t, arr) || !t_is_unsized(&t, sl) || !t_is_unsized(&t, st)) { ok = false; }
+let rg = t_range(&t, u8t);
+if (!rg.ok || rg.lo != 0 || rg.hi != 255) { ok = false; }
+if (int_min(I_I32) != -2147483648 || int_max(I_USIZE) != 9223372036854775807) { ok = false; }
+if (int_from_name("U8" as *[U8]) != I_U8 || int_from_name("Foo" as *[U8]) != 10) { ok = false; }
+if (t_eq(&t, p, i32a)) { ok = false; }
+print(bytes("types ok\n"));
+if (ok) 42 else 1

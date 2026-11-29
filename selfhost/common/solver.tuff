@@ -112,7 +112,7 @@ out fn lin_neg(a : Lin) : Lin => {
 out fn lin_add_const(a : Lin, k : Num) : Lin => Lin { t : a.t, c : clampn(a.c + k) };
 
 // -1, 0, 1 as Rust's derived `Ord` on (terms, c): lexicographic over (var, k) pairs, then the constant.
-fn lin_cmp(a : Lin, b : Lin) : I32 => {
+out fn lin_cmp(a : Lin, b : Lin) : I32 => {
   let na = nterms(a);
   let nb = nterms(b);
   let mut i : USize = 0;

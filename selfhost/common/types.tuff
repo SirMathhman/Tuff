@@ -1,0 +1,300 @@
+// Semantic types, ported from tuffc/crates/tuff-check/src/ty.rs.
+//
+// Types live in an arena (`Tys`); a type is the `U32` index of its node (0 is the error
+// type). Child lists (type arguments, tuple elements, union members, parameter types)
+// are ranges of `lists`. Names (generic parameters, origins) are interned ids.
+
+let { Vec, vec_new, vec_len, push, get_or } = std::vec;
+let { Lin, LT, lin_cmp } = solver;
+
+// Node kinds.
+out let TY_ERR : U32 = 0;
+out let TY_INT : U32 = 1;   // a = IntTy code (I_*)
+out let TY_F32 : U32 = 2;
+out let TY_F64 : U32 = 3;
+out let TY_BOOL : U32 = 4;
+out let TY_CHAR : U32 = 5;
+out let TY_VOID : U32 = 6;
+out let TY_NEVER : U32 = 7;
+out let TY_TYPET : U32 = 8;
+out let TY_ORIGINT : U32 = 9;
+out let TY_STR : U32 = 10;
+out let TY_CSTR : U32 = 11;
+out let TY_ADT : U32 = 12;      // a = definition index, list = type arguments
+out let TY_TUPLE : U32 = 13;    // list = elements
+out let TY_ARRAY : U32 = 14;    // a = element, d = LEN_*, n = constant or index into `lens`
+out let TY_SLICE : U32 = 15;    // a = element
+out let TY_PTR : U32 = 16;      // a = inner, d = flags (PF_*), n = origin name id
+out let TY_FNPTR : U32 = 17;    // a = return, list = parameters
+out let TY_CALLABLE : U32 = 18; // a = return, list = parameters
+out let TY_CLOSURE : U32 = 19;  // a = closure index
+out let TY_DYN : U32 = 20;      // a = trait index, list = type arguments
+out let TY_UNION : U32 = 21;    // list = members
+out let TY_REFINED : U32 = 22;  // a = base, n = formula id (over the refined value)
+out let TY_INFER : U32 = 23;    // a = inference variable
+out let TY_GENERIC : U32 = 24;  // n = name id
+out let TY_TYPEVAL : U32 = 25;  // a = the type used as a value
+
+// Integer types.
+out let I_I8 : U32 = 0;
+out let I_I16 : U32 = 1;
+out let I_I32 : U32 = 2;
+out let I_I64 : U32 = 3;
+out let I_ISIZE : U32 = 4;
+out let I_U8 : U32 = 5;
+out let I_U16 : U32 = 6;
+out let I_U32 : U32 = 7;
+out let I_U64 : U32 = 8;
+out let I_USIZE : U32 = 9;
+
+// Array length kinds and pointer flags.
+out let LEN_CONST : U32 = 0;
+out let LEN_TERM : U32 = 1;
+out let PF_MUT : U32 = 1;
+out let PF_GLOBAL : U32 = 2;  // origin `global`
+out let PF_NAMED : U32 = 4;   // origin is the name `n` (otherwise inferred)
+
+out struct TyNode { kind : U32, a : U32, b : U32, c : U32, d : U32, n : U64 }
+trait Copy satisfies TyNode;
+
+out struct Tys { nodes : Vec[TyNode], lists : Vec[U32], lens : Vec[Lin] }
+
+out fn new_tys() : Tys => {
+  let mut t = Tys { nodes : vec_new(), lists : vec_new(), lens : vec_new() };
+  push(&mut t.nodes, TyNode { kind : TY_ERR, a : 0, b : 0, c : 0, d : 0, n : 0 });
+  t
+}
+
+out fn tnode(t : *Tys, id : U32) : TyNode => get_or(&t.nodes, id as USize, TyNode { kind : TY_ERR, a : 0, b : 0, c : 0, d : 0, n : 0 });
+
+fn to_u32(x : USize) : U32 => if (x > 4000000000) 0 else x as U32;
+
+fn mk(t : *mut Tys, kind : U32, a : U32, b : U32, c : U32, d : U32, n : U64) : U32 => {
+  let id = vec_len(&t.nodes);
+  push(&mut t.nodes, TyNode { kind : kind, a : a, b : b, c : c, d : d, n : n });
+  to_u32(id)
+}
+
+// Append `items` to the list arena; the node's b/c hold the range.
+fn mk_list(t : *mut Tys, kind : U32, a : U32, items : *Vec[U32], d : U32, n : U64) : U32 => {
+  let start = vec_len(&t.lists);
+  let k = vec_len(items);
+  let mut i : USize = 0;
+  while (i < k) {
+    push(&mut t.lists, get_or(items, i, 0));
+    i = i + 1;
+  }
+  mk(t, kind, a, to_u32(start), to_u32(k), d, n)
+}
+
+out fn t_int(t : *mut Tys, i : U32) : U32 => mk(t, TY_INT, i, 0, 0, 0, 0);
+out fn t_simple(t : *mut Tys, kind : U32) : U32 => mk(t, kind, 0, 0, 0, 0, 0);
+out fn t_adt(t : *mut Tys, def : U32, args : *Vec[U32]) : U32 => mk_list(t, TY_ADT, def, args, 0, 0);
+out fn t_tuple(t : *mut Tys, items : *Vec[U32]) : U32 => mk_list(t, TY_TUPLE, 0, items, 0, 0);
+out fn t_union(t : *mut Tys, items : *Vec[U32]) : U32 => mk_list(t, TY_UNION, 0, items, 0, 0);
+out fn t_dyn(t : *mut Tys, tr : U32, args : *Vec[U32]) : U32 => mk_list(t, TY_DYN, tr, args, 0, 0);
+out fn t_fnptr(t : *mut Tys, params : *Vec[U32], ret : U32) : U32 => mk_list(t, TY_FNPTR, ret, params, 0, 0);
+out fn t_callable(t : *mut Tys, params : *Vec[U32], ret : U32) : U32 => mk_list(t, TY_CALLABLE, ret, params, 0, 0);
+out fn t_slice(t : *mut Tys, elem : U32) : U32 => mk(t, TY_SLICE, elem, 0, 0, 0, 0);
+out fn t_array(t : *mut Tys, elem : U32, n : U64) : U32 => mk(t, TY_ARRAY, elem, 0, 0, LEN_CONST, n);
+out fn t_array_term(t : *mut Tys, elem : U32, len : Lin) : U32 => {
+  let idx = vec_len(&t.lens);
+  push(&mut t.lens, len);
+  mk(t, TY_ARRAY, elem, 0, 0, LEN_TERM, idx as U64)
+}
+out fn t_ptr(t : *mut Tys, inner : U32, flags : U32, origin : U64) : U32 => mk(t, TY_PTR, inner, 0, 0, flags, origin);
+out fn t_closure(t : *mut Tys, idx : U32) : U32 => mk(t, TY_CLOSURE, idx, 0, 0, 0, 0);
+out fn t_refined(t : *mut Tys, base : U32, formula : U32) : U32 => mk(t, TY_REFINED, base, 0, 0, 0, formula as U64);
+out fn t_infer(t : *mut Tys, v : U32) : U32 => mk(t, TY_INFER, v, 0, 0, 0, 0);
+out fn t_generic(t : *mut Tys, name : U64) : U32 => mk(t, TY_GENERIC, 0, 0, 0, 0, name);
+out fn t_typeval(t : *mut Tys, inner : U32) : U32 => mk(t, TY_TYPEVAL, inner, 0, 0, 0, 0);
+
+out fn len_term(t : *Tys, idx : U64) : Lin => get_or(&t.lens, if (idx > 1000000000000) 0 else idx as USize, Lin { t : alloc[LT](0), c : 0 });
+
+// The i-th element of a node's child list.
+out fn t_item(t : *Tys, id : U32, i : USize) : U32 => {
+  let n = tnode(t, id);
+  if (i < n.c as USize) get_or(&t.lists, (n.b as USize) + i, 0) else 0
+}
+out fn t_count(t : *Tys, id : U32) : USize => (tnode(t, id)).c as USize;
+
+// Strip refinements.
+out fn t_base(t : *Tys, id : U32) : U32 => {
+  let mut cur = id;
+  let mut go = true;
+  let mut fuel : USize <= 1000000 = 1000000;
+  while (go && fuel > 0) {
+    let n = tnode(t, cur);
+    if (n.kind == TY_REFINED) { cur = n.a; } else { go = false; }
+    fuel = fuel - 1;
+  }
+  cur
+}
+
+out fn t_kind(t : *Tys, id : U32) : U32 => (tnode(t, t_base(t, id))).kind;
+
+out fn int_bits(i : U32) : U32 => if (i == I_I8 || i == I_U8) 8 else if (i == I_I16 || i == I_U16) 16 else if (i == I_I32 || i == I_U32) 32 else 64;
+out fn int_signed(i : U32) : Bool => i <= I_ISIZE;
+
+// Inclusive range of an integer type, saturated to the I64 range (the solver's `Num`
+// clamps far below that anyway).
+out fn int_min(i : U32) : I64 => {
+  if (!int_signed(i)) {
+    0
+  } else if (int_bits(i) == 8) {
+    -128
+  } else if (int_bits(i) == 16) {
+    -32768
+  } else if (int_bits(i) == 32) {
+    -2147483648
+  } else {
+    -9223372036854775807 - 1
+  }
+}
+out fn int_max(i : U32) : I64 => {
+  if (int_signed(i)) {
+    if (int_bits(i) == 8) 127
+    else if (int_bits(i) == 16) 32767
+    else if (int_bits(i) == 32) 2147483647
+    else 9223372036854775807
+  } else {
+    if (int_bits(i) == 8) 255
+    else if (int_bits(i) == 16) 65535
+    else if (int_bits(i) == 32) 4294967295
+    else 9223372036854775807
+  }
+}
+
+out fn int_name(i : U32) : *global Str => {
+  if (i == I_I8) "I8" else if (i == I_I16) "I16" else if (i == I_I32) "I32" else if (i == I_I64) "I64" else if (i == I_ISIZE) "ISize"
+  else if (i == I_U8) "U8" else if (i == I_U16) "U16" else if (i == I_U32) "U32" else if (i == I_U64) "U64" else "USize"
+}
+
+// The IntTy code for a type name, or 10 when it is not an integer type.
+out fn int_from_name(s : *[U8]) : U32 => {
+  let mut r : U32 = 10;
+  let mut i : U32 = 0;
+  while (i < 10) {
+    let want = int_name(i) as *[U8];
+    if (want.length == s.length) {
+      let mut same = true;
+      let mut k : USize = 0;
+      while (k < want.length) {
+        if (*(want + k) != *(s + k)) { same = false; }
+        k = k + 1;
+      }
+      if (same) { r = i; }
+    }
+    i = i + 1;
+  }
+  r
+}
+
+out fn t_is_int(t : *Tys, id : U32) : Bool => t_kind(t, id) == TY_INT;
+out fn t_int_ty(t : *Tys, id : U32) : U32 => {
+  let b = tnode(t, t_base(t, id));
+  if (b.kind == TY_INT) b.a else 10
+}
+out fn t_is_never(t : *Tys, id : U32) : Bool => t_kind(t, id) == TY_NEVER;
+out fn t_is_scalar(t : *Tys, id : U32) : Bool => {
+  let k = t_kind(t, id);
+  k == TY_INT || k == TY_BOOL || k == TY_CHAR
+}
+out fn t_is_float(t : *Tys, id : U32) : Bool => {
+  let k = t_kind(t, id);
+  k == TY_F32 || k == TY_F64
+}
+out fn t_is_unsized(t : *Tys, id : U32) : Bool => {
+  let k = t_kind(t, id);
+  k == TY_STR || k == TY_CSTR || k == TY_SLICE || k == TY_CALLABLE || k == TY_DYN
+}
+
+// Inclusive range of a scalar type.
+out struct Range { ok : Bool, lo : I64, hi : I64 }
+trait Copy satisfies Range;
+out fn t_range(t : *Tys, id : U32) : Range => {
+  let b = tnode(t, t_base(t, id));
+  if (b.kind == TY_INT) Range { ok : true, lo : int_min(b.a), hi : int_max(b.a) }
+  else if (b.kind == TY_BOOL) Range { ok : true, lo : 0, hi : 1 }
+  else if (b.kind == TY_CHAR) Range { ok : true, lo : 0, hi : 1114111 }
+  else Range { ok : false, lo : 0, hi : 0 }
+}
+
+// Does the type mention an inference variable or a generic parameter?
+out fn t_has_infer(t : *Tys, id : U32) : Bool => {
+  let n = tnode(t, id);
+  let k = n.kind;
+  if (k == TY_INFER || k == TY_GENERIC) {
+    true
+  } else {
+    let mut found = false;
+    if (k == TY_ADT || k == TY_TUPLE || k == TY_UNION || k == TY_DYN || k == TY_FNPTR || k == TY_CALLABLE) {
+      let m = n.c as USize;
+      let mut i : USize = 0;
+      while (i < m && !found) {
+        if (t_has_infer(t, get_or(&t.lists, (n.b as USize) + i, 0))) { found = true; }
+        i = i + 1;
+      }
+    }
+    if (!found && (k == TY_ARRAY || k == TY_SLICE || k == TY_REFINED || k == TY_TYPEVAL || k == TY_PTR || k == TY_FNPTR || k == TY_CALLABLE)) {
+      if (n.a != id && t_has_infer(t, n.a)) { found = true; }
+    }
+    found
+  }
+}
+
+fn list_eq(t : *Tys, a : TyNode, b : TyNode) : Bool => {
+  if (a.c != b.c) {
+    false
+  } else {
+    let m = a.c as USize;
+    let mut i : USize = 0;
+    let mut same = true;
+    while (i < m && same) {
+      let x = get_or(&t.lists, (a.b as USize) + i, 0);
+      let y = get_or(&t.lists, (b.b as USize) + i, 0);
+      if (!t_eq(t, x, y)) { same = false; }
+      i = i + 1;
+    }
+    same
+  }
+}
+
+fn lin_same(t : *Tys, i : U64, j : U64) : Bool => lin_cmp(len_term(t, i), len_term(t, j)) == 0;
+
+// Structural equality (refinement predicates compare by formula id; formulas are
+// hash-consed by the solver state).
+out fn t_eq(t : *Tys, x : U32, y : U32) : Bool => {
+  if (x == y) {
+    true
+  } else {
+    let a = tnode(t, x);
+    let b = tnode(t, y);
+    if (a.kind != b.kind) {
+      false
+    } else {
+      let k = a.kind;
+      let mut same = true;
+      if (k == TY_INT || k == TY_CLOSURE || k == TY_INFER) {
+        same = a.a == b.a;
+      } else if (k == TY_GENERIC) {
+        same = a.n == b.n;
+      } else if (k == TY_ADT || k == TY_DYN) {
+        same = a.a == b.a && list_eq(t, a, b);
+      } else if (k == TY_TUPLE || k == TY_UNION) {
+        same = list_eq(t, a, b);
+      } else if (k == TY_FNPTR || k == TY_CALLABLE) {
+        same = list_eq(t, a, b) && t_eq(t, a.a, b.a);
+      } else if (k == TY_SLICE || k == TY_TYPEVAL) {
+        same = t_eq(t, a.a, b.a);
+      } else if (k == TY_ARRAY) {
+        same = t_eq(t, a.a, b.a) && a.d == b.d && (if (a.d == LEN_CONST) a.n == b.n else lin_same(t, a.n, b.n));
+      } else if (k == TY_PTR) {
+        same = t_eq(t, a.a, b.a) && a.d == b.d && (if (a.d / PF_NAMED % 2 == 1) a.n == b.n else true);
+      } else if (k == TY_REFINED) {
+        same = t_eq(t, a.a, b.a) && a.n == b.n;
+      }
+      same
+    }
+  }
+}
