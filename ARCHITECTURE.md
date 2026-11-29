@@ -3,9 +3,11 @@
 ## Definitions
 
 - **Tuff source**: a string of text that the interpreter accepts as input.
-- **Token**: a positioned unit of source produced by the lexer (`INT`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`).
+- **Token**: a positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `EQ`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`).
+- **Identifier**: a run of letters, digits, and underscores that does not start with a digit. The word `let` is lexed as the `LET` keyword; every other identifier is an `IDENT`.
 - **Grouping delimiter**: a matched pair of tokens that delimit a sub-expression (`( )` and `{ }`). Both pairs are interchangeable; the parser validates that a closer matches its opener.
-- **Expression**: the AST root — a value built from integer literals combined by operators.
+- **Block**: the AST node for a `{ }`-delimited group of let statements followed by an optional trailing expression. A block is itself an expression: its value is the trailing expression, or the last binding when there is none. The parsed program has exactly this shape — the top level is a block without delimiters.
+- **Environment**: the mapping from variable names to values during evaluation. It is threaded through the evaluator so references resolve against the bindings in scope.
 - **Precedence level**: a rank at which operators bind. Operators at the same level are left-associative; a higher level binds tighter than a lower one (e.g. `*` binds tighter than `+`).
 - **Result monad**: the project's error-handling convention. Every fallible operation returns `Result<T, E>`; `throw` is banned by lint.
 - **Structured diagnostic**: an error value that identifies _what_ failed, _where_ in the source it occurred, _why_ it is an error, and _what the caller can do_ to fix it.
@@ -18,13 +20,14 @@ The package is a small interpreter built as a strict one-way pipeline. Each stag
 index.ts          <- public API (re-exports only; no logic)
   +-- interpreter.ts   <- orchestration: source -> Result<number>
        +-- lexer.ts    <- source string -> positioned Token[]
-       +-- parser.ts   <- Token[] -> Expression (recursive descent)
+       +-- parser.ts   <- Token[] -> Program (recursive descent)
+       +-- evaluator.ts <- Program + environment -> number
        +-- ast.ts      <- AST node type definitions (leaf)
        +-- errors.ts   <- structured diagnostics + formatter (leaf)
        +-- result.ts   <- Result monad type (leaf)
 ```
 
-**Dependency direction:** `index -> interpreter -> {lexer, parser, ast, errors, result}`. No module may import from a module that imports it (no cycles). `ast.ts`, `errors.ts`, and `result.ts` are leaf modules; they import nothing from the package.
+**Dependency direction:** `index -> interpreter -> {lexer, parser, evaluator, ast, errors, result}`. No module may import from a module that imports it (no cycles). `ast.ts`, `errors.ts`, and `result.ts` are leaf modules; they import nothing from the package. The evaluator depends only on `ast`, `errors`, and `result` — never on the lexer or parser — so each pipeline stage stays independently testable.
 
 ### Module responsibilities
 
@@ -32,46 +35,59 @@ index.ts          <- public API (re-exports only; no logic)
 | ---------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `index.ts`       | Re-export the public surface (`interpretTuff`, `lex`, `parse`, `Result`, the AST and diagnostic types). No logic. |
 | `interpreter.ts` | Orchestrate lex -> parse -> evaluate. The only module that calls all three.                                       |
-| `lexer.ts`       | Convert raw source into a flat, positioned token array. Report the first invalid character.                       |
-| `parser.ts`      | Consume tokens and build an AST via recursive descent, one function per precedence level.                         |
-| `ast.ts`         | Define AST node types as a binary tree. Pure type definitions.                                                    |
+| `lexer.ts`       | Convert raw source into a flat, positioned token array. Identifiers are letters/digits/underscores not starting with a digit; `let` is a keyword. Report the first invalid character. |
+| `parser.ts`      | Consume tokens and build a `Program` via recursive descent: let statements, one function per precedence level, and shared program-body parsing for top-level source and block bodies. |
+| `evaluator.ts`   | Walk a parsed `Program` with a threaded environment and compute its value. Report structured `eval` diagnostics. Depends only on `ast`, `errors`, and `result`. |
+| `ast.ts`         | Define AST node types: expressions form a tree of literals, operators, variable references, and blocks; programs are let lists plus an optional tail. Pure type definitions. |
 | `errors.ts`      | Define the structured diagnostic union and its user-facing formatter.                                             |
 | `result.ts`      | Define the `Result<T, E>` monad type used by every fallible stage. Pure type definitions.                         |
 
-### The AST is a binary tree, not a flat list
+### The AST is a tree, not a flat list
 
-The ideal AST represents an expression as a tree whose shape encodes operator precedence:
+The ideal AST represents an expression as a tree whose shape encodes operator precedence and scope:
 
 ```
-Expression = IntLiteral | BinaryOp
-IntLiteral = { kind: "int"; value: number }
-BinaryOp   = { kind: "binop"; op: BinOp; left: Expression; right: Expression }
+Expression   = IntLiteral | BinaryOp | UnaryOp | VarRef | Block
+IntLiteral   = { kind: "int"; value: number }
+BinaryOp     = { kind: "binop"; op: BinOp; left: Expression; right: Expression; position: number }
+UnaryOp      = { kind: "unary"; op: "-"; operand: Expression; position: number }
+VarRef       = { kind: "var"; name: string; position: number }
+Block        = { kind: "block"; lets: LetStatement[]; tail: Expression | null; position: number }
+LetStatement = { kind: "let"; name: string; initializer: Expression; position: number }
+Program      = { lets: LetStatement[]; tail: Expression | null }
 ```
 
-A flat `Term[]` (a list of `{ op, value }`) is a degenerate case that only works when every operator shares one precedence level. The moment the grammar gains a second level (`*`/`/`), a flat list cannot express that `2 + 3 * 4` groups as `2 + (3 * 4)`. The binary tree expresses grouping structurally, so adding an operator never changes the node shape — only the parser rules and the evaluator's `switch`.
+A flat `Term[]` (a list of `{ op, value }`) is a degenerate case that only works when every operator shares one precedence level. The moment the grammar gains a second level (`*`/`/`), a flat list cannot express that `2 + 3 * 4` groups as `2 + (3 * 4)`. The tree expresses grouping structurally, so adding an operator never changes the node shape — only the parser rules and the evaluator's dispatch.
+
+**A program is a block without delimiters.** The top-level grammar (`letStmt* expr?`) and the body of a `{ }` block are the same production. The parser therefore has one shared `parseProgram` rule used in both places, and the evaluator has one shared `evaluateProgram` that binds lets in order and returns the tail's value (or the last binding's). A `Block` node is just a delimited `Program`. This keeps scoping rules in exactly one place: a block's bindings are visible to its tail and to later lets, and nothing else.
 
 ### The parser is recursive descent, one function per level
 
 The ideal parser has one function per precedence level, each calling the next tighter level:
 
 ```
+parseProgram    -> parse letStmt* expr? (shared by top level and block bodies; stops at EOF / ')' / '}')
+parseLetStatement -> 'let' IDENT '=' expression ';'
 parseExpression -> parse additive level (left-assoc + / -), folding parseTerm
 parseTerm       -> parse multiplicative level (left-assoc * /), folding parseFactor
-parseFactor     -> parse INT or a grouped parseExpression delimited by `( )` or `{ }`
+parseFactor     -> parse INT | IDENT | '-' factor | a grouped parseExpression delimited by `( )` or a block
 ```
 
 Grouping accepts either delimiter pair. The parser records the opener and validates that the closer matches it via a small opener→closer map, so `( 2 + 3 }` is rejected rather than silently accepted. Adding a third delimiter pair is a one-line change to that map plus two new lexer tokens.
 
 This is the industry-standard structure for a small interpreter. It generalizes cleanly: a new operator at an existing level is a new token plus a new case in that level's loop; a new precedence level is a new function between two existing ones. The mutual recursion is local to `parser.ts` and bounded by grammar depth, so it does not create cross-file cycles. If the parser ever must be split across files, pass the tighter-level function as a parameter rather than importing it, to keep the dependency direction one-way.
 
-### Evaluation is a candidate for its own module
+### Evaluation is its own module
 
-Today `evaluate` lives inside `interpreter.ts` alongside the lex → parse → evaluate orchestration. That is fine while the AST has two node kinds. Once the grammar adds more node types (unary operators, comparisons, variables, calls), `evaluate` will grow and should move to a dedicated `evaluator.ts`, leaving `interpreter.ts` as thin orchestration. When that split happens, the evaluator should take an explicit environment/context parameter from the start so future state (variables, closures) threads through without reshaping the call chain.
+Evaluation lives in `evaluator.ts`, separate from the lex → parse orchestration in `interpreter.ts`. The evaluator walks the AST with an explicit environment parameter (`Map<string, number>`) threaded through every call, so future state (closures, functions) extends the environment type without reshaping the call chain. It reports structured `eval` diagnostics for division by zero and undefined variables, each positioned at the offending node.
 
 ## Potential Problems
 
-- **No negative literals or unary minus.** A leading `-` is rejected today (`1 + -2` fails). `parseFactor` already has the shape for a unary prefix; adding it is a local change.
-- **Grouping delimiters are interchangeable but unscoped.** `( { 1 } )` parses because each closer only needs to match its own opener, not the nesting order. Acceptable while grouping is the only use of the delimiters; if braces ever gain a distinct meaning (blocks, object literals), the parser must track a delimiter stack instead of matching openers to closers pairwise.
+- **Grouping delimiters are interchangeable but unscoped.** `( { 1 } )` parses because each closer only needs to match its own opener, not the nesting order. Acceptable while grouping is the only use of the delimiters; if braces ever gain a distinct meaning beyond blocks (object literals, map literals), the parser must track a delimiter stack instead of matching openers to closers pairwise.
+- **Name resolution happens at evaluation time.** Undefined variables surface as `eval` diagnostics rather than `parse`/validation diagnostics. This is acceptable while the language has no functions (every reference's scope is statically decidable from the AST alone); once closures exist, a dedicated name-resolution pass between parse and evaluate becomes necessary, and undefined-variable errors should move there.
+- **Shadowing and redefinition are silently allowed.** `let x = 1; let x = 2; x` binds twice and uses the second binding; a block can shadow an outer name. Deliberate for now (like most languages' block scoping), but worth a lint-style warning before the language grows further.
+- **The empty-program diagnostic points at position 0.** `interpretTuff("")` reports "empty program has no value" at position 0, which is correct but imprecise for whitespace-only input; a future validation stage can point at the true end of source.
+- **Keywords collide with identifiers.** `let` is the only keyword, but `let` cannot be used as a variable name (`let let = 1` is a parse error). If more keywords are added, the lexer's keyword table must stay in sync with the parser's expectations.
 
 ## Security
 
@@ -87,7 +103,8 @@ Today `evaluate` lives inside `interpreter.ts` alongside the lex → parse → e
 
 ## Future Work
 
-1. **Support negative literals and unary minus** in `parseFactor`.
-2. **Split evaluation into its own module** (`evaluator.ts`) once the AST gains more node kinds, keeping `interpreter.ts` as pure lex → parse → evaluate orchestration.
-3. **Introduce a validation stage between parse and evaluate** as the grammar grows beyond arithmetic (variables, functions), so structural errors are caught before evaluation.
+1. **Introduce a validation stage between parse and evaluate.** With variables in place, this is the next structural step: a `validate.ts` pass that walks the AST with the same environment shape the evaluator uses, resolving every `VarRef` against the lets in scope. It turns undefined-variable errors from `eval` diagnostics into `validate` diagnostics (with the same position data), catches forward references (`x + 1; let x = 1`), and gives the language a home for future checks (duplicate bindings, unused names) without touching the evaluator.
+2. **Add function definitions and calls** (`fn name(args) { ... }`), extending the environment from `Map<string, number>` to a value type that carries closures. The environment parameter threaded through the evaluator exists precisely so this change is additive.
+3. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
 4. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
+5. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.
