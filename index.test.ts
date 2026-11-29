@@ -30,6 +30,26 @@ describe("interpretTuff", () => {
     expect(interpretTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
   });
 
+  test("interprets a negative literal", () => {
+    expect(interpretTuff("-5")).toEqual({ ok: true, value: -5 });
+  });
+
+  test("interprets a unary minus after an operator", () => {
+    expect(interpretTuff("1 + -2")).toEqual({ ok: true, value: -1 });
+  });
+
+  test("binds unary minus tighter than multiplication", () => {
+    expect(interpretTuff("2 * -3")).toEqual({ ok: true, value: -6 });
+  });
+
+  test("returns an error for an unterminated unary minus", () => {
+    expect(interpretTuff("-")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 1: expected an integer literal (close the expression with an integer literal or a parenthesized group)",
+    });
+  });
+
   test("honors brace grouping", () => {
     expect(interpretTuff("{ 2 + 3 } * 4")).toEqual({ ok: true, value: 20 });
   });

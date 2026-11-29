@@ -3,7 +3,8 @@
 ## Definitions
 
 - **Tuff source**: a string of text that the interpreter accepts as input.
-- **Token**: a positioned unit of source produced by the lexer (`INT`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `LPAREN`, `RPAREN`, `EOF`).
+- **Token**: a positioned unit of source produced by the lexer (`INT`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`).
+- **Grouping delimiter**: a matched pair of tokens that delimit a sub-expression (`( )` and `{ }`). Both pairs are interchangeable; the parser validates that a closer matches its opener.
 - **Expression**: the AST root — a value built from integer literals combined by operators.
 - **Precedence level**: a rank at which operators bind. Operators at the same level are left-associative; a higher level binds tighter than a lower one (e.g. `*` binds tighter than `+`).
 - **Result monad**: the project's error-handling convention. Every fallible operation returns `Result<T, E>`; `throw` is banned by lint.
@@ -56,8 +57,10 @@ The ideal parser has one function per precedence level, each calling the next ti
 ```
 parseExpression -> parse additive level (left-assoc + / -), folding parseTerm
 parseTerm       -> parse multiplicative level (left-assoc * /), folding parseFactor
-parseFactor     -> parse INT or a parenthesized parseExpression
+parseFactor     -> parse INT or a grouped parseExpression delimited by `( )` or `{ }`
 ```
+
+Grouping accepts either delimiter pair. The parser records the opener and validates that the closer matches it via a small opener→closer map, so `( 2 + 3 }` is rejected rather than silently accepted. Adding a third delimiter pair is a one-line change to that map plus two new lexer tokens.
 
 This is the industry-standard structure for a small interpreter. It generalizes cleanly: a new operator at an existing level is a new token plus a new case in that level's loop; a new precedence level is a new function between two existing ones. The mutual recursion is local to `parser.ts` and bounded by grammar depth, so it does not create cross-file cycles. If the parser ever must be split across files, pass the tighter-level function as a parameter rather than importing it, to keep the dependency direction one-way.
 
@@ -67,8 +70,8 @@ Today `evaluate` lives inside `interpreter.ts` alongside the lex → parse → e
 
 ## Potential Problems
 
-- **Diagnostics lack a `hint`.** Errors answer _what_, _where_, and _why_, but not _what to do_. Add a `hint` field so each diagnostic is actionable.
-- **No negative literals or unary minus.** A leading `-` is rejected today. `parseFactor` already has the shape for a unary prefix; adding it is a local change.
+- **No negative literals or unary minus.** A leading `-` is rejected today (`1 + -2` fails). `parseFactor` already has the shape for a unary prefix; adding it is a local change.
+- **Grouping delimiters are interchangeable but unscoped.** `( { 1 } )` parses because each closer only needs to match its own opener, not the nesting order. Acceptable while grouping is the only use of the delimiters; if braces ever gain a distinct meaning (blocks, object literals), the parser must track a delimiter stack instead of matching openers to closers pairwise.
 
 ## Security
 
@@ -84,8 +87,7 @@ Today `evaluate` lives inside `interpreter.ts` alongside the lex → parse → e
 
 ## Future Work
 
-1. **Enrich diagnostics.** Add a `hint` field to `TuffError`; keep `formatError` as the single place that renders diagnostics for users.
-2. **Support negative literals and unary minus** in `parseFactor`.
-3. **Split evaluation into its own module** (`evaluator.ts`) once the AST gains more node kinds, keeping `interpreter.ts` as pure lex → parse → evaluate orchestration.
-4. **Introduce a validation stage between parse and evaluate** as the grammar grows beyond arithmetic (variables, functions), so structural errors are caught before evaluation.
-5. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
+1. **Support negative literals and unary minus** in `parseFactor`.
+2. **Split evaluation into its own module** (`evaluator.ts`) once the AST gains more node kinds, keeping `interpreter.ts` as pure lex → parse → evaluate orchestration.
+3. **Introduce a validation stage between parse and evaluate** as the grammar grows beyond arithmetic (variables, functions), so structural errors are caught before evaluation.
+4. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.

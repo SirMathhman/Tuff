@@ -38,6 +38,13 @@ function evaluate(expr: Expression): Result<number, TuffError> {
   if (expr.kind === "int") {
     return { ok: true, value: expr.value };
   }
+  if (expr.kind === "unary") {
+    const operand = evaluate(expr.operand);
+    if (!operand.ok) {
+      return operand;
+    }
+    return { ok: true, value: -operand.value };
+  }
   const left = evaluate(expr.left);
   if (!left.ok) {
     return left;

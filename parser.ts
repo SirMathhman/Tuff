@@ -148,6 +148,17 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
     advance(cursor);
     return { ok: true, value: { kind: "int", value: Number(token.value) } };
   }
+  if (token.type === "MINUS") {
+    advance(cursor);
+    const operand = parseFactor(cursor, null);
+    if (!operand.ok) {
+      return operand;
+    }
+    return {
+      ok: true,
+      value: { kind: "unary", op: "-", operand: operand.value, position: token.position },
+    };
+  }
   if (token.type === "LPAREN" || token.type === "LBRACE") {
     const closer = CLOSING_DELIMITER[token.type];
     advance(cursor);

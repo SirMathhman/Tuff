@@ -29,8 +29,20 @@ export interface BinaryOp {
 }
 
 /**
+ * A unary operation node.
+ *
+ * @purpose Represents a single sub-expression with an operator applied to it, such as negation.
+ */
+export interface UnaryOp {
+  kind: "unary";
+  op: "-";
+  operand: Expression;
+  position: number;
+}
+
+/**
  * A node in the Tuff abstract syntax tree.
  *
  * @purpose The union of all expression node types the parser can produce.
  */
-export type Expression = IntLiteral | BinaryOp;
+export type Expression = IntLiteral | BinaryOp | UnaryOp;
