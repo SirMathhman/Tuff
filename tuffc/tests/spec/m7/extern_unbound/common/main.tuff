@@ -1,0 +1,2 @@
+extern fn abs(x : I32) : I32;
+0

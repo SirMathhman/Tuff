@@ -1,0 +1,2 @@
+entry: main
+expect-error: N0004

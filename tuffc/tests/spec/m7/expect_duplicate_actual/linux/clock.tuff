@@ -1,0 +1,2 @@
+actual fn now() : U64 => 1;
+actual fn now() : U64 => 2;

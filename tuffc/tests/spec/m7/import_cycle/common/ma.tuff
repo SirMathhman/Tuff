@@ -1,0 +1,2 @@
+let { b } = mb;
+out let a : I32 = 1;

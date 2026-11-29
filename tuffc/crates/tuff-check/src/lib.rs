@@ -90,9 +90,15 @@ impl<'l> Checker<'l> {
     fn init_stmt(&mut self, m: usize, st: &Stmt) {
         match st {
             Stmt::Import(imp) => {
-                let target = self.modules[m].imports.iter().find(|(_, sp, _)| *sp == imp.span).map(|(t, _, _)| *t);
-                if let Some(t) = target {
-                    self.run_init(t, false);
+                let Some((base, _, bound)) = self.modules[m].imports.iter().find(|(_, sp, _)| *sp == imp.span).cloned() else { return };
+                if self.modules[base].in_params.is_empty() {
+                    for (n, _) in &imp.args {
+                        let module = self.modules[base].path.clone();
+                        self.err("N0008", imp.span, &[("name", n.clone()), ("module", module)]);
+                    }
+                    self.run_init(base, false);
+                } else {
+                    self.import_with_inputs(m, base, imp, &bound);
                 }
             }
             Stmt::Let(l) => {
@@ -124,6 +130,10 @@ impl<'l> Checker<'l> {
         let Some(gi) = self.globals.iter().position(|g| g.module == m && g.decl_span == path.span) else { return };
         let declared = l.ty.as_ref().map(|t| self.eval_ty(t));
         let tg = self.globals[gi].tglobal;
+        if l.mods.is_in && self.globals[gi].initialized {
+            // supplied by an import
+            return;
+        }
         // rebind the name from here on (shadowing)
         let prior = self.modules[m].names.get(&segs[0]).copied();
         if l.init.is_some() && !l.mods.is_in {
@@ -198,10 +208,7 @@ impl<'l> Checker<'l> {
         for fid in 0..n {
             let d = self.fns[fid].decl.clone();
             if d.gparams.is_empty() && !d.mods.expect {
-                let mut state_ok = true;
-                if self.modules[self.fns[fid].module].state == ModState::Collecting {
-                    state_ok = false;
-                }
+                let state_ok = self.modules[self.fns[fid].module].state == ModState::Initialized;
                 if state_ok {
                     self.instance(fid, &[], d.span);
                 }
@@ -277,11 +284,110 @@ impl<'l> Checker<'l> {
         }
     }
 
+    /// Import of a module that declares `in` inputs: one instance per distinct input set.
+    fn import_with_inputs(&mut self, m: usize, base: usize, imp: &ImportDecl, bound: &[(String, String, Span)]) {
+        let in_params = self.modules[base].in_params.clone();
+        for (n, _) in &imp.args {
+            if !in_params.iter().any(|(p, _)| p == n) {
+                let module = self.modules[base].path.clone();
+                self.err("N0008", imp.span, &[("name", n.clone()), ("module", module)]);
+            }
+        }
+        enum Arg {
+            Ty(Ty),
+            Val(TExpr, Ty),
+        }
+        let mut args: Vec<(String, Arg)> = Vec::new();
+        let mut key: Vec<String> = Vec::new();
+        let mut missing = false;
+        for (pname, _) in &in_params {
+            let Some((_, e)) = imp.args.iter().find(|(n, _)| n == pname) else {
+                let module = self.modules[base].path.clone();
+                self.err("N0007", imp.span, &[("name", pname.clone()), ("module", module)]);
+                missing = true;
+                continue;
+            };
+            let declared = self.in_decl_ty(base, pname);
+            if matches!(declared, Ty::TypeT) {
+                let t = self.eval_ty(e);
+                key.push(self.ty_key(&t));
+                args.push((pname.clone(), Arg::Ty(t)));
+            } else {
+                let te = self.expr(e, Some(&declared));
+                let te = self.coerce(te, &declared, e.span);
+                self.consume(&te);
+                if let Ty::Ptr { origin, .. } = te.ty.base() {
+                    if *origin != Origin::Global && self.fx.unsafe_depth == 0 {
+                        self.err("O0007", e.span, &[("name", pname.clone())]);
+                    }
+                }
+                match te.term.as_ref().and_then(|t| t.as_const()) {
+                    Some(c) => key.push(format!("c{c}")),
+                    None => key.push(format!("u{}", self.modules.len() + args.len())),
+                }
+                args.push((pname.clone(), Arg::Val(te, declared)));
+            }
+        }
+        if missing {
+            return;
+        }
+        let reuse = self.inst_cache.iter().find(|(b, k, _)| *b == base && *k == key && !key.iter().any(|x| x.starts_with('u'))).map(|(_, _, i)| *i);
+        let inst = match reuse {
+            Some(i) => i,
+            None => {
+                let inst = self.new_instance(base);
+                self.inst_cache.push((base, key.clone(), inst));
+                for (pname, arg) in args {
+                    let Some(Item::Global(gi)) = self.modules[inst].names.get(&pname).copied() else { continue };
+                    let tg = self.globals[gi].tglobal;
+                    self.globals[gi].initialized = true;
+                    match arg {
+                        Arg::Ty(t) => {
+                            self.globals[gi].ty = Ty::TypeT;
+                            self.globals[gi].type_val = Some(t);
+                        }
+                        Arg::Val(te, declared) => {
+                            self.globals[gi].ty = declared.clone();
+                            self.out.globals[tg].ty = declared.clone();
+                            if declared.is_scalar() {
+                                match te.term.as_ref().and_then(|t| t.as_const()) {
+                                    Some(c) if !self.globals[gi].mutable => self.globals[gi].const_val = Some(c),
+                                    _ => {
+                                        if let Some(t) = &te.term {
+                                            let var = self.ctx.lin(ctx::Key::Global(gi), declared.range());
+                                            let mut facts = vec![tuff_solver::eq(&var, t)];
+                                            facts.extend(self.type_facts(&declared, &var));
+                                            self.globals[gi].facts = facts;
+                                        }
+                                    }
+                                }
+                            }
+                            let place = TExpr::new(TKind::Global(tg), declared, te.span);
+                            self.out.init.push(TStmt::Assign { place, value: te });
+                        }
+                    }
+                }
+                inst
+            }
+        };
+        // rebind the imported names to the instance's items
+        for (orig, bind, _) in bound {
+            let item = self.modules[inst].names.get(orig).copied();
+            if let (Some(item), true) = (item, self.modules[inst].exports.contains(orig)) {
+                self.modules[m].names.insert(bind.clone(), item);
+            }
+        }
+        self.run_init(inst, false);
+    }
+
     pub fn finish_warnings(&mut self) {
         for m in 0..self.modules.len() {
             let imports = self.modules[m].imports.clone();
+            if self.modules[m].state != ModState::Initialized {
+                continue;
+            }
             for (_, _, names) in imports {
-                for (bind, span) in names {
+                for (_, bind, span) in names {
                     if !bind.starts_with('_') && !self.modules[m].used_names.contains(&bind) {
                         self.report(Diagnostic::new("W0002", span).arg("name", &bind).build());
                     }

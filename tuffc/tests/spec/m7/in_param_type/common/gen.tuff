@@ -1,0 +1,2 @@
+in let T : Type;
+out fn id(x : T) : T => x;

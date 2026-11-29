@@ -740,11 +740,12 @@ impl<'l> Checker<'l> {
         }
         // candidates named `name` whose first parameter is `this`
         let mut cands: Vec<usize> = Vec::new();
-        let names: Vec<(String, Item)> = self.modules[self.fx.module].names.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let mut names: Vec<(String, Item)> = self.modules[self.fx.module].names.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        names.extend(self.modules[self.fx.module].extras.iter().cloned());
         for (n, it) in names {
             if let Item::Fn(fid) = it {
                 let d = &self.fns[fid].decl;
-                if (n == name || d.name == name) && d.params.first().map(|p| p.name == "this").unwrap_or(false) && !cands.contains(&fid) {
+                if n == name && d.params.first().map(|p| p.name == "this").unwrap_or(false) && !cands.contains(&fid) {
                     cands.push(fid);
                 }
             }

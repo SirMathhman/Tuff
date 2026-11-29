@@ -66,7 +66,10 @@ pub struct ModuleData {
     pub stmts: Vec<Stmt>,
     pub names: HashMap<String, Item>,
     pub exports: HashSet<String>,
-    pub imports: Vec<(usize, Span, Vec<(String, Span)>)>,
+    /// (base module, import span, [(original name, bound name, name span)])
+    pub imports: Vec<(usize, Span, Vec<(String, String, Span)>)>,
+    /// extra function bindings that share a name (method candidates)
+    pub extras: Vec<(String, Item)>,
     pub extern_syms: HashMap<String, String>,
     pub state: ModState,
     pub uses: HashMap<u32, Uses>,
@@ -133,6 +136,8 @@ pub struct GlobalDef {
     pub decl_span: Span,
     /// Shadow local used for flow facts about the global inside module-init code.
     pub pseudo: LocalId,
+    /// For `in let T : Type;` inputs: the supplied type.
+    pub type_val: Option<Ty>,
 }
 
 pub struct SatDef {
@@ -285,6 +290,7 @@ pub struct Checker<'l> {
     pub init_stack: Vec<usize>,
     pub closure_defs: Vec<crate::closures::ClosureDef>,
     pub fn_effects: HashMap<usize, (HashSet<usize>, HashSet<usize>)>,
+    pub inst_cache: Vec<(usize, Vec<String>, usize)>,
 }
 
 pub struct Sig {
@@ -321,6 +327,7 @@ impl<'l> Checker<'l> {
             init_stack: Vec::new(),
             closure_defs: Vec::new(),
             fn_effects: HashMap::new(),
+            inst_cache: Vec::new(),
         }
     }
 
@@ -405,6 +412,7 @@ impl<'l> Checker<'l> {
             state: ModState::Collecting,
             uses: uses_map,
             tail,
+            extras: Vec::new(),
             in_params: Vec::new(),
             is_common_only: common_only,
             has_platform_part: !common_only,
@@ -517,6 +525,7 @@ impl<'l> Checker<'l> {
                                     initialized: false,
                                     decl_span: path.span,
                                     pseudo,
+                                    type_val: None,
                                 });
                                 self.ctx.global_names.insert(id, segs[0].clone());
                                 let shadows = matches!(self.modules[m].names.get(&segs[0]), Some(Item::Global(_)));
@@ -549,12 +558,18 @@ impl<'l> Checker<'l> {
                 if let Some(target) = self.load_module(&imp.path, imp.path_span) {
                     let mut names = Vec::new();
                     for it in &imp.items {
-                        names.push((it.alias.clone().unwrap_or(it.name.clone()), it.span));
+                        names.push((it.name.clone(), it.alias.clone().unwrap_or(it.name.clone()), it.span));
                         let tm = &self.modules[target];
                         match tm.names.get(&it.name).copied() {
                             Some(item) if tm.exports.contains(&it.name) => {
                                 let bind = it.alias.clone().unwrap_or(it.name.clone());
-                                self.declare_name(m, &bind, item, it.span, false);
+                                // functions that share a bound name become method candidates
+                                let clash = matches!((self.modules[m].names.get(&bind), item), (Some(Item::Fn(a)), Item::Fn(b)) if *a != b);
+                                if clash {
+                                    self.modules[m].extras.push((bind, item));
+                                } else {
+                                    self.declare_name(m, &bind, item, it.span, false);
+                                }
                             }
                             _ => {
                                 let module = tm.path.clone();
@@ -566,6 +581,56 @@ impl<'l> Checker<'l> {
                 }
             }
         }
+    }
+
+    /// A fresh copy of a module (own items, globals and state) for one set of inputs.
+    pub fn new_instance(&mut self, base: usize) -> usize {
+        let n = self.modules.len();
+        let b = &self.modules[base];
+        let md = ModuleData {
+            path: format!("{}#{}", b.path, n),
+            stmts: b.stmts.clone(),
+            names: HashMap::new(),
+            exports: HashSet::new(),
+            imports: Vec::new(),
+            extras: Vec::new(),
+            extern_syms: HashMap::new(),
+            state: ModState::Collecting,
+            uses: b.uses.clone(),
+            tail: b.tail.clone(),
+            in_params: Vec::new(),
+            is_common_only: b.is_common_only,
+            has_platform_part: b.has_platform_part,
+            used_names: HashSet::new(),
+        };
+        self.modules.push(md);
+        self.init_stack.push(n);
+        self.collect_module(n);
+        self.init_stack.pop();
+        self.modules[n].state = ModState::Collected;
+        n
+    }
+
+    /// Declared type of an `in let` of a module, evaluated in that module.
+    pub fn in_decl_ty(&mut self, module: usize, name: &str) -> Ty {
+        let stmts = self.modules[module].stmts.clone();
+        for s in &stmts {
+            if let Stmt::Let(l) = s {
+                if let (true, PatKind::Name { path, .. }) = (l.mods.is_in, &l.pat.kind) {
+                    if matches!(&path.kind, ExprKind::Path(p) if p[0] == name) {
+                        if let Some(t) = &l.ty {
+                            let mut fx = Fx::new(module);
+                            fx.no_obligations = true;
+                            let saved = std::mem::replace(&mut self.fx, fx);
+                            let ty = self.eval_ty(t);
+                            self.fx = saved;
+                            return ty;
+                        }
+                    }
+                }
+            }
+        }
+        Ty::Err
     }
 
     pub fn expr_name(e: &Expr) -> String {
@@ -971,6 +1036,7 @@ impl<'l> Checker<'l> {
         }
         match self.lookup_item(n) {
             Some(Item::Adt(_)) | Some(Item::Alias(_)) | Some(Item::Trait(_)) => true,
+            Some(Item::Global(g)) => self.globals[g].type_val.is_some(),
             _ => false,
         }
     }
@@ -1282,6 +1348,7 @@ impl<'l> Checker<'l> {
                 }
                 Ty::Dyn(t, targs)
             }
+            Some(Item::Global(g)) if self.globals[g].type_val.is_some() => self.globals[g].type_val.clone().unwrap(),
             Some(Item::Global(_)) | Some(Item::Fn(_)) => self.singleton(whole),
             None => {
                 self.err("N0001", whole.span, &[("name", segs.join("::"))]);

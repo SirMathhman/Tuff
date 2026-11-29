@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use tuff_syntax::ast::*;
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Uses {
     pub last_use: HashMap<u32, u32>,
     pub used: HashSet<u32>,

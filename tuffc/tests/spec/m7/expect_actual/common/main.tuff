@@ -1,0 +1,2 @@
+let { now } = clock;
+now() as I32

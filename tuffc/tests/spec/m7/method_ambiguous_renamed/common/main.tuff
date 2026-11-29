@@ -1,0 +1,4 @@
+let { P } = types;
+let { get } = a;
+let p = P { x : 1 };
+p.get()

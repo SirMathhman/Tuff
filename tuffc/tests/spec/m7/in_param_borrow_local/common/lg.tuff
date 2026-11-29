@@ -1,0 +1,2 @@
+in let p : *global I32;
+out let m : I32 = 5;

@@ -200,6 +200,10 @@ impl<'l> Checker<'l> {
             self.qualified_item(segs, span)
         };
         match item {
+            Some(Item::Global(g)) if self.globals[g].type_val.is_some() => {
+                let t = self.globals[g].type_val.clone().unwrap();
+                TExpr::new(TKind::Unit, Ty::TypeVal(Box::new(t)), span)
+            }
             Some(Item::Global(g)) => self.global_read(g, span),
             Some(Item::Fn(f)) => self.fn_item_value(f, span, expect),
             Some(Item::Adt(_)) | Some(Item::Alias(_)) | Some(Item::Trait(_)) => {
