@@ -803,6 +803,13 @@ impl<'l> Checker<'l> {
             (Ty::Int(_), Ty::F32) | (Ty::Int(_), Ty::F64) | (Ty::F32, Ty::F64) | (Ty::F64, Ty::F32) | (Ty::F32, Ty::F32) | (Ty::F64, Ty::F64) => {
                 TExpr::new(TKind::Cast(Box::new(x)), to, span)
             }
+            (Ty::Ptr { mutable: m1, inner: i1, .. }, Ty::Ptr { mutable: m2, inner: i2, .. })
+                if (!*m2 || *m1) && matches!(i1.base(), Ty::Str) && matches!(i2.base(), Ty::Slice(e) if matches!(e.base(), Ty::Int(IntTy::U8))) =>
+            {
+                let mut r = TExpr::new(TKind::Cast(Box::new(x.clone())), target.clone(), span);
+                r.borrows = x.borrows.clone();
+                r
+            }
             (Ty::F32, Ty::Int(t)) | (Ty::F64, Ty::Int(t)) => {
                 // exact float reasoning is not implemented, so the value can never be proven to fit
                 if !self.waived() {

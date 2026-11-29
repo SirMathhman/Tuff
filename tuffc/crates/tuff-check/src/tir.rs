@@ -91,6 +91,8 @@ pub enum TKind {
     Closure { id: usize, captures: Vec<TExpr> },
     /// Build a trait object from a pointer.
     MkDyn { ptr: Box<TExpr>, vtable: usize },
+    /// `alloc[T](n)`: a zero-initialized slice of `n` elements that lives for the whole program.
+    Alloc { elem: Ty, n: Box<TExpr> },
 }
 
 #[derive(Clone, Debug)]

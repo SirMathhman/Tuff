@@ -663,6 +663,12 @@ impl<'l> Checker<'l> {
                 let len = self.ctx.lin(Key::Len(Box::new(key.clone())), Some((0, IntTy::USize.max())));
                 self.add_fact(sv::eq(&len, &Lin::constant(s.len() as i128)));
             }
+            TKind::Alloc { n, .. } => {
+                if let Some(t) = &n.term {
+                    let len = self.ctx.lin(Key::Len(Box::new(key.clone())), Some((0, IntTy::USize.max())));
+                    self.add_fact(sv::eq(&len, t));
+                }
+            }
             TKind::Wrap(a) => self.aggregate_facts(key, a, depth),
             TKind::Block(_, Some(tail)) => self.aggregate_facts(key, tail, depth),
             TKind::Ref { mutable: false, place } => {

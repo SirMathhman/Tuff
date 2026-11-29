@@ -664,6 +664,9 @@ impl<'l> Checker<'l> {
             }
             ExprKind::GArgs(base, gargs) => {
                 if let ExprKind::Path(segs) = &base.kind {
+                    if segs.len() == 1 && segs[0] == "alloc" && self.lookup_item("alloc").is_none() && !self.local_exists("alloc") {
+                        return self.alloc_call(gargs, args, span);
+                    }
                     let item = if segs.len() == 1 {
                         if self.lookup_local(&segs[0]).is_some() {
                             None
@@ -688,6 +691,23 @@ impl<'l> Checker<'l> {
                 self.call_value(fe, args, span)
             }
         }
+    }
+
+    /// The `alloc[T](n)` intrinsic (a documented extension): program-lifetime, zeroed storage.
+    fn alloc_call(&mut self, gargs: &[Expr], args: &[Expr], span: Span) -> TExpr {
+        if gargs.len() != 1 || args.len() != 1 {
+            self.err("T0013", span, &[("fn", "alloc".into()), ("expected", "1".into()), ("found", args.len().to_string())]);
+            return TExpr::err(span);
+        }
+        let elem = self.eval_ty(&gargs[0]);
+        if elem.is_err() {
+            return TExpr::err(span);
+        }
+        self.require_sized(&elem, gargs[0].span);
+        let n = self.expr(&args[0], Some(&Ty::usize()));
+        let n = self.coerce(n, &Ty::usize(), args[0].span);
+        let ty = Ty::Ptr { mutable: true, origin: Origin::Global, inner: Box::new(Ty::Slice(Box::new(elem.clone()))) };
+        TExpr::new(TKind::Alloc { elem, n: Box::new(n) }, ty, span)
     }
 
     /// Call a value of function-pointer or closure type.

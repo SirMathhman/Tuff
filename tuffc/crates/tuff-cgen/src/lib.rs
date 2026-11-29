@@ -373,7 +373,7 @@ impl<'a> Gen<'a> {
         let main = self.gen_main();
         self.bodies.push_str(&main);
         let mut out = String::new();
-        out.push_str("#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n#include <math.h>\ntypedef uint8_t Unit;\n");
+        out.push_str("#include <stdint.h>\n#include <stddef.h>\n#include <string.h>\n#include <math.h>\nvoid* calloc(size_t, size_t);\ntypedef uint8_t Unit;\n");
         out.push_str(&self.fwd);
         out.push_str(&self.defs);
         out.push_str(&self.protos);
@@ -916,6 +916,12 @@ impl<'a> Gen<'a> {
                 let _ = id;
                 self.tmp(st, &e.ty, Some(format!("({ct}){init}")))
             }
+            TKind::Alloc { elem, n } => {
+                let nv = self.expr(st, n);
+                let ec = self.ctype(elem);
+                let fat = self.ctype(&e.ty);
+                self.tmp(st, &e.ty, Some(format!("(({fat}){{{nv}, ({ec}*)calloc({nv} ? {nv} : 1, sizeof({ec}))}})")))
+            }
             TKind::MkDyn { ptr, vtable } => {
                 let pv = self.expr(st, ptr);
                 let ct = self.ctype(&e.ty);
@@ -980,6 +986,10 @@ impl<'a> Gen<'a> {
         match (&from, &to) {
             (Ty::Ptr { inner: i1, .. }, Ty::Ptr { inner: i2, .. }) => {
                 match (strip(i1), strip(i2)) {
+                    (Ty::Str, Ty::Slice(_)) => {
+                        let fat = self.ctype(&e.ty);
+                        return self.tmp(st, &e.ty, Some(format!("(({fat}){{{av}.len, {av}.ptr}})")));
+                    }
                     (Ty::Array(el, Len::Const(n)), Ty::Slice(_)) => {
                         let fat = self.ctype(&e.ty);
                         let _ = el;
@@ -1197,6 +1207,7 @@ fn collect_lets(e: &TExpr, out: &mut Vec<(LocalId, Ty)>) {
         }
         TKind::Closure { captures, .. } => captures.iter().for_each(|a| collect_lets(a, out)),
         TKind::MkDyn { ptr, .. } => collect_lets(ptr, out),
+        TKind::Alloc { n, .. } => collect_lets(n, out),
         _ => {}
     }
 }

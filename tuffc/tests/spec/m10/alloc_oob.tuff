@@ -1,0 +1,4 @@
+// expect-error: R0003
+let a = alloc[I32](4);
+*(a + 4) = 7;
+0

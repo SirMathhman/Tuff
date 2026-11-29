@@ -1,0 +1,4 @@
+// expect: exit 7
+let a = alloc[I32](4);
+*(a + 2) = 7;
+if (*(a + 2) == 7) 7 else 0
