@@ -1,10 +1,10 @@
 /**
- * A structured diagnostic produced by the lexer or parser.
+ * A structured diagnostic produced by the lexer, parser, or evaluator.
  *
  * @purpose Carries a precise, position-annotated error so callers can locate the problem.
  */
 export interface TuffError {
-  kind: "lex" | "parse";
+  kind: "lex" | "parse" | "eval";
   message: string;
   position: number;
 }

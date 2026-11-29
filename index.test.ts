@@ -26,6 +26,21 @@ describe("interpretTuff", () => {
     expect(interpretTuff("2 + 3 * 4")).toEqual({ ok: true, value: 14 });
   });
 
+  test("performs integer division", () => {
+    expect(interpretTuff("10 / 3")).toEqual({ ok: true, value: 3 });
+  });
+
+  test("truncates division toward zero", () => {
+    expect(interpretTuff("1 / 2")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("returns an error for division by zero", () => {
+    expect(interpretTuff("1 / 0")).toEqual({
+      ok: false,
+      error: "invalid Tuff source at position 2: division by zero",
+    });
+  });
+
   test("returns an error for a double plus", () => {
     expect(interpretTuff("1 + +2")).toEqual({
       ok: false,

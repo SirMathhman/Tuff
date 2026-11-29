@@ -3,7 +3,7 @@
 ## Definitions
 
 - **Tuff source**: a string of text that the interpreter accepts as input.
-- **Token**: a positioned unit of source produced by the lexer (`INT`, `PLUS`, `MINUS`, `EOF`).
+- **Token**: a positioned unit of source produced by the lexer (`INT`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `LPAREN`, `RPAREN`, `EOF`).
 - **Expression**: the AST root — a value built from integer literals combined by operators.
 - **Precedence level**: a rank at which operators bind. Operators at the same level are left-associative; a higher level binds tighter than a lower one (e.g. `*` binds tighter than `+`).
 - **Result monad**: the project's error-handling convention. Every fallible operation returns `Result<T, E>`; `throw` is banned by lint.
@@ -59,12 +59,15 @@ parseFactor     -> parse INT or a parenthesized parseExpression
 
 This is the industry-standard structure for a small interpreter. It generalizes cleanly: a new operator at an existing level is a new token plus a new case in that level's loop; a new precedence level is a new function between two existing ones. The mutual recursion is local to `parser.ts` and bounded by grammar depth, so it does not create cross-file cycles. If the parser ever must be split across files, pass the tighter-level function as a parameter rather than importing it, to keep the dependency direction one-way.
 
+### Evaluation is a candidate for its own module
+
+Today `evaluate` lives inside `interpreter.ts` alongside the lex → parse → evaluate orchestration. That is fine while the AST has two node kinds. Once the grammar adds more node types (unary operators, comparisons, variables, calls), `evaluate` will grow and should move to a dedicated `evaluator.ts`, leaving `interpreter.ts` as thin orchestration. When that split happens, the evaluator should take an explicit environment/context parameter from the start so future state (variables, closures) threads through without reshaping the call chain.
+
 ## Potential Problems
 
-- **Flat term list does not scale to precedence.** The current `Sum { terms: Term[] }` assumes a single precedence level. The moment a tighter operator is added to the flat list, it would compute left-to-right (e.g. `2 + 3 * 4` as `12`, not `14`). Move to the binary `BinaryOp` tree before adding a second precedence level.
-- **Single-level parse loop.** The current `while (PLUS || MINUS)` loop handles one precedence level. It generalizes to more operators at that level but not to new levels. Replace it with the recursive-descent functions above.
-- **`Term` naming conflates operator and operand.** `Term { op, value }` is not a "term" in the grammar sense; it is an operand with its leading operator. The binary tree removes this conflation (`BinaryOp` carries the operator; `IntLiteral` carries the value).
-- **Diagnostics lack a `hint`.** Errors currently answer _what_, _where_, and _why_, but not _what to do_. Add a `hint` field so each diagnostic is actionable, and an `EvalError` kind for runtime failures (e.g. division by zero) once the grammar supports them.
+- **Runtime failures are silent.** `evaluate` is typed to return `number`, so `1 / 0` yields `Infinity` and `0 / 0` yields `NaN` with no diagnostic, even though the public API is `Result<number>`. Make evaluation fallible (`Result<number, TuffError>`) and add an `EvalError` kind before any feature that can fail at runtime.
+- **Diagnostics lack a `hint`.** Errors answer _what_, _where_, and _why_, but not _what to do_. Add a `hint` field so each diagnostic is actionable.
+- **No negative literals or unary minus.** A leading `-` is rejected today. `parseFactor` already has the shape for a unary prefix; adding it is a local change.
 
 ## Security
 
@@ -80,8 +83,9 @@ This is the industry-standard structure for a small interpreter. It generalizes 
 
 ## Future Work
 
-1. **Adopt the binary AST.** Replace `Sum { terms: Term[] }` with `BinaryOp { op, left, right }` so the tree shape encodes precedence. Update the parser and evaluator to build and walk the tree.
-2. **Convert the parser to recursive descent.** Replace the single-level loop with `parseExpression` / `parseTerm` / `parseFactor`, one function per precedence level.
-3. **Add a second precedence level.** Introduce `*` and `/` (and `EvalError` for division by zero) to prove the binary tree and recursive-descent structure generalize.
-4. **Enrich diagnostics.** Add a `hint` field to `TuffError` and an `EvalError` kind; keep `formatError` as the single place that renders diagnostics for users.
-5. **Support parentheses and negative literals.** `parseFactor` already has the shape for both: a parenthesized `parseExpression` and a unary-minus prefix.
+1. **Make evaluation fallible.** Change `evaluate` to return `Result<number, TuffError>`; add an `EvalError` kind to `TuffError`; turn division by zero into a structured diagnostic. This closes the gap where the public API is typed `Result<number>` but can carry `Infinity`/`NaN`.
+2. **Enrich diagnostics.** Add a `hint` field to `TuffError`; keep `formatError` as the single place that renders diagnostics for users.
+3. **Support negative literals and unary minus** in `parseFactor`.
+4. **Split evaluation into its own module** (`evaluator.ts`) once the AST gains more node kinds, keeping `interpreter.ts` as pure lex → parse → evaluate orchestration.
+5. **Introduce a validation stage between parse and evaluate** as the grammar grows beyond arithmetic (variables, functions), so structural errors are caught before evaluation.
+6. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.

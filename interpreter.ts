@@ -1,5 +1,5 @@
 import type { Expression } from "./ast.ts";
-import { formatError } from "./errors.ts";
+import { formatError, type TuffError } from "./errors.ts";
 import { lex } from "./lexer.ts";
 import { parse } from "./parser.ts";
 import type { Result } from "./result.ts";
@@ -20,30 +20,50 @@ export function interpretTuff(tuffSource: string): Result<number> {
   if (!parsed.ok) {
     return { ok: false, error: formatError(parsed.error) };
   }
-  return { ok: true, value: evaluate(parsed.value) };
+  const evaluated = evaluate(parsed.value);
+  if (!evaluated.ok) {
+    return { ok: false, error: formatError(evaluated.error) };
+  }
+  return { ok: true, value: evaluated.value };
 }
 
 /**
  * Evaluates a parsed Tuff expression to a number.
  *
  * @param expr - The expression to evaluate.
- * @returns The numeric value of the expression.
+ * @returns The numeric value on success, or an eval diagnostic for division by zero.
  * @purpose Walks the binary AST and computes the value of an arithmetic expression.
  */
-function evaluate(expr: Expression): number {
+function evaluate(expr: Expression): Result<number, TuffError> {
   if (expr.kind === "int") {
-    return expr.value;
+    return { ok: true, value: expr.value };
   }
   const left = evaluate(expr.left);
+  if (!left.ok) {
+    return left;
+  }
   const right = evaluate(expr.right);
+  if (!right.ok) {
+    return right;
+  }
   switch (expr.op) {
     case "+":
-      return left + right;
+      return { ok: true, value: left.value + right.value };
     case "-":
-      return left - right;
+      return { ok: true, value: left.value - right.value };
     case "*":
-      return left * right;
+      return { ok: true, value: left.value * right.value };
     case "/":
-      return left / right;
+      if (right.value === 0) {
+        return {
+          ok: false,
+          error: {
+            kind: "eval",
+            message: "division by zero",
+            position: expr.position,
+          },
+        };
+      }
+      return { ok: true, value: Math.trunc(left.value / right.value) };
   }
 }

@@ -79,13 +79,17 @@ function parseExpression(
     return left;
   }
   while (peek(cursor).type === "PLUS" || peek(cursor).type === "MINUS") {
-    const op = peek(cursor).type === "PLUS" ? "+" : "-";
+    const opToken = peek(cursor);
+    const op = opToken.type === "PLUS" ? "+" : "-";
     advance(cursor);
     const right = parseTerm(cursor, op);
     if (!right.ok) {
       return right;
     }
-    left = { ok: true, value: { kind: "binop", op, left: left.value, right: right.value } };
+    left = {
+      ok: true,
+      value: { kind: "binop", op, left: left.value, right: right.value, position: opToken.position },
+    };
   }
   return left;
 }
@@ -104,13 +108,17 @@ function parseTerm(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): R
     return left;
   }
   while (peek(cursor).type === "MULTIPLY" || peek(cursor).type === "DIVIDE") {
-    const op = peek(cursor).type === "MULTIPLY" ? "*" : "/";
+    const opToken = peek(cursor);
+    const op = opToken.type === "MULTIPLY" ? "*" : "/";
     advance(cursor);
     const right = parseFactor(cursor, op);
     if (!right.ok) {
       return right;
     }
-    left = { ok: true, value: { kind: "binop", op, left: left.value, right: right.value } };
+    left = {
+      ok: true,
+      value: { kind: "binop", op, left: left.value, right: right.value, position: opToken.position },
+    };
   }
   return left;
 }

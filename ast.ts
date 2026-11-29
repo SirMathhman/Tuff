@@ -25,6 +25,7 @@ export interface BinaryOp {
   op: BinOp;
   left: Expression;
   right: Expression;
+  position: number;
 }
 
 /**
