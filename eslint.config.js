@@ -33,6 +33,16 @@ export default tseslint.config(
     },
   },
   {
+    // Maintenance scripts run under Node, so their globals are available.
+    files: ["scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        process: "readonly",
+        console: "readonly",
+      },
+    },
+  },
+  {
     plugins: { jsdoc },
     rules: {
       "jsdoc/require-jsdoc": [

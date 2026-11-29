@@ -34,7 +34,12 @@ export interface Token {
  * @purpose Defines the identifier syntax shared by the lexer's scanning loop.
  */
 function isIdentifierChar(ch: string): boolean {
-  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch === "_";
+  return (
+    (ch >= "a" && ch <= "z") ||
+    (ch >= "A" && ch <= "Z") ||
+    (ch >= "0" && ch <= "9") ||
+    ch === "_"
+  );
 }
 
 /**
@@ -84,16 +89,28 @@ export function lex(source: string): Result<Token[], TuffError> {
       while (i < source.length && source[i] >= "0" && source[i] <= "9") {
         i += 1;
       }
-      tokens.push({ type: "INT", value: source.slice(start, i), position: start });
+      tokens.push({
+        type: "INT",
+        value: source.slice(start, i),
+        position: start,
+      });
     } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
       i += 1;
-    } else if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
+    } else if (
+      (ch >= "a" && ch <= "z") ||
+      (ch >= "A" && ch <= "Z") ||
+      ch === "_"
+    ) {
       const start = i;
       while (i < source.length && isIdentifierChar(source[i])) {
         i += 1;
       }
       const word = source.slice(start, i);
-      tokens.push({ type: word === "let" ? "LET" : "IDENT", value: word, position: start });
+      tokens.push({
+        type: word === "let" ? "LET" : "IDENT",
+        value: word,
+        position: start,
+      });
     } else {
       return {
         ok: false,

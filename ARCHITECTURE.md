@@ -17,30 +17,34 @@
 The package is a small interpreter built as a strict one-way pipeline. Each stage owns one transformation and knows nothing about the stages after it:
 
 ```
-index.ts          <- public API (re-exports only; no logic)
-  +-- interpreter.ts   <- orchestration: source -> Result<number>
-       +-- lexer.ts    <- source string -> positioned Token[]
-       +-- parser.ts   <- Token[] -> Program (recursive descent)
-       +-- evaluator.ts <- Program + environment -> number
-       +-- ast.ts      <- AST node type definitions (leaf)
-       +-- errors.ts   <- structured diagnostics + formatter (leaf)
-       +-- result.ts   <- Result monad type (leaf)
+src/index.ts          <- public API (re-exports only; no logic)
+  +-- src/interpreter.ts   <- orchestration: source -> Result<number>
+       +-- src/lexer.ts    <- source string -> positioned Token[]
+       +-- src/parser.ts   <- Token[] -> Program (recursive descent)
+       +-- src/evaluator.ts <- Program + environment -> number
+       +-- src/ast.ts      <- AST node type definitions (leaf)
+       +-- src/errors.ts   <- structured diagnostics + formatter (leaf)
+       +-- src/result.ts   <- Result monad type (leaf)
+test/index.test.ts    <- behavior tests for the public API
+scripts/check-file-limit.mjs <- maintenance script enforcing the file-count limit
 ```
+
+**File layout:** source modules live in `src/`, tests in `test/`, and maintenance scripts in `scripts/`. A hard limit of 10 non-hidden files per directory is enforced by `scripts/check-file-limit.mjs`, which runs as part of `npm run lint`; adding an eleventh file to any directory fails the build until the code is reorganized.
 
 **Dependency direction:** `index -> interpreter -> {lexer, parser, evaluator, ast, errors, result}`. No module may import from a module that imports it (no cycles). `ast.ts`, `errors.ts`, and `result.ts` are leaf modules; they import nothing from the package. The evaluator depends only on `ast`, `errors`, and `result` — never on the lexer or parser — so each pipeline stage stays independently testable.
 
 ### Module responsibilities
 
-| Module           | Responsibility                                                                                                    |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `index.ts`       | Re-export the public surface (`interpretTuff`, `lex`, `parse`, `Result`, the AST and diagnostic types). No logic. |
-| `interpreter.ts` | Orchestrate lex -> parse -> evaluate. The only module that calls all three.                                       |
+| Module           | Responsibility                                                                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index.ts`       | Re-export the public surface (`interpretTuff`, `lex`, `parse`, `Result`, the AST and diagnostic types). No logic.                                                                     |
+| `interpreter.ts` | Orchestrate lex -> parse -> evaluate. The only module that calls all three.                                                                                                           |
 | `lexer.ts`       | Convert raw source into a flat, positioned token array. Identifiers are letters/digits/underscores not starting with a digit; `let` is a keyword. Report the first invalid character. |
 | `parser.ts`      | Consume tokens and build a `Program` via recursive descent: let statements, one function per precedence level, and shared program-body parsing for top-level source and block bodies. |
-| `evaluator.ts`   | Walk a parsed `Program` with a threaded environment and compute its value. Report structured `eval` diagnostics. Depends only on `ast`, `errors`, and `result`. |
-| `ast.ts`         | Define AST node types: expressions form a tree of literals, operators, variable references, and blocks; programs are let lists plus an optional tail. Pure type definitions. |
-| `errors.ts`      | Define the structured diagnostic union and its user-facing formatter.                                             |
-| `result.ts`      | Define the `Result<T, E>` monad type used by every fallible stage. Pure type definitions.                         |
+| `evaluator.ts`   | Walk a parsed `Program` with a threaded environment and compute its value. Report structured `eval` diagnostics. Depends only on `ast`, `errors`, and `result`.                       |
+| `ast.ts`         | Define AST node types: expressions form a tree of literals, operators, variable references, and blocks; programs are let lists plus an optional tail. Pure type definitions.          |
+| `errors.ts`      | Define the structured diagnostic union and its user-facing formatter.                                                                                                                 |
+| `result.ts`      | Define the `Result<T, E>` monad type used by every fallible stage. Pure type definitions.                                                                                             |
 
 ### The AST is a tree, not a flat list
 
@@ -73,7 +77,7 @@ parseTerm       -> parse multiplicative level (left-assoc * /), folding parseFac
 parseFactor     -> parse INT | IDENT | '-' factor | a grouped parseExpression delimited by `( )` or a block
 ```
 
-Grouping accepts either delimiter pair. The parser records the opener and validates that the closer matches it via a small opener→closer map, so `( 2 + 3 }` is rejected rather than silently accepted. Adding a third delimiter pair is a one-line change to that map plus two new lexer tokens.
+Grouping accepts either delimiter pair. The parser validates that each closer matches its opener — `)` closes `(`, `}` closes `{` — so `( 2 + 3 }` is rejected rather than silently accepted. Adding a third delimiter pair is a few new lexer tokens plus a branch in `parseFactor`.
 
 This is the industry-standard structure for a small interpreter. It generalizes cleanly: a new operator at an existing level is a new token plus a new case in that level's loop; a new precedence level is a new function between two existing ones. The mutual recursion is local to `parser.ts` and bounded by grammar depth, so it does not create cross-file cycles. If the parser ever must be split across files, pass the tighter-level function as a parameter rather than importing it, to keep the dependency direction one-way.
 

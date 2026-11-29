@@ -80,7 +80,11 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
     lets.push(statement.value);
   }
   let tail: Expression | null = null;
-  if (peek(cursor).type !== "EOF" && peek(cursor).type !== "RPAREN" && peek(cursor).type !== "RBRACE") {
+  if (
+    peek(cursor).type !== "EOF" &&
+    peek(cursor).type !== "RPAREN" &&
+    peek(cursor).type !== "RBRACE"
+  ) {
     const expression = parseExpression(cursor, null);
     if (!expression.ok) {
       return expression;
@@ -145,7 +149,12 @@ function parseLetStatement(cursor: Cursor): Result<LetStatement, TuffError> {
   advance(cursor);
   return {
     ok: true,
-    value: { kind: "let", name: name.value, initializer: initializer.value, position: letToken.position },
+    value: {
+      kind: "let",
+      name: name.value,
+      initializer: initializer.value,
+      position: letToken.position,
+    },
   };
 }
 
@@ -175,7 +184,13 @@ function parseExpression(
     }
     left = {
       ok: true,
-      value: { kind: "binop", op, left: left.value, right: right.value, position: opToken.position },
+      value: {
+        kind: "binop",
+        op,
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
     };
   }
   return left;
@@ -189,7 +204,10 @@ function parseExpression(
  * @returns The parsed expression, or a parse diagnostic.
  * @purpose Combines factors with `*` and `/` at the higher precedence level.
  */
-function parseTerm(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): Result<Expression, TuffError> {
+function parseTerm(
+  cursor: Cursor,
+  precedingOp: "+" | "-" | "*" | "/" | null,
+): Result<Expression, TuffError> {
   let left = parseFactor(cursor, precedingOp);
   if (!left.ok) {
     return left;
@@ -204,7 +222,13 @@ function parseTerm(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): R
     }
     left = {
       ok: true,
-      value: { kind: "binop", op, left: left.value, right: right.value, position: opToken.position },
+      value: {
+        kind: "binop",
+        op,
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
     };
   }
   return left;
@@ -218,7 +242,10 @@ function parseTerm(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): R
  * @returns The parsed expression, or a parse diagnostic.
  * @purpose Handles the atomic units of the grammar: literals, names, and grouped sub-expressions.
  */
-function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): Result<Expression, TuffError> {
+function parseFactor(
+  cursor: Cursor,
+  precedingOp: "+" | "-" | "*" | "/" | null,
+): Result<Expression, TuffError> {
   const token = peek(cursor);
   if (token.type === "INT") {
     advance(cursor);
@@ -226,7 +253,10 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
   }
   if (token.type === "IDENT") {
     advance(cursor);
-    return { ok: true, value: { kind: "var", name: token.value, position: token.position } };
+    return {
+      ok: true,
+      value: { kind: "var", name: token.value, position: token.position },
+    };
   }
   if (token.type === "MINUS") {
     advance(cursor);
@@ -236,7 +266,12 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
     }
     return {
       ok: true,
-      value: { kind: "unary", op: "-", operand: operand.value, position: token.position },
+      value: {
+        kind: "unary",
+        op: "-",
+        operand: operand.value,
+        position: token.position,
+      },
     };
   }
   if (token.type === "LPAREN") {
@@ -281,7 +316,12 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
     advance(cursor);
     return {
       ok: true,
-      value: { kind: "block", lets: body.value.lets, tail: body.value.tail, position: token.position },
+      value: {
+        kind: "block",
+        lets: body.value.lets,
+        tail: body.value.tail,
+        position: token.position,
+      },
     };
   }
   const message =

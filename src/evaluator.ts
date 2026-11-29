@@ -17,7 +17,10 @@ export type Env = Map<string, number>;
  * @returns The program's value on success, or an eval diagnostic.
  * @purpose Binds each let in order, then evaluates the trailing expression (or the last binding).
  */
-export function evaluateProgram(program: Program, env: Env): Result<number, TuffError> {
+export function evaluateProgram(
+  program: Program,
+  env: Env,
+): Result<number, TuffError> {
   let lastBound: Result<number, TuffError> | null = null;
   for (const statement of program.lets) {
     const value = evaluate(statement.initializer, env);
