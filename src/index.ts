@@ -48,6 +48,13 @@ export { lex, type Token } from "./lexer.ts";
 export { parse } from "./parser.ts";
 
 /**
+ * The static validation stage.
+ *
+ * @purpose Exposes the validator so consumers can check names and types without evaluating.
+ */
+export { validate } from "./validate.ts";
+
+/**
  * The Result monad and its branches.
  *
  * @purpose Exposes the error-handling type used across the public API.

@@ -1,32 +1,14 @@
 import type { Expression, Program } from "./ast.ts";
 import type { TuffError } from "./errors.ts";
-import type { ErrResult, Result } from "./result.ts";
-
-/**
- * The primitive value types Tuff distinguishes at runtime.
- *
- * @purpose Lets the evaluator keep booleans apart from integers so arithmetic rejects them.
- */
-type ValueType = "int" | "bool";
-
-/**
- * A typed value produced by evaluating an expression.
- *
- * @purpose Pairs a numeric value with its type so type rules can be enforced during evaluation.
- */
-interface Value {
-  value: number;
-  type: ValueType;
-}
+import type { Result } from "./result.ts";
 
 /**
  * A single variable binding.
  *
- * @purpose Carries a variable's current value, its type, and whether it may be reassigned.
+ * @purpose Carries a variable's current value together with whether it may be reassigned.
  */
 interface Binding {
   value: number;
-  type: ValueType;
   mutable: boolean;
 }
 
@@ -42,14 +24,14 @@ export type Env = Map<string, Binding>;
  *
  * @param program - The program to evaluate.
  * @param env - The variable environment inherited from the enclosing scope.
- * @returns The program's typed value on success, or an eval diagnostic.
+ * @returns The program's value on success, or an eval diagnostic.
  * @purpose Executes each statement in order, then evaluates the trailing expression (or the last statement's value).
  */
 export function evaluateProgram(
   program: Program,
   env: Env,
-): Result<Value, TuffError> {
-  let lastValue: Result<Value, TuffError> | null = null;
+): Result<number, TuffError> {
+  let lastValue: Result<number, TuffError> | null = null;
   for (const statement of program.statements) {
     if (statement.kind === "let") {
       const value = evaluate(statement.initializer, env);
@@ -57,8 +39,7 @@ export function evaluateProgram(
         return value;
       }
       env.set(statement.name, {
-        value: value.value.value,
-        type: value.value.type,
+        value: value.value,
         mutable: statement.mutable,
       });
       lastValue = value;
@@ -90,14 +71,7 @@ export function evaluateProgram(
           },
         };
       }
-      if (assigned.value.type !== binding.type) {
-        return typeMismatch(
-          assigned.value.type,
-          binding.type,
-          statement.position,
-        );
-      }
-      binding.value = assigned.value.value;
+      binding.value = assigned.value;
       lastValue = assigned;
     }
   }
@@ -122,18 +96,15 @@ export function evaluateProgram(
  *
  * @param expr - The expression to evaluate.
  * @param env - The variable environment used to resolve references.
- * @returns The typed value on success, or an eval diagnostic for division by zero, an undefined variable, or a type mismatch.
- * @purpose Walks the AST and computes the value of an expression, enforcing that booleans never enter arithmetic.
+ * @returns The numeric value on success, or an eval diagnostic for division by zero or an undefined variable.
+ * @purpose Walks the AST and computes the value of an expression; type rules are enforced statically by the validation stage.
  */
-function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
+function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
   if (expr.kind === "int") {
-    return { ok: true, value: { value: expr.value, type: "int" } };
+    return { ok: true, value: expr.value };
   }
   if (expr.kind === "bool") {
-    return {
-      ok: true,
-      value: { value: expr.value ? 1 : 0, type: "bool" },
-    };
+    return { ok: true, value: expr.value ? 1 : 0 };
   }
   if (expr.kind === "var") {
     const bound = env.get(expr.name);
@@ -148,10 +119,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
         },
       };
     }
-    return {
-      ok: true,
-      value: { value: bound.value, type: bound.type },
-    };
+    return { ok: true, value: bound.value };
   }
   if (expr.kind === "assign") {
     const value = evaluate(expr.value, env);
@@ -181,10 +149,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
         },
       };
     }
-    if (value.value.type !== binding.type) {
-      return typeMismatch(value.value.type, binding.type, expr.position);
-    }
-    binding.value = value.value.value;
+    binding.value = value.value;
     return value;
   }
   if (expr.kind === "block") {
@@ -198,33 +163,17 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     if (!operand.ok) {
       return operand;
     }
-    if (operand.value.type !== "int") {
-      return typeMismatch(operand.value.type, "int", expr.position);
-    }
-    return { ok: true, value: { value: -operand.value.value, type: "int" } };
+    return { ok: true, value: -operand.value };
   }
   if (expr.kind === "logical_or") {
     const left = evaluate(expr.left, env);
     if (!left.ok) {
       return left;
     }
-    if (left.value.type !== "bool") {
-      return typeMismatch(left.value.type, "bool", expr.position);
+    if (left.value === 1) {
+      return { ok: true, value: 1 };
     }
-    if (left.value.value === 1) {
-      return { ok: true, value: { value: 1, type: "bool" } };
-    }
-    const right = evaluate(expr.right, env);
-    if (!right.ok) {
-      return right;
-    }
-    if (right.value.type !== "bool") {
-      return typeMismatch(right.value.type, "bool", expr.position);
-    }
-    return {
-      ok: true,
-      value: { value: right.value.value, type: "bool" },
-    };
+    return evaluate(expr.right, env);
   }
   const left = evaluate(expr.left, env);
   if (!left.ok) {
@@ -234,31 +183,15 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
   if (!right.ok) {
     return right;
   }
-  if (left.value.type !== "int" || right.value.type !== "int") {
-    return typeMismatch(
-      left.value.type !== "int" ? left.value.type : right.value.type,
-      "int",
-      expr.position,
-    );
-  }
   switch (expr.op) {
     case "+":
-      return {
-        ok: true,
-        value: { value: left.value.value + right.value.value, type: "int" },
-      };
+      return { ok: true, value: left.value + right.value };
     case "-":
-      return {
-        ok: true,
-        value: { value: left.value.value - right.value.value, type: "int" },
-      };
+      return { ok: true, value: left.value - right.value };
     case "*":
-      return {
-        ok: true,
-        value: { value: left.value.value * right.value.value, type: "int" },
-      };
+      return { ok: true, value: left.value * right.value };
     case "/":
-      if (right.value.value === 0) {
+      if (right.value === 0) {
         return {
           ok: false,
           error: {
@@ -269,40 +202,6 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
           },
         };
       }
-      return {
-        ok: true,
-        value: {
-          value: Math.trunc(left.value.value / right.value.value),
-          type: "int",
-        },
-      };
+      return { ok: true, value: Math.trunc(left.value / right.value) };
   }
-}
-
-/**
- * Builds a type-mismatch diagnostic for a value used where another type is required.
- *
- * @param actual - The type of the offending value.
- * @param expected - The type the context requires.
- * @param position - The source position of the offending expression.
- * @returns An eval diagnostic naming both types.
- * @purpose Centralizes the one remaining dynamic type rule so every mismatch reads the same way.
- */
-function typeMismatch(
-  actual: ValueType,
-  expected: ValueType,
-  position: number,
-): ErrResult<TuffError> {
-  return {
-    ok: false,
-    error: {
-      kind: "eval",
-      message: `type mismatch: got ${actual}, expected ${expected}`,
-      position,
-      hint:
-        expected === "bool"
-          ? "only booleans may be combined with '||' or assigned to boolean variables"
-          : "booleans cannot be used in arithmetic or assigned to integer variables",
-    },
-  };
 }

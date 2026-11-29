@@ -20,3 +20,16 @@ export interface TuffError {
 export function formatError(error: TuffError): string {
   return `invalid Tuff source at position ${error.position}: ${error.message} (${error.hint})`;
 }
+
+/**
+ * Builds the fix hint for a type-mismatch diagnostic based on the expected type.
+ *
+ * @param expected - The type the context requires.
+ * @returns A hint naming the rule broken for that direction of mismatch.
+ * @purpose Lets the validation and evaluation stages produce identical wording for the same mismatch.
+ */
+export function typeMismatchHint(expected: string): string {
+  return expected === "bool"
+    ? "only booleans may be combined with '||' or assigned to boolean variables"
+    : "booleans cannot be used in arithmetic or assigned to integer variables";
+}

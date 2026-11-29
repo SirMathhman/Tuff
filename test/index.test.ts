@@ -1,5 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { interpretTuff } from "../src/index.ts";
+import { interpretTuff, lex, parse, validate } from "../src/index.ts";
+
+/**
+ * Runs the pipeline up to (and including) validation, returning the raw diagnostic.
+ *
+ * @purpose Lets tests assert on the diagnostic kind, which interpretTuff formats away.
+ */
+function validateSource(source: string) {
+  const lexed = lex(source);
+  if (!lexed.ok) {
+    return lexed;
+  }
+  const parsed = parse(lexed.value);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  return validate(parsed.value);
+}
 
 describe("interpretTuff", () => {
   test("interprets an integer literal", () => {
@@ -138,6 +155,11 @@ describe("interpretTuff", () => {
       error:
         "invalid Tuff source at position 5: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
     });
+    const validated = validateSource("true + true");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
   });
 
   test("returns an error when assigning a boolean to an integer variable", () => {
@@ -146,6 +168,11 @@ describe("interpretTuff", () => {
       error:
         "invalid Tuff source at position 15: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
     });
+    const validated = validateSource("let mut x = 0; x = true; x");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
   });
 
   test("keeps a boolean's type across a block boundary", () => {
@@ -154,6 +181,11 @@ describe("interpretTuff", () => {
       error:
         "invalid Tuff source at position 20: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
     });
+    const validated = validateSource("let x = { true }; x + 1");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
   });
 
   test("lets a block return a boolean value", () => {
@@ -174,8 +206,14 @@ describe("interpretTuff", () => {
     expect(interpretTuff("false || true")).toEqual({ ok: true, value: 1 });
   });
 
-  test("short-circuits logical or when the left side is true", () => {
-    expect(interpretTuff("true || 1 / 0")).toEqual({ ok: true, value: 1 });
+  test("checks both operands of logical or statically", () => {
+    // Even though evaluation short-circuits on a true left side, validation
+    // type-checks both operands, so an integer right side is rejected.
+    expect(interpretTuff("true || 1 / 0")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 5: type mismatch: got int, expected bool (only booleans may be combined with '||' or assigned to boolean variables)",
+    });
   });
 
   test("returns an error when an integer enters logical or", () => {
@@ -184,6 +222,11 @@ describe("interpretTuff", () => {
       error:
         "invalid Tuff source at position 2: type mismatch: got int, expected bool (only booleans may be combined with '||' or assigned to boolean variables)",
     });
+    const validated = validateSource("1 || true");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
   });
 
   test("stores a logical or result in a boolean variable", () => {

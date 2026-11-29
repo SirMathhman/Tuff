@@ -1,20 +1,38 @@
 import type { Expression, Program } from "./ast.ts";
-import type { TuffError } from "./errors.ts";
-import type { Result } from "./result.ts";
+import { typeMismatchHint, type TuffError } from "./errors.ts";
+import type { ValueType } from "./evaluator.ts";
+import type { ErrResult, Result } from "./result.ts";
+
+/**
+ * The primitive value types Tuff distinguishes.
+ *
+ * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
+ */
+type TuffType = ValueType;
+
+/**
+ * A variable's static properties during validation.
+ *
+ * @purpose Carries a variable's inferred type and whether it may be reassigned so references and assignment targets can be checked without executing anything.
+ */
+interface BindingInfo {
+  type: TuffType;
+  mutable: boolean;
+}
 
 /**
  * The binding table during validation.
  *
- * @purpose Maps variable names to their mutability so references and assignment targets can be checked without executing anything.
+ * @purpose Maps variable names to their static properties so name resolution and type checking share one pass.
  */
-type BindingTable = Map<string, boolean>;
+type BindingTable = Map<string, BindingInfo>;
 
 /**
- * Validates a parsed program: every variable reference and assignment target must be declared beforehand and mutable when assigned.
+ * Validates a parsed program: every variable reference and assignment target must be declared beforehand and mutable when assigned, and every expression must respect the type rules.
  *
  * @param program - The program to validate.
- * @returns The same program on success, or a validate diagnostic at the first unresolved or non-mutable name.
- * @purpose Catches name-related errors statically, before evaluation executes any arithmetic.
+ * @returns The same program on success, or a validate diagnostic at the first unresolved, non-mutable, or mistyped construct.
+ * @purpose Catches name-related and type errors statically, before evaluation executes any arithmetic.
  */
 export function validate(program: Program): Result<Program, TuffError> {
   const result = validateProgram(program, new Map());
@@ -42,13 +60,21 @@ function validateProgram(
       if (!initializer.ok) {
         return initializer;
       }
-      bindings.set(statement.name, statement.mutable);
+      bindings.set(statement.name, {
+        type: initializer.value,
+        mutable: statement.mutable,
+      });
     } else {
       const value = validateExpression(statement.value, bindings);
       if (!value.ok) {
         return value;
       }
-      const check = checkAssignmentTarget(statement.target.name, statement.position, bindings);
+      const check = checkAssignmentTarget(
+        statement.target.name,
+        statement.position,
+        value.value,
+        bindings,
+      );
       if (!check.ok) {
         return check;
       }
@@ -61,22 +87,26 @@ function validateProgram(
 }
 
 /**
- * Validates an expression, resolving every name it contains.
+ * Validates an expression, resolving every name it contains and inferring its type.
  *
  * @param expr - The expression to validate.
  * @param bindings - The bindings visible at this point.
- * @returns Ok on success, or the first validate diagnostic found.
- * @purpose Walks the AST without computing values, checking references and assignment targets.
+ * @returns The inferred type on success, or the first validate diagnostic found.
+ * @purpose Walks the AST without computing values, checking references, assignment targets, and type rules.
  */
 function validateExpression(
   expr: Expression,
   bindings: BindingTable,
-): Result<unknown, TuffError> {
-  if (expr.kind === "int" || expr.kind === "bool") {
-    return { ok: true, value: undefined };
+): Result<TuffType, TuffError> {
+  if (expr.kind === "int") {
+    return { ok: true, value: "int" };
+  }
+  if (expr.kind === "bool") {
+    return { ok: true, value: "bool" };
   }
   if (expr.kind === "var") {
-    if (!bindings.has(expr.name)) {
+    const bound = bindings.get(expr.name);
+    if (bound === undefined) {
       return {
         ok: false,
         error: {
@@ -87,50 +117,88 @@ function validateExpression(
         },
       };
     }
-    return { ok: true, value: undefined };
+    return { ok: true, value: bound.type };
   }
   if (expr.kind === "assign") {
     const value = validateExpression(expr.value, bindings);
     if (!value.ok) {
       return value;
     }
-    return checkAssignmentTarget(expr.target.name, expr.position, bindings);
+    return checkAssignmentTarget(
+      expr.target.name,
+      expr.position,
+      value.value,
+      bindings,
+    );
   }
   if (expr.kind === "block") {
-    return validateProgram({ statements: expr.statements, tail: expr.tail }, bindings);
+    return validateProgram(
+      { statements: expr.statements, tail: expr.tail },
+      bindings,
+    );
   }
   if (expr.kind === "unary") {
-    return validateExpression(expr.operand, bindings);
+    const operand = validateExpression(expr.operand, bindings);
+    if (!operand.ok) {
+      return operand;
+    }
+    if (operand.value !== "int") {
+      return typeMismatch(operand.value, "int", expr.position);
+    }
+    return { ok: true, value: "int" };
   }
   if (expr.kind === "logical_or") {
     const left = validateExpression(expr.left, bindings);
     if (!left.ok) {
       return left;
     }
-    return validateExpression(expr.right, bindings);
+    if (left.value !== "bool") {
+      return typeMismatch(left.value, "bool", expr.position);
+    }
+    const right = validateExpression(expr.right, bindings);
+    if (!right.ok) {
+      return right;
+    }
+    if (right.value !== "bool") {
+      return typeMismatch(right.value, "bool", expr.position);
+    }
+    return { ok: true, value: "bool" };
   }
   const left = validateExpression(expr.left, bindings);
   if (!left.ok) {
     return left;
   }
-  return validateExpression(expr.right, bindings);
+  if (left.value !== "int") {
+    return typeMismatch(left.value, "int", expr.position);
+  }
+  const right = validateExpression(expr.right, bindings);
+  if (!right.ok) {
+    return right;
+  }
+  if (right.value !== "int") {
+    return typeMismatch(right.value, "int", expr.position);
+  }
+  return { ok: true, value: "int" };
 }
 
 /**
- * Checks that an assignment target is declared and mutable.
+ * Checks that an assignment target is declared, mutable, and of the same type as the assigned value.
  *
  * @param name - The variable being assigned.
  * @param position - The source position of the assignment.
+ * @param valueType - The inferred type of the assigned value.
  * @param bindings - The bindings visible at this point.
  * @returns Ok when the target is assignable, or a validate diagnostic.
- * @purpose Centralizes the defined-and-mutable rule so validation and future checks share one implementation.
+ * @purpose Centralizes the defined-and-mutable-and-same-type rule so every assignment site shares one implementation.
  */
 function checkAssignmentTarget(
   name: string,
   position: number,
+  valueType: TuffType,
   bindings: BindingTable,
-): Result<unknown, TuffError> {
-  if (!bindings.has(name)) {
+): Result<TuffType, TuffError> {
+  const bound = bindings.get(name);
+  if (bound === undefined) {
     return {
       ok: false,
       error: {
@@ -141,7 +209,7 @@ function checkAssignmentTarget(
       },
     };
   }
-  if (!bindings.get(name)) {
+  if (!bound.mutable) {
     return {
       ok: false,
       error: {
@@ -152,5 +220,33 @@ function checkAssignmentTarget(
       },
     };
   }
-  return { ok: true, value: undefined };
+  if (valueType !== bound.type) {
+    return typeMismatch(valueType, bound.type, position);
+  }
+  return { ok: true, value: bound.type };
+}
+
+/**
+ * Builds a type-mismatch diagnostic for a value used where another type is required.
+ *
+ * @param actual - The type of the offending value.
+ * @param expected - The type the context requires.
+ * @param position - The source position of the offending expression.
+ * @returns A validate diagnostic naming both types.
+ * @purpose Centralizes the type-rule wording so validation and evaluation read identically.
+ */
+function typeMismatch(
+  actual: TuffType,
+  expected: TuffType,
+  position: number,
+): ErrResult<TuffError> {
+  return {
+    ok: false,
+    error: {
+      kind: "validate",
+      message: `type mismatch: got ${actual}, expected ${expected}`,
+      position,
+      hint: typeMismatchHint(expected),
+    },
+  };
 }
