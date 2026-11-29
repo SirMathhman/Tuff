@@ -444,4 +444,47 @@ describe("interpretTuff", () => {
       value: 1,
     });
   });
+
+  test("reassigns a mutable variable with compound operators", () => {
+    expect(interpretTuff("let mut x = 1; x += 2; x")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(interpretTuff("let mut x = 5; x -= 2; x")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(interpretTuff("let mut x = 2; x *= 3; x")).toEqual({
+      ok: true,
+      value: 6,
+    });
+    expect(interpretTuff("let mut x = 7; x /= 2; x")).toEqual({
+      ok: true,
+      value: 3,
+    });
+  });
+
+  test("returns an error when compounding into an immutable variable", () => {
+    expect(interpretTuff("let x = 1; x += 2; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 11: variable 'x' is not mutable (declare it with 'let mut name = value' to allow reassignment)",
+    });
+  });
+
+  test("returns an error when a compound operator mixes types", () => {
+    expect(interpretTuff("let mut x = true; x += 1; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 20: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+  });
+
+  test("returns an error for division by zero in a compound operator", () => {
+    expect(interpretTuff("let mut x = 1; x /= 0; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 17: division by zero (replace the divisor with a non-zero value)",
+    });
+  });
 });

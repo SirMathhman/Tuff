@@ -1,4 +1,5 @@
 import type {
+  BinOp,
   CompOp,
   Expression,
   LetStatement,
@@ -86,7 +87,11 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
         return statement;
       }
       statements.push(statement.value);
-    } else if (head.type === "IDENT" && peekAt(cursor, 1).type === "EQ") {
+    } else if (
+      head.type === "IDENT" &&
+      (peekAt(cursor, 1).type === "EQ" ||
+        compoundOp(peekAt(cursor, 1)) !== null)
+    ) {
       const statement = parseAssignStatement(cursor);
       if (!statement.ok) {
         return statement;
@@ -206,16 +211,18 @@ function parseLetStatement(cursor: Cursor): Result<LetStatement, TuffError> {
 }
 
 /**
- * Parses an assignment statement: `IDENT '=' expr ';'`.
+ * Parses an assignment statement: `IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';'`.
  *
  * @param cursor - The shared token cursor.
  * @returns The parsed statement, or a parse diagnostic.
- * @purpose Rebinds an existing mutable variable to a new value.
+ * @purpose Rebinds an existing mutable variable to a new value; a compound operator desugars to `target = target op value`.
  */
 function parseAssignStatement(cursor: Cursor): Result<Statement, TuffError> {
   const target = peek(cursor);
   advance(cursor);
-  advance(cursor); // consume '='
+  const opToken = peek(cursor);
+  const compound = compoundOp(opToken);
+  advance(cursor);
   const value = parseOr(cursor, null);
   if (!value.ok) {
     return value;
@@ -233,19 +240,51 @@ function parseAssignStatement(cursor: Cursor): Result<Statement, TuffError> {
     };
   }
   advance(cursor);
+  const ref = {
+    kind: "var" as const,
+    name: tokenValue(target),
+    position: target.position,
+  };
   return {
     ok: true,
     value: {
       kind: "assign",
-      target: {
-        kind: "var",
-        name: tokenValue(target),
-        position: target.position,
-      },
-      value: value.value,
+      target: ref,
+      value:
+        compound === null
+          ? value.value
+          : {
+              kind: "binop",
+              op: compound,
+              left: ref,
+              right: value.value,
+              position: opToken.position,
+            },
       position: target.position,
     },
   };
+}
+
+/**
+ * Maps a token to its compound-assignment operator symbol, if it is one.
+ *
+ * @param token - The token to inspect.
+ * @returns The operator symbol for `+=`, `-=`, `*=`, or `/=`, or null for any other token.
+ * @purpose Lets the statement loop and the assignment rule recognize compound operators in one place.
+ */
+function compoundOp(token: Token): BinOp | null {
+  switch (token.type) {
+    case "PLUS_EQ":
+      return "+";
+    case "MINUS_EQ":
+      return "-";
+    case "MULTIPLY_EQ":
+      return "*";
+    case "DIVIDE_EQ":
+      return "/";
+    default:
+      return null;
+  }
 }
 
 /**
@@ -725,6 +764,14 @@ function describeToken(token: Token): string {
       return "'*'";
     case "DIVIDE":
       return "'/'";
+    case "PLUS_EQ":
+      return "'+='";
+    case "MINUS_EQ":
+      return "'-='";
+    case "MULTIPLY_EQ":
+      return "'*='";
+    case "DIVIDE_EQ":
+      return "'/='";
     case "LOGICAL_OR":
       return "'||'";
     case "LOGICAL_AND":

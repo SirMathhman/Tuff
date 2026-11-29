@@ -20,6 +20,10 @@ export interface Token {
     | "MINUS"
     | "MULTIPLY"
     | "DIVIDE"
+    | "PLUS_EQ"
+    | "MINUS_EQ"
+    | "MULTIPLY_EQ"
+    | "DIVIDE_EQ"
     | "LOGICAL_OR"
     | "LOGICAL_AND"
     | "NOT"
@@ -69,17 +73,37 @@ export function lex(source: string): Result<Token[], TuffError> {
   while (i < source.length) {
     const ch = source.charAt(i);
     if (ch === "+") {
-      tokens.push({ type: "PLUS", position: i });
-      i += 1;
+      if (i + 1 < source.length && source[i + 1] === "=") {
+        tokens.push({ type: "PLUS_EQ", position: i });
+        i += 2;
+      } else {
+        tokens.push({ type: "PLUS", position: i });
+        i += 1;
+      }
     } else if (ch === "-") {
-      tokens.push({ type: "MINUS", position: i });
-      i += 1;
+      if (i + 1 < source.length && source[i + 1] === "=") {
+        tokens.push({ type: "MINUS_EQ", position: i });
+        i += 2;
+      } else {
+        tokens.push({ type: "MINUS", position: i });
+        i += 1;
+      }
     } else if (ch === "*") {
-      tokens.push({ type: "MULTIPLY", position: i });
-      i += 1;
+      if (i + 1 < source.length && source[i + 1] === "=") {
+        tokens.push({ type: "MULTIPLY_EQ", position: i });
+        i += 2;
+      } else {
+        tokens.push({ type: "MULTIPLY", position: i });
+        i += 1;
+      }
     } else if (ch === "/") {
-      tokens.push({ type: "DIVIDE", position: i });
-      i += 1;
+      if (i + 1 < source.length && source[i + 1] === "=") {
+        tokens.push({ type: "DIVIDE_EQ", position: i });
+        i += 2;
+      } else {
+        tokens.push({ type: "DIVIDE", position: i });
+        i += 1;
+      }
     } else if (ch === "(") {
       tokens.push({ type: "LPAREN", position: i });
       i += 1;
