@@ -126,4 +126,25 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 0: undefined variable 'x' (declare it with 'let name = value' before using it)",
     });
   });
+
+  test("interprets boolean literals as 1 and 0", () => {
+    expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("let x = false; x")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("returns an error when a boolean enters arithmetic", () => {
+    expect(interpretTuff("true + true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 5: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+  });
+
+  test("returns an error when assigning a boolean to an integer variable", () => {
+    expect(interpretTuff("let mut x = 0; x = true; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 15: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+  });
 });

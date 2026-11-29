@@ -12,6 +12,8 @@ export interface Token {
     | "IDENT"
     | "LET"
     | "MUT"
+    | "TRUE"
+    | "FALSE"
     | "PLUS"
     | "MINUS"
     | "MULTIPLY"
@@ -107,7 +109,16 @@ export function lex(source: string): Result<Token[], TuffError> {
         i += 1;
       }
       const word = source.slice(start, i);
-      const type = word === "let" ? "LET" : word === "mut" ? "MUT" : "IDENT";
+      const type =
+        word === "let"
+          ? "LET"
+          : word === "mut"
+            ? "MUT"
+            : word === "true"
+              ? "TRUE"
+              : word === "false"
+                ? "FALSE"
+                : "IDENT";
       tokens.push({ type, value: word, position: start });
     } else {
       return {

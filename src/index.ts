@@ -7,6 +7,7 @@ export type {
   AssignExpression,
   BinaryOp,
   BinOp,
+  BoolLiteral,
   Block,
   Expression,
   IntLiteral,

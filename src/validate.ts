@@ -72,7 +72,7 @@ function validateExpression(
   expr: Expression,
   bindings: BindingTable,
 ): Result<unknown, TuffError> {
-  if (expr.kind === "int") {
+  if (expr.kind === "int" || expr.kind === "bool") {
     return { ok: true, value: undefined };
   }
   if (expr.kind === "var") {

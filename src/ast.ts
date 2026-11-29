@@ -9,6 +9,17 @@ export interface IntLiteral {
 }
 
 /**
+ * A boolean literal node.
+ *
+ * @purpose Represents `true` or `false`; booleans evaluate to 1 and 0 but cannot be used in arithmetic.
+ */
+export interface BoolLiteral {
+  kind: "bool";
+  value: boolean;
+  position: number;
+}
+
+/**
  * A binary arithmetic operator.
  *
  * @purpose The set of operators a {@link BinaryOp} node can carry.
@@ -100,7 +111,14 @@ export interface Block {
  *
  * @purpose The union of all expression node types the parser can produce.
  */
-export type Expression = IntLiteral | BinaryOp | UnaryOp | VarRef | Block | AssignExpression;
+export type Expression =
+  | IntLiteral
+  | BoolLiteral
+  | BinaryOp
+  | UnaryOp
+  | VarRef
+  | Block
+  | AssignExpression;
 
 /**
  * A parsed Tuff program: statements followed by an optional trailing expression.

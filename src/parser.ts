@@ -320,6 +320,17 @@ function parseFactor(
     advance(cursor);
     return { ok: true, value: { kind: "int", value: Number(token.value) } };
   }
+  if (token.type === "TRUE" || token.type === "FALSE") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: {
+        kind: "bool",
+        value: token.type === "TRUE",
+        position: token.position,
+      },
+    };
+  }
   if (token.type === "IDENT") {
     advance(cursor);
     return {
@@ -427,6 +438,10 @@ function describeToken(token: Token): string {
       return "'let'";
     case "MUT":
       return "'mut'";
+    case "TRUE":
+      return "'true'";
+    case "FALSE":
+      return "'false'";
     case "PLUS":
       return "'+'";
     case "MINUS":
