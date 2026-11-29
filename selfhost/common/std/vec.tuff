@@ -56,3 +56,28 @@ out fn set[T : Copy](this : *mut Vec[T], i : USize, x : T) : Void => {
 out fn clear[T](this : *mut Vec[T]) : Void => {
   this.len = 0;
 }
+
+// Remove and return the last element, or `dflt` when empty.
+out fn pop_or[T : Copy](this : *mut Vec[T], dflt : T) : T => {
+  let d = this.data;
+  let n = this.len;
+  if (n > 0 && n <= d.length) {
+    this.len = n - 1;
+    *(d + (n - 1))
+  } else {
+    dflt
+  }
+}
+
+// A copy with its own storage.
+out fn vec_clone[T : Copy](this : *Vec[T]) : Vec[T] => {
+  let d = this.data;
+  let n = this.len;
+  let mut r : Vec[T] = vec_new();
+  let mut i : USize = 0;
+  while (i < n && i < d.length) {
+    push(&mut r, *(d + i));
+    i = i + 1;
+  }
+  r
+}

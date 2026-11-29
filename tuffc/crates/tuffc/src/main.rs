@@ -19,6 +19,18 @@ fn main() -> ExitCode {
 
 fn real_main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 2 && args[0] == "solve" {
+        return match std::fs::read_to_string(&args[1]) {
+            Ok(t) => {
+                print!("{}", tuffc::solve_problem(&t));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("tuffc: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     if args.len() == 2 && (args[0] == "dump-tokens" || args[0] == "dump-ast") {
         let ast = args[0] == "dump-ast";
         return match std::fs::read_to_string(&args[1]) {

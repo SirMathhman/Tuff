@@ -42,5 +42,6 @@ dependencies = [
  "tuff-cgen",
  "tuff-check",
  "tuff-diag",
+ "tuff-solver",
  "tuff-syntax",
 ]

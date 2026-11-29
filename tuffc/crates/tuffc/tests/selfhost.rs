@@ -90,3 +90,26 @@ fn tuff_parser_matches_the_rust_parser() {
         .unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
+
+/// Stage 3: the Tuff solver must give the same verdict as the Rust solver, including when
+/// it runs out of fuel (selfhost/tools/diff_solver.py).
+#[test]
+fn tuff_solver_matches_the_rust_solver() {
+    let root = selfhost_root();
+    let python = ["python", "python3"].iter().find(|p| Command::new(p).arg("--version").output().is_ok()).copied();
+    let Some(python) = python else {
+        eprintln!("python not found; skipping the differential solver test");
+        return;
+    };
+    let exe = std::env::temp_dir().join(format!("tuff-solvemain-{}{}", std::process::id(), if cfg!(windows) { ".exe" } else { "" }));
+    let build = Command::new(env!("CARGO_BIN_EXE_tuffc"))
+        .args(["build", root.to_str().unwrap(), "--entry", "solve_main", "--link", root.join("runtime/tuffrt.c").to_str().unwrap(), "-o", exe.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let out = Command::new(python)
+        .args([root.join("tools/diff_solver.py").to_str().unwrap(), env!("CARGO_BIN_EXE_tuffc"), exe.to_str().unwrap(), "300"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}

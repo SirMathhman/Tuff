@@ -8,4 +8,5 @@ tuff-diag = { path = "../tuff-diag" }
 tuff-syntax = { path = "../tuff-syntax" }
 tuff-check = { path = "../tuff-check" }
 tuff-cgen = { path = "../tuff-cgen" }
+tuff-solver = { path = "../tuff-solver" }
 

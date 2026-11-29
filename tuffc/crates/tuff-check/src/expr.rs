@@ -571,7 +571,9 @@ impl<'l> Checker<'l> {
                             } else {
                                 let ka = self.key_for_lin(a);
                                 let kb = self.key_for_lin(b);
-                                self.ctx.lin(Key::Call("#mul".into(), vec![ka, kb]), None)
+                                let r = self.ctx.lin(Key::Call("#mul".into(), vec![ka, kb]), None);
+                                self.mul_bounds(a, b, &r);
+                                r
                             }
                         }
                     }),
@@ -632,7 +634,21 @@ impl<'l> Checker<'l> {
                                 return if op == BinOp::Div { q } else { at.sub(&cq) };
                             }
                         }
-                        self.fresh_for(&Ty::Int(ity))
+                        let r = self.fresh_for(&Ty::Int(ity));
+                        let zero = Lin::constant(0);
+                        let pos_b = sv::gt(bt, &zero);
+                        let nonneg_a = sv::ge(at, &zero);
+                        let neg_a = sv::lt(at, &zero);
+                        let pos_nonneg = sv::and(vec![pos_b.clone(), nonneg_a]);
+                        let pos_neg = sv::and(vec![pos_b.clone(), neg_a]);
+                        // truncating division by a positive divisor shrinks the dividend
+                        self.add_fact(sv::or(vec![sv::not(&pos_nonneg), sv::and(vec![sv::ge(&r, &zero), sv::le(&r, at)])]));
+                        self.add_fact(sv::or(vec![sv::not(&pos_neg), sv::and(vec![sv::le(&r, &zero), sv::ge(&r, at)])]));
+                        if op == BinOp::Rem {
+                            // the remainder is smaller than the divisor
+                            self.add_fact(sv::or(vec![sv::not(&pos_b), sv::lt(&r, bt)]));
+                        }
+                        r
                     }
                     _ => self.fresh_for(&Ty::Int(ity)),
                 }
@@ -723,6 +739,62 @@ impl<'l> Checker<'l> {
             }
             _ => self.fresh_for(&Ty::Int(ity)),
         }
+    }
+
+    /// Bounds on a linear form implied by the facts and variable ranges (interval arithmetic).
+    pub fn lin_bounds(&self, l: &Lin) -> Option<(i128, i128)> {
+        let (mut lo, mut hi) = (l.c, l.c);
+        for (v, k) in &l.terms {
+            let (vl, vh) = self.var_bounds(*v)?;
+            let (a, b) = (k.checked_mul(vl)?, k.checked_mul(vh)?);
+            lo = lo.checked_add(a.min(b))?;
+            hi = hi.checked_add(a.max(b))?;
+        }
+        Some((lo, hi))
+    }
+
+    fn var_bounds(&self, v: u32) -> Option<(i128, i128)> {
+        let (mut lo, mut hi) = self.ctx.range_of(v).map(|(a, b)| (Some(a), Some(b))).unwrap_or((None, None));
+        fn walk(f: &Formula, v: u32, lo: &mut Option<i128>, hi: &mut Option<i128>) {
+            match f {
+                Formula::And(parts) => parts.iter().for_each(|p| walk(p, v, lo, hi)),
+                Formula::Le(l) if l.terms.len() == 1 && l.terms[0].0 == v => {
+                    let (k, c) = (l.terms[0].1, l.c);
+                    if k > 0 {
+                        let b = (-c).div_euclid(k);
+                        *hi = Some(hi.map_or(b, |h| h.min(b)));
+                    } else if k < 0 {
+                        let m = -k;
+                        let b = (c + m - 1).div_euclid(m);
+                        *lo = Some(lo.map_or(b, |l0| l0.max(b)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for f in &self.fx.env.facts {
+            walk(f, v, &mut lo, &mut hi);
+        }
+        Some((lo?, hi?))
+    }
+
+    /// McCormick envelope for `r = a * b` when both factors are bounded.
+    fn mul_bounds(&mut self, a: &Lin, b: &Lin, r: &Lin) {
+        let (Some((al, ah)), Some((bl, bh))) = (self.lin_bounds(a), self.lin_bounds(b)) else { return };
+        let big = 1i128 << 60;
+        if [al, ah, bl, bh].iter().any(|x| x.abs() > big) {
+            return;
+        }
+        // (a - al)(b - bl) >= 0 etc., each linear in a, b and r
+        let mk = |ca: i128, cb: i128, k: i128| -> Lin { b.scale(ca).add(&a.scale(cb)).add_const(-k) };
+        let lower1 = mk(al, bl, al * bl); // r >= al*b + bl*a - al*bl
+        let lower2 = mk(ah, bh, ah * bh); // r >= ah*b + bh*a - ah*bh
+        let upper1 = mk(ah, bl, ah * bl); // r <= ah*b + bl*a - ah*bl
+        let upper2 = mk(al, bh, al * bh); // r <= al*b + bh*a - al*bh
+        self.add_fact(sv::ge(r, &lower1));
+        self.add_fact(sv::ge(r, &lower2));
+        self.add_fact(sv::le(r, &upper1));
+        self.add_fact(sv::le(r, &upper2));
     }
 
     pub fn key_for_lin(&self, l: &Lin) -> Key {

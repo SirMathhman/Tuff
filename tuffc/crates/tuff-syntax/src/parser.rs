@@ -551,6 +551,9 @@ impl<'a> Parser<'a> {
     /// Body of if/while/loop/arm: an expression, or an assignment (wrapped in a block).
     fn body_expr(&mut self) -> PResult<Expr> {
         let start = self.span();
+        if self.is_p("{") {
+            return self.block_like();
+        }
         let e = self.expr()?;
         if self.is_p("=") {
             self.bump();

@@ -741,6 +741,9 @@ out fn expr(p : *mut P) : U32 => binary(p, 0);
 // Body of if/while/loop/arm: an expression, or an assignment (wrapped in a block).
 fn body_expr(p : *mut P) : U32 => {
   let start = tok(p, 0).start;
+  if (is_p(p, P_LC)) {
+    return block_like(p);
+  }
   let e = expr(p);
   if (!p.failed && is_p(p, P_EQ)) {
     bump(p);

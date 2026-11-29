@@ -6,6 +6,8 @@ use tuff_diag::{has_errors, sort_diagnostics, Diagnostic, LintLevels, SourceMap,
 use tuff_syntax::parse_module;
 
 pub mod astdump;
+pub mod solvecmd;
+pub use solvecmd::solve_problem;
 pub use astdump::dump_ast;
 
 #[derive(Clone, Debug)]

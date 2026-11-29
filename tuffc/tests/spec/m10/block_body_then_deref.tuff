@@ -1,0 +1,6 @@
+// expect: exit 7
+let a = alloc[I32](2);
+let mut i : USize <= 2 = 0;
+while (i < 2) { i = i + 1; }
+*(a + 1) = 7;
+if (*(a + 1) == 7) 7 else 0
