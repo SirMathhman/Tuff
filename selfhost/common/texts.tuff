@@ -1,0 +1,36 @@
+// Text of keywords, punctuators, integer suffixes and source ranges, shared by the dump programs.
+
+let { Vec } = std::vec;
+let { put_byte } = std::fmt;
+
+out fn kw_text(id : U64) : *global Str =>
+  if (id == 1) "let" else if (id == 2) "mut" else if (id == 3) "fn" else if (id == 4) "struct" else if (id == 5) "type"
+  else if (id == 6) "trait" else if (id == 7) "satisfies" else if (id == 8) "as" else if (id == 9) "if" else if (id == 10) "else"
+  else if (id == 11) "while" else if (id == 12) "loop" else if (id == 13) "break" else if (id == 14) "continue" else if (id == 15) "return"
+  else if (id == 16) "match" else if (id == 17) "case" else if (id == 18) "is" else if (id == 19) "in" else if (id == 20) "out"
+  else if (id == 21) "extern" else if (id == 22) "expect" else if (id == 23) "actual" else if (id == 24) "unsafe" else if (id == 25) "then"
+  else if (id == 26) "this" else if (id == 27) "This" else if (id == 28) "true" else if (id == 29) "false" else if (id == 30) "global"
+  else if (id == 31) "Type" else if (id == 32) "Never" else if (id == 33) "Void" else "Origin";
+
+out fn punct_text(id : U64) : *global Str =>
+  if (id == 1) "=>" else if (id == 2) "::" else if (id == 3) "<<" else if (id == 4) ">>" else if (id == 5) "<=" else if (id == 6) ">="
+  else if (id == 7) "==" else if (id == 8) "!=" else if (id == 9) "&&" else if (id == 10) "||" else if (id == 11) "(" else if (id == 12) ")"
+  else if (id == 13) "[" else if (id == 14) "]" else if (id == 15) "{" else if (id == 16) "}" else if (id == 17) "," else if (id == 18) ";"
+  else if (id == 19) ":" else if (id == 20) "." else if (id == 21) "=" else if (id == 22) "+" else if (id == 23) "-" else if (id == 24) "*"
+  else if (id == 25) "/" else if (id == 26) "%" else if (id == 27) "&" else if (id == 28) "|" else if (id == 29) "^" else if (id == 30) "!"
+  else if (id == 31) "~" else if (id == 32) "<" else ">";
+
+out fn suffix_text(id : U64) : *global Str =>
+  if (id == 1) "I8" else if (id == 2) "I16" else if (id == 3) "I32" else if (id == 4) "I64" else if (id == 5) "U8"
+  else if (id == 6) "U16" else if (id == 7) "U32" else if (id == 8) "U64" else if (id == 9) "ISize" else if (id == 10) "USize" else "-";
+
+// Source text of `src[start .. end]` (ASCII only; other code points print as `?`).
+out fn put_src(b : *mut Vec[U8], src : *[U32], start : USize, end : USize) : Void => {
+  let mut i : USize = start;
+  while (i < end && i < src.length) {
+    let c = *(src + i);
+    put_byte(b, if (c < 128) c as U8 else 63);
+    i = i + 1;
+  }
+}
+

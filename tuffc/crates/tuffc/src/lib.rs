@@ -5,6 +5,9 @@ use tuff_check::{check_program, Config, LoadedPart, Loader};
 use tuff_diag::{has_errors, sort_diagnostics, Diagnostic, LintLevels, SourceMap, Span};
 use tuff_syntax::parse_module;
 
+pub mod astdump;
+pub use astdump::dump_ast;
+
 #[derive(Clone, Debug)]
 pub struct Options {
     /// Directory containing `common/` and platform source sets.

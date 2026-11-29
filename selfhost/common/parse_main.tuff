@@ -1,0 +1,16 @@
+// Parse a file and print the canonical AST dump (see tuffc's `dump-ast`).
+
+let { arg, read_file } = std::sys;
+let { buf_new, flush } = std::fmt;
+let { decode } = lexer;
+let { parse } = parser;
+let { dump_module } = ast_dump;
+
+let path = arg(1);
+let data = read_file(path);
+let src = decode(data);
+let parsed = parse(src);
+let mut b = buf_new();
+dump_module(&mut b, &parsed.p, parsed.stmts, parsed.tail);
+flush(&b);
+0

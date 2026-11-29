@@ -25,10 +25,10 @@ trait Copy satisfies DiagRec;
 
 out struct Lx { src : *global [U32], i : USize, toks : Vec[Token], diags : Vec[DiagRec], strs : Vec[U32] }
 
-let none : U64 = 4294967296;
+out let none : U64 = 4294967296;
 
 // Saturating addition keeps every offset computation provably in range.
-fn add(a : USize, b : USize) : USize => if (a > 4611686018427387903 || b > 4611686018427387903) 4611686018427387903 else a + b;
+out fn add(a : USize, b : USize) : USize => if (a > 4611686018427387903 || b > 4611686018427387903) 4611686018427387903 else a + b;
 
 fn peek(lx : *Lx, k : USize) : U64 <= 4294967296 => {
   let s = lx.src;

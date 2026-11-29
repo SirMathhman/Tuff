@@ -52,7 +52,7 @@ def main():
             p = os.path.join(tmp, "case.tuff")
             with open(p, "w", encoding="utf-8", newline="") as fh:
                 fh.write(v)
-            ra = run([tuffc, "dump-tokens", p])
+            ra = run([tuffc, os.environ.get("DIFF_CMD", "dump-tokens"), p])
             rb = run([lexdump, p])
             checked += 1
             if ra[1] != rb[1]:

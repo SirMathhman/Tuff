@@ -66,3 +66,27 @@ fn tuff_lexer_matches_the_rust_lexer() {
         .unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
+
+/// Stage 2: the Tuff parser must print the same AST (and diagnostics) as the Rust parser
+/// on every fixture and on mutated variants of each.
+#[test]
+fn tuff_parser_matches_the_rust_parser() {
+    let root = selfhost_root();
+    let python = ["python", "python3"].iter().find(|p| Command::new(p).arg("--version").output().is_ok()).copied();
+    let Some(python) = python else {
+        eprintln!("python not found; skipping the differential parser test");
+        return;
+    };
+    let exe = std::env::temp_dir().join(format!("tuff-parsedump-{}{}", std::process::id(), if cfg!(windows) { ".exe" } else { "" }));
+    let build = Command::new(env!("CARGO_BIN_EXE_tuffc"))
+        .args(["build", root.to_str().unwrap(), "--entry", "parse_main", "--link", root.join("runtime/tuffrt.c").to_str().unwrap(), "-o", exe.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let out = Command::new(python)
+        .env("DIFF_CMD", "dump-ast")
+        .args([root.join("tools/diff_lexer.py").to_str().unwrap(), env!("CARGO_BIN_EXE_tuffc"), exe.to_str().unwrap(), "--fuzz", "3"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}

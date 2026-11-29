@@ -1,0 +1,1376 @@
+// The Tuff parser, ported from tuffc/crates/tuff-syntax/src/parser.rs.
+//
+// The syntax tree is an arena of `Node`s addressed by index (0 = "none"), because Tuff
+// has no recursive types by value. Children are node ids; lists are `N_LIST` nodes whose
+// `a`/`b` fields are a range in `lists`. Failure is a flag (`failed`) that every parsing
+// function checks first, which mirrors the `?` early exits of the Rust parser.
+
+let { Vec, vec_new, vec_len, push, get_or, set } = std::vec;
+let { Token, DiagRec, Lx, decode, lex, add, none, T_IDENT, T_KW, T_INT, T_FLOAT, T_CHAR, T_STR, T_CSTR, T_PUNCT, T_EOF } = lexer;
+
+// ---- node kinds ----
+out let E_INT : U32 = 1;
+out let E_FLOAT : U32 = 2;
+out let E_BOOL : U32 = 3;
+out let E_CHAR : U32 = 4;
+out let E_STR : U32 = 5;
+out let E_CSTR : U32 = 6;
+out let E_UNIT : U32 = 7;
+out let E_PATH : U32 = 8;
+out let E_HOLE : U32 = 9;
+out let E_NEG : U32 = 10;
+out let E_NOT : U32 = 11;
+out let E_DEREF : U32 = 12;
+out let E_PTRTY : U32 = 13;
+out let E_REF : U32 = 14;
+out let E_BIN : U32 = 15;
+out let E_CALL : U32 = 16;
+out let E_FIELD : U32 = 17;
+out let E_TFIELD : U32 = 18;
+out let E_GARGS : U32 = 19;
+out let E_AS : U32 = 20;
+out let E_IS : U32 = 21;
+out let E_TUPLE : U32 = 22;
+out let E_ARRAY : U32 = 23;
+out let E_REPEAT : U32 = 24;
+out let E_STRUCTLIT : U32 = 25;
+out let E_BLOCK : U32 = 26;
+out let E_IF : U32 = 27;
+out let E_WHILE : U32 = 28;
+out let E_LOOP : U32 = 29;
+out let E_UNSAFE : U32 = 30;
+out let E_MATCH : U32 = 31;
+out let E_LAMBDA : U32 = 32;
+out let E_RETURN : U32 = 33;
+out let E_BREAK : U32 = 34;
+out let E_CONTINUE : U32 = 35;
+out let N_LIST : U32 = 39;
+out let N_IDENT : U32 = 40;
+out let N_FINIT : U32 = 41;
+out let N_ARM : U32 = 42;
+out let N_LPARAM : U32 = 43;
+out let N_GPARAM : U32 = 44;
+out let N_PARAM : U32 = 45;
+out let N_FPAT : U32 = 46;
+out let N_IMPORTITEM : U32 = 47;
+out let N_VT : U32 = 48;
+out let N_ARGINIT : U32 = 49;
+out let PT_WILD : U32 = 50;
+out let PT_LIT : U32 = 51;
+out let PT_NAME : U32 = 52;
+out let PT_TUPLE : U32 = 53;
+out let PT_TYPE : U32 = 54;
+out let S_LET : U32 = 60;
+out let S_FN : U32 = 61;
+out let S_STRUCT : U32 = 62;
+out let S_TYPE : U32 = 63;
+out let S_TRAIT : U32 = 64;
+out let S_SAT : U32 = 65;
+out let S_IMPORT : U32 = 66;
+out let S_EXTERN : U32 = 67;
+out let S_ASSIGN : U32 = 68;
+out let S_EXPR : U32 = 69;
+
+// A node: up to five child ids (a..f), one scalar `v`, and its source span.
+out struct Node { kind : U32, s : USize, e : USize, a : U32, b : U32, c : U32, d : U32, f : U32, v : U64 }
+trait Copy satisfies Node;
+
+// Parser diagnostics are numbered 11.. (P0001 = 11).
+out struct P { src : *global [U32], tk : *global [Token], pos : USize, nodes : Vec[Node], lists : Vec[U32], failed : Bool, no_as : Bool, last_end : USize, lx : Lx }
+
+// ---- punctuator and keyword ids (as produced by the lexer) ----
+let P_ARROW : U64 = 1;
+let P_COLCOL : U64 = 2;
+let P_LP : U64 = 11;
+let P_RP : U64 = 12;
+let P_LB : U64 = 13;
+let P_RB : U64 = 14;
+let P_LC : U64 = 15;
+let P_RC : U64 = 16;
+let P_COMMA : U64 = 17;
+let P_SEMI : U64 = 18;
+let P_COLON : U64 = 19;
+let P_DOT : U64 = 20;
+let P_EQ : U64 = 21;
+let P_MINUS : U64 = 23;
+let P_STAR : U64 = 24;
+let P_AMP : U64 = 27;
+let P_BANG : U64 = 30;
+
+let K_LET : U64 = 1;
+let K_MUT : U64 = 2;
+let K_FN : U64 = 3;
+let K_STRUCT : U64 = 4;
+let K_TYPE : U64 = 5;
+let K_TRAIT : U64 = 6;
+let K_SATISFIES : U64 = 7;
+let K_AS : U64 = 8;
+let K_IF : U64 = 9;
+let K_ELSE : U64 = 10;
+let K_WHILE : U64 = 11;
+let K_LOOP : U64 = 12;
+let K_BREAK : U64 = 13;
+let K_CONTINUE : U64 = 14;
+let K_RETURN : U64 = 15;
+let K_MATCH : U64 = 16;
+let K_CASE : U64 = 17;
+let K_IS : U64 = 18;
+let K_IN : U64 = 19;
+let K_OUT : U64 = 20;
+let K_EXTERN : U64 = 21;
+let K_EXPECT : U64 = 22;
+let K_ACTUAL : U64 = 23;
+let K_UNSAFE : U64 = 24;
+let K_THEN : U64 = 25;
+let K_THIS : U64 = 26;
+let K_THIS_T : U64 = 27;
+let K_TRUE : U64 = 28;
+let K_FALSE : U64 = 29;
+let K_GLOBAL : U64 = 30;
+let K_TYPE_T : U64 = 31;
+let K_NEVER : U64 = 32;
+let K_VOID : U64 = 33;
+let K_ORIGIN : U64 = 34;
+
+type Depth = I64 >= -1000000 && <= 1000000;
+fn inc(d : Depth) : Depth => if (d < 1000000) d + 1 else d;
+fn dec(d : Depth) : Depth => if (d > -1000000) d - 1 else d;
+
+fn flag(b : Bool, v : U64 <= 32) : U64 <= v => if (b) v else 0;
+
+fn to32b(n : U64) : U32 => if (n > 4294967295) 4294967295 else n as U32;
+fn to32(n : USize) : U32 => if (n > 4294967295) 4294967295 else n as U32;
+
+// ---- construction ----
+
+fn dummy_tok() : Token => Token { kind : T_EOF, start : 0, end : 0, v : 0, aux : 0, s0 : 0, s1 : 0 };
+
+fn dummy_node() : Node => Node { kind : 0, s : 0, e : 0, a : 0, b : 0, c : 0, d : 0, f : 0, v : 0 };
+
+fn mk(p : *mut P, kind : U32, s : USize, e : USize, a : U32, b : U32, c : U32, d : U32, f : U32, v : U64) : U32 => {
+  let id = to32(vec_len(&p.nodes));
+  push(&mut p.nodes, Node { kind : kind, s : s, e : e, a : a, b : b, c : c, d : d, f : f, v : v });
+  id
+}
+
+out fn node(p : *P, id : U32) : Node => get_or(&p.nodes, id as USize, dummy_node());
+
+// Copy the ids in `items` into the shared list storage and return an N_LIST node.
+fn mklist(p : *mut P, items : *Vec[U32], s : USize, e : USize) : U32 => {
+  let start = to32(vec_len(&p.lists));
+  let n = vec_len(items);
+  let mut i : USize = 0;
+  while (i < n) {
+    push(&mut p.lists, get_or(items, i, 0));
+    i = i + 1;
+  }
+  mk(p, N_LIST, s, e, start, to32(n), 0, 0, 0, 0)
+}
+
+out fn list_item(p : *P, list : U32, i : USize) : U32 => {
+  let l = node(p, list);
+  if (i < l.b as USize) get_or(&p.lists, add(l.a as USize, i), 0) else 0
+}
+
+out fn list_len(p : *P, list : U32) : USize => (node(p, list)).b as USize;
+
+fn set_span(p : *mut P, id : U32, s : USize, e : USize) : Void => {
+  let n = node(p, id);
+  set(&mut p.nodes, id as USize, Node { kind : n.kind, s : s, e : e, a : n.a, b : n.b, c : n.c, d : n.d, f : n.f, v : n.v });
+}
+
+// ---- tokens ----
+
+fn tok(p : *P, k : USize) : Token => {
+  let t = p.tk;
+  let n = t.length;
+  let j = add(p.pos, k);
+  if (n == 0) dummy_tok() else if (j < n) *(t + j) else *(t + (n - 1))
+}
+
+fn bump(p : *mut P) : Token => {
+  let t = tok(p, 0);
+  p.last_end = t.end;
+  let n = (p.tk).length;
+  if (add(p.pos, 1) < n) { p.pos = add(p.pos, 1); }
+  t
+}
+
+fn at_eof(p : *P) : Bool => (tok(p, 0)).kind == T_EOF;
+fn is_p_at(p : *P, k : USize, id : U64) : Bool => { let t = tok(p, k); t.kind == T_PUNCT && t.v == id }
+fn is_p(p : *P, id : U64) : Bool => is_p_at(p, 0, id);
+fn is_kw_at(p : *P, k : USize, id : U64) : Bool => { let t = tok(p, k); t.kind == T_KW && t.v == id }
+fn is_kw(p : *P, id : U64) : Bool => is_kw_at(p, 0, id);
+fn is_ident(p : *P) : Bool => (tok(p, 0)).kind == T_IDENT;
+
+fn eat_p(p : *mut P, id : U64) : Bool => if (is_p(p, id)) { bump(p); true } else false;
+fn eat_kw(p : *mut P, id : U64) : Bool => if (is_kw(p, id)) { bump(p); true } else false;
+
+// End of the span that started at `start`, up to the last consumed token.
+fn end_from(p : *P, start : USize) : USize => if (p.last_end > start) p.last_end else start;
+
+fn diag(p : *mut P, code : U32, start : USize, end : USize) : Void => {
+  push(&mut p.lx.diags, DiagRec { code : code, start : start, end : end });
+}
+
+// P0001 at the current token, without failing (used where Rust ignores the error).
+fn diag_expected(p : *mut P) : Void => {
+  let t = tok(p, 0);
+  diag(p, 11, t.start, t.end);
+}
+
+fn err_expected(p : *mut P) : Void => {
+  if (!p.failed) {
+    diag_expected(p);
+    p.failed = true;
+  }
+}
+
+fn expect_p(p : *mut P, id : U64) : Void => {
+  if (!p.failed) {
+    if (is_p(p, id)) { bump(p); } else { err_expected(p); }
+  }
+}
+
+fn expect_kw(p : *mut P, id : U64) : Void => {
+  if (!p.failed) {
+    if (is_kw(p, id)) { bump(p); } else { err_expected(p); }
+  }
+}
+
+// An identifier token (not a keyword) as a node.
+fn ident(p : *mut P) : U32 => {
+  if (p.failed) {
+    0
+  } else if (is_ident(p)) {
+    let t = bump(p);
+    mk(p, N_IDENT, t.start, t.end, 0, 0, 0, 0, 0, 0)
+  } else {
+    err_expected(p);
+    0
+  }
+}
+
+// Skip to a statement boundary after an error.
+fn sync(p : *mut P) : Void => {
+  let mut depth : Depth = 0;
+  let mut go = true;
+  while (go) {
+    let t = tok(p, 0);
+    if (t.kind == T_EOF) {
+      go = false;
+    } else if (t.kind == T_PUNCT && t.v == P_SEMI && depth <= 0) {
+      bump(p);
+      go = false;
+    } else if (t.kind == T_PUNCT && t.v == P_RC && depth <= 0) {
+      go = false;
+    } else {
+      if (t.kind == T_PUNCT && (t.v == P_LC || t.v == P_LP || t.v == P_LB)) {
+        depth = inc(depth);
+      } else if (t.kind == T_PUNCT && (t.v == P_RC || t.v == P_RP || t.v == P_RB)) {
+        depth = dec(depth);
+      }
+      bump(p);
+    }
+  }
+}
+
+fn at_end(p : *P) : Bool => at_eof(p) || is_p(p, P_RC);
+
+fn starts_block_like(p : *P) : Bool =>
+  is_kw(p, K_IF) || is_kw(p, K_WHILE) || is_kw(p, K_LOOP) || is_kw(p, K_MATCH) || is_p(p, P_LC) || (is_kw(p, K_UNSAFE) && is_p_at(p, 1, P_LC));
+
+fn is_modifier(p : *P) : Bool =>
+  is_kw(p, K_OUT) || is_kw(p, K_IN) || is_kw(p, K_EXTERN) || is_kw(p, K_EXPECT) || is_kw(p, K_ACTUAL) || (is_kw(p, K_UNSAFE) && !is_p_at(p, 1, P_LC));
+
+fn is_block_like_node(p : *P, id : U32) : Bool => {
+  let k = (node(p, id)).kind;
+  k == E_IF || k == E_WHILE || k == E_LOOP || k == E_UNSAFE || k == E_MATCH || k == E_BLOCK
+}
+
+// Result of parsing an item: 0 = error, 1 = statement, 2 = tail expression.
+out struct ItemR { k : U32, id : U32 }
+trait Copy satisfies ItemR;
+
+fn item_err() : ItemR => ItemR { k : 0, id : 0 };
+
+// ---- items ----
+
+fn item(p : *mut P, top : Bool) : ItemR => {
+  if (p.failed) {
+    item_err()
+  } else {
+    let t0 = tok(p, 0);
+    let start = t0.start;
+    let is_decl_kw = is_modifier(p) || is_kw(p, K_FN) || is_kw(p, K_STRUCT) || is_kw(p, K_TYPE) || is_kw(p, K_TRAIT);
+    if (is_decl_kw || is_kw(p, K_LET)) {
+      let mut f_out = false;
+      let mut f_in = false;
+      let mut f_extern = false;
+      let mut f_expect = false;
+      let mut f_actual = false;
+      let mut f_unsafe = false;
+      while (is_modifier(p)) {
+        let t = bump(p);
+        if (t.v == K_OUT) { f_out = true; }
+        else if (t.v == K_IN) { f_in = true; }
+        else if (t.v == K_EXTERN) { f_extern = true; }
+        else if (t.v == K_EXPECT) { f_expect = true; }
+        else if (t.v == K_ACTUAL) { f_actual = true; }
+        else { f_unsafe = true; }
+      }
+      let mods : U64 <= 63 = flag(f_out, 1) + flag(f_in, 2) + flag(f_extern, 4) + flag(f_expect, 8) + flag(f_actual, 16) + flag(f_unsafe, 32);
+      let is_let = is_kw(p, K_LET);
+      if (!top && (!is_let || mods != 0 || (is_let && is_p_at(p, 1, P_LC)))) {
+        let t = tok(p, 0);
+        diag(p, 13, t.start, t.end);
+        p.failed = true;
+        item_err()
+      } else {
+        let mut st : U32 = 0;
+        if (eat_kw(p, K_LET)) {
+          if (is_p(p, P_LC)) {
+            st = if ((mods & 4) != 0) extern_import(p, start) else import(p, start);
+          } else {
+            st = let_decl(p, mods, start);
+          }
+        } else if (is_kw(p, K_FN)) {
+          st = fn_decl(p, mods, start);
+        } else if (is_kw(p, K_STRUCT)) {
+          st = struct_decl(p, mods, start);
+        } else if (is_kw(p, K_TYPE)) {
+          st = type_decl(p, mods, start);
+        } else if (is_kw(p, K_TRAIT)) {
+          st = trait_or_satisfies(p, mods, start);
+        } else {
+          err_expected(p);
+        }
+        if (p.failed) { item_err() } else { ItemR { k : 1, id : st } }
+      }
+    } else if (starts_block_like(p)) {
+      let e = block_like(p);
+      if (p.failed) {
+        item_err()
+      } else if (eat_p(p, P_SEMI)) {
+        ItemR { k : 1, id : mk(p, S_EXPR, node(p, e).s, p.last_end, e, 0, 0, 0, 0, 1) }
+      } else if (at_end(p)) {
+        ItemR { k : 2, id : e }
+      } else {
+        ItemR { k : 1, id : mk(p, S_EXPR, node(p, e).s, node(p, e).e, e, 0, 0, 0, 0, 0) }
+      }
+    } else {
+      let e = expr(p);
+      if (p.failed) {
+        item_err()
+      } else if (is_p(p, P_EQ)) {
+        bump(p);
+        let value = expr(p);
+        expect_p(p, P_SEMI);
+        if (p.failed) {
+          item_err()
+        } else {
+          ItemR { k : 1, id : mk(p, S_ASSIGN, start, end_from(p, start), e, value, 0, 0, 0, 0) }
+        }
+      } else if (eat_p(p, P_SEMI)) {
+        ItemR { k : 1, id : mk(p, S_EXPR, node(p, e).s, p.last_end, e, 0, 0, 0, 0, 1) }
+      } else if (at_end(p)) {
+        ItemR { k : 2, id : e }
+      } else {
+        err_expected(p);
+        item_err()
+      }
+    }
+  }
+}
+
+fn let_decl(p : *mut P, mods : U64 <= 63, start : USize) : U32 => {
+  let mutable = eat_kw(p, K_MUT);
+  let pt = pat(p);
+  let mut ty : U32 = 0;
+  if (!p.failed && eat_p(p, P_COLON)) { ty = expr(p); }
+  let mut init : U32 = 0;
+  if (!p.failed && eat_p(p, P_EQ)) { init = expr(p); }
+  expect_p(p, P_SEMI);
+  if (p.failed) { 0 } else { mk(p, S_LET, start, end_from(p, start), pt, ty, init, 0, 0, mods * 2 + (if (mutable) 1 else 0)) }
+}
+
+// `{ a, b as c }` as an N_LIST of N_IMPORTITEM.
+fn import_items(p : *mut P) : U32 => {
+  expect_p(p, P_LC);
+  let mut items : Vec[U32] = vec_new();
+  let ls = tok(p, 0).start;
+  let mut go = !p.failed;
+  while (go && !is_p(p, P_RC)) {
+    let n = ident(p);
+    if (p.failed) {
+      go = false;
+    } else {
+      let mut alias : U32 = 0;
+      if (eat_kw(p, K_AS)) { alias = ident(p); }
+      if (p.failed) {
+        go = false;
+      } else {
+        let s = node(p, n).s;
+        push(&mut items, mk(p, N_IMPORTITEM, s, end_from(p, s), n, alias, 0, 0, 0, 0));
+        if (!eat_p(p, P_COMMA)) { go = false; }
+      }
+    }
+  }
+  expect_p(p, P_RC);
+  mklist(p, &items, ls, p.last_end)
+}
+
+fn import(p : *mut P, start : USize) : U32 => {
+  let items = import_items(p);
+  expect_p(p, P_EQ);
+  let path_start = tok(p, 0).start;
+  let mut segs : Vec[U32] = vec_new();
+  let first = ident(p);
+  push(&mut segs, first);
+  while (!p.failed && eat_p(p, P_COLCOL)) {
+    push(&mut segs, ident(p));
+  }
+  let path = mklist(p, &segs, path_start, end_from(p, path_start));
+  let mut args : Vec[U32] = vec_new();
+  let as_ = tok(p, 0).start;
+  if (!p.failed && eat_p(p, P_LC)) {
+    let mut go = true;
+    while (go && !p.failed && !is_p(p, P_RC)) {
+      let n = ident(p);
+      expect_p(p, P_COLON);
+      let e = expr(p);
+      if (p.failed) {
+        go = false;
+      } else {
+        push(&mut args, mk(p, N_ARGINIT, node(p, n).s, p.last_end, n, e, 0, 0, 0, 0));
+        if (!eat_p(p, P_COMMA)) { go = false; }
+      }
+    }
+    expect_p(p, P_RC);
+  }
+  let arglist = mklist(p, &args, as_, p.last_end);
+  expect_p(p, P_SEMI);
+  if (p.failed) { 0 } else { mk(p, S_IMPORT, start, end_from(p, start), items, path, arglist, 0, 0, 0) }
+}
+
+fn extern_import(p : *mut P, start : USize) : U32 => {
+  let items = import_items(p);
+  expect_p(p, P_EQ);
+  expect_kw(p, K_EXTERN);
+  let lib = ident(p);
+  expect_p(p, P_SEMI);
+  if (p.failed) { 0 } else { mk(p, S_EXTERN, start, end_from(p, start), items, lib, 0, 0, 0, 0) }
+}
+
+// `[T, U : Bound]` as an N_LIST of N_GPARAM (an empty list when absent).
+fn gparams(p : *mut P) : U32 => {
+  let mut v : Vec[U32] = vec_new();
+  let ls = tok(p, 0).start;
+  if (!p.failed && eat_p(p, P_LB)) {
+    let mut go = true;
+    while (go && !p.failed && !is_p(p, P_RB)) {
+      let n = ident(p);
+      let mut bound : U32 = 0;
+      if (!p.failed && eat_p(p, P_COLON)) { bound = expr(p); }
+      if (p.failed) {
+        go = false;
+      } else {
+        let s = node(p, n).s;
+        push(&mut v, mk(p, N_GPARAM, s, end_from(p, s), n, bound, 0, 0, 0, 0));
+        if (!eat_p(p, P_COMMA)) { go = false; }
+      }
+    }
+    expect_p(p, P_RB);
+  }
+  mklist(p, &v, ls, p.last_end)
+}
+
+// A parameter name: an identifier or `this`.
+fn param_name(p : *mut P) : U32 => {
+  if (is_kw(p, K_THIS)) {
+    let t = bump(p);
+    mk(p, N_IDENT, t.start, t.end, 0, 0, 0, 0, 0, 0)
+  } else {
+    ident(p)
+  }
+}
+
+fn fn_decl(p : *mut P, mods : U64 <= 63, start : USize) : U32 => {
+  expect_kw(p, K_FN);
+  let name = ident(p);
+  let gps = gparams(p);
+  expect_p(p, P_LP);
+  let mut params : Vec[U32] = vec_new();
+  let ps = tok(p, 0).start;
+  let mut go = !p.failed;
+  while (go && !is_p(p, P_RP)) {
+    let psp = tok(p, 0).start;
+    let n = param_name(p);
+    expect_p(p, P_COLON);
+    let ty = expr(p);
+    if (p.failed) {
+      go = false;
+    } else {
+      push(&mut params, mk(p, N_PARAM, psp, end_from(p, psp), n, ty, 0, 0, 0, 0));
+      if (!eat_p(p, P_COMMA)) { go = false; }
+    }
+  }
+  expect_p(p, P_RP);
+  let plist = mklist(p, &params, ps, p.last_end);
+  expect_p(p, P_COLON);
+  let ret = expr(p);
+  let mut body : U32 = 0;
+  if (!p.failed) {
+    if (eat_p(p, P_ARROW)) {
+      body = body_expr(p);
+      if (!p.failed && !eat_p(p, P_SEMI) && !is_block_like_node(p, body)) {
+        err_expected(p);
+      }
+    } else {
+      expect_p(p, P_SEMI);
+    }
+  }
+  if (p.failed) { 0 } else { mk(p, S_FN, start, end_from(p, start), name, gps, plist, ret, body, mods) }
+}
+
+fn struct_decl(p : *mut P, mods : U64 <= 63, start : USize) : U32 => {
+  expect_kw(p, K_STRUCT);
+  let name = ident(p);
+  let gps = gparams(p);
+  expect_p(p, P_LC);
+  let mut fields : Vec[U32] = vec_new();
+  let fs = tok(p, 0).start;
+  let mut go = !p.failed;
+  while (go && !is_p(p, P_RC)) {
+    let n = ident(p);
+    expect_p(p, P_COLON);
+    let ty = expr(p);
+    if (p.failed) {
+      go = false;
+    } else {
+      let s = node(p, n).s;
+      push(&mut fields, mk(p, N_PARAM, s, end_from(p, s), n, ty, 0, 0, 0, 0));
+      if (!eat_p(p, P_COMMA)) { go = false; }
+    }
+  }
+  expect_p(p, P_RC);
+  let flist = mklist(p, &fields, fs, p.last_end);
+  let mut th : U32 = 0;
+  if (!p.failed && eat_kw(p, K_THEN)) { th = unary(p); }
+  if (!p.failed) { eat_p(p, P_SEMI); }
+  if (p.failed) { 0 } else { mk(p, S_STRUCT, start, end_from(p, start), name, gps, flist, th, 0, mods) }
+}
+
+fn type_decl(p : *mut P, mods : U64 <= 63, start : USize) : U32 => {
+  expect_kw(p, K_TYPE);
+  let name = ident(p);
+  let gps = gparams(p);
+  expect_p(p, P_EQ);
+  let ty = expr(p);
+  let mut th : U32 = 0;
+  if (!p.failed && eat_kw(p, K_THEN)) { th = unary(p); }
+  expect_p(p, P_SEMI);
+  if (p.failed) { 0 } else { mk(p, S_TYPE, start, end_from(p, start), name, gps, ty, th, 0, mods) }
+}
+
+fn trait_or_satisfies(p : *mut P, mods : U64 <= 63, start : USize) : U32 => {
+  expect_kw(p, K_TRAIT);
+  if (p.failed) {
+    0
+  } else {
+    // look ahead: `satisfies` before `{` or `;` at bracket depth 0 means a satisfaction
+    let mut k : USize = 0;
+    let mut depth : Depth = 0;
+    let mut is_sat = false;
+    let mut scan = true;
+    while (scan) {
+      let t = tok(p, k);
+      if (t.kind == T_EOF) {
+        scan = false;
+      } else if (t.kind == T_PUNCT && t.v == P_LB) {
+        depth = inc(depth);
+      } else if (t.kind == T_PUNCT && t.v == P_RB) {
+        depth = dec(depth);
+      } else if (t.kind == T_KW && t.v == K_SATISFIES && depth == 0) {
+        is_sat = true;
+        scan = false;
+      } else if (t.kind == T_PUNCT && (t.v == P_LC || t.v == P_SEMI) && depth == 0) {
+        scan = false;
+      }
+      if (scan) { k = add(k, 1); }
+      if (k > 100000) { scan = false; }
+    }
+    if (is_sat) {
+      let trait_ref = unary(p);
+      expect_kw(p, K_SATISFIES);
+      let saved = p.no_as;
+      p.no_as = true;
+      let ty = expr(p);
+      p.no_as = saved;
+      let mut vt : U32 = 0;
+      if (!p.failed && eat_kw(p, K_AS)) {
+        let vs = tok(p, 0).start;
+        expect_p(p, P_LC);
+        let mut v : Vec[U32] = vec_new();
+        let mut go = !p.failed;
+        while (go && !is_p(p, P_RC)) {
+          let n = ident(p);
+          expect_p(p, P_COLON);
+          let e = unary(p);
+          if (p.failed) {
+            go = false;
+          } else {
+            push(&mut v, mk(p, N_VT, node(p, n).s, p.last_end, n, e, 0, 0, 0, 0));
+            if (!eat_p(p, P_COMMA)) { go = false; }
+          }
+        }
+        expect_p(p, P_RC);
+        vt = mklist(p, &v, vs, p.last_end);
+      }
+      expect_p(p, P_SEMI);
+      if (p.failed) { 0 } else { mk(p, S_SAT, start, end_from(p, start), trait_ref, ty, vt, 0, 0, 0) }
+    } else {
+      let name = ident(p);
+      let gps = gparams(p);
+      expect_p(p, P_LC);
+      let ms = tok(p, 0).start;
+      let mut methods : Vec[U32] = vec_new();
+      while (!p.failed && !is_p(p, P_RC) && !at_eof(p)) {
+        let msp = tok(p, 0).start;
+        push(&mut methods, fn_decl(p, 0, msp));
+      }
+      expect_p(p, P_RC);
+      let mlist = mklist(p, &methods, ms, p.last_end);
+      if (p.failed) { 0 } else { mk(p, S_TRAIT, start, end_from(p, start), name, gps, mlist, 0, 0, mods) }
+    }
+  }
+}
+
+// ---- patterns ----
+
+fn is_underscore(p : *P) : Bool => {
+  let t = tok(p, 0);
+  t.kind == T_IDENT && t.end == add(t.start, 1) && t.start < (p.src).length && (*((p.src) + t.start)) == 95
+}
+
+fn pat(p : *mut P) : U32 => {
+  if (p.failed) {
+    0
+  } else {
+    let t = tok(p, 0);
+    let start = t.start;
+    if (is_underscore(p)) {
+      bump(p);
+      mk(p, PT_WILD, start, t.end, 0, 0, 0, 0, 0, 0)
+    } else if (t.kind == T_INT || t.kind == T_FLOAT || t.kind == T_CHAR || t.kind == T_STR || t.kind == T_CSTR || (t.kind == T_KW && (t.v == K_TRUE || t.v == K_FALSE)) || (t.kind == T_PUNCT && t.v == P_MINUS)) {
+      let e = unary(p);
+      if (p.failed) { 0 } else { mk(p, PT_LIT, start, end_from(p, start), e, 0, 0, 0, 0, 0) }
+    } else if (t.kind == T_PUNCT && t.v == P_LP) {
+      // a comma at depth 1 means a tuple pattern
+      let mut depth : Depth = 0;
+      let mut k : USize = 0;
+      let mut comma = false;
+      let mut scan = true;
+      while (scan) {
+        let u = tok(p, k);
+        if (u.kind == T_EOF) {
+          scan = false;
+        } else if (u.kind == T_PUNCT && (u.v == P_LP || u.v == P_LB || u.v == P_LC)) {
+          depth = inc(depth);
+        } else if (u.kind == T_PUNCT && (u.v == P_RP || u.v == P_RB || u.v == P_RC)) {
+          depth = dec(depth);
+          if (depth == 0) { scan = false; }
+        } else if (u.kind == T_PUNCT && u.v == P_COMMA && depth == 1) {
+          comma = true;
+        }
+        if (scan) { k = add(k, 1); }
+        if (k > 100000) { scan = false; }
+      }
+      bump(p);
+      if (comma) {
+        let mut pats : Vec[U32] = vec_new();
+        let mut go = true;
+        while (go && !p.failed && !is_p(p, P_RP)) {
+          push(&mut pats, pat(p));
+          if (!eat_p(p, P_COMMA)) { go = false; }
+        }
+        expect_p(p, P_RP);
+        let l = mklist(p, &pats, start, p.last_end);
+        if (p.failed) { 0 } else { mk(p, PT_TUPLE, start, end_from(p, start), l, 0, 0, 0, 0, 0) }
+      } else {
+        let e = expr(p);
+        expect_p(p, P_RP);
+        if (p.failed) { 0 } else { mk(p, PT_TYPE, start, end_from(p, start), e, 0, 0, 0, 0, 0) }
+      }
+    } else if (t.kind == T_IDENT || (t.kind == T_KW && (t.v == K_THIS_T || t.v == K_TYPE_T || t.v == K_VOID || t.v == K_NEVER))) {
+      let mut path = path_expr(p);
+      if (!p.failed && is_p(p, P_LB) && (tok(p, 0)).start == p.last_end) { path = garg_postfix(p, path); }
+      let mut fields : U32 = 0;
+      if (!p.failed && is_p(p, P_LC)) {
+        bump(p);
+        let fs = p.last_end;
+        let mut v : Vec[U32] = vec_new();
+        let mut go = true;
+        while (go && !p.failed && !is_p(p, P_RC)) {
+          let n = ident(p);
+          let mut sub : U32 = 0;
+          if (!p.failed && eat_p(p, P_COLON)) { sub = pat(p); }
+          if (p.failed) {
+            go = false;
+          } else {
+            let ns = node(p, n).s;
+            push(&mut v, mk(p, N_FPAT, ns, end_from(p, ns), n, sub, 0, 0, 0, 0));
+            if (!eat_p(p, P_COMMA)) { go = false; }
+          }
+        }
+        expect_p(p, P_RC);
+        fields = mklist(p, &v, fs, p.last_end);
+      }
+      if (p.failed) { 0 } else { mk(p, PT_NAME, start, end_from(p, start), path, fields, 0, 0, 0, 0) }
+    } else {
+      err_expected(p);
+      0
+    }
+  }
+}
+
+// ---- expressions ----
+
+out fn expr(p : *mut P) : U32 => binary(p, 0);
+
+// Body of if/while/loop/arm: an expression, or an assignment (wrapped in a block).
+fn body_expr(p : *mut P) : U32 => {
+  let start = tok(p, 0).start;
+  let e = expr(p);
+  if (!p.failed && is_p(p, P_EQ)) {
+    bump(p);
+    let value = expr(p);
+    if (p.failed) {
+      0
+    } else {
+      let e2 = end_from(p, start);
+      let asg = mk(p, S_ASSIGN, start, e2, e, value, 0, 0, 0, 0);
+      let mut one : Vec[U32] = vec_new();
+      push(&mut one, asg);
+      let l = mklist(p, &one, start, e2);
+      mk(p, E_BLOCK, start, e2, l, 0, 0, 0, 0, 0)
+    }
+  } else {
+    e
+  }
+}
+
+// Binary operator ids: 1 + 2 - 3 * 4 / 5 % 6 << 7 >> 8 & 9 ^ 10 | 11 == 12 != 13 < 14 <= 15 > 16 >= 17 && 18 ||.
+// Returns op * 256 + precedence, or 0 when the token is not a binary operator.
+fn binop(p : *P) : U64 => {
+  let t = tok(p, 0);
+  if (t.kind != T_PUNCT) {
+    0
+  } else {
+    let v = t.v;
+    if (v == 24) 3 * 256 + 10
+    else if (v == 25) 4 * 256 + 10
+    else if (v == 26) 5 * 256 + 10
+    else if (v == 22) 1 * 256 + 9
+    else if (v == 23) 2 * 256 + 9
+    else if (v == 3) 6 * 256 + 8
+    else if (v == 4) 7 * 256 + 8
+    else if (v == 27) 8 * 256 + 7
+    else if (v == 29) 9 * 256 + 6
+    else if (v == 28) 10 * 256 + 5
+    else if (v == 7) 11 * 256 + 4
+    else if (v == 8) 12 * 256 + 4
+    else if (v == 32) 13 * 256 + 4
+    else if (v == 5) 14 * 256 + 4
+    else if (v == 33) 15 * 256 + 4
+    else if (v == 6) 16 * 256 + 4
+    else if (v == 9) 17 * 256 + 3
+    else if (v == 10) 18 * 256 + 2
+    else 0
+  }
+}
+
+fn at_cmp_op(p : *P) : Bool => {
+  let b = binop(p);
+  b != 0 && b / 256 >= 11 && b / 256 <= 16
+}
+
+fn binary(p : *mut P, min_prec : U64) : U32 => {
+  let mut lhs = unary(p);
+  let mut go = !p.failed;
+  while (go) {
+    let b = binop(p);
+    if (b == 0) {
+      go = false;
+    } else {
+      let op = b / 256;
+      let prec = b % 256;
+      if (prec < min_prec) {
+        go = false;
+      } else {
+        bump(p);
+        let mut rhs : U32 = 0;
+        if ((op == 17 || op == 18) && at_cmp_op(p)) {
+          let cb = binop(p);
+          let hs = tok(p, 0).start;
+          let he = tok(p, 0).end;
+          bump(p);
+          let r = binary(p, 5);
+          let hole = mk(p, E_HOLE, hs, he, 0, 0, 0, 0, 0, 0);
+          rhs = mk(p, E_BIN, hs, if (p.failed) he else node(p, r).e, hole, r, 0, 0, 0, cb / 256);
+        } else {
+          rhs = binary(p, prec + 1);
+        }
+        if (p.failed) {
+          go = false;
+        } else {
+          let s = node(p, lhs).s;
+          let e = node(p, rhs).e;
+          lhs = mk(p, E_BIN, s, e, lhs, rhs, 0, 0, 0, op);
+          if (op >= 11 && op <= 16 && at_cmp_op(p)) {
+            err_expected(p);
+            go = false;
+          }
+        }
+      }
+    }
+  }
+  if (p.failed) 0 else lhs
+}
+
+fn unary(p : *mut P) : U32 => {
+  if (p.failed) {
+    0
+  } else {
+    let t = tok(p, 0);
+    let start = t.start;
+    if (t.kind == T_PUNCT && t.v == P_MINUS) {
+      bump(p);
+      let e = unary(p);
+      if (p.failed) { 0 } else { mk(p, E_NEG, start, end_from(p, start), e, 0, 0, 0, 0, 0) }
+    } else if (t.kind == T_PUNCT && t.v == P_BANG) {
+      bump(p);
+      let e = unary(p);
+      if (p.failed) { 0 } else { mk(p, E_NOT, start, end_from(p, start), e, 0, 0, 0, 0, 0) }
+    } else if (t.kind == T_PUNCT && t.v == P_AMP) {
+      bump(p);
+      let mutable = eat_kw(p, K_MUT);
+      let e = unary(p);
+      if (p.failed) { 0 } else { mk(p, E_REF, start, end_from(p, start), e, 0, 0, 0, 0, if (mutable) 1 else 0) }
+    } else if (t.kind == T_PUNCT && t.v == P_STAR) {
+      bump(p);
+      if (eat_kw(p, K_MUT)) {
+        let inner = unary(p);
+        if (p.failed) { 0 } else { mk(p, E_PTRTY, start, end_from(p, start), inner, 0, 0, 0, 0, 1) }
+      } else {
+        let o = tok(p, 0);
+        let origin_ok = o.kind == T_IDENT || (o.kind == T_KW && o.v == K_GLOBAL);
+        let mut is_origin = false;
+        if (origin_ok) {
+          let n1 = tok(p, 1);
+          let is_global = o.kind == T_KW && o.v == K_GLOBAL;
+          let next_is_mut = n1.kind == T_KW && n1.v == K_MUT;
+          let next_is_type_start =
+            n1.kind == T_IDENT
+            || (n1.kind == T_KW && (n1.v == K_TYPE_T || n1.v == K_VOID || n1.v == K_NEVER || n1.v == K_THIS_T))
+            || (n1.kind == T_PUNCT && n1.v == P_LB && n1.start > o.end)
+            || (n1.kind == T_PUNCT && n1.v == P_STAR && is_global)
+            || (n1.kind == T_PUNCT && n1.v == P_LP && is_global);
+          is_origin = next_is_mut || next_is_type_start;
+        }
+        if (is_origin) {
+          let ot = bump(p);
+          let oid = mk(p, N_IDENT, ot.start, ot.end, 0, 0, 0, 0, 0, 0);
+          let mutable = eat_kw(p, K_MUT);
+          let inner = unary(p);
+          if (p.failed) { 0 } else { mk(p, E_PTRTY, start, end_from(p, start), inner, oid, 0, 0, 0, if (mutable) 1 else 0) }
+        } else {
+          let inner = unary(p);
+          if (p.failed) { 0 } else { mk(p, E_DEREF, start, end_from(p, start), inner, 0, 0, 0, 0, 0) }
+        }
+      }
+    } else {
+      postfix(p)
+    }
+  }
+}
+
+// `[args]` after an expression.
+fn garg_postfix(p : *mut P, e : U32) : U32 => {
+  let start = node(p, e).s;
+  expect_p(p, P_LB);
+  let mut args : Vec[U32] = vec_new();
+  let als = p.last_end;
+  let mut go = !p.failed;
+  while (go && !is_p(p, P_RB)) {
+    push(&mut args, expr(p));
+    if (p.failed || !eat_p(p, P_COMMA)) { go = false; }
+  }
+  expect_p(p, P_RB);
+  let l = mklist(p, &args, als, p.last_end);
+  if (p.failed) { 0 } else { mk(p, E_GARGS, start, end_from(p, start), e, l, 0, 0, 0, 0) }
+}
+
+fn looks_like_struct_lit(p : *P) : Bool => {
+  if (!is_p(p, P_LC)) {
+    false
+  } else {
+    let t1 = tok(p, 1);
+    if (t1.kind == T_PUNCT && t1.v == P_RC) {
+      true
+    } else if (t1.kind == T_IDENT) {
+      let t2 = tok(p, 2);
+      t2.kind == T_PUNCT && (t2.v == P_COLON || t2.v == P_COMMA || t2.v == P_RC)
+    } else {
+      false
+    }
+  }
+}
+
+fn is_pathlike(p : *P, e : U32) : Bool => {
+  let n = node(p, e);
+  if (n.kind == E_PATH) {
+    true
+  } else if (n.kind == E_GARGS) {
+    let inner = node(p, n.a);
+    inner.kind == E_PATH || (inner.kind == E_GARGS && is_pathlike(p, n.a))
+  } else {
+    false
+  }
+}
+
+fn postfix(p : *mut P) : U32 => {
+  let start = tok(p, 0).start;
+  let mut e = primary(p);
+  let mut go = !p.failed;
+  while (go) {
+    let t = tok(p, 0);
+    if (t.kind == T_PUNCT && t.v == P_LP) {
+      bump(p);
+      let mut args : Vec[U32] = vec_new();
+      let als = p.last_end;
+      let mut more = true;
+      while (more && !is_p(p, P_RP)) {
+        push(&mut args, expr(p));
+        if (p.failed || !eat_p(p, P_COMMA)) { more = false; }
+      }
+      expect_p(p, P_RP);
+      let l = mklist(p, &args, als, p.last_end);
+      if (p.failed) { go = false; } else { e = mk(p, E_CALL, start, end_from(p, start), e, l, 0, 0, 0, 0); }
+    } else if (t.kind == T_PUNCT && t.v == P_DOT) {
+      bump(p);
+      let n = tok(p, 0);
+      if (n.kind == T_IDENT) {
+        let id = ident(p);
+        e = mk(p, E_FIELD, start, end_from(p, start), e, id, 0, 0, 0, 0);
+      } else if (n.kind == T_INT && n.aux == 0) {
+        bump(p);
+        e = mk(p, E_TFIELD, start, end_from(p, start), e, 0, 0, 0, 0, n.v);
+      } else {
+        err_expected(p);
+        go = false;
+      }
+    } else if (t.kind == T_PUNCT && t.v == P_LB) {
+      e = garg_postfix(p, e);
+      if (p.failed) { go = false; }
+    } else if (t.kind == T_KW && t.v == K_AS && !p.no_as) {
+      bump(p);
+      let ty = unary(p);
+      if (p.failed) { go = false; } else { e = mk(p, E_AS, start, end_from(p, start), e, ty, 0, 0, 0, 0); }
+    } else if (t.kind == T_KW && t.v == K_IS) {
+      bump(p);
+      let ty = unary(p);
+      if (p.failed) { go = false; } else { e = mk(p, E_IS, start, end_from(p, start), e, ty, 0, 0, 0, 0); }
+    } else if (t.kind == T_PUNCT && t.v == P_LC && is_pathlike(p, e) && looks_like_struct_lit(p)) {
+      bump(p);
+      let fs = p.last_end;
+      let mut fields : Vec[U32] = vec_new();
+      let mut more = true;
+      while (more && !is_p(p, P_RC)) {
+        let n = ident(p);
+        let mut value : U32 = 0;
+        if (!p.failed && eat_p(p, P_COLON)) { value = expr(p); }
+        if (p.failed) {
+          more = false;
+        } else {
+          let ns = node(p, n).s;
+          push(&mut fields, mk(p, N_FINIT, ns, end_from(p, ns), n, value, 0, 0, 0, 0));
+          if (!eat_p(p, P_COMMA)) { more = false; }
+        }
+      }
+      expect_p(p, P_RC);
+      let l = mklist(p, &fields, fs, p.last_end);
+      if (p.failed) { go = false; } else { e = mk(p, E_STRUCTLIT, start, end_from(p, start), e, l, 0, 0, 0, 0); }
+    } else {
+      go = false;
+    }
+  }
+  if (p.failed) 0 else e
+}
+
+fn path_head_ok(t : Token) : Bool =>
+  t.kind == T_IDENT || (t.kind == T_KW && (t.v == K_THIS_T || t.v == K_TYPE_T || t.v == K_VOID || t.v == K_NEVER || t.v == K_ORIGIN || t.v == K_GLOBAL || t.v == K_THIS));
+
+fn path_expr(p : *mut P) : U32 => {
+  let start = tok(p, 0).start;
+  if (p.failed) {
+    0
+  } else if (!path_head_ok(tok(p, 0))) {
+    err_expected(p);
+    0
+  } else {
+    let t = bump(p);
+    let mut segs : Vec[U32] = vec_new();
+    push(&mut segs, mk(p, N_IDENT, t.start, t.end, 0, 0, 0, 0, 0, 0));
+    while (!p.failed && is_p(p, P_COLCOL)) {
+      bump(p);
+      push(&mut segs, ident(p));
+    }
+    let l = mklist(p, &segs, start, p.last_end);
+    if (p.failed) { 0 } else { mk(p, E_PATH, start, end_from(p, start), l, 0, 0, 0, 0, 0) }
+  }
+}
+
+fn cond(p : *mut P) : U32 => {
+  if (p.failed) {
+    0
+  } else if (is_p(p, P_LP)) {
+    bump(p);
+    let e = expr(p);
+    expect_p(p, P_RP);
+    e
+  } else {
+    let e = expr(p);
+    if (!p.failed) { diag(p, 12, node(p, e).s, node(p, e).e); }
+    e
+  }
+}
+
+fn block(p : *mut P) : U32 => {
+  let start = tok(p, 0).start;
+  expect_p(p, P_LC);
+  let mut stmts : Vec[U32] = vec_new();
+  let mut tail : U32 = 0;
+  let mut go = !p.failed;
+  while (go) {
+    if (is_p(p, P_RC) || at_eof(p)) {
+      go = false;
+    } else {
+      let r = item(p, false);
+      if (r.k == 1) {
+        push(&mut stmts, r.id);
+      } else if (r.k == 2) {
+        tail = r.id;
+        go = false;
+      } else {
+        sync(p);
+        p.failed = false;
+      }
+    }
+  }
+  expect_p(p, P_RC);
+  let l = mklist(p, &stmts, start, p.last_end);
+  if (p.failed) { 0 } else { mk(p, E_BLOCK, start, end_from(p, start), l, tail, 0, 0, 0, 0) }
+}
+
+fn block_like(p : *mut P) : U32 => {
+  let start = tok(p, 0).start;
+  if (p.failed) {
+    0
+  } else if (is_p(p, P_LC)) {
+    block(p)
+  } else if (is_kw(p, K_UNSAFE)) {
+    bump(p);
+    let b = block(p);
+    if (p.failed) { 0 } else { mk(p, E_UNSAFE, start, end_from(p, start), node(p, b).a, node(p, b).b, 0, 0, 0, 0) }
+  } else if (is_kw(p, K_LOOP)) {
+    bump(p);
+    let b = block(p);
+    if (p.failed) {
+      0
+    } else {
+      set_span(p, b, start, end_from(p, start));
+      mk(p, E_LOOP, start, end_from(p, start), b, 0, 0, 0, 0, 0)
+    }
+  } else if (is_kw(p, K_IF)) {
+    bump(p);
+    let c = cond(p);
+    let t = body_expr(p);
+    let mut els : U32 = 0;
+    if (!p.failed && eat_kw(p, K_ELSE)) { els = body_expr(p); }
+    if (p.failed) { 0 } else { mk(p, E_IF, start, end_from(p, start), c, t, els, 0, 0, 0) }
+  } else if (is_kw(p, K_WHILE)) {
+    bump(p);
+    let c = cond(p);
+    let body = body_expr(p);
+    if (p.failed) { 0 } else { mk(p, E_WHILE, start, end_from(p, start), c, body, 0, 0, 0, 0) }
+  } else if (is_kw(p, K_MATCH)) {
+    bump(p);
+    let scrut = cond(p);
+    expect_p(p, P_LC);
+    let mut arms : Vec[U32] = vec_new();
+    let als = p.last_end;
+    let mut go = !p.failed;
+    while (go && !is_p(p, P_RC)) {
+      let asp = tok(p, 0).start;
+      expect_kw(p, K_CASE);
+      let pt = pat(p);
+      let mut guard : U32 = 0;
+      if (!p.failed && eat_kw(p, K_IF)) {
+        expect_p(p, P_LP);
+        guard = expr(p);
+        expect_p(p, P_RP);
+      }
+      expect_p(p, P_ARROW);
+      let body = body_expr(p);
+      if (!p.failed && !eat_p(p, P_SEMI) && !is_block_like_node(p, body) && !is_p(p, P_RC) && !is_kw(p, K_CASE)) {
+        err_expected(p);
+      }
+      if (p.failed) {
+        go = false;
+      } else {
+        push(&mut arms, mk(p, N_ARM, asp, end_from(p, asp), pt, guard, body, 0, 0, 0));
+      }
+    }
+    expect_p(p, P_RC);
+    let l = mklist(p, &arms, als, p.last_end);
+    if (p.failed) { 0 } else { mk(p, E_MATCH, start, end_from(p, start), scrut, l, 0, 0, 0, 0) }
+  } else {
+    err_expected(p);
+    0
+  }
+}
+
+fn expr_can_start(p : *P) : Bool => {
+  let t = tok(p, 0);
+  if (t.kind == T_EOF) {
+    false
+  } else if (t.kind == T_PUNCT) {
+    !(t.v == P_SEMI || t.v == P_RC || t.v == P_RP || t.v == P_COMMA || t.v == P_RB || t.v == P_ARROW)
+  } else if (t.kind == T_KW) {
+    !(t.v == K_ELSE || t.v == K_CASE)
+  } else {
+    true
+  }
+}
+
+fn primary(p : *mut P) : U32 => {
+  if (p.failed) {
+    0
+  } else {
+    let t = tok(p, 0);
+    let start = t.start;
+    if (t.kind == T_INT) {
+      bump(p);
+      mk(p, E_INT, t.start, t.end, to32b(t.aux), 0, 0, 0, 0, t.v)
+    } else if (t.kind == T_FLOAT) {
+      bump(p);
+      mk(p, E_FLOAT, t.start, t.end, 0, 0, 0, 0, 0, 0)
+    } else if (t.kind == T_CHAR) {
+      bump(p);
+      mk(p, E_CHAR, t.start, t.end, 0, 0, 0, 0, 0, t.v)
+    } else if (t.kind == T_STR) {
+      bump(p);
+      mk(p, E_STR, t.start, t.end, to32(t.s0), to32(t.s1), 0, 0, 0, 0)
+    } else if (t.kind == T_CSTR) {
+      bump(p);
+      mk(p, E_CSTR, t.start, t.end, to32(t.s0), to32(t.s1), 0, 0, 0, 0)
+    } else if (t.kind == T_KW && (t.v == K_TRUE || t.v == K_FALSE)) {
+      bump(p);
+      mk(p, E_BOOL, t.start, t.end, 0, 0, 0, 0, 0, if (t.v == K_TRUE) 1 else 0)
+    } else if (path_head_ok(t)) {
+      path_expr(p)
+    } else if (t.kind == T_PUNCT && t.v == P_LP) {
+      paren(p)
+    } else if (t.kind == T_PUNCT && t.v == P_LB) {
+      bump(p);
+      if (eat_p(p, P_RB)) {
+        let mut none_items : Vec[U32] = vec_new();
+        let l = mklist(p, &none_items, start, p.last_end);
+        mk(p, E_ARRAY, start, end_from(p, start), l, 0, 0, 0, 0, 0)
+      } else {
+        let first = expr(p);
+        if (!p.failed && eat_p(p, P_SEMI)) {
+          let n = expr(p);
+          expect_p(p, P_RB);
+          if (p.failed) { 0 } else { mk(p, E_REPEAT, start, end_from(p, start), first, n, 0, 0, 0, 0) }
+        } else {
+          let mut items : Vec[U32] = vec_new();
+          push(&mut items, first);
+          let mut go = !p.failed;
+          while (go && eat_p(p, P_COMMA)) {
+            if (is_p(p, P_RB)) {
+              go = false;
+            } else {
+              push(&mut items, expr(p));
+              if (p.failed) { go = false; }
+            }
+          }
+          expect_p(p, P_RB);
+          let l = mklist(p, &items, start, p.last_end);
+          if (p.failed) { 0 } else { mk(p, E_ARRAY, start, end_from(p, start), l, 0, 0, 0, 0, 0) }
+        }
+      }
+    } else if ((t.kind == T_PUNCT && t.v == P_LC) || (t.kind == T_KW && (t.v == K_IF || t.v == K_WHILE || t.v == K_LOOP || t.v == K_MATCH || t.v == K_UNSAFE))) {
+      block_like(p)
+    } else if (t.kind == T_KW && t.v == K_RETURN) {
+      bump(p);
+      let mut v : U32 = 0;
+      if (expr_can_start(p)) { v = expr(p); }
+      if (p.failed) { 0 } else { mk(p, E_RETURN, start, end_from(p, start), v, 0, 0, 0, 0, 0) }
+    } else if (t.kind == T_KW && t.v == K_BREAK) {
+      bump(p);
+      let mut v : U32 = 0;
+      if (expr_can_start(p)) { v = expr(p); }
+      if (p.failed) { 0 } else { mk(p, E_BREAK, start, end_from(p, start), v, 0, 0, 0, 0, 0) }
+    } else if (t.kind == T_KW && t.v == K_CONTINUE) {
+      bump(p);
+      mk(p, E_CONTINUE, start, t.end, 0, 0, 0, 0, 0, 0)
+    } else {
+      err_expected(p);
+      0
+    }
+  }
+}
+
+// Index (relative to the current token) of the bracket that closes the opening one.
+fn matching_close(p : *P) : USize => {
+  let mut depth : Depth = 0;
+  let mut k : USize = 0;
+  let mut found : USize = 0;
+  let mut scan = true;
+  while (scan) {
+    let t = tok(p, k);
+    if (t.kind == T_EOF) {
+      found = k;
+      scan = false;
+    } else if (t.kind == T_PUNCT && (t.v == P_LP || t.v == P_LB || t.v == P_LC)) {
+      depth = inc(depth);
+    } else if (t.kind == T_PUNCT && (t.v == P_RP || t.v == P_RB || t.v == P_RC)) {
+      depth = dec(depth);
+      if (depth == 0) {
+        found = k;
+        scan = false;
+      }
+    }
+    if (scan) { k = add(k, 1); }
+    if (k > 100000) {
+      found = k;
+      scan = false;
+    }
+  }
+  found
+}
+
+fn paren(p : *mut P) : U32 => {
+  let start = tok(p, 0).start;
+  let close = matching_close(p);
+  let is_fn = is_p_at(p, add(close, 1), P_ARROW);
+  bump(p);
+  if (is_fn) {
+    let mut params : Vec[U32] = vec_new();
+    let ps = p.last_end;
+    let mut go = true;
+    while (go && !p.failed && !is_p(p, P_RP)) {
+      let psp = tok(p, 0).start;
+      let mut name : U32 = 0;
+      let mut ty : U32 = 0;
+      if (is_ident(p)) {
+        if (is_p_at(p, 1, P_COLON)) {
+          name = ident(p);
+          bump(p);
+          ty = expr(p);
+        } else if (is_p_at(p, 1, P_COMMA) || is_p_at(p, 1, P_RP)) {
+          name = ident(p);
+        } else {
+          ty = expr(p);
+        }
+      } else {
+        ty = expr(p);
+      }
+      if (p.failed) {
+        go = false;
+      } else {
+        push(&mut params, mk(p, N_LPARAM, psp, end_from(p, psp), name, ty, 0, 0, 0, 0));
+        if (!eat_p(p, P_COMMA)) { go = false; }
+      }
+    }
+    expect_p(p, P_RP);
+    let pl = mklist(p, &params, ps, p.last_end);
+    expect_p(p, P_ARROW);
+    let body = expr(p);
+    if (p.failed) { 0 } else { mk(p, E_LAMBDA, start, end_from(p, start), pl, 0, body, 0, 0, 0) }
+  } else if (eat_p(p, P_RP)) {
+    mk(p, E_UNIT, start, end_from(p, start), 0, 0, 0, 0, 0, 0)
+  } else {
+    let first = expr(p);
+    if (!p.failed && is_p(p, P_COMMA)) {
+      let mut items : Vec[U32] = vec_new();
+      push(&mut items, first);
+      let mut go = true;
+      while (go && eat_p(p, P_COMMA)) {
+        if (is_p(p, P_RP)) {
+          go = false;
+        } else {
+          push(&mut items, expr(p));
+          if (p.failed) { go = false; }
+        }
+      }
+      expect_p(p, P_RP);
+      let l = mklist(p, &items, start, p.last_end);
+      if (p.failed) { 0 } else { mk(p, E_TUPLE, start, end_from(p, start), l, 0, 0, 0, 0, 0) }
+    } else {
+      expect_p(p, P_RP);
+      if (p.failed) {
+        0
+      } else {
+        set_span(p, first, start, end_from(p, start));
+        first
+      }
+    }
+  }
+}
+
+// ---- the module ----
+
+out struct Parsed { p : P, stmts : U32, tail : U32 }
+
+out fn parse(src : *global [U32]) : Parsed => {
+  let lx = lex(src);
+  // an exact-length copy of the token vector, so it can be indexed as a slice
+  let n = vec_len(&lx.toks);
+  let tk = alloc[Token](n);
+  let mut i : USize <= n = 0;
+  while (i < n) {
+    *(tk + i) = get_or(&lx.toks, i, dummy_tok());
+    i = i + 1;
+  }
+  let mut p = P { src : src, tk : tk, pos : 0, nodes : vec_new(), lists : vec_new(), failed : false, no_as : false, last_end : 0, lx : lx };
+  push(&mut p.nodes, dummy_node());
+  let mut stmts : Vec[U32] = vec_new();
+  let mut tail : U32 = 0;
+  let mut go = true;
+  while (go && !at_eof(&p)) {
+    if (is_p(&p, P_RC)) {
+      diag_expected(&mut p);
+      bump(&mut p);
+    } else {
+      let r = item(&mut p, true);
+      if (r.k == 1) {
+        push(&mut stmts, r.id);
+      } else if (r.k == 2) {
+        tail = r.id;
+        if (!at_eof(&p)) {
+          diag_expected(&mut p);
+          go = false;
+        }
+      } else {
+        sync(&mut p);
+        p.failed = false;
+      }
+    }
+  }
+  let le = p.last_end;
+  let l = mklist(&mut p, &stmts, 0, le);
+  Parsed { p : p, stmts : l, tail : tail }
+}
