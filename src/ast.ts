@@ -72,13 +72,25 @@ export interface LogicalOr {
 }
 
 /**
+ * A logical-and operation node.
+ *
+ * @purpose Combines two boolean sub-expressions with `&&`; the left side is evaluated first and the right side only when the left is true.
+ */
+export interface LogicalAnd {
+  kind: "logical_and";
+  left: Expression;
+  right: Expression;
+  position: number;
+}
+
+/**
  * A unary operation node.
  *
- * @purpose Represents a single sub-expression with an operator applied to it, such as negation.
+ * @purpose Represents a single sub-expression with an operator applied to it, such as arithmetic negation or logical not.
  */
 export interface UnaryOp {
   kind: "unary";
-  op: "-";
+  op: "-" | "!";
   operand: Expression;
   position: number;
 }
@@ -149,6 +161,7 @@ export type Expression =
   | BinaryOp
   | Comparison
   | LogicalOr
+  | LogicalAnd
   | UnaryOp
   | VarRef
   | Block

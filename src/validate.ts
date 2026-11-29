@@ -157,6 +157,12 @@ function validateExpression(
     if (!operand.ok) {
       return operand;
     }
+    if (expr.op === "!") {
+      if (operand.value !== "bool") {
+        return typeMismatch(operand.value, "bool", expr.position, "!");
+      }
+      return { ok: true, value: "bool" };
+    }
     if (operand.value !== "int") {
       return typeMismatch(operand.value, "int", expr.position);
     }
@@ -187,6 +193,23 @@ function validateExpression(
     }
     if (right.value !== "bool") {
       return typeMismatch(right.value, "bool", expr.position);
+    }
+    return { ok: true, value: "bool" };
+  }
+  if (expr.kind === "logical_and") {
+    const left = validateExpression(expr.left, bindings);
+    if (!left.ok) {
+      return left;
+    }
+    if (left.value !== "bool") {
+      return typeMismatch(left.value, "bool", expr.position, "&&");
+    }
+    const right = validateExpression(expr.right, bindings);
+    if (!right.ok) {
+      return right;
+    }
+    if (right.value !== "bool") {
+      return typeMismatch(right.value, "bool", expr.position, "&&");
     }
     return { ok: true, value: "bool" };
   }

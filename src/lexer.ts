@@ -19,6 +19,8 @@ export interface Token {
     | "MULTIPLY"
     | "DIVIDE"
     | "LOGICAL_OR"
+    | "LOGICAL_AND"
+    | "NOT"
     | "LT"
     | "LTE"
     | "GT"
@@ -103,6 +105,21 @@ export function lex(source: string): Result<Token[], TuffError> {
           },
         };
       }
+    } else if (ch === "&") {
+      if (i + 1 < source.length && source[i + 1] === "&") {
+        tokens.push({ type: "LOGICAL_AND", position: i });
+        i += 2;
+      } else {
+        return {
+          ok: false,
+          error: {
+            kind: "lex",
+            message: `unexpected character ${JSON.stringify(ch)}`,
+            position: i,
+            hint: "use '&&' for logical and, not a single '&'",
+          },
+        };
+      }
     } else if (ch === "<") {
       if (i + 1 < source.length && source[i + 1] === "=") {
         tokens.push({ type: "LTE", position: i });
@@ -132,15 +149,8 @@ export function lex(source: string): Result<Token[], TuffError> {
         tokens.push({ type: "NEQ", position: i });
         i += 2;
       } else {
-        return {
-          ok: false,
-          error: {
-            kind: "lex",
-            message: `unexpected character ${JSON.stringify(ch)}`,
-            position: i,
-            hint: "use '!=' for inequality, not a single '!'",
-          },
-        };
+        tokens.push({ type: "NOT", position: i });
+        i += 1;
       }
     } else if (ch === ";") {
       tokens.push({ type: "SEMICOLON", position: i });

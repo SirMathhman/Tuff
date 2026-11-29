@@ -46,7 +46,7 @@ function advance(cursor: Cursor): void {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := relational ('||' relational)*`, `relational := additive (('<' | '<=' | '>' | '>=' | '==' | '!=') additive)*`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := relational (('||' | '&&') relational)*`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -249,12 +249,12 @@ function parseAssignStatement(cursor: Cursor): Result<Statement, TuffError> {
 }
 
 /**
- * Parses a logical-or expression: `relational ('||' relational)*`, left-associative.
+ * Parses a logical expression: `relational (('||' | '&&') relational)*`, left-associative.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this expression, for error messages.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Combines relational expressions with `||` at the lowest precedence level.
+ * @purpose Combines relational expressions with `||` and `&&` at the lowest precedence level.
  */
 function parseExpression(
   cursor: Cursor,
@@ -264,7 +264,10 @@ function parseExpression(
   if (!left.ok) {
     return left;
   }
-  while (peek(cursor).type === "LOGICAL_OR") {
+  while (
+    peek(cursor).type === "LOGICAL_OR" ||
+    peek(cursor).type === "LOGICAL_AND"
+  ) {
     const opToken = peek(cursor);
     advance(cursor);
     const right = parseRelational(cursor, null);
@@ -273,30 +276,70 @@ function parseExpression(
     }
     left = {
       ok: true,
-      value: {
-        kind: "logical_or",
-        left: left.value,
-        right: right.value,
-        position: opToken.position,
-      },
+      value:
+        opToken.type === "LOGICAL_OR"
+          ? {
+              kind: "logical_or",
+              left: left.value,
+              right: right.value,
+              position: opToken.position,
+            }
+          : {
+              kind: "logical_and",
+              left: left.value,
+              right: right.value,
+              position: opToken.position,
+            },
     };
   }
   return left;
 }
 
 /**
- * Parses a relational expression: `additive (('<' | '<=' | '>' | '>=' | '==' | '!=') additive)*`, left-associative.
+ * Parses a negated expression: `'!' not | additive`.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this expression, for error messages.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Combines additive expressions with comparison operators between arithmetic and `||`.
+ * @purpose Applies `!` between comparisons and arithmetic so it binds tighter than comparisons but looser than `+` and `*`.
+ */
+function parseNot(
+  cursor: Cursor,
+  precedingOp: "+" | "-" | "*" | "/" | null,
+): Result<Expression, TuffError> {
+  if (peek(cursor).type === "NOT") {
+    const opToken = peek(cursor);
+    advance(cursor);
+    const operand = parseNot(cursor, null);
+    if (!operand.ok) {
+      return operand;
+    }
+    return {
+      ok: true,
+      value: {
+        kind: "unary",
+        op: "!",
+        operand: operand.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return parseAdditive(cursor, precedingOp);
+}
+
+/**
+ * Parses a relational expression: `not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines negated expressions with comparison operators between arithmetic and logical operators.
  */
 function parseRelational(
   cursor: Cursor,
   precedingOp: "+" | "-" | "*" | "/" | null,
 ): Result<Expression, TuffError> {
-  let left = parseAdditive(cursor, precedingOp);
+  let left = parseNot(cursor, precedingOp);
   if (!left.ok) {
     return left;
   }
@@ -307,7 +350,7 @@ function parseRelational(
       break;
     }
     advance(cursor);
-    const right = parseAdditive(cursor, null);
+    const right = parseNot(cursor, null);
     if (!right.ok) {
       return right;
     }
@@ -579,6 +622,10 @@ function describeToken(token: Token): string {
       return "'/'";
     case "LOGICAL_OR":
       return "'||'";
+    case "LOGICAL_AND":
+      return "'&&'";
+    case "NOT":
+      return "'!'";
     case "LT":
       return "'<'";
     case "LTE":

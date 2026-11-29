@@ -163,6 +163,9 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     if (!operand.ok) {
       return operand;
     }
+    if (expr.op === "!") {
+      return { ok: true, value: operand.value === 1 ? 0 : 1 };
+    }
     return { ok: true, value: -operand.value };
   }
   if (expr.kind === "comparison") {
@@ -196,6 +199,16 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     }
     if (left.value === 1) {
       return { ok: true, value: 1 };
+    }
+    return evaluate(expr.right, env);
+  }
+  if (expr.kind === "logical_and") {
+    const left = evaluate(expr.left, env);
+    if (!left.ok) {
+      return left;
+    }
+    if (left.value !== 1) {
+      return { ok: true, value: 0 };
     }
     return evaluate(expr.right, env);
   }

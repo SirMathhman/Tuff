@@ -189,7 +189,10 @@ describe("interpretTuff", () => {
   });
 
   test("lets a block return a boolean value", () => {
-    expect(interpretTuff("let x = { true }; x")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("let x = { true }; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
   });
 
   test("keeps a boolean's type across nested blocks", () => {
@@ -274,5 +277,85 @@ describe("interpretTuff", () => {
   test("combines comparisons with logical or", () => {
     expect(interpretTuff("1 < 2 || 3 > 4")).toEqual({ ok: true, value: 1 });
     expect(interpretTuff("1 > 2 || 3 < 4")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("interprets logical and of boolean literals", () => {
+    expect(interpretTuff("true && true")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("true && false")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("false && true")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("checks both operands of logical and statically", () => {
+    // Even though evaluation short-circuits on a false left side, validation
+    // type-checks both operands, so an integer right side is rejected.
+    expect(interpretTuff("false && 1 / 0")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 6: type mismatch: got int, expected bool (only booleans may be combined with '&&' or assigned to boolean variables)",
+    });
+  });
+
+  test("returns an error when an integer enters logical and", () => {
+    expect(interpretTuff("1 && true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 2: type mismatch: got int, expected bool (only booleans may be combined with '&&' or assigned to boolean variables)",
+    });
+    const validated = validateSource("1 && true");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("mixes logical and and or left-associatively", () => {
+    expect(interpretTuff("false || true && false")).toEqual({
+      ok: true,
+      value: 0,
+    });
+    expect(interpretTuff("true && false || true")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("stores a logical and result in a boolean variable", () => {
+    expect(interpretTuff("let x = true && false; x")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("interprets logical not of boolean literals", () => {
+    expect(interpretTuff("!true")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("!false")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("!!true")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("returns an error when an integer is negated", () => {
+    expect(interpretTuff("!1")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: type mismatch: got int, expected bool (only booleans may be negated with '!' or assigned to boolean variables)",
+    });
+    const validated = validateSource("!1");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("binds logical not tighter than comparisons", () => {
+    expect(interpretTuff("!1 < 2")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: type mismatch: got int, expected bool (only booleans may be negated with '!' or assigned to boolean variables)",
+    });
+    expect(interpretTuff("!(1 < 2)")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("combines logical not with comparisons and logical operators", () => {
+    expect(interpretTuff("!false && true")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("!(1 > 2) || false")).toEqual({ ok: true, value: 1 });
   });
 });

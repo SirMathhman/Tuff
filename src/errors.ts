@@ -29,11 +29,13 @@ export function formatError(error: TuffError): string {
  * @returns A hint naming the rule broken for that direction of mismatch.
  * @purpose Lets the validation and evaluation stages produce identical wording for the same mismatch.
  */
-export function typeMismatchHint(
-  expected: string,
-  context?: string,
-): string {
+export function typeMismatchHint(expected: string, context?: string): string {
   if (context !== undefined) {
+    if (context === "!") {
+      return expected === "bool"
+        ? "only booleans may be negated with '!' or assigned to boolean variables"
+        : "booleans cannot be negated with '!' or assigned to integer variables";
+    }
     return expected === "bool"
       ? `only booleans may be combined with '${context}' or assigned to boolean variables`
       : `booleans cannot be used with '${context}' or assigned to integer variables`;
