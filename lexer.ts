@@ -57,6 +57,7 @@ export function lex(source: string): Result<Token[], TuffError> {
           kind: "lex",
           message: `unexpected character ${JSON.stringify(ch)}`,
           position: i,
+          hint: "use only digits, + - * / ( ) and whitespace",
         },
       };
     }

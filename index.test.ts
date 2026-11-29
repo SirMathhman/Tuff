@@ -41,21 +41,22 @@ describe("interpretTuff", () => {
   test("returns an error for division by zero", () => {
     expect(interpretTuff("1 / 0")).toEqual({
       ok: false,
-      error: "invalid Tuff source at position 2: division by zero",
+      error: "invalid Tuff source at position 2: division by zero (replace the divisor with a non-zero value)",
     });
   });
 
   test("returns an error for a double plus", () => {
     expect(interpretTuff("1 + +2")).toEqual({
       ok: false,
-      error: "invalid Tuff source at position 4: expected an integer literal after '+'",
+      error:
+        "invalid Tuff source at position 4: expected an integer literal after '+' (close the expression with an integer literal or a parenthesized group)",
     });
   });
 
   test("returns an error for non-integer source", () => {
     expect(interpretTuff("abc")).toEqual({
       ok: false,
-      error: 'invalid Tuff source at position 0: unexpected character "a"',
+      error: 'invalid Tuff source at position 0: unexpected character "a" (use only digits, + - * / ( ) and whitespace)',
     });
   });
 });

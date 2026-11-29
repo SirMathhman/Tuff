@@ -20,9 +20,10 @@ index.ts          <- public API (re-exports only; no logic)
        +-- parser.ts   <- Token[] -> Expression (recursive descent)
        +-- ast.ts      <- AST node type definitions (leaf)
        +-- errors.ts   <- structured diagnostics + formatter (leaf)
+       +-- result.ts   <- Result monad type (leaf)
 ```
 
-**Dependency direction:** `index -> interpreter -> {lexer, parser, ast, errors}`. No module may import from a module that imports it (no cycles). `ast.ts` and `errors.ts` are leaf modules; they import nothing from the package.
+**Dependency direction:** `index -> interpreter -> {lexer, parser, ast, errors, result}`. No module may import from a module that imports it (no cycles). `ast.ts`, `errors.ts`, and `result.ts` are leaf modules; they import nothing from the package.
 
 ### Module responsibilities
 
@@ -34,6 +35,7 @@ index.ts          <- public API (re-exports only; no logic)
 | `parser.ts`      | Consume tokens and build an AST via recursive descent, one function per precedence level.                         |
 | `ast.ts`         | Define AST node types as a binary tree. Pure type definitions.                                                    |
 | `errors.ts`      | Define the structured diagnostic union and its user-facing formatter.                                             |
+| `result.ts`      | Define the `Result<T, E>` monad type used by every fallible stage. Pure type definitions.                         |
 
 ### The AST is a binary tree, not a flat list
 
@@ -65,7 +67,6 @@ Today `evaluate` lives inside `interpreter.ts` alongside the lex → parse → e
 
 ## Potential Problems
 
-- **Runtime failures are silent.** `evaluate` is typed to return `number`, so `1 / 0` yields `Infinity` and `0 / 0` yields `NaN` with no diagnostic, even though the public API is `Result<number>`. Make evaluation fallible (`Result<number, TuffError>`) and add an `EvalError` kind before any feature that can fail at runtime.
 - **Diagnostics lack a `hint`.** Errors answer _what_, _where_, and _why_, but not _what to do_. Add a `hint` field so each diagnostic is actionable.
 - **No negative literals or unary minus.** A leading `-` is rejected today. `parseFactor` already has the shape for a unary prefix; adding it is a local change.
 
@@ -83,9 +84,8 @@ Today `evaluate` lives inside `interpreter.ts` alongside the lex → parse → e
 
 ## Future Work
 
-1. **Make evaluation fallible.** Change `evaluate` to return `Result<number, TuffError>`; add an `EvalError` kind to `TuffError`; turn division by zero into a structured diagnostic. This closes the gap where the public API is typed `Result<number>` but can carry `Infinity`/`NaN`.
-2. **Enrich diagnostics.** Add a `hint` field to `TuffError`; keep `formatError` as the single place that renders diagnostics for users.
-3. **Support negative literals and unary minus** in `parseFactor`.
-4. **Split evaluation into its own module** (`evaluator.ts`) once the AST gains more node kinds, keeping `interpreter.ts` as pure lex → parse → evaluate orchestration.
-5. **Introduce a validation stage between parse and evaluate** as the grammar grows beyond arithmetic (variables, functions), so structural errors are caught before evaluation.
-6. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
+1. **Enrich diagnostics.** Add a `hint` field to `TuffError`; keep `formatError` as the single place that renders diagnostics for users.
+2. **Support negative literals and unary minus** in `parseFactor`.
+3. **Split evaluation into its own module** (`evaluator.ts`) once the AST gains more node kinds, keeping `interpreter.ts` as pure lex → parse → evaluate orchestration.
+4. **Introduce a validation stage between parse and evaluate** as the grammar grows beyond arithmetic (variables, functions), so structural errors are caught before evaluation.
+5. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.

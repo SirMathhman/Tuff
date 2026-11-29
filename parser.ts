@@ -56,6 +56,7 @@ export function parse(tokens: Token[]): Result<Expression, TuffError> {
         kind: "parse",
         message: `unexpected ${describeToken(rest)}`,
         position: rest.position,
+        hint: "remove the extra tokens or close any open parentheses",
       },
     };
   }
@@ -151,6 +152,7 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
           kind: "parse",
           message: "expected ')'",
           position: close.position,
+          hint: "add a closing ')' after the grouped expression",
         },
       };
     }
@@ -169,6 +171,7 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
       kind: "parse",
       message,
       position: token.position,
+      hint: "close the expression with an integer literal or a parenthesized group",
     },
   };
 }

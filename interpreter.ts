@@ -61,6 +61,7 @@ function evaluate(expr: Expression): Result<number, TuffError> {
             kind: "eval",
             message: "division by zero",
             position: expr.position,
+            hint: "replace the divisor with a non-zero value",
           },
         };
       }
