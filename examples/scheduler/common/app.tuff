@@ -1,0 +1,40 @@
+// Entry module: two tasks interleaving through the scheduler.
+//
+// Expected run: worker A yields twice, worker B sleeps for 5 ticks, so the log
+// ends up as [1, 2, 1, 1, 2] and the process exits with code 5.
+
+let { spawn, yield, sleep, run } = sched;
+
+let mut log : [U8; 16] = [0; 16];
+let mut logLen : USize <= 16 = 0;
+
+fn record(tag : U8) : Void => {
+  let n = logLen;
+  if (n < 16) {
+    let slot = &mut log + n;
+    *slot = tag;
+    logLen = n + 1;
+  }
+}
+
+fn workerA() : Void => {
+  let mut i : U8 <= 3 = 0;
+  while (i < 3) {
+    record(1);
+    yield();
+    i = i + 1;
+  }
+}
+
+fn workerB() : Void => {
+  record(2);
+  sleep(5);
+  record(2);
+}
+
+let _a = spawn(workerA);
+let _b = spawn(workerB);
+run();
+
+// Exit code = number of log entries. Fits in I32 because logLen <= 16.
+logLen as I32

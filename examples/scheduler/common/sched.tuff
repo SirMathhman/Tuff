@@ -1,0 +1,183 @@
+// Cooperative round-robin scheduler with sleeping tasks.
+//
+// Tasks are green threads. A task runs until it calls yield(), sleep(), or
+// returns. Switching always goes task -> scheduler loop (run) -> task, so the
+// "which task next" logic lives in one place and only ever touches two
+// contexts at a time.
+//
+// Time is a logical tick counter. When nothing is Ready, run() jumps the clock
+// straight to the earliest wake time instead of spinning.
+
+let { Context, ctxInit, ctxSwitch } = arch;
+
+let capacity : USize = 8;
+let stackSize : USize = 4096;
+let maxTick : U64 = 18446744073709551615;
+
+// ---- Task state: a union of empty structs (spec [UNI-7]) -------------------
+
+struct Free {}
+struct Ready {}
+struct Running {}
+struct Sleeping {}
+trait Copy satisfies Free;
+trait Copy satisfies Ready;
+trait Copy satisfies Running;
+trait Copy satisfies Sleeping;
+type State = Free | Ready | Running | Sleeping;
+
+struct None {}
+out struct Full {}
+
+struct Task {
+  ctx : Context,
+  state : State,
+  entry : *() => Void,
+  wake : U64,
+}
+trait Copy satisfies Task;
+
+struct Scheduler {
+  main : Context,                              // the context that called run()
+  tasks : [Task; capacity],
+  stacks : [[U8; stackSize]; capacity],
+  current : USize < capacity,                  // slot of the task that last ran
+  now : U64,
+}
+
+fn noop() : Void => ();
+
+// Start "at the last slot" so the first round-robin pick begins at slot 0.
+let mut rt : Scheduler = Scheduler {
+  main : Context { sp : 0 },
+  tasks : [Task { ctx : Context { sp : 0 }, state : Free {}, entry : noop, wake : 0 }; capacity],
+  stacks : [[0; stackSize]; capacity],
+  current : capacity - 1,
+  now : 0,
+};
+
+// ---- Task-side API ---------------------------------------------------------
+
+// Give up the CPU, but stay runnable.
+out fn yield() : Void => park(Ready {});
+
+// Give up the CPU for `ticks` ticks. The wake time saturates instead of
+// overflowing, because every `+` must be proven in range.
+out fn sleep(ticks : U64) : Void => {
+  let now = rt.now;
+  let wake = if (ticks > maxTick - now) maxTick else now + ticks;
+  let t = &mut rt.tasks + rt.current;
+  t.wake = wake;
+  park(Sleeping {});
+}
+
+// Terminate the calling task. Its slot becomes Free and is never resumed.
+out fn exit() : Never => {
+  park(Free {});
+  loop {}
+}
+
+// Create a task. Returns its slot, or Full if all slots are in use.
+out fn spawn(entry : *() => Void) : (USize < capacity) | Full => {
+  let mut i : USize <= capacity = 0;
+  while (i < capacity) {
+    let t = &mut rt.tasks + i;
+    if (t.state is Free) {
+      t.state = Ready {};
+      t.entry = entry;
+      t.wake = 0;
+      t.ctx = ctxInit(&mut rt.stacks + i, taskMain);
+      return i;
+    }
+    i = i + 1;
+  }
+  Full {}
+}
+
+// ---- Scheduler loop --------------------------------------------------------
+
+// Run until every task has exited. Call from the boot context.
+out fn run() : Void => {
+  loop {
+    wakeDue();
+    let next = pickReady();
+    if (next is None) {
+      if (!advanceClock()) return;
+      continue
+    }
+    // `next` is now a slot index: the `None` case above never falls through.
+    rt.current = next;
+    let t = &mut rt.tasks + next;
+    t.state = Running {};
+    ctxSwitch(&mut rt.main, &t.ctx);
+  }
+}
+
+// ---- Internals -------------------------------------------------------------
+
+// First thing every task runs: call its entry, then exit.
+fn taskMain() : Void => {
+  let t = &rt.tasks + rt.current;
+  let entry = t.entry;
+  entry();
+  exit()
+}
+
+// Record the new state of the running task and switch back to run().
+fn park(next : State) : Void => {
+  let t = &mut rt.tasks + rt.current;
+  t.state = next;
+  ctxSwitch(&mut t.ctx, &rt.main);
+}
+
+// Next Ready slot after `current`, wrapping around; `current` itself is
+// checked last. The wrap is a compare-and-subtract rather than `%`, because
+// the solver treats `%` by a non-constant as opaque and could not prove the
+// result is in bounds.
+fn pickReady() : (USize < capacity) | None => {
+  let cur = rt.current;
+  let mut n : USize <= capacity + 1 = 1;
+  while (n <= capacity) {
+    let sum = cur + n;
+    let i = if (sum >= capacity) sum - capacity else sum;
+    let t = &rt.tasks + i;
+    if (t.state is Ready) return i;
+    n = n + 1;
+  }
+  None {}
+}
+
+// Make every sleeper whose wake time has arrived Ready.
+fn wakeDue() : Void => {
+  let now = rt.now;
+  let mut i : USize <= capacity = 0;
+  while (i < capacity) {
+    let t = &mut rt.tasks + i;
+    if ((t.state is Sleeping) && t.wake <= now) {
+      t.state = Ready {};
+    }
+    i = i + 1;
+  }
+}
+
+// Called when nothing is Ready. If a task is sleeping, jump the clock to the
+// earliest wake time and return true. Return false if no task is alive.
+fn advanceClock() : Bool => {
+  let mut earliest : U64 = maxTick;
+  let mut any = false;
+  let mut i : USize <= capacity = 0;
+  while (i < capacity) {
+    let t = &rt.tasks + i;
+    if (t.state is Sleeping) {
+      any = true;
+      if (t.wake < earliest) {
+        earliest = t.wake;
+      }
+    }
+    i = i + 1;
+  }
+  if (any) {
+    rt.now = earliest;
+  }
+  any
+}
