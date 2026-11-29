@@ -1,0 +1,101 @@
+// expect: exit 42
+let { Vec, vec_new, vec_len, push, get_or } = std::vec;
+let { print, bytes } = std::sys;
+let { decode, add } = lexer;
+let { C_L0006, C_N0001, C_T0001, C_W0001 } = diag_catalog;
+let { new_map, map_add, line_col, span, dummy_span, new_diags, d_begin, d_arg_str, d_end, diag_at, render_text, render_json, sort_diagnostics, lint_set, lint_apply, LintEnt, LV_DENY, LV_ALLOW, SEV_ERROR, has_errors } = diag;
+
+fn starts_with(v : *Vec[U8], p : *Str) : Bool => {
+  let pb = p as *[U8];
+  let mut i : USize = 0;
+  let mut same = vec_len(v) >= pb.length;
+  while (same && i < pb.length) {
+    if (get_or(v, i, 0) != *(pb + i)) { same = false; }
+    i = i + 1;
+  }
+  same
+}
+
+fn contains(v : *Vec[U8], p : *Str) : Bool => {
+  let pb = p as *[U8];
+  let n = vec_len(v);
+  let mut s : USize = 0;
+  let mut found = false;
+  while (s < n && !found) {
+    let mut i : USize = 0;
+    let mut same = true;
+    while (same && i < pb.length) {
+      if (get_or(v, add(s, i), 0) != *(pb + i)) { same = false; }
+      i = i + 1;
+    }
+    if (same) { found = true; }
+    s = add(s, 1);
+  }
+  found
+}
+
+let mut ok = true;
+let mut m = new_map();
+let text = "let s = \"\u{e9}\u{1F600}\"; let x = 300U8;\nsecond";
+let f = map_add(&mut m, bytes("common/a.tuff"), decode(bytes(text)));
+let a = line_col(&m, f, 0);
+let b = line_col(&m, f, 20);
+let c = line_col(&m, f, 29);
+if (a.line != 1 || a.col != 1 || b.line != 1 || b.col != 21 || c.line != 2 || c.col != 1) { ok = false; }
+
+let mut d = new_diags();
+d_begin(&mut d, C_L0006, span(f, 22, 27));
+d_arg_str(&mut d, "text", "300U8");
+d_arg_str(&mut d, "type", "U8");
+let id = d_end(&mut d);
+let x = diag_at(&d, id as USize);
+let mut buf : Vec[U8] = vec_new();
+render_text(&mut buf, &m, &d, x);
+if (!starts_with(&buf, "common/a.tuff:1:23: error[L0006]: literal `300U8` out of range for `U8`\n  why: ") || !contains(&buf, "\n  fix: ")) { ok = false; }
+
+// json: one line, all keys, escaping
+let mut m2 = new_map();
+let f2 = map_add(&mut m2, bytes("a.tuff"), decode(bytes("x\n")));
+let mut d2 = new_diags();
+d_begin(&mut d2, C_N0001, span(f2, 0, 1));
+d_arg_str(&mut d2, "name", "q\"uote");
+let i2 = d_end(&mut d2);
+let mut j : Vec[U8] = vec_new();
+render_json(&mut j, &m2, &d2, diag_at(&d2, i2 as USize));
+if (contains(&j, "\n") || !contains(&j, "\"endColumn\":") || !contains(&j, "\"notes\":[") || !contains(&j, "q\\\"uote")) { ok = false; }
+
+// ordering: by position, then code
+let mut m3 = new_map();
+let f3 = map_add(&mut m3, bytes("a.tuff"), decode(bytes("abc\ndef\n")));
+let mut d3 = new_diags();
+d_begin(&mut d3, C_N0001, span(f3, 4, 5));
+d_arg_str(&mut d3, "name", "b");
+d_end(&mut d3);
+d_begin(&mut d3, C_T0001, span(f3, 0, 1));
+d_end(&mut d3);
+d_begin(&mut d3, C_N0001, span(f3, 0, 1));
+d_arg_str(&mut d3, "name", "a");
+d_end(&mut d3);
+let order = sort_diagnostics(&m3, &d3);
+// N0001@0, T0001@0, N0001@4
+if (vec_len(&order) != 3 || (diag_at(&d3, get_or(&order, 0, 0) as USize)).code != C_N0001 || (diag_at(&d3, get_or(&order, 1, 0) as USize)).code != C_T0001 || (diag_at(&d3, get_or(&order, 2, 0) as USize)).start != 4) { ok = false; }
+
+// lint levels
+let mut d4 = new_diags();
+d_begin(&mut d4, C_W0001, dummy_span());
+d_arg_str(&mut d4, "name", "x");
+d_end(&mut d4);
+let mut lv : Vec[LintEnt] = vec_new();
+lint_set(&mut lv, C_W0001, LV_DENY);
+lint_apply(&lv, &mut d4);
+if (vec_len(&d4.list) != 1 || (diag_at(&d4, 0)).sev != SEV_ERROR || !has_errors(&d4)) { ok = false; }
+let mut d5 = new_diags();
+d_begin(&mut d5, C_W0001, dummy_span());
+d_arg_str(&mut d5, "name", "x");
+d_end(&mut d5);
+lint_set(&mut lv, C_W0001, LV_ALLOW);
+lint_apply(&lv, &mut d5);
+if (vec_len(&d5.list) != 0) { ok = false; }
+
+print(bytes("diag ok\n"));
+if (ok) 42 else 1
