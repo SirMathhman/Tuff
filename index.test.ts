@@ -10,10 +10,25 @@ describe("interpretTuff", () => {
     expect(interpretTuff("1 + 2")).toEqual({ ok: true, value: 3 });
   });
 
+  test("interprets a sum without spaces", () => {
+    expect(interpretTuff("1+2")).toEqual({ ok: true, value: 3 });
+  });
+
+  test("ignores surrounding whitespace", () => {
+    expect(interpretTuff(" 1 + 2 ")).toEqual({ ok: true, value: 3 });
+  });
+
+  test("returns an error for a double plus", () => {
+    expect(interpretTuff("1 + +2")).toEqual({
+      ok: false,
+      error: "invalid Tuff source at position 4: expected an integer literal after '+'",
+    });
+  });
+
   test("returns an error for non-integer source", () => {
     expect(interpretTuff("abc")).toEqual({
       ok: false,
-      error: 'invalid Tuff source: expected an integer literal, got "abc"',
+      error: 'invalid Tuff source at position 0: unexpected character "a"',
     });
   });
 });

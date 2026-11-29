@@ -1,0 +1,21 @@
+/**
+ * A structured diagnostic produced by the lexer or parser.
+ *
+ * @purpose Carries a precise, position-annotated error so callers can locate the problem.
+ */
+export interface TuffError {
+  kind: "lex" | "parse";
+  message: string;
+  position: number;
+}
+
+/**
+ * Formats a structured diagnostic into the user-facing error string.
+ *
+ * @param error - The diagnostic to format.
+ * @returns A single-line message including the offending position.
+ * @purpose Turns an internal diagnostic into the string carried by a failed Result.
+ */
+export function formatError(error: TuffError): string {
+  return `invalid Tuff source at position ${error.position}: ${error.message}`;
+}

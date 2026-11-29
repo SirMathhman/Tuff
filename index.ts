@@ -1,52 +1,41 @@
 /**
- * A successful result carrying a value.
+ * The Tuff AST node types.
  *
- * @template T The type of the success value.
- * @purpose Represents the success branch of a {@link Result}.
+ * @purpose Exposes the abstract syntax tree for consumers of the package.
  */
-export interface OkResult<T> {
-  ok: true;
-  value: T;
-}
+export type { Expression, IntLiteral, Sum } from "./ast.ts";
 
 /**
- * A failed result carrying an error.
+ * The structured diagnostic type and its formatter.
  *
- * @template E The type of the error.
- * @purpose Represents the failure branch of a {@link Result}.
+ * @purpose Exposes the error model so callers can inspect or reformat diagnostics.
  */
-export interface ErrResult<E> {
-  ok: false;
-  error: E;
-}
+export { formatError, type TuffError } from "./errors.ts";
 
 /**
- * A monadic result: either a successful value or a failure with an error.
+ * The Tuff interpreter entry point.
  *
- * @template T The type of the success value.
- * @template E The type of the error; defaults to `string`.
- * @purpose Lets fallible operations report failure as a value instead of throwing.
+ * @purpose Exposes the public API that turns Tuff source text into a result.
  */
-export type Result<T, E = string> = OkResult<T> | ErrResult<E>;
+export { interpretTuff } from "./interpreter.ts";
 
 /**
- * Interprets a Tuff source string as a sum of integer literals.
+ * The lexical token type and the lexer.
  *
- * @param tuffSource - The Tuff source to interpret.
- * @returns The summed integer on success, or an error describing the invalid source.
- * @purpose Entry point of the Tuff interpreter; turns source text into a result.
+ * @purpose Exposes the lexer for consumers that need the token stream directly.
  */
-export function interpretTuff(tuffSource: string): Result<number> {
-  let total = 0;
-  for (const term of tuffSource.split("+")) {
-    const digits = term.trim();
-    if (!/^\d+$/.test(digits)) {
-      return {
-        ok: false,
-        error: `invalid Tuff source: expected an integer literal, got ${JSON.stringify(tuffSource)}`,
-      };
-    }
-    total += Number(digits);
-  }
-  return { ok: true, value: total };
-}
+export { lex, type Token } from "./lexer.ts";
+
+/**
+ * The Tuff parser.
+ *
+ * @purpose Exposes the parser for consumers that build the AST directly.
+ */
+export { parse } from "./parser.ts";
+
+/**
+ * The Result monad and its branches.
+ *
+ * @purpose Exposes the error-handling type used across the public API.
+ */
+export type { ErrResult, OkResult, Result } from "./result.ts";
