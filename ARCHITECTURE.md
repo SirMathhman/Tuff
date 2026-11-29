@@ -3,12 +3,12 @@
 ## Definitions
 
 - **Tuff source**: a string of text that the interpreter accepts as input.
-- **Token**: a positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `MUT`, `TRUE`, `FALSE`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `LOGICAL_OR`, `LT`, `LTE`, `GT`, `GTE`, `EQEQ`, `NEQ`, `EQ`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`). Multi-character operators are lexed with one character of lookahead: `<=`, `>=`, `==`, `!=`; a lone `<`, `>`, `|`, or `!` is a lex error.
+- **Token**: a positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `MUT`, `TRUE`, `FALSE`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `LOGICAL_OR`, `LOGICAL_AND`, `NOT`, `LT`, `LTE`, `GT`, `GTE`, `EQEQ`, `NEQ`, `EQ`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `EOF`). Multi-character operators are lexed with one character of lookahead: `||`, `&&`, `<=`, `>=`, `==`, `!=`; a lone `<`, `>`, `|`, or `&` is a lex error, while a lone `!` is the `NOT` token.
 - **Identifier**: a run of letters, digits, and underscores that does not start with a digit. The words `let`, `mut`, `true`, and `false` are lexed as the `LET`, `MUT`, `TRUE`, and `FALSE` keywords; every other identifier is an `IDENT`.
 - **Mutability**: a property of a binding, not of a name. A binding created by `let` is immutable; one created by `let mut` may be reassigned. Mutability travels with the binding through redeclaration: `let x = 1; let mut x = 2;` yields a mutable binding.
 - **Grouping delimiter**: a matched pair of tokens that delimit a sub-expression (`( )` and `{ }`). Both pairs are interchangeable; the parser validates that a closer matches its opener.
 - **Block**: the AST node for a `{ }`-delimited group of statements followed by an optional trailing expression. A block is itself an expression: its value is the trailing expression, or the last binding when there is none. The parsed program has exactly this shape — the top level is a block without delimiters.
-- **Value type**: the primitive types Tuff distinguishes at runtime: `int` and `bool`. Booleans evaluate to 1 and 0 but never participate in arithmetic; only `||` accepts them, and it accepts nothing else. Comparisons yield booleans: ordering comparisons (`<`, `<=`, `>`, `>=`) take integers on both sides, while equality comparisons (`==`, `!=`) take two values of the same type — mixing an integer and a boolean is a type mismatch. A value's type travels with it through bindings and block boundaries.
+- **Value type**: the primitive types Tuff distinguishes at runtime: `int` and `bool`. Booleans evaluate to 1 and 0 but never participate in arithmetic; only the logical operators (`||`, `&&`, `!`) accept them, and they accept nothing else. Comparisons yield booleans: ordering comparisons (`<`, `<=`, `>`, `>=`) take integers on both sides, while equality comparisons (`==`, `!=`) take two values of the same type — mixing an integer and a boolean is a type mismatch. A value's type travels with it through bindings and block boundaries.
 - **Environment**: the mapping from variable names to bindings during evaluation. A binding carries a value and its mutability flag; the value's type is tracked statically by the validator, not at runtime. The environment is threaded through the evaluator so references and assignments resolve against the bindings in scope.
 - **Validation stage**: the pass between parse and evaluate that walks the AST without executing anything, resolving every variable reference and assignment target against the bindings in scope and inferring every expression's type. Name-related and type-related errors surface here as `validate` diagnostics, before any arithmetic runs.
 - **Precedence level**: a rank at which operators bind. Operators at the same level are left-associative; a higher level binds tighter than a lower one (e.g. `*` binds tighter than `+`).
@@ -39,30 +39,31 @@ scripts/check-file-limit.mjs <- maintenance script enforcing the file-count limi
 
 ### Module responsibilities
 
-| Module           | Responsibility                                                                                                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `index.ts`       | Re-export the public surface (`interpretTuff`, `lex`, `parse`, `Result`, the AST and diagnostic types). No logic.                                                                     |
-| `interpreter.ts` | Orchestrate lex -> parse -> validate -> evaluate. The only module that calls all four.                                                                                                    |
-| `lexer.ts`       | Convert raw source into a flat, positioned token array. Identifiers are letters/digits/underscores not starting with a digit; `let`, `mut`, `true`, and `false` are keywords; multi-character operators (`\|\|`, `<=`, `>=`, `==`, `!=`) are lexed with one character of lookahead, and a lone `\|`, `<`, `>`, or `!` is a lex error. Report the first invalid character. |
-| `parser.ts`      | Consume tokens and build a `Program` via recursive descent: let and assignment statements, one function per precedence level (logical-or lowest, then relational, then additive, then multiplicative), and shared program-body parsing for top-level source and block bodies. |
-| `validate.ts`    | Walk a parsed `Program` without executing anything: resolve every variable reference and assignment target against the bindings in scope, infer each expression's type, and enforce every type rule statically. Report structured `validate` diagnostics. Depends only on `ast`, `errors`, and `result`. |
-| `evaluator.ts`   | Walk a validated `Program` with a threaded environment and compute its value. Type rules are enforced statically by the validator; the evaluator reports only runtime failures such as division by zero. Depends only on `ast`, `errors`, and `result`. |
-| `ast.ts`         | Define AST node types: expressions form a tree of literals, operators, variable references, assignments, and blocks; programs are statement lists plus an optional tail. Pure type definitions. |
-| `errors.ts`      | Define the structured diagnostic union and its user-facing formatter.                                                                                                                 |
-| `result.ts`      | Define the `Result<T, E>` monad type used by every fallible stage. Pure type definitions.                                                                                             |
+| Module           | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index.ts`       | Re-export the public surface (`interpretTuff`, `lex`, `parse`, `Result`, the AST and diagnostic types). No logic.                                                                                                                                                                                                                                                                                              |
+| `interpreter.ts` | Orchestrate lex -> parse -> validate -> evaluate. The only module that calls all four.                                                                                                                                                                                                                                                                                                                         |
+| `lexer.ts`       | Convert raw source into a flat, positioned token array. Identifiers are letters/digits/underscores not starting with a digit; `let`, `mut`, `true`, and `false` are keywords; multi-character operators (`\|\|`, `&&`, `<=`, `>=`, `==`, `!=`) are lexed with one character of lookahead, a lone `!` is the `NOT` token, and a lone `\|`, `&`, `<`, or `>` is a lex error. Report the first invalid character. |
+| `parser.ts`      | Consume tokens and build a `Program` via recursive descent: let and assignment statements, one function per precedence level (logical-or/and lowest, then relational, then unary-not, then additive, then multiplicative), and shared program-body parsing for top-level source and block bodies.                                                                                                              |
+| `validate.ts`    | Walk a parsed `Program` without executing anything: resolve every variable reference and assignment target against the bindings in scope, infer each expression's type, and enforce every type rule statically. Report structured `validate` diagnostics. Depends only on `ast`, `errors`, and `result`.                                                                                                       |
+| `evaluator.ts`   | Walk a validated `Program` with a threaded environment and compute its value. Type rules are enforced statically by the validator; the evaluator reports only runtime failures such as division by zero. Depends only on `ast`, `errors`, and `result`.                                                                                                                                                        |
+| `ast.ts`         | Define AST node types: expressions form a tree of literals, operators, variable references, assignments, and blocks; programs are statement lists plus an optional tail. Pure type definitions.                                                                                                                                                                                                                |
+| `errors.ts`      | Define the structured diagnostic union and its user-facing formatter.                                                                                                                                                                                                                                                                                                                                          |
+| `result.ts`      | Define the `Result<T, E>` monad type used by every fallible stage. Pure type definitions.                                                                                                                                                                                                                                                                                                                      |
 
 ### The AST is a tree, not a flat list
 
 The ideal AST represents an expression as a tree whose shape encodes operator precedence and scope:
 
 ```
-Expression   = IntLiteral | BoolLiteral | BinaryOp | Comparison | LogicalOr | UnaryOp | VarRef | AssignExpression | Block
+Expression   = IntLiteral | BoolLiteral | BinaryOp | Comparison | LogicalOr | LogicalAnd | UnaryOp | VarRef | AssignExpression | Block
 IntLiteral   = { kind: "int"; value: number }
 BoolLiteral  = { kind: "bool"; value: boolean; position: number }
 BinaryOp     = { kind: "binop"; op: BinOp; left: Expression; right: Expression; position: number }
 Comparison   = { kind: "comparison"; op: CompOp; left: Expression; right: Expression; position: number }
 LogicalOr    = { kind: "logical_or"; left: Expression; right: Expression; position: number }
-UnaryOp      = { kind: "unary"; op: "-"; operand: Expression; position: number }
+LogicalAnd   = { kind: "logical_and"; left: Expression; right: Expression; position: number }
+UnaryOp      = { kind: "unary"; op: "-" | "!"; operand: Expression; position: number }
 VarRef       = { kind: "var"; name: string; position: number }
 AssignExpression = { kind: "assign"; target: VarRef; value: Expression; position: number }
 Block        = { kind: "block"; statements: Statement[]; tail: Expression | null; position: number }
@@ -71,7 +72,9 @@ LetStatement = { kind: "let"; name: string; mutable: boolean; initializer: Expre
 Program      = { statements: Statement[]; tail: Expression | null }
 ```
 
-`LogicalOr` is a distinct node kind rather than a `BinOp` case because its semantics differ from arithmetic in two ways: both operands must be booleans (an integer operand is a type mismatch, mirroring how arithmetic rejects booleans), and evaluation short-circuits — when the left side is true the right side is never evaluated. Keeping it a separate node keeps the evaluator's dispatch honest about which rules apply to which operator.
+`LogicalOr` and `LogicalAnd` are distinct node kinds rather than `BinOp` cases because their semantics differ from arithmetic in two ways: both operands must be booleans (an integer operand is a type mismatch, mirroring how arithmetic rejects booleans), and evaluation short-circuits — `||` skips the right side when the left is true, `&&` skips it when the left is false. Keeping them separate nodes keeps the evaluator's dispatch honest about which rules apply to which operator.
+
+`UnaryOp` carries either `-` (arithmetic negation, integer operand) or `!` (logical not, boolean operand). The two operators share one node kind because they share shape (one operand, one result) and differ only in the type rule the validator enforces per operator; the evaluator maps `!` over 1/0 values.
 
 `Comparison` is likewise a distinct node kind rather than a `BinOp` case because its type rule differs from arithmetic: ordering comparisons take integers on both sides, equality comparisons take two values of the same type, and the result is always a boolean. The rule is enforced statically by the validator (`checkComparison`); the evaluator only computes the numeric result. Comparisons are left-associative like every other level, so `1 < 2 < 3` parses as `(1 < 2) < 3` and fails validation with a type mismatch — chaining is not a language feature.
 
@@ -91,14 +94,16 @@ The ideal parser has one function per precedence level, each calling the next ti
 parseProgram      -> parse stmt* expr? (shared by top level and block bodies; stops at EOF / ')' / '}')
 parseLetStatement -> 'let' ['mut'] IDENT '=' expression ';'
 parseAssignStatement -> IDENT '=' expression ';'
-parseExpression   -> parse logical-or level (left-assoc ||), folding parseRelational
-parseRelational   -> parse relational level (left-assoc < <= > >= == !=), folding parseAdditive
+parseOr           -> parse logical-or level (left-assoc ||), folding parseAnd
+parseAnd          -> parse logical-and level (left-assoc &&), folding parseRelational
+parseRelational   -> parse relational level (left-assoc < <= > >= == !=), folding parseNot
+parseNot          -> parse unary-not level ('!' not | additive)
 parseAdditive     -> parse additive level (left-assoc + / -), folding parseTerm
 parseTerm         -> parse multiplicative level (left-assoc * /), folding parseFactor
 parseFactor       -> parse INT | TRUE | FALSE | IDENT | '-' factor | a grouped parseExpression delimited by `( )` or a block
 ```
 
-`||` sits at the lowest precedence: `true || false && ...`-style nesting puts `||` outermost once `&&` arrives, so `a || b + c` parses as `a || (b + c)`. Comparisons sit between arithmetic and `||`: `1 < 2 + 3` parses as `1 < (2 + 3)`, and `1 < 2 || 3 > 4` parses as `(1 < 2) || (3 > 4)`. Every level is left-associative, so `1 < 2 < 3` parses as `(1 < 2) < 3` — a type mismatch at validation, not a chained comparison.
+Logical operators sit at the lowest precedence, with `&&` binding tighter than `||`: `a || b && c` parses as `a || (b && c)`, matching C/JS/Rust. Comparisons sit between arithmetic and the logical levels: `1 < 2 + 3` parses as `1 < (2 + 3)`, and `1 < 2 || 3 > 4` parses as `(1 < 2) || (3 > 4)`. Unary not sits between comparisons and arithmetic: `!1 < 2` parses as `(!1) < 2`, and `!(1 < 2)` groups explicitly. Every binary level is left-associative, so `1 < 2 < 3` parses as `(1 < 2) < 3` — a type mismatch at validation, not a chained comparison.
 
 Grouping accepts either delimiter pair. The parser validates that each closer matches its opener — `)` closes `(`, `}` closes `{` — so `( 2 + 3 }` is rejected rather than silently accepted. Adding a third delimiter pair is a few new lexer tokens plus a branch in `parseFactor`.
 
@@ -106,7 +111,7 @@ This is the industry-standard structure for a small interpreter. It generalizes 
 
 ### Validation is its own module
 
-Validation lives in `validate.ts`, between parse and evaluate. It walks the AST with a binding table (`Map<string, BindingInfo>` mapping names to their inferred type and mutability flag) threaded through every call, mirroring the evaluator's execution order so validation sees exactly the names evaluation would see. It resolves every variable reference and every assignment target against the bindings in scope, infers every expression's type, and enforces every type rule statically: arithmetic and unary minus take integers, logical-or takes booleans, comparisons follow their per-operator rule, and an assignment writes a value of the same type into its target. Each diagnostic is positioned at the offending node. It never computes values: `1 / 0` passes validation and fails only when evaluated.
+Validation lives in `validate.ts`, between parse and evaluate. It walks the AST with a binding table (`Map<string, BindingInfo>` mapping names to their inferred type and mutability flag) threaded through every call, mirroring the evaluator's execution order so validation sees exactly the names evaluation would see. It resolves every variable reference and every assignment target against the bindings in scope, infers every expression's type, and enforces every type rule statically: arithmetic and unary minus take integers, the logical operators (`||`, `&&`, `!`) take booleans, comparisons follow their per-operator rule, and an assignment writes a value of the same type into its target. Each diagnostic is positioned at the offending node. It never computes values: `1 / 0` passes validation and fails only when evaluated.
 
 Because name resolution is static, the validator also catches forward references (`x + 1; let x = 1`) that an interpreter-only check would miss. Once closures exist, this pass is where name resolution must live anyway; it is the home for future static checks (duplicate bindings, unused names) without touching the evaluator.
 
@@ -116,9 +121,9 @@ Because name resolution is static, the validator also catches forward references
 
 Evaluation lives in `evaluator.ts`, separate from the lex → parse → validate orchestration in `interpreter.ts`. The evaluator walks the AST with an explicit environment parameter (`Map<string, Binding>`, where a binding carries a value and its mutability flag) threaded through every call, so future state (closures, functions) extends the binding type without reshaping the call chain. Because the validator has already enforced every type rule, the evaluator reports only runtime failures — division by zero today — each positioned at the offending node.
 
-**Values carry types, statically.** Every expression has a type inferred by the validator: an integer or a boolean. Booleans evaluate to 1 and 0 but are tracked as `bool`, so arithmetic rejects them (`true + true` is a type mismatch), unary minus rejects them, logical-or rejects non-boolean operands (`1 || true` is a type mismatch), comparisons follow their per-operator rule (`true < 1` and `1 == true` are type mismatches), and an assignment refuses to write a value of one type into a binding of another (`let mut x = 0; x = true` is a type mismatch). All of these surface as `validate` diagnostics before evaluation runs. The public API still returns a plain number; the type tracking is internal to the validator.
+**Values carry types, statically.** Every expression has a type inferred by the validator: an integer or a boolean. Booleans evaluate to 1 and 0 but are tracked as `bool`, so arithmetic rejects them (`true + true` is a type mismatch), unary minus rejects them, the logical operators reject non-boolean operands (`1 || true`, `1 && true`, and `!1` are type mismatches), comparisons follow their per-operator rule (`true < 1` and `1 == true` are type mismatches), and an assignment refuses to write a value of one type into a binding of another (`let mut x = 0; x = true` is a type mismatch). All of these surface as `validate` diagnostics before evaluation runs. The public API still returns a plain number; the type tracking is internal to the validator.
 
-**Logical-or short-circuits.** `a || b` evaluates `a` first; when `a` is true, `b` is never evaluated (`true || 1 / 0` succeeds). The result is always a boolean. The type-mismatch diagnostic is direction-aware: a bool expected where an int was found reads differently from an int expected where a bool was found, so each error names the rule that was broken.
+**Logical operators short-circuit.** `a || b` evaluates `a` first; when `a` is true, `b` is never evaluated (`true || 1 / 0` succeeds). `a && b` likewise skips `b` when `a` is false (`false && 1 / 0` succeeds). Both results are always booleans. The type-mismatch diagnostic is direction-aware: a bool expected where an int was found reads differently from an int expected where a bool was found, so each error names the rule that was broken.
 
 **Mutability is enforced at validation time.** A `let` statement binds with its own `mutable` flag; redeclaration replaces the binding wholesale, so the new flag wins. The validator checks that every assignment target is defined and mutable before any code runs. The evaluator re-checks the same rule at store time — the two checks must stay in sync, and consolidating them into one shared helper is the obvious cleanup if either branch ever changes.
 
@@ -145,8 +150,7 @@ Evaluation lives in `evaluator.ts`, separate from the lex → parse → validate
 ## Future Work
 
 1. **Consolidate the defined-and-mutable rule into one shared helper.** The rule (target is declared, mutable, and of the same type as the assigned value) is implemented in `validate.ts` and re-implemented defensively in `evaluator.ts`; the two copies must stay in sync. A single helper in a leaf module (or in `errors.ts`) used by both stages removes the duplication while keeping the evaluator safe for consumers who bypass validation.
-2. **Add `&&` (logical-and).** It belongs at the same precedence level as `||` (or one level tighter, per language design choice), reuses the `LogicalOr` node pattern (a distinct node kind with short-circuiting evaluation and bool-only operands), and makes the current `parseExpression` level a general logical-operator level.
-3. **Add function definitions and calls** (`fn name(args) { ... }`), extending the binding's value from a plain number to a value type that can carry closures. The environment parameter threaded through the evaluator exists precisely so this change is additive.
-4. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
-5. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
-6. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.
+2. **Add function definitions and calls** (`fn name(args) { ... }`), extending the binding's value from a plain number to a value type that can carry closures. The environment parameter threaded through the evaluator exists precisely so this change is additive.
+3. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
+4. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
+5. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.

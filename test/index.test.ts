@@ -308,12 +308,24 @@ describe("interpretTuff", () => {
     }
   });
 
-  test("mixes logical and and or left-associatively", () => {
+  test("binds logical and tighter than logical or", () => {
+    // false || (true && false) -> false
     expect(interpretTuff("false || true && false")).toEqual({
       ok: true,
       value: 0,
     });
+    // (true && false) || true -> true
     expect(interpretTuff("true && false || true")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    // true || (false && false) -> true
+    expect(interpretTuff("true || false && false")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    // (false && true) || true -> true
+    expect(interpretTuff("false && true || true")).toEqual({
       ok: true,
       value: 1,
     });

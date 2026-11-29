@@ -46,7 +46,7 @@ function advance(cursor: Cursor): void {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := relational (('||' | '&&') relational)*`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -102,7 +102,7 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
     peek(cursor).type !== "RPAREN" &&
     peek(cursor).type !== "RBRACE"
   ) {
-    const expression = parseExpression(cursor, null);
+    const expression = parseOr(cursor, null);
     if (!expression.ok) {
       return expression;
     }
@@ -176,7 +176,7 @@ function parseLetStatement(cursor: Cursor): Result<LetStatement, TuffError> {
     };
   }
   advance(cursor);
-  const initializer = parseExpression(cursor, null);
+  const initializer = parseOr(cursor, null);
   if (!initializer.ok) {
     return initializer;
   }
@@ -216,7 +216,7 @@ function parseAssignStatement(cursor: Cursor): Result<Statement, TuffError> {
   const target = peek(cursor);
   advance(cursor);
   advance(cursor); // consume '='
-  const value = parseExpression(cursor, null);
+  const value = parseOr(cursor, null);
   if (!value.ok) {
     return value;
   }
@@ -249,14 +249,50 @@ function parseAssignStatement(cursor: Cursor): Result<Statement, TuffError> {
 }
 
 /**
- * Parses a logical expression: `relational (('||' | '&&') relational)*`, left-associative.
+ * Parses a logical-or expression: `and ('||' and)*`, left-associative.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this expression, for error messages.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Combines relational expressions with `||` and `&&` at the lowest precedence level.
+ * @purpose Combines logical-and expressions with `||` at the lowest precedence level.
  */
-function parseExpression(
+function parseOr(
+  cursor: Cursor,
+  precedingOp: "+" | "-" | "*" | "/" | null,
+): Result<Expression, TuffError> {
+  let left = parseAnd(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (peek(cursor).type === "LOGICAL_OR") {
+    const opToken = peek(cursor);
+    advance(cursor);
+    const right = parseAnd(cursor, null);
+    if (!right.ok) {
+      return right;
+    }
+    left = {
+      ok: true,
+      value: {
+        kind: "logical_or",
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return left;
+}
+
+/**
+ * Parses a logical-and expression: `relational ('&&' relational)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines relational expressions with `&&` between `||` and comparisons.
+ */
+function parseAnd(
   cursor: Cursor,
   precedingOp: "+" | "-" | "*" | "/" | null,
 ): Result<Expression, TuffError> {
@@ -264,10 +300,7 @@ function parseExpression(
   if (!left.ok) {
     return left;
   }
-  while (
-    peek(cursor).type === "LOGICAL_OR" ||
-    peek(cursor).type === "LOGICAL_AND"
-  ) {
+  while (peek(cursor).type === "LOGICAL_AND") {
     const opToken = peek(cursor);
     advance(cursor);
     const right = parseRelational(cursor, null);
@@ -276,20 +309,12 @@ function parseExpression(
     }
     left = {
       ok: true,
-      value:
-        opToken.type === "LOGICAL_OR"
-          ? {
-              kind: "logical_or",
-              left: left.value,
-              right: right.value,
-              position: opToken.position,
-            }
-          : {
-              kind: "logical_and",
-              left: left.value,
-              right: right.value,
-              position: opToken.position,
-            },
+      value: {
+        kind: "logical_and",
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
     };
   }
   return left;
@@ -526,7 +551,7 @@ function parseFactor(
   }
   if (token.type === "LPAREN") {
     advance(cursor);
-    const inner = parseExpression(cursor, null);
+    const inner = parseOr(cursor, null);
     if (!inner.ok) {
       return inner;
     }
