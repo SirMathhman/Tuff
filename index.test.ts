@@ -26,6 +26,10 @@ describe("interpretTuff", () => {
     expect(interpretTuff("2 + 3 * 4")).toEqual({ ok: true, value: 14 });
   });
 
+  test("honors parentheses", () => {
+    expect(interpretTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
+  });
+
   test("performs integer division", () => {
     expect(interpretTuff("10 / 3")).toEqual({ ok: true, value: 3 });
   });
