@@ -297,9 +297,31 @@ impl<'l> Checker<'l> {
         self.fx.scopes.pop();
     }
 
+    /// A union-typed local whose facts rule out every linear member holds nothing that must be consumed.
+    pub fn nonlinear_in_env(&mut self, env: &Env, id: LocalId) -> bool {
+        let Some(li) = self.fx.locals.get(&id).cloned() else { return false };
+        let Ty::Union(ms) = li.ty.base().clone() else { return false };
+        let ver = env.ver.get(&id).copied().unwrap_or(0);
+        let key = Key::Local(id, ver);
+        let tag = self.ctx.lin(Key::Call("#tag".into(), vec![key]), Some((0, ms.len() as i128 - 1)));
+        for (i, m) in ms.iter().enumerate() {
+            if self.is_linear(m) {
+                let goal = sv::ne(&tag, &Lin::constant(i as i128));
+                if self.ctx.prove(&env.facts, &goal) != Verdict::Proved {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub fn check_consumed(&mut self, id: LocalId) {
         let li = self.local_info(id);
         if self.fx.env.moved.contains_key(&id) || !self.fx.env.inited.contains(&id) {
+            return;
+        }
+        let env = self.fx.env.clone();
+        if self.nonlinear_in_env(&env, id) {
             return;
         }
         let consumer = self.linear_consumer(&li.ty);

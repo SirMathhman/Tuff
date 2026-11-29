@@ -1,0 +1,3 @@
+// expect-error: T0009
+fn f(p : *[I32]) : Void => { let x : [I32] = *p; };
+0

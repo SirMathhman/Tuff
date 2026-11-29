@@ -1,0 +1,3 @@
+// expect-error: L0003
+let s = "abc;
+0

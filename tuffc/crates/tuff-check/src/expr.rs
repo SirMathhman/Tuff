@@ -35,7 +35,15 @@ impl<'l> Checker<'l> {
                 return t;
             }
         }
-        self.expr_inner(e, expect)
+        self.depth += 1;
+        if self.depth > 1500 {
+            self.depth -= 1;
+            self.err("T0017", e.span, &[("expr", self.snippet(e.span)), ("detail", "this expression is nested too deeply".into())]);
+            return TExpr::err(e.span);
+        }
+        let r = self.expr_inner(e, expect);
+        self.depth -= 1;
+        r
     }
 
     fn expr_inner(&mut self, e: &Expr, expect: Option<&Ty>) -> TExpr {
@@ -434,6 +442,11 @@ impl<'l> Checker<'l> {
         if lt.ty.is_err() || rt.ty.is_err() {
             return TExpr::err(span);
         }
+        let lt = if let Ty::Union(_) = lt.ty.base() { self.narrow_union(lt, span) } else { lt };
+        let rt = if let Ty::Union(_) = rt.ty.base() { self.narrow_union(rt, span) } else { rt };
+        if lt.ty.is_err() || rt.ty.is_err() {
+            return TExpr::err(span);
+        }
         if !self.ty_eq_base(&lt.ty, &rt.ty) {
             self.t0001(rt.span, &lt.ty, &rt.ty, "operands of a comparison must have the same type");
             return TExpr::err(span);
@@ -484,6 +497,13 @@ impl<'l> Checker<'l> {
         if lt.ty.is_err() || rt.ty.is_err() {
             return TExpr::err(span);
         }
+        let lt = if let Ty::Union(_) = lt.ty.base() { self.narrow_union(lt, span) } else { lt };
+        let rt = if let Ty::Union(_) = rt.ty.base() { self.narrow_union(rt, span) } else { rt };
+        if lt.ty.is_err() || rt.ty.is_err() {
+            return TExpr::err(span);
+        }
+        // an owning pointer (a `then` wrapper around a pointer) is used like the pointer
+        let lt = if self.wrapper_is_ptr(&lt.ty) && matches!(op, BinOp::Add | BinOp::Sub) { self.unwrap_wrapper(lt) } else { lt };
         // pointer arithmetic
         if matches!(lt.ty.base(), Ty::Ptr { .. }) && matches!(op, BinOp::Add | BinOp::Sub) {
             return self.ptr_add(op, lt, rt, span);
@@ -818,6 +838,7 @@ impl<'l> Checker<'l> {
         self.push_scope();
         let mut stmts = Vec::new();
         let mut warned_dead = false;
+        let loan_mark = self.fx.temp_loans.len();
         for s in &b.stmts {
             if self.fx.env.dead && !warned_dead {
                 warned_dead = true;
@@ -825,6 +846,8 @@ impl<'l> Checker<'l> {
             }
             let mut ts = self.stmt(s);
             stmts.append(&mut ts);
+            // borrows created by a statement's temporaries end with the statement
+            self.fx.temp_loans.truncate(loan_mark);
         }
         let tail = b.tail.as_ref().map(|t| {
             if self.fx.env.dead && !warned_dead {
@@ -940,6 +963,9 @@ impl<'l> Checker<'l> {
 
     fn let_simple(&mut self, name: &str, name_span: Span, l: &LetStmt, declared: Option<Ty>) -> Vec<TStmt> {
         let mut init = None;
+        if let (Some(d), Some(t)) = (&declared, &l.ty) {
+            self.require_sized(d, t.span);
+        }
         let mut ty = declared.clone().unwrap_or(Ty::Err);
         if let Some(i) = &l.init {
             let te = self.expr(i, declared.as_ref());
@@ -1048,7 +1074,8 @@ impl<'l> Checker<'l> {
             _ => self.check_assignable(&pe, place.span),
         }
         if let Some(r) = root {
-            self.check_access(r, Access::Write, place.span);
+            let path = self.place_path(&pe);
+            self.check_access_path(r, path, Access::Write, place.span);
         }
         // new facts
         match &pe.kind {
@@ -1204,7 +1231,19 @@ impl<'l> Checker<'l> {
             for (k, v) in &e.moved {
                 // a linear value counts as consumed only when every branch consumed it
                 let linear = self.fx.locals.get(k).map(|l| self.is_linear(&l.ty)).unwrap_or(false);
-                if !linear || live.iter().all(|(o, _)| o.moved.contains_key(k)) {
+                let mut consumed_everywhere = live.iter().all(|(o, _)| o.moved.contains_key(k));
+                if linear && !consumed_everywhere {
+                    // branches that did not consume it are fine when the facts rule out its linear members
+                    let mut all_ok = true;
+                    for (o, _) in &live {
+                        if !o.moved.contains_key(k) && !self.nonlinear_in_env(o, *k) {
+                            all_ok = false;
+                            break;
+                        }
+                    }
+                    consumed_everywhere = all_ok;
+                }
+                if !linear || consumed_everywhere {
                     merged.moved.insert(*k, *v);
                 }
             }
@@ -1218,7 +1257,8 @@ impl<'l> Checker<'l> {
 
     fn if_expr(&mut self, cond: &Expr, then: &Expr, els: Option<&Expr>, span: Span, expect: Option<&Ty>) -> TExpr {
         let (ct, cf) = self.cond_expr(cond);
-        self.redundant_guard(&cf, cond.span, true);
+        let tracked = ct.form.is_some() || ct.term.is_some();
+        self.redundant_guard(&cf, cond.span, tracked);
         let base = self.fx.env.clone();
         let nbase = base.facts.len();
         let _ = nbase;
@@ -1343,7 +1383,8 @@ impl<'l> Checker<'l> {
         let head = self.fx.env.clone();
         let (ct, cf) = self.cond_expr(cond);
         let literal_true = matches!(cond.kind, ExprKind::Bool(true));
-        self.redundant_guard(&cf, cond.span, !matches!(cond.kind, ExprKind::Bool(_)));
+        let tracked = ct.form.is_some() || ct.term.is_some();
+        self.redundant_guard(&cf, cond.span, tracked && !matches!(cond.kind, ExprKind::Bool(_)));
         let after_cond = self.fx.env.clone();
         self.add_fact(cf.clone());
         let depth = self.fx.linear_scopes.len();

@@ -1,0 +1,2 @@
+entry: main
+expect-error: O0007

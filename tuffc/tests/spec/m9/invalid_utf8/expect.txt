@@ -1,0 +1,2 @@
+entry: main
+expect-error: L0001

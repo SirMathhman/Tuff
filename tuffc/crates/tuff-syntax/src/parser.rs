@@ -1134,3 +1134,68 @@ mod example_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod fuzz_tests {
+    use super::*;
+
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 >> 33
+        }
+    }
+
+    const SEEDS: &[&str] = &[
+        "fn add(a : I32, b : I32 < 100) : I32 => a + b; let x = add(1, 2); x",
+        "struct P { x : I32, y : I32 } let p = P { x : 1, y : 2 }; match (p) { case P { x } => x; }",
+        "let { a, b as c } = lib::util { n : 7 }; trait Show satisfies Point as { show : f };",
+        "fn f[T : Show & Eq](x : *list mut T) : *x I32 => { loop { break x; } };",
+        "let f = (x : I32) => { while (x < 3) x = x + 1; unsafe { *(&a + 1) } };",
+    ];
+
+    /// The parser must never panic or hang on malformed input.
+    #[test]
+    fn mutated_programs_never_panic() {
+        let mut rng = Lcg(0xFEED);
+        let alphabet: Vec<char> = "(){}[];:,.=<>!&|*+-/%\"'#abcxyzI320 \n_".chars().collect();
+        for seed in SEEDS {
+            let base: Vec<char> = seed.chars().collect();
+            for _ in 0..300 {
+                let mut s = base.clone();
+                for _ in 0..(1 + rng.next() % 4) {
+                    let i = (rng.next() as usize) % s.len().max(1);
+                    match rng.next() % 3 {
+                        0 => {
+                            s.remove(i.min(s.len() - 1));
+                        }
+                        1 => s.insert(i, alphabet[(rng.next() as usize) % alphabet.len()]),
+                        _ => {
+                            let n = s.len();
+                            s[i.min(n - 1)] = alphabet[(rng.next() as usize) % alphabet.len()];
+                        }
+                    }
+                    if s.is_empty() {
+                        s.push(' ');
+                    }
+                }
+                let mut d = Vec::new();
+                let _ = parse_module(0, &s, &mut d);
+            }
+        }
+    }
+
+    #[test]
+    fn random_token_soup_never_panics() {
+        let mut rng = Lcg(42);
+        let words = ["fn", "let", "mut", "if", "else", "while", "loop", "match", "case", "(", ")", "{", "}", "[", "]", ";", ":", ",", "=>", "=", "I32", "x", "1", "<", ">", "&&", "*", "&", "is", "as", "then", "in", "out", "trait", "satisfies", "struct", "type"];
+        for _ in 0..2000 {
+            let n = 1 + rng.next() % 40;
+            let src: String = (0..n).map(|_| words[(rng.next() as usize) % words.len()]).collect::<Vec<_>>().join(" ");
+            let chars: Vec<char> = src.chars().collect();
+            let mut d = Vec::new();
+            let _ = parse_module(0, &chars, &mut d);
+        }
+    }
+}

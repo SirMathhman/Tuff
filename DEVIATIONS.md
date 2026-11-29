@@ -17,3 +17,14 @@ folded into SPECIFICATION-v0.1.0-2.md.
 12. Facts at join points are the disjunction of each live branch's new facts plus equalities for locals assigned in either branch (the spec is silent).
 13. Closures capture by copy/move only; assigning to a captured variable is an error.
 14. `.length` of a runtime-length array behind a pointer is not available at run time (only constant-length arrays, slices and strings).
+15. Module inputs (`in let`): one module instance per distinct set of inputs, and an instance is shared only when all inputs are compile-time constants that compare equal (or equal types). The spec's runtime `Eq` comparison of arbitrary values is not implemented; a non-constant input always creates a new instance. An `in` borrow must have origin `global`; module-level bindings count as `global`.
+16. Top-level `let` bindings that no function, type, or trait mentions are locals of the entry's init code (so moves and borrows apply to them); the others are C globals.
+17. Shape inference of value generics (`[L : USize](n : 4 * L)`) is solved arithmetically (`mk(12)` infers L = 3) instead of unifying syntactically as FN-6 says; an argument that does not divide evenly gives T0004. Array lengths (`[T; L]`) are matched the same way.
+18. Value generics that are used as run-time values must be compile-time constants (T0004 otherwise); non-constant ones may be used in types only.
+19. A constant scrutinee of `match` is treated as an unknown value of its type, so `match (true) { case true => 1; }` is non-exhaustive (T0002), as in the spec's acceptance table.
+20. A union-typed local holds nothing that must be consumed on a path where the facts rule out its linear members (so `if (p != 0) { ...; free(p); }` accepts, matching LIN-5's reference pattern).
+21. Loans record a field path; borrows of different fields of the same root do not conflict (the spec's BOR-2 does not say). Calls conflict per whole global (BOR-6), using the transitive set of globals a function reads or writes.
+22. Spec §9's loop examples `while (i < 10) i = i + 2` and the OBL-2 reject example `if (b != 0) a / b` are not errors under the specified solver (the guards prove the obligations); the suite uses genuinely unprovable variants instead.
+23. Compile-time evaluation depth is limited to 3000 calls and 1,000,000 steps (R0008); type-expression nesting to 300 and expression nesting to 1500, to keep recursive definitions from overflowing the stack.
+24. Types in function bodies produce no diagnostics for floats: float comparisons give no facts, float refinements are not reasoned about, and `F64 as I32` always fails with R0007.
+25. `Type`-returning functions exist only at compile time (no body is emitted).

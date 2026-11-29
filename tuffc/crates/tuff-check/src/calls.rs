@@ -105,10 +105,14 @@ impl<'l> Checker<'l> {
         let mut params = Vec::new();
         for p in &decl.params {
             let ty = self.eval_ty(&p.ty);
+            if !decl.mods.is_extern {
+                self.require_sized(&ty, p.ty.span);
+            }
             self.declare_local(&p.name, ty.clone(), false, p.span, false);
             params.push((p.name.clone(), ty));
         }
         let ret = self.eval_ty(&decl.ret);
+        self.require_sized(&ret, decl.ret.span);
         if self.has_inferred_origin(&ret) {
             let ts = self.show_ty(&ret);
             let pointee = ts.trim_start_matches('*').trim_start_matches("mut ").to_string();
@@ -345,6 +349,16 @@ impl<'l> Checker<'l> {
         if let Some(&i) = self.fns[fid].insts.get(&key) {
             return i;
         }
+        // type arguments that keep growing mean an infinite instantiation (T0006)
+        let too_big = binds.iter().any(|(_, b)| matches!(b, GBind::Ty(t) if ty_nodes(t, 400) > 300));
+        if too_big {
+            let n = self.fns[fid].decl.name.clone();
+            self.err("T0006", span, &[("fn", n)]);
+            let idx = self.out.fns.len();
+            let name = format!("f{}_{}", idx, self.fns[fid].decl.name);
+            self.out.fns.push(TFn { name, params: Vec::new(), ret: Ty::Void, body: None, extern_sym: None });
+            return idx;
+        }
         let idx = self.out.fns.len();
         let name = format!("f{}_{}", idx, self.fns[fid].name);
         let decl = self.fns[fid].decl.clone();
@@ -577,13 +591,21 @@ impl<'l> Checker<'l> {
         for (a, k) in args.iter().zip(kinds.iter()) {
             match k {
                 GKind::Type(_) => explicit.push(GBind::Ty(self.eval_ty(a))),
-                GKind::Value(_) => {
+                GKind::Value(bound) => {
+                    let declared = {
+                        let mut f = Fx::new(self.fns[fid].module);
+                        f.no_obligations = true;
+                        let saved = std::mem::replace(&mut self.fx, f);
+                        let t = self.eval_ty(bound);
+                        self.fx = saved;
+                        t
+                    };
                     let saved = self.fx.no_obligations;
                     self.fx.no_obligations = true;
-                    let te = self.expr(a, None);
+                    let te = self.expr(a, Some(&declared));
                     self.fx.no_obligations = saved;
                     match te.term {
-                        Some(l) => explicit.push(GBind::Val(te.ty.base().clone(), l)),
+                        Some(l) => explicit.push(GBind::Val(declared.base().clone(), l)),
                         None => {
                             self.err("T0017", a.span, &[("expr", self.snippet(a.span)), ("detail", "expected a value argument".into())]);
                             return None;
@@ -913,6 +935,14 @@ impl<'l> Checker<'l> {
                     let t = self.expr(a, hint.as_ref());
                     t
                 };
+                let te = if matches!(te.ty.base(), Ty::Union(_)) && !matches!(pty.base(), Ty::Union(_)) {
+                    match self.try_narrow_union(te) {
+                        Ok(n) => n,
+                        Err(orig) => orig,
+                    }
+                } else {
+                    te
+                };
                 if !te.ty.is_err() && !te.ty.is_never() {
                     if !self.unify(pty, &te.ty, &mut infer) {
                         // leave the mismatch to the coercion below
@@ -1086,12 +1116,12 @@ impl<'l> Checker<'l> {
         t.base().clone()
     }
 
-    pub fn arg_borrows(&self, a: &TExpr) -> Vec<(Root, bool)> {
+    pub fn arg_borrows(&self, a: &TExpr) -> Vec<(Root, bool, Vec<usize>)> {
         let mut v = a.borrows.clone();
         if let TKind::Local(id) = &a.kind {
             for l in self.fx.env.loans.iter().filter(|l| l.holder == Some(*id)) {
                 if let Some(r) = l.root {
-                    v.push((r, l.mutable));
+                    v.push((r, l.mutable, l.path.clone()));
                 }
             }
         }
@@ -1476,4 +1506,27 @@ fn collect_bound(e: &Expr, out: &mut HashSet<String>) {
     for s in subs {
         collect_bound(s, out);
     }
+}
+
+/// Number of nodes in a type, counting stops once `limit` is exceeded.
+pub fn ty_nodes(t: &Ty, limit: usize) -> usize {
+    fn go(t: &Ty, n: &mut usize, limit: usize) {
+        *n += 1;
+        if *n > limit {
+            return;
+        }
+        match t {
+            Ty::Adt(_, a) | Ty::Tuple(a) | Ty::Union(a) | Ty::Dyn(_, a) => a.iter().for_each(|x| go(x, n, limit)),
+            Ty::Array(e, _) | Ty::Slice(e) | Ty::Refined(e, _) | Ty::TypeVal(e) => go(e, n, limit),
+            Ty::Ptr { inner, .. } => go(inner, n, limit),
+            Ty::FnPtr(p, r) | Ty::Callable(p, r) => {
+                p.iter().for_each(|x| go(x, n, limit));
+                go(r, n, limit);
+            }
+            _ => {}
+        }
+    }
+    let mut n = 0;
+    go(t, &mut n, limit);
+    n
 }

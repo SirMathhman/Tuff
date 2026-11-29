@@ -50,7 +50,7 @@ impl<'l> Checker<'l> {
             return;
         }
         self.modules[m].state = ModState::Initializing;
-        self.process_satisfies(m);
+        self.process_satisfies_deep(m);
         self.match_expect_actual(m);
         let stmts = self.modules[m].stmts.clone();
         let mut fx = Fx::new(m);
@@ -85,6 +85,21 @@ impl<'l> Checker<'l> {
         self.check_linear_from(0);
         self.fx = saved;
         self.modules[m].state = ModState::Initialized;
+    }
+
+    /// Satisfactions are global facts: process those of every imported module first.
+    fn process_satisfies_deep(&mut self, m: usize) {
+        if self.modules[m].satisfies_done {
+            return;
+        }
+        self.modules[m].satisfies_done = true;
+        let deps: Vec<usize> = self.modules[m].imports.iter().map(|(b, _, _)| *b).collect();
+        for d in deps {
+            if self.modules[d].in_params.is_empty() {
+                self.process_satisfies_deep(d);
+            }
+        }
+        self.process_satisfies(m);
     }
 
     fn init_stmt(&mut self, m: usize, st: &Stmt) {
@@ -314,13 +329,13 @@ impl<'l> Checker<'l> {
                 args.push((pname.clone(), Arg::Ty(t)));
             } else {
                 let te = self.expr(e, Some(&declared));
-                let te = self.coerce(te, &declared, e.span);
-                self.consume(&te);
                 if let Ty::Ptr { origin, .. } = te.ty.base() {
                     if *origin != Origin::Global && self.fx.unsafe_depth == 0 {
                         self.err("O0007", e.span, &[("name", pname.clone())]);
                     }
                 }
+                let te = self.coerce(te, &declared, e.span);
+                self.consume(&te);
                 match te.term.as_ref().and_then(|t| t.as_const()) {
                     Some(c) => key.push(format!("c{c}")),
                     None => key.push(format!("u{}", self.modules.len() + args.len())),

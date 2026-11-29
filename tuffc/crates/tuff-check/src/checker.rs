@@ -78,6 +78,7 @@ pub struct ModuleData {
     pub is_common_only: bool,
     pub has_platform_part: bool,
     pub used_names: HashSet<String>,
+    pub satisfies_done: bool,
 }
 
 pub struct FnDef {
@@ -176,6 +177,8 @@ pub struct Loan {
     pub root: Option<Root>,
     pub mutable: bool,
     pub span: Span,
+    /// Field path from the root (borrows of different fields do not conflict).
+    pub path: Vec<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -292,6 +295,7 @@ pub struct Checker<'l> {
     pub fn_effects: HashMap<usize, (HashSet<usize>, HashSet<usize>)>,
     pub inst_cache: Vec<(usize, Vec<String>, usize)>,
     pub fn_total: HashMap<usize, Result<(), String>>,
+    pub depth: u32,
     pub total_stack: Vec<usize>,
     pub total_reason: Option<String>,
 }
@@ -332,6 +336,7 @@ impl<'l> Checker<'l> {
             fn_effects: HashMap::new(),
             inst_cache: Vec::new(),
             fn_total: HashMap::new(),
+            depth: 0,
             total_stack: Vec::new(),
             total_reason: None,
         }
@@ -423,6 +428,7 @@ impl<'l> Checker<'l> {
             is_common_only: common_only,
             has_platform_part: !common_only,
             used_names: HashSet::new(),
+            satisfies_done: false,
         });
         for (_, sp) in bad_expects {
             self.err("X0005", sp, &[]);
@@ -608,6 +614,7 @@ impl<'l> Checker<'l> {
             is_common_only: b.is_common_only,
             has_platform_part: b.has_platform_part,
             used_names: HashSet::new(),
+            satisfies_done: false,
         };
         self.modules.push(md);
         self.init_stack.push(n);
@@ -784,6 +791,23 @@ impl<'l> Checker<'l> {
                 let facts = self.fx.env.facts.clone();
                 self.ctx.prove(&facts, &goal) == sv::Verdict::Proved
             }
+        }
+    }
+
+    /// Unsized types cannot be used by value (spec T0009).
+    pub fn require_sized(&mut self, t: &Ty, span: Span) {
+        let bad = match t {
+            Ty::Refined(b, _) => {
+                let b = (**b).clone();
+                return self.require_sized(&b, span);
+            }
+            Ty::Str | Ty::CStr | Ty::Slice(_) | Ty::Callable(..) | Ty::Dyn(..) => true,
+            Ty::Array(_, Len::Term(_)) => true,
+            _ => false,
+        };
+        if bad {
+            let ts = self.show_ty(t);
+            self.err("T0009", span, &[("type", ts)]);
         }
     }
 
@@ -987,6 +1011,7 @@ impl<'l> Checker<'l> {
             let mut fs = Vec::new();
             for f in &fields {
                 let t = self.eval_ty(&f.ty);
+                self.require_sized(&t, f.ty.span);
                 if self.has_inferred_origin(&t) {
                     let ts = self.show_ty(&t);
                     let pointee = ts.trim_start_matches('*').trim_start_matches("mut ").to_string();
@@ -1082,6 +1107,25 @@ impl<'l> Checker<'l> {
     }
 
     pub fn eval_ty(&mut self, e: &Expr) -> Ty {
+        // recursive definitions (aliases, type-level calls) must not overflow the stack
+        self.depth += 1;
+        if self.depth > 300 {
+            self.depth -= 1;
+            self.err("T0017", e.span, &[("expr", self.snippet(e.span)), ("detail", "this type is too deeply nested or defined recursively".into())]);
+            return Ty::Err;
+        }
+        let r = self.eval_ty_inner(e);
+        self.depth -= 1;
+        if crate::calls::ty_nodes(&r, 400) > 300 {
+            // runaway growth: an infinite instantiation
+            let f = self.fx.fn_name.clone();
+            self.err("T0006", e.span, &[("fn", f)]);
+            return Ty::Err;
+        }
+        r
+    }
+
+    fn eval_ty_inner(&mut self, e: &Expr) -> Ty {
         match &e.kind {
             ExprKind::Path(segs) => self.ty_path(e, segs, &[]),
             ExprKind::GArgs(base, args) => match &base.kind {

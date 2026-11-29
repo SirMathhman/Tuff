@@ -1,0 +1,3 @@
+// expect-error: T0009
+fn f(s : [I32]) : Void => ();
+0

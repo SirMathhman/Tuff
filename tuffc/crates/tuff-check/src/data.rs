@@ -301,6 +301,22 @@ impl<'l> Checker<'l> {
         (place, vec![stmt])
     }
 
+    /// Narrow a union to the member the facts prove, if any.
+    pub fn try_narrow_union(&mut self, te: TExpr) -> Result<TExpr, TExpr> {
+        let Ty::Union(ms) = te.ty.base().clone() else { return Err(te) };
+        let (place, pre) = self.spill_place(te.clone(), "narrow");
+        if let Some(tag) = self.tag_term(&place, ms.len()) {
+            for i in 0..ms.len() {
+                let g = sv::eq(&tag, &Lin::constant(i as i128));
+                if self.holds(&g) {
+                    let m = self.union_get(place, i, &ms);
+                    return Ok(self.wrap_pre(pre, m));
+                }
+            }
+        }
+        Err(te)
+    }
+
     pub fn narrow_union(&mut self, te: TExpr, span: Span) -> TExpr {
         let Ty::Union(ms) = te.ty.base().clone() else { return te };
         let (place, pre) = self.spill_place(te, "narrow");
@@ -1177,9 +1193,12 @@ impl<'l> Checker<'l> {
         }
         let root = self.place_root(&place);
         if let Some(r) = root {
-            self.check_access(r, if mutable { Access::MutBorrow } else { Access::SharedBorrow }, span);
+            let path = self.place_path(&place);
+            self.check_access_path(r, path, if mutable { Access::MutBorrow } else { Access::SharedBorrow }, span);
         }
         let origin = match root {
+            // module-level bindings live for the whole program
+            Some(Root::Local(id)) if self.in_init() && self.local_info(id).depth <= 1 => Origin::Global,
             Some(Root::Local(id)) => Origin::Named(self.local_info(id).name),
             Some(Root::Global(_)) => Origin::Global,
             None => match &place.kind {
@@ -1191,8 +1210,8 @@ impl<'l> Checker<'l> {
             },
         };
         let borrows = self.place_borrows(&place, mutable);
-        for (r, m) in &borrows {
-            self.fx.temp_loans.push(Loan { holder: None, root: Some(*r), mutable: *m, span });
+        for (r, m, path) in &borrows {
+            self.fx.temp_loans.push(Loan { holder: None, root: Some(*r), mutable: *m, span, path: path.clone() });
         }
         // a mutable borrow may change the place: facts about it no longer hold
         if mutable {

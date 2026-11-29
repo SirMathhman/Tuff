@@ -24,7 +24,7 @@ pub struct TExpr {
     /// Checker-only: the value as a formula (Booleans).
     pub form: Option<Formula>,
     /// Checker-only: loans this value holds (borrow-typed values).
-    pub borrows: Vec<(Root, bool)>,
+    pub borrows: Vec<(Root, bool, Vec<usize>)>,
 }
 
 impl TExpr {

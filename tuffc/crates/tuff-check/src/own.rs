@@ -19,8 +19,24 @@ impl<'l> Checker<'l> {
         }
     }
 
-    /// Check an access to `root` against live loans (spec BOR-2, BOR-3).
+    pub fn place_path(&self, te: &TExpr) -> Vec<usize> {
+        match &te.kind {
+            TKind::Field(b, i) => {
+                let mut p = self.place_path(b);
+                p.push(*i);
+                p
+            }
+            TKind::UnionGet { value: b, .. } | TKind::Wrap(b) => self.place_path(b),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn check_access(&mut self, root: Root, access: Access, span: Span) {
+        self.check_access_path(root, Vec::new(), access, span)
+    }
+
+    /// Check an access to a part of `root` against live loans (spec BOR-2, BOR-3).
+    pub fn check_access_path(&mut self, root: Root, path: Vec<usize>, access: Access, span: Span) {
         if self.fx.unsafe_depth > 0 || self.fx.sig_mode || self.fx.no_obligations {
             return;
         }
@@ -28,6 +44,11 @@ impl<'l> Checker<'l> {
         let mut found: Option<Loan> = None;
         for l in self.fx.env.loans.iter().chain(self.fx.temp_loans.iter()) {
             if l.root != Some(root) || !self.loan_live(l, pos) {
+                continue;
+            }
+            // borrows of unrelated fields do not conflict
+            let n = l.path.len().min(path.len());
+            if l.path[..n] != path[..n] {
                 continue;
             }
             let conflicts = match access {
@@ -94,14 +115,14 @@ impl<'l> Checker<'l> {
     }
 
     /// Loans a borrow of this place holds: its root, or what the pointer it goes through holds.
-    pub fn place_borrows(&self, te: &TExpr, mutable: bool) -> Vec<(Root, bool)> {
+    pub fn place_borrows(&self, te: &TExpr, mutable: bool) -> Vec<(Root, bool, Vec<usize>)> {
         if let Some(r) = self.place_root(te) {
-            return vec![(r, mutable)];
+            return vec![(r, mutable, self.place_path(te))];
         }
         match &te.kind {
             TKind::Field(b, _) | TKind::UnionGet { value: b, .. } | TKind::Wrap(b) => self.place_borrows(b, mutable),
             TKind::Deref(b) => match &b.kind {
-                TKind::Local(id) => self.fx.env.loans.iter().filter(|l| l.holder == Some(*id)).filter_map(|l| l.root.map(|r| (r, l.mutable && mutable))).collect(),
+                TKind::Local(id) => self.fx.env.loans.iter().filter(|l| l.holder == Some(*id)).filter_map(|l| l.root.map(|r| (r, l.mutable && mutable, l.path.clone()))).collect(),
                 _ => b.borrows.clone(),
             },
             _ => Vec::new(),
@@ -113,8 +134,8 @@ impl<'l> Checker<'l> {
             return;
         }
         let mut loans: Vec<Loan> = Vec::new();
-        for (root, mutable) in &te.borrows {
-            loans.push(Loan { holder: Some(holder), root: Some(*root), mutable: *mutable, span: te.span });
+        for (root, mutable, path) in &te.borrows {
+            loans.push(Loan { holder: Some(holder), root: Some(*root), mutable: *mutable, span: te.span, path: path.clone() });
         }
         // copying a borrow-holding local copies its loans
         if let TKind::Local(src) = &te.kind {
@@ -142,7 +163,8 @@ impl<'l> Checker<'l> {
         }
         match self.place_root(te) {
             Some(Root::Local(id)) => {
-                self.check_access(Root::Local(id), Access::Move, te.span);
+                let path = self.place_path(te);
+                self.check_access_path(Root::Local(id), path, Access::Move, te.span);
                 self.fx.env.moved.insert(id, te.span);
             }
             Some(Root::Global(g)) => {
@@ -204,7 +226,7 @@ impl<'l> Checker<'l> {
         if self.fx.sig_mode || self.fx.unsafe_depth > 0 {
             return;
         }
-        for (root, _) in &te.borrows {
+        for (root, _, _) in &te.borrows {
             if let Root::Local(id) = root {
                 let name = self.local_info(*id).name;
                 self.err("O0004", span, &[("origin", name), ("event", "goes out of scope when the function returns".into())]);
