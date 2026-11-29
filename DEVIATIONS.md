@@ -28,3 +28,8 @@ folded into SPECIFICATION-v0.1.0-2.md.
 23. Compile-time evaluation depth is limited to 3000 calls and 1,000,000 steps (R0008); type-expression nesting to 300 and expression nesting to 1500, to keep recursive definitions from overflowing the stack.
 24. Types in function bodies produce no diagnostics for floats: float comparisons give no facts, float refinements are not reasoned about, and `F64 as I32` always fails with R0007.
 25. `Type`-returning functions exist only at compile time (no body is emitted).
+26. `alloc[T](n)` is a compiler intrinsic (not in the spec): zero-initialized program-lifetime storage returned as `*global mut [T]` whose length is `n`. It lets the self-hosted compiler build containers in safe Tuff.
+27. `*global mut` pointers are Copy (they point into never-freed storage), so containers can be passed around without moving.
+28. A `*Str` can be viewed as `*[U8]` with `as` (same representation).
+29. An assignment through a pointer (`*(p + i) = x`) no longer counts as modifying the pointer variable when computing which locals a loop changes.
+30. In generic calls, unsuffixed literals take the type the earlier arguments already determined for the parameter (`set(&mut v, 3, 33)` with `Vec[U32]` makes both literals U32).

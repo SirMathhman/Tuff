@@ -827,7 +827,8 @@ impl<'l> Checker<'l> {
         match t {
             Ty::Refined(b, _) => self.is_copy(b),
             Ty::Int(_) | Ty::F32 | Ty::F64 | Ty::Bool | Ty::Char | Ty::Void | Ty::Never | Ty::Err | Ty::TypeT | Ty::OriginT => true,
-            Ty::Ptr { mutable, .. } => !*mutable,
+            // `*global mut` points into program-lifetime storage (never freed), so copies cannot dangle
+            Ty::Ptr { mutable, origin, .. } => !*mutable || *origin == Origin::Global,
             Ty::FnPtr(..) => true,
             Ty::Tuple(v) | Ty::Union(v) => v.clone().iter().all(|x| self.is_copy(x)),
             Ty::Array(e, _) => self.is_copy(e),

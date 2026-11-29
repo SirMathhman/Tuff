@@ -1,0 +1,28 @@
+// Operating-system services. The extern signatures are the only trusted code: every
+// result is a valid slice (empty on failure), so callers need no `unsafe`.
+
+extern let { tuff_read_file, tuff_write_file, tuff_file_exists, tuff_write_stdout, tuff_write_stderr, tuff_arg_count, tuff_arg, tuff_run_command, tuff_exit } = extern tuffrt;
+
+extern fn tuff_read_file(path : *[U8]) : *global [U8];
+extern fn tuff_write_file(path : *[U8], data : *[U8]) : Bool;
+extern fn tuff_file_exists(path : *[U8]) : Bool;
+extern fn tuff_write_stdout(data : *[U8]) : Void;
+extern fn tuff_write_stderr(data : *[U8]) : Void;
+extern fn tuff_arg_count() : USize;
+extern fn tuff_arg(i : USize) : *global [U8];
+extern fn tuff_run_command(cmd : *[U8]) : I32;
+extern fn tuff_exit(code : I32) : Never;
+
+// Whole-file read; an unreadable file reads as empty.
+out fn read_file(path : *[U8]) : *global [U8] => tuff_read_file(path);
+out fn write_file(path : *[U8], data : *[U8]) : Bool => tuff_write_file(path, data);
+out fn file_exists(path : *[U8]) : Bool => tuff_file_exists(path);
+out fn print(data : *[U8]) : Void => tuff_write_stdout(data);
+out fn eprint(data : *[U8]) : Void => tuff_write_stderr(data);
+out fn arg_count() : USize => tuff_arg_count();
+out fn arg(i : USize) : *global [U8] => tuff_arg(i);
+out fn run_command(cmd : *[U8]) : I32 => tuff_run_command(cmd);
+out fn exit(code : I32) : Never => tuff_exit(code);
+
+// A string literal viewed as bytes.
+out fn bytes(s : *Str) : *s [U8] => s as *[U8];

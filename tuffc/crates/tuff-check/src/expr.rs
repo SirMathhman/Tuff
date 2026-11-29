@@ -1594,10 +1594,20 @@ pub fn walk_assigned(e: &Expr, out: &mut HashSet<String>) {
             _ => {}
         }
     }
+    // the variable an assignment changes: fields of locals, but not what a pointer points to
+    fn assign_root(e: &Expr, out: &mut HashSet<String>) {
+        match &e.kind {
+            ExprKind::Path(s) if s.len() == 1 => {
+                out.insert(s[0].clone());
+            }
+            ExprKind::Field(b, _) | ExprKind::TupleField(b, _) => assign_root(b, out),
+            _ => {}
+        }
+    }
     fn stmt(s: &Stmt, out: &mut HashSet<String>) {
         match s {
             Stmt::Assign { place, value, .. } => {
-                root(place, out);
+                assign_root(place, out);
                 walk_assigned(place, out);
                 walk_assigned(value, out);
             }

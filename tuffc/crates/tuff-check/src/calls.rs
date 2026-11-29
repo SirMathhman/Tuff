@@ -951,7 +951,8 @@ impl<'l> Checker<'l> {
                     recv_opt.take().unwrap()
                 } else {
                     let a = &args[i - if recv.is_some() { 1 } else { 0 }];
-                    let hint = if pty.has_infer() { None } else { Some(pty.clone()) };
+                    let resolved = self.resolve_infer(pty, &infer);
+                    let hint = if resolved.has_infer() { None } else { Some(resolved) };
                     let t = self.expr(a, hint.as_ref());
                     t
                 };
