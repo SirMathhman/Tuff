@@ -256,6 +256,10 @@ impl<'l> Checker<'l> {
 
     /// Give a value a place (hidden local) so it has a symbolic key and an address.
     pub fn spill_place(&mut self, te: TExpr, hint: &str) -> (TExpr, Vec<TStmt>) {
+        self.spill_place_ex(te, hint, true)
+    }
+
+    pub fn spill_place_ex(&mut self, te: TExpr, hint: &str, record_value: bool) -> (TExpr, Vec<TStmt>) {
         if self.is_place_expr(&te) || te.ty.is_err() {
             return (te, Vec::new());
         }
@@ -266,7 +270,7 @@ impl<'l> Checker<'l> {
         if ty.is_scalar() {
             if let Some(var) = self.local_term(id) {
                 let t = if matches!(ty.base(), Ty::Bool) { Some(self.bool_term(&te)) } else { te.term.clone() };
-                if let Some(t) = t {
+                if let (Some(t), true) = (t, record_value) {
                     self.add_fact(sv::eq(&var, &t));
                 }
                 self.add_type_facts(&ty, &var);
@@ -720,7 +724,9 @@ impl<'l> Checker<'l> {
             }
             return TExpr::err(span);
         }
-        let (place, pre) = self.spill_place(sc, "match");
+        // a constant scrutinee is treated as an unknown value of its type (exhaustiveness is type-driven)
+        let constant = sc.term.as_ref().map(|t| t.is_const()).unwrap_or(false);
+        let (place, pre) = self.spill_place_ex(sc, "match", !constant);
         let base = self.fx.env.clone();
         struct ArmOut {
             test: Option<TExpr>,

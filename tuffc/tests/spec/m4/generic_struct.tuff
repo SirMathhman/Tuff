@@ -1,0 +1,4 @@
+// expect: exit 4
+struct Box[T] { v : T }
+fn unbox[T](b : Box[T]) : T => b.v;
+unbox(Box { v : 4 })

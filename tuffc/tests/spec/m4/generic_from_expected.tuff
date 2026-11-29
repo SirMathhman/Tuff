@@ -1,0 +1,4 @@
+// expect-error: T0004
+fn mk[T]() : T => mk[T]();
+let x = mk();
+0

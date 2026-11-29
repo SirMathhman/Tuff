@@ -1,0 +1,3 @@
+// expect-error: T0014
+fn get(p : *I32 | 0) : I32 => *p;
+0

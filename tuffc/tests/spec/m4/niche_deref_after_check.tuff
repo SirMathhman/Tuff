@@ -1,0 +1,4 @@
+// expect: exit 1
+fn get(p : *I32 | 0) : I32 => if (p != 0) *p else 0;
+let x : I32 = 1;
+get(&x)

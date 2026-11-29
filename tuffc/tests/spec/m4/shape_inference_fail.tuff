@@ -1,0 +1,4 @@
+// expect-error: T0004
+fn mk[L : USize](n : 4 * L) : USize => L;
+mk(13);
+0

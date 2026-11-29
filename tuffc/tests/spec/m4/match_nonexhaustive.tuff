@@ -1,0 +1,7 @@
+// expect-error: T0002
+struct Some { v : I32 > -1000 && < 1000 }
+struct None {}
+let o : Some | None = None {};
+match (o) {
+  case Some { v } => v;
+}

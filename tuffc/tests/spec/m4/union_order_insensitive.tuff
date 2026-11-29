@@ -1,0 +1,6 @@
+// expect: exit 4
+struct Some { v : I32 > -1000 && < 1000 }
+struct None {}
+fn get(o : None | Some) : I32 => if (o is Some) o.v else 4;
+let x : Some | None = None {};
+get(x)

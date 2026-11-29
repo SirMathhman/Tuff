@@ -1,0 +1,3 @@
+// expect: exit 1
+let x = match (true) { case true => 1; case false => 2; };
+x

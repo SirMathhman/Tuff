@@ -1,0 +1,4 @@
+// expect: exit 9
+fn nine() : I32 == 9 => 9;
+let f : *() => I32 = nine;
+f()

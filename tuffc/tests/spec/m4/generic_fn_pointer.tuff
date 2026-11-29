@@ -1,0 +1,4 @@
+// expect: exit 3
+fn zero[T](x : T) : T => x;
+let f : *(I32) => I32 = zero[I32];
+f(3)

@@ -1010,7 +1010,7 @@ impl<'a> Parser<'a> {
             }
             self.expect_p(")")?;
             self.expect_p("=>")?;
-            let body = self.body_expr()?;
+            let body = self.expr()?;
             return Ok(Expr::new(ExprKind::Lambda { params, ret: None, body: Box::new(body) }, self.sp(start)));
         }
         if self.eat_p(")") {

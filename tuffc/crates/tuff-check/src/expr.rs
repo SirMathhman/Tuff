@@ -173,7 +173,16 @@ impl<'l> Checker<'l> {
             if let Some(g) = self.fx.generics.get(name).cloned() {
                 match g {
                     GBind::Val(ty, lin) => {
-                        let mut t = TExpr::new(TKind::Unit, ty, span);
+                        let kind = match lin.as_const() {
+                            Some(c) if ty.is_scalar() => TKind::Int(c),
+                            _ => {
+                                if self.fx.in_type == 0 && !self.fx.no_obligations && !self.fx.sig_mode {
+                                    self.err("T0004", span, &[("param", name.to_string()), ("fn", self.fx.fn_name.clone())]);
+                                }
+                                TKind::Unit
+                            }
+                        };
+                        let mut t = TExpr::new(kind, ty, span);
                         t.term = Some(lin);
                         return t;
                     }

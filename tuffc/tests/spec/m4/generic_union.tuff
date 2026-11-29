@@ -1,0 +1,7 @@
+// expect: exit 2
+struct Some[T] { value : T }
+struct None {}
+type Option[T] = Some[T] | None;
+fn orelse[T](o : Option[T], d : T) : T => if (o is Some[T]) o.value else d;
+let o : Option[I32] = None {};
+orelse(o, 2)

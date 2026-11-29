@@ -1,0 +1,3 @@
+// expect: exit 3
+fn mk[L : USize](n : 4 * L) : USize == L => L;
+mk(4 * 3) as I32

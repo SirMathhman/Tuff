@@ -1,0 +1,8 @@
+// expect: exit 7
+struct Some { v : I32 > -1000 && < 1000 }
+struct None {}
+let o : Some | None = Some { v : 7 };
+match (o) {
+  case Some { v } => v;
+  case None => 0;
+}
