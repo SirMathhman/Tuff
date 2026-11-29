@@ -196,6 +196,27 @@ function validateExpression(
     }
     return { ok: true, value: "bool" };
   }
+  if (expr.kind === "if") {
+    const condition = validateExpression(expr.condition, bindings);
+    if (!condition.ok) {
+      return condition;
+    }
+    if (condition.value !== "bool") {
+      return typeMismatch(condition.value, "bool", expr.position);
+    }
+    const thenBranch = validateExpression(expr.thenBranch, bindings);
+    if (!thenBranch.ok) {
+      return thenBranch;
+    }
+    const elseBranch = validateExpression(expr.elseBranch, bindings);
+    if (!elseBranch.ok) {
+      return elseBranch;
+    }
+    if (thenBranch.value !== elseBranch.value) {
+      return typeMismatch(elseBranch.value, thenBranch.value, expr.position);
+    }
+    return { ok: true, value: thenBranch.value };
+  }
   if (expr.kind === "logical_and") {
     const left = validateExpression(expr.left, bindings);
     if (!left.ok) {

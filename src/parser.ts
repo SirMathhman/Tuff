@@ -46,7 +46,7 @@ function advance(cursor: Cursor): void {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | 'if' '(' expression ')' expression 'else' expression | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -549,6 +549,9 @@ function parseFactor(
       },
     };
   }
+  if (token.type === "IF") {
+    return parseIfExpression(cursor);
+  }
   if (token.type === "LPAREN") {
     advance(cursor);
     const inner = parseOr(cursor, null);
@@ -617,6 +620,79 @@ function parseFactor(
 }
 
 /**
+ * Parses an if-expression: `'if' '(' expression ')' expression 'else' expression`.
+ *
+ * @param cursor - The shared token cursor.
+ * @returns The parsed if-expression, or a parse diagnostic.
+ * @purpose Selects one of two branch expressions based on a parenthesized boolean condition.
+ */
+function parseIfExpression(cursor: Cursor): Result<Expression, TuffError> {
+  const ifToken = peek(cursor);
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '(' after 'if'",
+        position: open.position,
+        hint: "wrap the condition in parentheses: 'if (condition) then else other'",
+      },
+    };
+  }
+  advance(cursor);
+  const condition = parseOr(cursor, null);
+  if (!condition.ok) {
+    return condition;
+  }
+  const close = peek(cursor);
+  if (close.type !== "RPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ')' after the condition",
+        position: close.position,
+        hint: "close the condition's parentheses before the then branch",
+      },
+    };
+  }
+  advance(cursor);
+  const thenBranch = parseOr(cursor, null);
+  if (!thenBranch.ok) {
+    return thenBranch;
+  }
+  const elseToken = peek(cursor);
+  if (elseToken.type !== "ELSE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected 'else' after the then branch",
+        position: elseToken.position,
+        hint: "add an 'else' branch: 'if (condition) then else other'",
+      },
+    };
+  }
+  advance(cursor);
+  const elseBranch = parseOr(cursor, null);
+  if (!elseBranch.ok) {
+    return elseBranch;
+  }
+  return {
+    ok: true,
+    value: {
+      kind: "if",
+      condition: condition.value,
+      thenBranch: thenBranch.value,
+      elseBranch: elseBranch.value,
+      position: ifToken.position,
+    },
+  };
+}
+
+/**
  * Describes a token for error messages.
  *
  * @param token - The token to describe.
@@ -633,6 +709,10 @@ function describeToken(token: Token): string {
       return "'let'";
     case "MUT":
       return "'mut'";
+    case "IF":
+      return "'if'";
+    case "ELSE":
+      return "'else'";
     case "TRUE":
       return "'true'";
     case "FALSE":

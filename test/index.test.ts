@@ -370,4 +370,78 @@ describe("interpretTuff", () => {
     expect(interpretTuff("!false && true")).toEqual({ ok: true, value: 1 });
     expect(interpretTuff("!(1 > 2) || false")).toEqual({ ok: true, value: 1 });
   });
+
+  test("selects the then branch of an if-expression", () => {
+    expect(interpretTuff("let x = if (true) 2 else 3; x")).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(interpretTuff("if (true) 2 else 3")).toEqual({ ok: true, value: 2 });
+  });
+
+  test("selects the else branch of an if-expression", () => {
+    expect(interpretTuff("if (false) 2 else 3")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(interpretTuff("if (1 < 2) 2 else 3")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("returns an error when an if-expression's branches differ in type", () => {
+    expect(interpretTuff("if (true) 1 else true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+    const validated = validateSource("if (true) 1 else true");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("returns an error when an if-expression's condition is not a boolean", () => {
+    expect(interpretTuff("if (1) 2 else 3")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: type mismatch: got int, expected bool (only booleans may be combined with '||' or assigned to boolean variables)",
+    });
+  });
+
+  test("binds an if-expression tighter than arithmetic", () => {
+    expect(interpretTuff("1 + if (true) 2 else 3")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    // The then branch is '1'; the else branch '2 * 3' is never evaluated.
+    expect(interpretTuff("if (true) 1 else 2 * 3")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(interpretTuff("if (false) 1 else 2 * 3")).toEqual({
+      ok: true,
+      value: 6,
+    });
+  });
+
+  test("evaluates only the chosen branch of an if-expression", () => {
+    expect(interpretTuff("if (true) 1 else 1 / 0")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(interpretTuff("if (false) 1 / 0 else 1")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("stores an if-expression result in a boolean variable", () => {
+    expect(interpretTuff("let x = if (true) true else false; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
 });

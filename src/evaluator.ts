@@ -202,6 +202,15 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     }
     return evaluate(expr.right, env);
   }
+  if (expr.kind === "if") {
+    const condition = evaluate(expr.condition, env);
+    if (!condition.ok) {
+      return condition;
+    }
+    return condition.value === 1
+      ? evaluate(expr.thenBranch, env)
+      : evaluate(expr.elseBranch, env);
+  }
   if (expr.kind === "logical_and") {
     const left = evaluate(expr.left, env);
     if (!left.ok) {

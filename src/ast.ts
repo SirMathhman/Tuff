@@ -96,6 +96,19 @@ export interface UnaryOp {
 }
 
 /**
+ * An if-expression node.
+ *
+ * @purpose Selects one of two branch expressions based on a boolean condition; both branches must share a type.
+ */
+export interface IfExpression {
+  kind: "if";
+  condition: Expression;
+  thenBranch: Expression;
+  elseBranch: Expression;
+  position: number;
+}
+
+/**
  * A reference to a declared variable.
  *
  * @purpose Represents a use of a name bound by a {@link LetStatement}.
@@ -163,6 +176,7 @@ export type Expression =
   | LogicalOr
   | LogicalAnd
   | UnaryOp
+  | IfExpression
   | VarRef
   | Block
   | AssignExpression;

@@ -12,6 +12,7 @@ export type {
   Comparison,
   Block,
   Expression,
+  IfExpression,
   IntLiteral,
   LetStatement,
   LogicalAnd,
