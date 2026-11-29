@@ -1,0 +1,4 @@
+// expect: exit 6
+let a = 12;
+let b = 10;
+(a & b) as I32 - 2

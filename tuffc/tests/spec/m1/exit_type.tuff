@@ -1,0 +1,2 @@
+// expect-error: T0015
+true

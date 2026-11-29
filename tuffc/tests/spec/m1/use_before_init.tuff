@@ -1,0 +1,3 @@
+// expect-error: N0001
+let a = b;
+0

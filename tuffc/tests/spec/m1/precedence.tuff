@@ -1,0 +1,3 @@
+// expect: exit 0
+let r = if (1 + 2 * 3 == 7 && true) 0 else 1;
+r

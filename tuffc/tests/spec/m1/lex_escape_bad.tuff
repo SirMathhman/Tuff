@@ -1,0 +1,3 @@
+// expect-error: L0004
+let s = "\q";
+0

@@ -1,0 +1,3 @@
+// expect-error: P0003
+fn f() : Void => { fn g() : Void => (); };
+0

@@ -1,0 +1,4 @@
+// expect-error: N0002
+fn f() : I32 => 1;
+fn f() : I32 => 2;
+0

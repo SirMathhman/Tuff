@@ -1,0 +1,2 @@
+// expect-error: L0002
+/* a /* b */ 0

@@ -1,0 +1,3 @@
+// expect-error: P0001
+fn one() : I32 { 1 }
+0

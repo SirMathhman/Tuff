@@ -1,0 +1,3 @@
+// expect-error: P0001
+let b = 1 < 2 < 3;
+0
