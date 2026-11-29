@@ -285,8 +285,12 @@ function parseRelational(
   if (!left.ok) {
     return left;
   }
-  while (isComparisonToken(peek(cursor))) {
+  while (true) {
     const opToken = peek(cursor);
+    const op = comparisonOp(opToken);
+    if (op === null) {
+      break;
+    }
     advance(cursor);
     const right = parseAdditive(cursor, null);
     if (!right.ok) {
@@ -296,7 +300,7 @@ function parseRelational(
       ok: true,
       value: {
         kind: "comparison",
-        op: comparisonOp(opToken.type),
+        op,
         left: left.value,
         right: right.value,
         position: opToken.position,
@@ -307,38 +311,14 @@ function parseRelational(
 }
 
 /**
- * Reports whether a token is a comparison operator.
+ * Maps a token to its comparison operator symbol, if it is one.
  *
- * @param token - The token to check.
- * @returns True when the token is one of `<`, `<=`, `>`, `>=`, `==`, or `!=`.
- * @purpose Lets the relational loop recognize its operators in one place.
+ * @param token - The token to inspect.
+ * @returns The operator symbol for `<`, `<=`, `>`, `>=`, `==`, or `!=`, or null for any other token.
+ * @purpose Lets the relational loop both recognize and read its operators in one place.
  */
-function isComparisonToken(
-  token: Token,
-): token is Token & {
-  type: "LT" | "LTE" | "GT" | "GTE" | "EQEQ" | "NEQ";
-} {
-  return (
-    token.type === "LT" ||
-    token.type === "LTE" ||
-    token.type === "GT" ||
-    token.type === "GTE" ||
-    token.type === "EQEQ" ||
-    token.type === "NEQ"
-  );
-}
-
-/**
- * Maps a comparison token type to its operator symbol.
- *
- * @param type - A comparison token type.
- * @returns The corresponding operator symbol.
- * @purpose Converts the lexer's token vocabulary into the AST's operator set.
- */
-function comparisonOp(
-  type: "LT" | "LTE" | "GT" | "GTE" | "EQEQ" | "NEQ",
-): CompOp {
-  switch (type) {
+function comparisonOp(token: Token): CompOp | null {
+  switch (token.type) {
     case "LT":
       return "<";
     case "LTE":
@@ -351,6 +331,8 @@ function comparisonOp(
       return "==";
     case "NEQ":
       return "!=";
+    default:
+      return null;
   }
 }
 
