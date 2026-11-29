@@ -97,6 +97,41 @@ pub fn compile(opts: &Options) -> Output {
     Output { map, diags, c_source }
 }
 
+/// Canonical token dump used to check the self-hosted lexer against this one.
+/// One line per token: `<kind> <start> <end> <payload>`, then `D <code> <start> <end>` per diagnostic.
+pub fn dump_tokens(text: &str) -> String {
+    use tuff_syntax::lexer::{lex, Tok};
+    let chars: Vec<char> = text.chars().collect();
+    let mut diags = Vec::new();
+    let toks = lex(0, &chars, &mut diags);
+    let mut out = String::new();
+    let hex = |s: &str| -> String {
+        if s.is_empty() {
+            "-".to_string()
+        } else {
+            s.chars().map(|c| format!("{:x}", c as u32)).collect::<Vec<_>>().join(".")
+        }
+    };
+    for t in &toks {
+        let (k, payload) = match &t.tok {
+            Tok::Ident(s) => ("I", s.clone()),
+            Tok::Kw(s) => ("K", s.to_string()),
+            Tok::Int { val, suffix } => ("N", format!("{} {}", if *val >= (1u128 << 56) { "big".to_string() } else { val.to_string() }, suffix.clone().unwrap_or("-".into()))),
+            Tok::Float { .. } => ("F", chars[t.span.start as usize..t.span.end as usize].iter().collect::<String>()),
+            Tok::Char(c) => ("C", format!("{:x}", c)),
+            Tok::Str(s) => ("S", hex(s)),
+            Tok::CStr(s) => ("Z", hex(s)),
+            Tok::P(p) => ("P", p.to_string()),
+            Tok::Eof => ("E", "-".to_string()),
+        };
+        out.push_str(&format!("{k} {} {} {payload}\n", t.span.start, t.span.end));
+    }
+    for d in &diags {
+        out.push_str(&format!("D {} {} {}\n", d.code, d.span.start, d.span.end));
+    }
+    out
+}
+
 pub fn render(out: &Output, json: bool) -> String {
     let mut s = String::new();
     for d in &out.diags {

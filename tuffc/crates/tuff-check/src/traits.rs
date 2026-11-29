@@ -436,7 +436,7 @@ impl<'l> Checker<'l> {
         let mut final_args = Vec::new();
         for (a, (pn, pt)) in args.into_iter().zip(sig.params.iter()) {
             let c = self.coerce_with(a, pt, span, Some(&pbinds));
-            self.consume(&c);
+            self.consume_arg(&c);
             pbinds.insert(pn.clone(), Bind { key: self.arg_key(&c), lin: c.term.clone() });
             final_args.push(c);
         }

@@ -748,7 +748,7 @@ impl<'l> Checker<'l> {
         for (a, pt) in args.iter().zip(ptys.iter()) {
             let te = self.expr(a, Some(pt));
             let te = self.coerce(te, pt, a.span);
-            self.consume(&te);
+            self.consume_arg(&te);
             targs.push(te);
         }
         self.fx.temp_loans.truncate(mark);
@@ -1080,7 +1080,7 @@ impl<'l> Checker<'l> {
             let (pname, pty) = &sig.params[i];
             let aspan = if i == 0 && recv.is_some() { span } else { args[i - if recv.is_some() { 1 } else { 0 }].span };
             let c = self.coerce_with(te, pty, aspan, Some(&pbinds));
-            self.consume(&c);
+            self.consume_arg(&c);
             pbinds.insert(pname.clone(), Bind { key: self.arg_key(&c), lin: c.term.clone() });
             final_args.push(c);
         }

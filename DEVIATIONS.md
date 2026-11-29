@@ -33,3 +33,5 @@ folded into SPECIFICATION-v0.1.0-2.md.
 28. A `*Str` can be viewed as `*[U8]` with `as` (same representation).
 29. An assignment through a pointer (`*(p + i) = x`) no longer counts as modifying the pointer variable when computing which locals a loop changes.
 30. In generic calls, unsuffixed literals take the type the earlier arguments already determined for the parameter (`set(&mut v, 3, 33)` with `Vec[U32]` makes both literals U32).
+31. Passing a `*mut` place as an argument reborrows it instead of moving it (spec FN-4), so a function can call several helpers with the same `*mut` parameter.
+32. Self-hosting stage 1 (lexer): `selfhost/common/lexer.tuff` matches the Rust lexer token-for-token and diagnostic-for-diagnostic on 6,867 inputs (every fixture, example and selfhost source, plus 20 mutated variants of each). One deliberate limit: integer literals of 2^56 or more are lexed as "too large" and are not range-checked against 64-bit suffixes; the Rust reference dump uses the same cutoff.

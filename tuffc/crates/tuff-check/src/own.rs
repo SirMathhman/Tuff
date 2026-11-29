@@ -180,6 +180,21 @@ impl<'l> Checker<'l> {
         }
     }
 
+    /// Passing a `*mut` place as an argument reborrows it instead of moving it (spec FN-4).
+    pub fn consume_arg(&mut self, te: &TExpr) {
+        let mut cur = te;
+        loop {
+            match &cur.kind {
+                TKind::Cast(inner) | TKind::Wrap(inner) => cur = inner,
+                _ => break,
+            }
+        }
+        if matches!(cur.ty.base(), Ty::Ptr { mutable: true, .. }) && self.is_place_expr(cur) {
+            return;
+        }
+        self.consume(te);
+    }
+
     pub fn is_place_expr(&self, te: &TExpr) -> bool {
         match &te.kind {
             TKind::Local(_) | TKind::Global(_) | TKind::Deref(_) => true,
