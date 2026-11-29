@@ -284,6 +284,7 @@ pub struct Checker<'l> {
     pub dedup: HashSet<(String, Span)>,
     pub init_stack: Vec<usize>,
     pub closure_defs: Vec<crate::closures::ClosureDef>,
+    pub fn_effects: HashMap<usize, (HashSet<usize>, HashSet<usize>)>,
 }
 
 pub struct Sig {
@@ -319,6 +320,7 @@ impl<'l> Checker<'l> {
             dedup: HashSet::new(),
             init_stack: Vec::new(),
             closure_defs: Vec::new(),
+            fn_effects: HashMap::new(),
         }
     }
 
@@ -713,6 +715,18 @@ impl<'l> Checker<'l> {
         }
     }
 
+    /// A borrow type written without an origin (required in return types and struct fields).
+    pub fn has_inferred_origin(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Ptr { origin: Origin::Inferred, inner, .. } => !matches!(inner.base(), Ty::Callable(..)),
+            Ty::Ptr { inner, .. } => self.has_inferred_origin(inner),
+            Ty::Refined(b, _) => self.has_inferred_origin(b),
+            Ty::Tuple(v) | Ty::Union(v) => v.iter().any(|x| self.has_inferred_origin(x)),
+            Ty::Array(e, _) | Ty::Slice(e) => self.has_inferred_origin(e),
+            _ => false,
+        }
+    }
+
     pub fn is_copy(&mut self, t: &Ty) -> bool {
         match t {
             Ty::Refined(b, _) => self.is_copy(b),
@@ -901,6 +915,11 @@ impl<'l> Checker<'l> {
             let mut fs = Vec::new();
             for f in &fields {
                 let t = self.eval_ty(&f.ty);
+                if self.has_inferred_origin(&t) {
+                    let ts = self.show_ty(&t);
+                    let pointee = ts.trim_start_matches('*').trim_start_matches("mut ").to_string();
+                    self.err("O0008", f.ty.span, &[("type", ts), ("pointee", pointee)]);
+                }
                 fs.push((f.name.clone(), t));
             }
             TAdtKind::Struct { fields: fs, extern_c: self.adts[def].extern_c }

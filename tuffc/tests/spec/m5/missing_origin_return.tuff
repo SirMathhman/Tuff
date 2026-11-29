@@ -1,0 +1,3 @@
+// expect-error: O0008
+fn f(a : *I32) : *I32 => a;
+0

@@ -1,0 +1,6 @@
+// expect-error: O0001
+struct B { v : I32 }
+fn take(b : B) : I32 => 0;
+let b = B { v : 1 };
+if (true) { take(b); };
+take(b)

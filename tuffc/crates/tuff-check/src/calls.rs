@@ -109,6 +109,11 @@ impl<'l> Checker<'l> {
             params.push((p.name.clone(), ty));
         }
         let ret = self.eval_ty(&decl.ret);
+        if self.has_inferred_origin(&ret) {
+            let ts = self.show_ty(&ret);
+            let pointee = ts.trim_start_matches('*').trim_start_matches("mut ").to_string();
+            self.err("O0008", decl.ret.span, &[("type", ts), ("pointee", pointee)]);
+        }
         self.fx = saved;
         Sig { params, ret }
     }
@@ -945,6 +950,20 @@ impl<'l> Checker<'l> {
                 self.fx.used_unsafe = true;
             }
         }
+        if !self.fn_is_pure(fid) {
+            // a call that writes (or reads) a global conflicts with live borrows of it
+            let (ws, rs) = self.fn_global_effects(fid);
+            let mut ws: Vec<usize> = ws.into_iter().collect();
+            ws.sort();
+            for g in ws {
+                self.check_access(Root::Global(g), crate::expr::Access::Write, span);
+            }
+            let mut rs: Vec<usize> = rs.into_iter().collect();
+            rs.sort();
+            for g in rs {
+                self.check_access(Root::Global(g), crate::expr::Access::Read, span);
+            }
+        }
         if self.in_init() && !self.fn_is_pure(fid) {
             self.havoc_globals();
         }
@@ -1237,5 +1256,187 @@ pub fn bind_pat_names(p: &Pat, locals: &mut HashSet<String>) {
         },
         PatKind::Tuple(ps) => ps.iter().for_each(|x| bind_pat_names(x, locals)),
         _ => {}
+    }
+}
+
+/// All direct sub-expressions of an expression (including those inside statements and arms).
+pub fn sub_exprs<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+    fn stmt<'a>(s: &'a Stmt, out: &mut Vec<&'a Expr>) {
+        match s {
+            Stmt::Let(l) => {
+                if let Some(i) = &l.init {
+                    out.push(i);
+                }
+            }
+            Stmt::Assign { place, value, .. } => {
+                out.push(place);
+                out.push(value);
+            }
+            Stmt::Expr { expr, .. } => out.push(expr),
+            _ => {}
+        }
+    }
+    match &e.kind {
+        ExprKind::Unary(_, a) | ExprKind::Deref(a) | ExprKind::Field(a, _) | ExprKind::TupleField(a, _) | ExprKind::As(a, _) | ExprKind::Is(a, _) => out.push(a),
+        ExprKind::Ref { inner, .. } | ExprKind::PtrTy { inner, .. } => out.push(inner),
+        ExprKind::Binary(_, a, b) | ExprKind::Repeat(a, b) => {
+            out.push(a);
+            out.push(b);
+        }
+        ExprKind::Call(f, args) | ExprKind::GArgs(f, args) => {
+            out.push(f);
+            args.iter().for_each(|a| out.push(a));
+        }
+        ExprKind::Tuple(v) | ExprKind::Array(v) => v.iter().for_each(|a| out.push(a)),
+        ExprKind::StructLit { fields, .. } => fields.iter().for_each(|f| {
+            if let Some(v) = &f.value {
+                out.push(v)
+            }
+        }),
+        ExprKind::Block(b) | ExprKind::Unsafe(b) => {
+            b.stmts.iter().for_each(|s| stmt(s, out));
+            if let Some(t) = &b.tail {
+                out.push(t);
+            }
+        }
+        ExprKind::If { cond, then, els } => {
+            out.push(cond);
+            out.push(then);
+            if let Some(x) = els {
+                out.push(x);
+            }
+        }
+        ExprKind::While { cond, body } => {
+            out.push(cond);
+            out.push(body);
+        }
+        ExprKind::Loop(b) => out.push(b),
+        ExprKind::Match { scrut, arms } => {
+            out.push(scrut);
+            for a in arms {
+                if let Some(g) = &a.guard {
+                    out.push(g);
+                }
+                out.push(&a.body);
+            }
+        }
+        ExprKind::Lambda { body, .. } => out.push(body),
+        ExprKind::Return(v) | ExprKind::Break(v) => {
+            if let Some(v) = v {
+                out.push(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl<'l> Checker<'l> {
+    /// Mutable globals a function may write / read (transitively through calls) — spec BOR-6.
+    pub fn fn_global_effects(&mut self, fid: usize) -> (HashSet<usize>, HashSet<usize>) {
+        if let Some(e) = self.fn_effects.get(&fid) {
+            return e.clone();
+        }
+        self.fn_effects.insert(fid, (HashSet::new(), HashSet::new()));
+        let decl = self.fns[fid].decl.clone();
+        let module = self.fns[fid].module;
+        let mut writes = HashSet::new();
+        let mut reads = HashSet::new();
+        if let Some(body) = &decl.body {
+            // names bound anywhere in the function are treated as locals
+            let mut locals: HashSet<String> = decl.params.iter().map(|p| p.name.clone()).collect();
+            collect_bound(body, &mut locals);
+            self.effects_walk(body, module, &locals, &mut writes, &mut reads);
+        }
+        self.fn_effects.insert(fid, (writes.clone(), reads.clone()));
+        (writes, reads)
+    }
+
+    fn effects_walk(&mut self, e: &Expr, module: usize, locals: &HashSet<String>, w: &mut HashSet<usize>, r: &mut HashSet<usize>) {
+        let global_of = |ck: &Self, name: &str| -> Option<usize> {
+            if locals.contains(name) {
+                return None;
+            }
+            match ck.modules[module].names.get(name) {
+                Some(Item::Global(g)) if ck.globals[*g].mutable => Some(*g),
+                _ => None,
+            }
+        };
+        match &e.kind {
+            ExprKind::Path(p) if p.len() == 1 => {
+                if let Some(g) = global_of(self, &p[0]) {
+                    r.insert(g);
+                }
+            }
+            ExprKind::Ref { mutable: true, inner } => {
+                if let Some(n) = root_ident(inner) {
+                    if let Some(g) = global_of(self, &n) {
+                        w.insert(g);
+                    }
+                }
+            }
+            ExprKind::Call(f, _) => {
+                let callee = match &f.kind {
+                    ExprKind::Path(p) if p.len() == 1 && !locals.contains(&p[0]) => self.modules[module].names.get(&p[0]).copied(),
+                    ExprKind::GArgs(b, _) => match &b.kind {
+                        ExprKind::Path(p) if p.len() == 1 => self.modules[module].names.get(&p[0]).copied(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(Item::Fn(g)) = callee {
+                    let (cw, cr) = self.fn_global_effects(g);
+                    w.extend(cw);
+                    r.extend(cr);
+                }
+            }
+            _ => {}
+        }
+        // assignments inside blocks
+        if let ExprKind::Block(b) | ExprKind::Unsafe(b) = &e.kind {
+            for s in &b.stmts {
+                if let Stmt::Assign { place, .. } = s {
+                    if let Some(n) = root_ident(place) {
+                        if let Some(g) = global_of(self, &n) {
+                            w.insert(g);
+                        }
+                    }
+                }
+            }
+        }
+        let mut subs = Vec::new();
+        sub_exprs(e, &mut subs);
+        for s in subs {
+            self.effects_walk(s, module, locals, w, r);
+        }
+    }
+}
+
+fn collect_bound(e: &Expr, out: &mut HashSet<String>) {
+    match &e.kind {
+        ExprKind::Block(b) | ExprKind::Unsafe(b) => {
+            for s in &b.stmts {
+                if let Stmt::Let(l) = s {
+                    bind_pat_names(&l.pat, out);
+                }
+            }
+        }
+        ExprKind::Match { arms, .. } => {
+            for a in arms {
+                bind_pat_names(&a.pat, out);
+            }
+        }
+        ExprKind::Lambda { params, .. } => {
+            for p in params {
+                if let Some(n) = &p.name {
+                    out.insert(n.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+    let mut subs = Vec::new();
+    sub_exprs(e, &mut subs);
+    for s in subs {
+        collect_bound(s, out);
     }
 }

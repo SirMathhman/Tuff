@@ -1,0 +1,3 @@
+// expect-error: O0008
+struct View { data : *I32 }
+0

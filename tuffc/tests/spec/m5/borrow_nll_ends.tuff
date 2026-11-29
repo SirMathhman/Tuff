@@ -1,0 +1,6 @@
+// expect: exit 2
+let mut x = 1;
+let r = &mut x;
+*r = 2;
+x = x + 0;
+x

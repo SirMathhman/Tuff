@@ -1,0 +1,7 @@
+// expect-error: O0003
+fn pick(a : *I32, b : *I32) : *a I32 => a;
+let mut x : I32 = 3;
+let y : I32 = 4;
+let r = pick(&x, &y);
+x = 9;
+*r

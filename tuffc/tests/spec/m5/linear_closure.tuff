@@ -1,0 +1,10 @@
+// expect-error: O0001
+struct H { fd : I32 } then close;
+fn close(this : H) : Void => { let H { fd } = this; };
+fn f() : Void => {
+  let h = H { fd : 1 };
+  let c = () => close(h);
+  c();
+  c();
+};
+0

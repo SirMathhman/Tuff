@@ -1,0 +1,5 @@
+// expect: exit 7
+struct View[src : Origin] { data : *src I32 }
+let x : I32 = 7;
+let v : View[x] = View { data : &x };
+*v.data

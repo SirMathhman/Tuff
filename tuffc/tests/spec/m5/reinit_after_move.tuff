@@ -1,0 +1,7 @@
+// expect: exit 0
+struct B { v : I32 }
+fn take(b : B) : I32 => 0;
+let mut b = B { v : 1 };
+take(b);
+b = B { v : 2 };
+take(b)

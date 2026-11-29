@@ -905,6 +905,8 @@ impl<'l> Checker<'l> {
             None => te,
         };
         let mut out = Vec::new();
+        // taking a value apart consumes it
+        self.consume(&te);
         let (place, mut pre) = self.spill_place(te, "destructure");
         out.append(&mut pre);
         let mut binds = Vec::new();
@@ -1187,7 +1189,11 @@ impl<'l> Checker<'l> {
         merged.moved = HashMapMoved::default();
         for (e, _) in &live {
             for (k, v) in &e.moved {
-                merged.moved.insert(*k, *v);
+                // a linear value counts as consumed only when every branch consumed it
+                let linear = self.fx.locals.get(k).map(|l| self.is_linear(&l.ty)).unwrap_or(false);
+                if !linear || live.iter().all(|(o, _)| o.moved.contains_key(k)) {
+                    merged.moved.insert(*k, *v);
+                }
             }
         }
         merged.loans = live.iter().flat_map(|(e, _)| e.loans.iter().cloned()).collect();

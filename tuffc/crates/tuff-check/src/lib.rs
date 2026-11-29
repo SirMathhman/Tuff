@@ -188,6 +188,12 @@ impl<'l> Checker<'l> {
 
     /// Instantiate every non-generic function so that errors in unused functions are reported.
     pub fn check_all_fns(&mut self) {
+        // evaluate every non-generic struct so that errors in unused types are reported
+        for def in 0..self.adts.len() {
+            if self.adts[def].gparams.is_empty() {
+                self.adt_inst(def, Vec::new(), Span::DUMMY);
+            }
+        }
         let n = self.fns.len();
         for fid in 0..n {
             let d = self.fns[fid].decl.clone();

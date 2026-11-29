@@ -1,0 +1,6 @@
+// expect-error: T0003
+struct H { fd : I32 } then close;
+fn close(this : H) : Void => { let H { fd } = this; };
+struct W { h : H }
+trait Copy satisfies W;
+0

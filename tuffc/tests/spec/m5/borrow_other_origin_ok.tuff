@@ -1,0 +1,7 @@
+// expect: exit 4
+fn pick(a : *I32, b : *I32) : *a I32 => a;
+let x : I32 = 3;
+let mut y : I32 = 4;
+let r = pick(&x, &y);
+y = 9;
+if (*r == 3) 4 else 0
