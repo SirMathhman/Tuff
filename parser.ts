@@ -36,11 +36,21 @@ function advance(cursor: Cursor): void {
 }
 
 /**
+ * Maps an opening grouping delimiter to its matching closer.
+ *
+ * @purpose Lets the parser accept either `( )` or `{ }` as grouping delimiters.
+ */
+const CLOSING_DELIMITER: Record<"LPAREN" | "LBRACE", "RPAREN" | "RBRACE"> = {
+  LPAREN: "RPAREN",
+  LBRACE: "RBRACE",
+};
+
+/**
  * Parses a token stream into a Tuff expression.
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed expression on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `expression := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | '(' expression ')'`, threading the preceding operator for diagnostics.
+ * @purpose Builds the AST for `expression := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | '(' expression ')' | '{' expression '}'`, threading the preceding operator for diagnostics.
  */
 export function parse(tokens: Token[]): Result<Expression, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -56,7 +66,7 @@ export function parse(tokens: Token[]): Result<Expression, TuffError> {
         kind: "parse",
         message: `unexpected ${describeToken(rest)}`,
         position: rest.position,
-        hint: "remove the extra tokens or close any open parentheses",
+        hint: "remove the extra tokens or close any open groups",
       },
     };
   }
@@ -125,7 +135,7 @@ function parseTerm(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): R
 }
 
 /**
- * Parses a factor: an integer literal or a parenthesized expression.
+ * Parses a factor: an integer literal or a grouped expression.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this factor, for error messages.
@@ -138,21 +148,22 @@ function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null):
     advance(cursor);
     return { ok: true, value: { kind: "int", value: Number(token.value) } };
   }
-  if (token.type === "LPAREN") {
+  if (token.type === "LPAREN" || token.type === "LBRACE") {
+    const closer = CLOSING_DELIMITER[token.type];
     advance(cursor);
     const inner = parseExpression(cursor, null);
     if (!inner.ok) {
       return inner;
     }
     const close = peek(cursor);
-    if (close.type !== "RPAREN") {
+    if (close.type !== closer) {
       return {
         ok: false,
         error: {
           kind: "parse",
-          message: "expected ')'",
+          message: `expected ${describeToken({ type: closer, position: 0 })}`,
           position: close.position,
-          hint: "add a closing ')' after the grouped expression",
+          hint: "add a matching closing delimiter after the grouped expression",
         },
       };
     }
@@ -199,6 +210,10 @@ function describeToken(token: Token): string {
       return "'('";
     case "RPAREN":
       return "')'";
+    case "LBRACE":
+      return "'{'";
+    case "RBRACE":
+      return "'}'";
     case "EOF":
       return "end of input";
   }

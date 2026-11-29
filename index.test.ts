@@ -30,6 +30,10 @@ describe("interpretTuff", () => {
     expect(interpretTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
   });
 
+  test("honors brace grouping", () => {
+    expect(interpretTuff("{ 2 + 3 } * 4")).toEqual({ ok: true, value: 20 });
+  });
+
   test("performs integer division", () => {
     expect(interpretTuff("10 / 3")).toEqual({ ok: true, value: 3 });
   });
@@ -56,7 +60,8 @@ describe("interpretTuff", () => {
   test("returns an error for non-integer source", () => {
     expect(interpretTuff("abc")).toEqual({
       ok: false,
-      error: 'invalid Tuff source at position 0: unexpected character "a" (use only digits, + - * / ( ) and whitespace)',
+      error:
+        'invalid Tuff source at position 0: unexpected character "a" (use only digits, + - * / ( ) { } and whitespace)',
     });
   });
 });

@@ -7,7 +7,17 @@ import type { Result } from "./result.ts";
  * @purpose The unit of source the parser consumes.
  */
 export interface Token {
-  type: "INT" | "PLUS" | "MINUS" | "MULTIPLY" | "DIVIDE" | "LPAREN" | "RPAREN" | "EOF";
+  type:
+    | "INT"
+    | "PLUS"
+    | "MINUS"
+    | "MULTIPLY"
+    | "DIVIDE"
+    | "LPAREN"
+    | "RPAREN"
+    | "LBRACE"
+    | "RBRACE"
+    | "EOF";
   value?: string;
   position: number;
 }
@@ -42,6 +52,12 @@ export function lex(source: string): Result<Token[], TuffError> {
     } else if (ch === ")") {
       tokens.push({ type: "RPAREN", position: i });
       i += 1;
+    } else if (ch === "{") {
+      tokens.push({ type: "LBRACE", position: i });
+      i += 1;
+    } else if (ch === "}") {
+      tokens.push({ type: "RBRACE", position: i });
+      i += 1;
     } else if (ch >= "0" && ch <= "9") {
       const start = i;
       while (i < source.length && source[i] >= "0" && source[i] <= "9") {
@@ -57,7 +73,7 @@ export function lex(source: string): Result<Token[], TuffError> {
           kind: "lex",
           message: `unexpected character ${JSON.stringify(ch)}`,
           position: i,
-          hint: "use only digits, + - * / ( ) and whitespace",
+          hint: "use only digits, + - * / ( ) { } and whitespace",
         },
       };
     }
