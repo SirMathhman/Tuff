@@ -112,6 +112,17 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
 }
 
 /**
+ * Reads the text carried by a token.
+ *
+ * @param token - A token known to carry text, such as an integer literal or identifier.
+ * @returns The token's text; an empty string when the token carries none.
+ * @purpose Gives the grammar rules a plain string without repeating undefined checks.
+ */
+function tokenValue(token: Token): string {
+  return token.value ?? "";
+}
+
+/**
  * Reads the token `offset` positions ahead of the cursor without advancing.
  *
  * @param cursor - The cursor to read from.
@@ -186,7 +197,7 @@ function parseLetStatement(cursor: Cursor): Result<LetStatement, TuffError> {
     ok: true,
     value: {
       kind: "let",
-      name: name.value,
+      name: tokenValue(name),
       mutable,
       initializer: initializer.value,
       position: letToken.position,
@@ -226,7 +237,11 @@ function parseAssignStatement(cursor: Cursor): Result<Statement, TuffError> {
     ok: true,
     value: {
       kind: "assign",
-      target: { kind: "var", name: target.value, position: target.position },
+      target: {
+        kind: "var",
+        name: tokenValue(target),
+        position: target.position,
+      },
       value: value.value,
       position: target.position,
     },
@@ -427,7 +442,10 @@ function parseFactor(
   const token = peek(cursor);
   if (token.type === "INT") {
     advance(cursor);
-    return { ok: true, value: { kind: "int", value: Number(token.value) } };
+    return {
+      ok: true,
+      value: { kind: "int", value: Number(tokenValue(token)) },
+    };
   }
   if (token.type === "TRUE" || token.type === "FALSE") {
     advance(cursor);
@@ -444,7 +462,7 @@ function parseFactor(
     advance(cursor);
     return {
       ok: true,
-      value: { kind: "var", name: token.value, position: token.position },
+      value: { kind: "var", name: tokenValue(token), position: token.position },
     };
   }
   if (token.type === "MINUS") {

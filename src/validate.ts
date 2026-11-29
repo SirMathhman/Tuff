@@ -1,7 +1,6 @@
 import type { Expression, Program } from "./ast.ts";
 import type { CompOp } from "./ast.ts";
 import { typeMismatchHint, type TuffError } from "./errors.ts";
-import type { ValueType } from "./evaluator.ts";
 import type { ErrResult, Result } from "./result.ts";
 
 /**
@@ -9,7 +8,7 @@ import type { ErrResult, Result } from "./result.ts";
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
  */
-type TuffType = ValueType;
+type TuffType = "int" | "bool";
 
 /**
  * A variable's static properties during validation.
@@ -54,7 +53,7 @@ export function validate(program: Program): Result<Program, TuffError> {
 function validateProgram(
   program: Program,
   bindings: BindingTable,
-): Result<unknown, TuffError> {
+): Result<TuffType | undefined, TuffError> {
   for (const statement of program.statements) {
     if (statement.kind === "let") {
       const initializer = validateExpression(statement.initializer, bindings);
@@ -133,10 +132,25 @@ function validateExpression(
     );
   }
   if (expr.kind === "block") {
-    return validateProgram(
+    const body = validateProgram(
       { statements: expr.statements, tail: expr.tail },
       bindings,
     );
+    if (!body.ok) {
+      return body;
+    }
+    if (body.value === undefined) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: "empty program has no value",
+          position: 0,
+          hint: "add an expression after the statements",
+        },
+      };
+    }
+    return { ok: true, value: body.value };
   }
   if (expr.kind === "unary") {
     const operand = validateExpression(expr.operand, bindings);

@@ -63,7 +63,7 @@ export function lex(source: string): Result<Token[], TuffError> {
   const tokens: Token[] = [];
   let i = 0;
   while (i < source.length) {
-    const ch = source[i];
+    const ch = source.charAt(i);
     if (ch === "+") {
       tokens.push({ type: "PLUS", position: i });
       i += 1;
@@ -147,7 +147,11 @@ export function lex(source: string): Result<Token[], TuffError> {
       i += 1;
     } else if (ch >= "0" && ch <= "9") {
       const start = i;
-      while (i < source.length && source[i] >= "0" && source[i] <= "9") {
+      while (
+        i < source.length &&
+        source.charAt(i) >= "0" &&
+        source.charAt(i) <= "9"
+      ) {
         i += 1;
       }
       tokens.push({
@@ -163,7 +167,7 @@ export function lex(source: string): Result<Token[], TuffError> {
       ch === "_"
     ) {
       const start = i;
-      while (i < source.length && isIdentifierChar(source[i])) {
+      while (i < source.length && isIdentifierChar(source.charAt(i))) {
         i += 1;
       }
       const word = source.slice(start, i);
