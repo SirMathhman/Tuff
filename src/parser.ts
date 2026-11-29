@@ -1,4 +1,4 @@
-import type { Expression, LetStatement, Program } from "./ast.ts";
+import type { Expression, LetStatement, Program, Statement } from "./ast.ts";
 import type { TuffError } from "./errors.ts";
 import type { Token } from "./lexer.ts";
 import type { Result } from "./result.ts";
@@ -40,7 +40,7 @@ function advance(cursor: Cursor): void {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := letStmt* expr?`, `letStmt := 'let' IDENT '=' expr ';'`, `expression := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' letStmt* expr? '}'`.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -64,20 +64,31 @@ export function parse(tokens: Token[]): Result<Program, TuffError> {
 }
 
 /**
- * Parses a sequence of let statements followed by an optional trailing expression.
+ * Parses a sequence of statements followed by an optional trailing expression.
  *
  * @param cursor - The shared token cursor.
  * @returns The parsed program shape, or a parse diagnostic.
  * @purpose Handles both top-level source and the body of a `{ }` block.
  */
 function parseProgram(cursor: Cursor): Result<Program, TuffError> {
-  const lets: LetStatement[] = [];
-  while (peek(cursor).type === "LET") {
-    const statement = parseLetStatement(cursor);
-    if (!statement.ok) {
-      return statement;
+  const statements: Statement[] = [];
+  while (true) {
+    const head = peek(cursor);
+    if (head.type === "LET") {
+      const statement = parseLetStatement(cursor);
+      if (!statement.ok) {
+        return statement;
+      }
+      statements.push(statement.value);
+    } else if (head.type === "IDENT" && peekAt(cursor, 1).type === "EQ") {
+      const statement = parseAssignStatement(cursor);
+      if (!statement.ok) {
+        return statement;
+      }
+      statements.push(statement.value);
+    } else {
+      break;
     }
-    lets.push(statement.value);
   }
   let tail: Expression | null = null;
   if (
@@ -91,19 +102,37 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
     }
     tail = expression.value;
   }
-  return { ok: true, value: { lets, tail } };
+  return { ok: true, value: { statements, tail } };
 }
 
 /**
- * Parses a `let` statement: `'let' IDENT '=' expr ';'`.
+ * Reads the token `offset` positions ahead of the cursor without advancing.
+ *
+ * @param cursor - The cursor to read from.
+ * @param offset - How many tokens ahead to look.
+ * @returns The token at that distance; EOF when past the end of the stream.
+ * @purpose Lets a rule disambiguate statement kinds by looking one token ahead.
+ */
+function peekAt(cursor: Cursor, offset: number): Token {
+  const token = cursor.tokens[cursor.index + offset];
+  return token ?? { type: "EOF", position: cursor.tokens.length };
+}
+
+/**
+ * Parses a `let` statement: `'let' ['mut'] IDENT '=' expr ';'`.
  *
  * @param cursor - The shared token cursor.
  * @returns The parsed statement, or a parse diagnostic.
- * @purpose Binds a name to the value of an initializer expression.
+ * @purpose Binds a name to the value of an initializer expression, optionally mutable.
  */
 function parseLetStatement(cursor: Cursor): Result<LetStatement, TuffError> {
   const letToken = peek(cursor);
   advance(cursor);
+  let mutable = false;
+  if (peek(cursor).type === "MUT") {
+    mutable = true;
+    advance(cursor);
+  }
   const name = peek(cursor);
   if (name.type !== "IDENT") {
     return {
@@ -152,8 +181,48 @@ function parseLetStatement(cursor: Cursor): Result<LetStatement, TuffError> {
     value: {
       kind: "let",
       name: name.value,
+      mutable,
       initializer: initializer.value,
       position: letToken.position,
+    },
+  };
+}
+
+/**
+ * Parses an assignment statement: `IDENT '=' expr ';'`.
+ *
+ * @param cursor - The shared token cursor.
+ * @returns The parsed statement, or a parse diagnostic.
+ * @purpose Rebinds an existing mutable variable to a new value.
+ */
+function parseAssignStatement(cursor: Cursor): Result<Statement, TuffError> {
+  const target = peek(cursor);
+  advance(cursor);
+  advance(cursor); // consume '='
+  const value = parseExpression(cursor, null);
+  if (!value.ok) {
+    return value;
+  }
+  const semi = peek(cursor);
+  if (semi.type !== "SEMICOLON") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ';' after the assigned value",
+        position: semi.position,
+        hint: "end the assignment with ';'",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "assign",
+      target: { kind: "var", name: target.value, position: target.position },
+      value: value.value,
+      position: target.position,
     },
   };
 }
@@ -318,7 +387,7 @@ function parseFactor(
       ok: true,
       value: {
         kind: "block",
-        lets: body.value.lets,
+        statements: body.value.statements,
         tail: body.value.tail,
         position: token.position,
       },
@@ -356,6 +425,8 @@ function describeToken(token: Token): string {
       return `variable ${JSON.stringify(token.value)}`;
     case "LET":
       return "'let'";
+    case "MUT":
+      return "'mut'";
     case "PLUS":
       return "'+'";
     case "MINUS":

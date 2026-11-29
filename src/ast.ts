@@ -54,23 +54,43 @@ export interface VarRef {
 /**
  * A `let` binding statement.
  *
- * @purpose Binds a name to the value of an initializer expression.
+ * @purpose Binds a name to the value of an initializer expression; `mutable` bindings may later be reassigned.
  */
 export interface LetStatement {
   kind: "let";
   name: string;
+  mutable: boolean;
   initializer: Expression;
   position: number;
 }
 
 /**
+ * An assignment expression.
+ *
+ * @purpose Rebinds an existing mutable variable to the value of an expression.
+ */
+export interface AssignExpression {
+  kind: "assign";
+  target: VarRef;
+  value: Expression;
+  position: number;
+}
+
+/**
+ * A statement in a program body.
+ *
+ * @purpose The union of statement kinds that may appear at the top level or inside a block.
+ */
+export type Statement = LetStatement | AssignExpression;
+
+/**
  * A `{ }`-delimited block of statements.
  *
- * @purpose Groups let bindings and a final expression; the block's value is the final expression, or the last binding when there is none.
+ * @purpose Groups statements and a final expression; the block's value is the final expression, or the last statement's value when there is none.
  */
 export interface Block {
   kind: "block";
-  lets: LetStatement[];
+  statements: Statement[];
   tail: Expression | null;
   position: number;
 }
@@ -80,14 +100,14 @@ export interface Block {
  *
  * @purpose The union of all expression node types the parser can produce.
  */
-export type Expression = IntLiteral | BinaryOp | UnaryOp | VarRef | Block;
+export type Expression = IntLiteral | BinaryOp | UnaryOp | VarRef | Block | AssignExpression;
 
 /**
- * A parsed Tuff program: zero or more let statements followed by an optional expression.
+ * A parsed Tuff program: statements followed by an optional trailing expression.
  *
- * @purpose The top-level shape of Tuff source; the program's value is the trailing expression, or the last binding when there is none.
+ * @purpose The top-level shape of Tuff source; the program's value is the trailing expression, or the last statement's value when there is none.
  */
 export interface Program {
-  lets: LetStatement[];
+  statements: Statement[];
   tail: Expression | null;
 }

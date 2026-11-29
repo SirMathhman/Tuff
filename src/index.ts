@@ -4,6 +4,7 @@
  * @purpose Exposes the abstract syntax tree for consumers of the package.
  */
 export type {
+  AssignExpression,
   BinaryOp,
   BinOp,
   Block,
@@ -11,6 +12,7 @@ export type {
   IntLiteral,
   LetStatement,
   Program,
+  Statement,
   UnaryOp,
   VarRef,
 } from "./ast.ts";

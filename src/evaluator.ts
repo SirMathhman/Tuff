@@ -3,38 +3,80 @@ import type { TuffError } from "./errors.ts";
 import type { Result } from "./result.ts";
 
 /**
- * The variable environment during evaluation.
+ * A single variable binding.
  *
- * @purpose Maps declared variable names to their values so references can be resolved.
+ * @purpose Carries a variable's current value together with whether it may be reassigned.
  */
-export type Env = Map<string, number>;
+interface Binding {
+  value: number;
+  mutable: boolean;
+}
 
 /**
- * Evaluates a parsed program: let statements followed by an optional trailing expression.
+ * The variable environment during evaluation.
+ *
+ * @purpose Maps declared variable names to their bindings so references and assignments can be resolved.
+ */
+export type Env = Map<string, Binding>;
+
+/**
+ * Evaluates a parsed program: statements followed by an optional trailing expression.
  *
  * @param program - The program to evaluate.
  * @param env - The variable environment inherited from the enclosing scope.
  * @returns The program's value on success, or an eval diagnostic.
- * @purpose Binds each let in order, then evaluates the trailing expression (or the last binding).
+ * @purpose Executes each statement in order, then evaluates the trailing expression (or the last statement's value).
  */
 export function evaluateProgram(
   program: Program,
   env: Env,
 ): Result<number, TuffError> {
-  let lastBound: Result<number, TuffError> | null = null;
-  for (const statement of program.lets) {
-    const value = evaluate(statement.initializer, env);
-    if (!value.ok) {
-      return value;
+  let lastValue: Result<number, TuffError> | null = null;
+  for (const statement of program.statements) {
+    if (statement.kind === "let") {
+      const value = evaluate(statement.initializer, env);
+      if (!value.ok) {
+        return value;
+      }
+      env.set(statement.name, { value: value.value, mutable: statement.mutable });
+      lastValue = value;
+    } else {
+      const assigned = evaluate(statement.value, env);
+      if (!assigned.ok) {
+        return assigned;
+      }
+      const binding = env.get(statement.target.name);
+      if (binding === undefined) {
+        return {
+          ok: false,
+          error: {
+            kind: "eval",
+            message: `undefined variable '${statement.target.name}'`,
+            position: statement.position,
+            hint: "declare it with 'let name = value' before using it",
+          },
+        };
+      }
+      if (!binding.mutable) {
+        return {
+          ok: false,
+          error: {
+            kind: "eval",
+            message: `variable '${statement.target.name}' is not mutable`,
+            position: statement.position,
+            hint: "declare it with 'let mut name = value' to allow reassignment",
+          },
+        };
+      }
+      binding.value = assigned.value;
+      lastValue = assigned;
     }
-    env.set(statement.name, value.value);
-    lastBound = value;
   }
   if (program.tail !== null) {
     return evaluate(program.tail, env);
   }
-  if (lastBound !== null) {
-    return lastBound;
+  if (lastValue !== null) {
+    return lastValue;
   }
   return {
     ok: false,
@@ -42,7 +84,7 @@ export function evaluateProgram(
       kind: "eval",
       message: "empty program has no value",
       position: 0,
-      hint: "add an expression after the let statements",
+      hint: "add an expression after the statements",
     },
   };
 }
@@ -72,10 +114,44 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
         },
       };
     }
-    return { ok: true, value: bound };
+    return { ok: true, value: bound.value };
+  }
+  if (expr.kind === "assign") {
+    const value = evaluate(expr.value, env);
+    if (!value.ok) {
+      return value;
+    }
+    const binding = env.get(expr.target.name);
+    if (binding === undefined) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: `undefined variable '${expr.target.name}'`,
+          position: expr.position,
+          hint: "declare it with 'let name = value' before using it",
+        },
+      };
+    }
+    if (!binding.mutable) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: `variable '${expr.target.name}' is not mutable`,
+          position: expr.position,
+          hint: "declare it with 'let mut name = value' to allow reassignment",
+        },
+      };
+    }
+    binding.value = value.value;
+    return value;
   }
   if (expr.kind === "block") {
-    return evaluateProgram({ lets: expr.lets, tail: expr.tail }, env);
+    return evaluateProgram(
+      { statements: expr.statements, tail: expr.tail },
+      env,
+    );
   }
   if (expr.kind === "unary") {
     const operand = evaluate(expr.operand, env);

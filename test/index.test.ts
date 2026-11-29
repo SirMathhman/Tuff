@@ -103,4 +103,27 @@ describe("interpretTuff", () => {
   test("allows let at top level", () => {
     expect(interpretTuff("let x = 5; x + 1")).toEqual({ ok: true, value: 6 });
   });
+
+  test("reassigns a mutable variable", () => {
+    expect(interpretTuff("let mut x = 0; x = 1; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("returns an error when assigning to an immutable variable", () => {
+    expect(interpretTuff("let x = 1; x = 2; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 11: variable 'x' is not mutable (declare it with 'let mut name = value' to allow reassignment)",
+    });
+  });
+
+  test("returns an error when assigning to an undefined variable", () => {
+    expect(interpretTuff("x = 1; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: undefined variable 'x' (declare it with 'let name = value' before using it)",
+    });
+  });
 });
