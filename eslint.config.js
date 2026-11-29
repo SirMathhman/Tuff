@@ -24,6 +24,11 @@ export default tseslint.config(
           message:
             "Do not use throw statements; return a Result monad instead to simplify control flow.",
         },
+        {
+          selector: "TSTypeLiteral",
+          message:
+            "Do not use inline object types; define a named interface or type alias instead.",
+        },
       ],
     },
   },
