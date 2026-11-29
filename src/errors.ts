@@ -25,10 +25,19 @@ export function formatError(error: TuffError): string {
  * Builds the fix hint for a type-mismatch diagnostic based on the expected type.
  *
  * @param expected - The type the context requires.
+ * @param context - An optional description of the construct being checked, such as an operator name.
  * @returns A hint naming the rule broken for that direction of mismatch.
  * @purpose Lets the validation and evaluation stages produce identical wording for the same mismatch.
  */
-export function typeMismatchHint(expected: string): string {
+export function typeMismatchHint(
+  expected: string,
+  context?: string,
+): string {
+  if (context !== undefined) {
+    return expected === "bool"
+      ? `only booleans may be combined with '${context}' or assigned to boolean variables`
+      : `booleans cannot be used with '${context}' or assigned to integer variables`;
+  }
   return expected === "bool"
     ? "only booleans may be combined with '||' or assigned to boolean variables"
     : "booleans cannot be used in arithmetic or assigned to integer variables";

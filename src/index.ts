@@ -8,6 +8,8 @@ export type {
   BinaryOp,
   BinOp,
   BoolLiteral,
+  CompOp,
+  Comparison,
   Block,
   Expression,
   IntLiteral,

@@ -165,6 +165,30 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     }
     return { ok: true, value: -operand.value };
   }
+  if (expr.kind === "comparison") {
+    const left = evaluate(expr.left, env);
+    if (!left.ok) {
+      return left;
+    }
+    const right = evaluate(expr.right, env);
+    if (!right.ok) {
+      return right;
+    }
+    switch (expr.op) {
+      case "<":
+        return { ok: true, value: left.value < right.value ? 1 : 0 };
+      case "<=":
+        return { ok: true, value: left.value <= right.value ? 1 : 0 };
+      case ">":
+        return { ok: true, value: left.value > right.value ? 1 : 0 };
+      case ">=":
+        return { ok: true, value: left.value >= right.value ? 1 : 0 };
+      case "==":
+        return { ok: true, value: left.value === right.value ? 1 : 0 };
+      case "!=":
+        return { ok: true, value: left.value !== right.value ? 1 : 0 };
+    }
+  }
   if (expr.kind === "logical_or") {
     const left = evaluate(expr.left, env);
     if (!left.ok) {

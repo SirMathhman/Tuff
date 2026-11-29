@@ -1,4 +1,10 @@
-import type { Expression, LetStatement, Program, Statement } from "./ast.ts";
+import type {
+  CompOp,
+  Expression,
+  LetStatement,
+  Program,
+  Statement,
+} from "./ast.ts";
 import type { TuffError } from "./errors.ts";
 import type { Token } from "./lexer.ts";
 import type { Result } from "./result.ts";
@@ -40,7 +46,7 @@ function advance(cursor: Cursor): void {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := additive ('||' additive)*`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := relational ('||' relational)*`, `relational := additive (('<' | '<=' | '>' | '>=' | '==' | '!=') additive)*`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -228,25 +234,25 @@ function parseAssignStatement(cursor: Cursor): Result<Statement, TuffError> {
 }
 
 /**
- * Parses a logical-or expression: `additive ('||' additive)*`, left-associative.
+ * Parses a logical-or expression: `relational ('||' relational)*`, left-associative.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this expression, for error messages.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Combines additive expressions with `||` at the lowest precedence level.
+ * @purpose Combines relational expressions with `||` at the lowest precedence level.
  */
 function parseExpression(
   cursor: Cursor,
   precedingOp: "+" | "-" | "*" | "/" | null,
 ): Result<Expression, TuffError> {
-  let left = parseAdditive(cursor, precedingOp);
+  let left = parseRelational(cursor, precedingOp);
   if (!left.ok) {
     return left;
   }
   while (peek(cursor).type === "LOGICAL_OR") {
     const opToken = peek(cursor);
     advance(cursor);
-    const right = parseAdditive(cursor, null);
+    const right = parseRelational(cursor, null);
     if (!right.ok) {
       return right;
     }
@@ -261,6 +267,91 @@ function parseExpression(
     };
   }
   return left;
+}
+
+/**
+ * Parses a relational expression: `additive (('<' | '<=' | '>' | '>=' | '==' | '!=') additive)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines additive expressions with comparison operators between arithmetic and `||`.
+ */
+function parseRelational(
+  cursor: Cursor,
+  precedingOp: "+" | "-" | "*" | "/" | null,
+): Result<Expression, TuffError> {
+  let left = parseAdditive(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (isComparisonToken(peek(cursor))) {
+    const opToken = peek(cursor);
+    advance(cursor);
+    const right = parseAdditive(cursor, null);
+    if (!right.ok) {
+      return right;
+    }
+    left = {
+      ok: true,
+      value: {
+        kind: "comparison",
+        op: comparisonOp(opToken.type),
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return left;
+}
+
+/**
+ * Reports whether a token is a comparison operator.
+ *
+ * @param token - The token to check.
+ * @returns True when the token is one of `<`, `<=`, `>`, `>=`, `==`, or `!=`.
+ * @purpose Lets the relational loop recognize its operators in one place.
+ */
+function isComparisonToken(
+  token: Token,
+): token is Token & {
+  type: "LT" | "LTE" | "GT" | "GTE" | "EQEQ" | "NEQ";
+} {
+  return (
+    token.type === "LT" ||
+    token.type === "LTE" ||
+    token.type === "GT" ||
+    token.type === "GTE" ||
+    token.type === "EQEQ" ||
+    token.type === "NEQ"
+  );
+}
+
+/**
+ * Maps a comparison token type to its operator symbol.
+ *
+ * @param type - A comparison token type.
+ * @returns The corresponding operator symbol.
+ * @purpose Converts the lexer's token vocabulary into the AST's operator set.
+ */
+function comparisonOp(
+  type: "LT" | "LTE" | "GT" | "GTE" | "EQEQ" | "NEQ",
+): CompOp {
+  switch (type) {
+    case "LT":
+      return "<";
+    case "LTE":
+      return "<=";
+    case "GT":
+      return ">";
+    case "GTE":
+      return ">=";
+    case "EQEQ":
+      return "==";
+    case "NEQ":
+      return "!=";
+  }
 }
 
 /**
@@ -488,6 +579,18 @@ function describeToken(token: Token): string {
       return "'/'";
     case "LOGICAL_OR":
       return "'||'";
+    case "LT":
+      return "'<'";
+    case "LTE":
+      return "'<='";
+    case "GT":
+      return "'>'";
+    case "GTE":
+      return "'>='";
+    case "EQEQ":
+      return "'=='";
+    case "NEQ":
+      return "'!='";
     case "EQ":
       return "'='";
     case "SEMICOLON":

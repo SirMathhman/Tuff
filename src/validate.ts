@@ -1,4 +1,5 @@
 import type { Expression, Program } from "./ast.ts";
+import type { CompOp } from "./ast.ts";
 import { typeMismatchHint, type TuffError } from "./errors.ts";
 import type { ValueType } from "./evaluator.ts";
 import type { ErrResult, Result } from "./result.ts";
@@ -147,6 +148,17 @@ function validateExpression(
     }
     return { ok: true, value: "int" };
   }
+  if (expr.kind === "comparison") {
+    const left = validateExpression(expr.left, bindings);
+    if (!left.ok) {
+      return left;
+    }
+    const right = validateExpression(expr.right, bindings);
+    if (!right.ok) {
+      return right;
+    }
+    return checkComparison(expr.op, left.value, right.value, expr.position);
+  }
   if (expr.kind === "logical_or") {
     const left = validateExpression(expr.left, bindings);
     if (!left.ok) {
@@ -227,11 +239,43 @@ function checkAssignmentTarget(
 }
 
 /**
+ * Checks that a comparison's operands respect its type rule: ordering comparisons take integers, equality comparisons take two values of the same type.
+ *
+ * @param op - The comparison operator.
+ * @param leftType - The inferred type of the left operand.
+ * @param rightType - The inferred type of the right operand.
+ * @param position - The source position of the comparison.
+ * @returns Ok with the boolean result type, or a validate diagnostic.
+ * @purpose Centralizes the comparison type rule so every comparison site shares one implementation.
+ */
+function checkComparison(
+  op: CompOp,
+  leftType: TuffType,
+  rightType: TuffType,
+  position: number,
+): Result<TuffType, TuffError> {
+  if (op === "==" || op === "!=") {
+    if (leftType !== rightType) {
+      return typeMismatch(leftType, rightType, position, op);
+    }
+    return { ok: true, value: "bool" };
+  }
+  if (leftType !== "int") {
+    return typeMismatch(leftType, "int", position, op);
+  }
+  if (rightType !== "int") {
+    return typeMismatch(rightType, "int", position, op);
+  }
+  return { ok: true, value: "bool" };
+}
+
+/**
  * Builds a type-mismatch diagnostic for a value used where another type is required.
  *
  * @param actual - The type of the offending value.
  * @param expected - The type the context requires.
  * @param position - The source position of the offending expression.
+ * @param context - An optional construct name to include in the hint.
  * @returns A validate diagnostic naming both types.
  * @purpose Centralizes the type-rule wording so validation and evaluation read identically.
  */
@@ -239,6 +283,7 @@ function typeMismatch(
   actual: TuffType,
   expected: TuffType,
   position: number,
+  context?: string,
 ): ErrResult<TuffError> {
   return {
     ok: false,
@@ -246,7 +291,7 @@ function typeMismatch(
       kind: "validate",
       message: `type mismatch: got ${actual}, expected ${expected}`,
       position,
-      hint: typeMismatchHint(expected),
+      hint: typeMismatchHint(expected, context),
     },
   };
 }

@@ -19,6 +19,12 @@ export interface Token {
     | "MULTIPLY"
     | "DIVIDE"
     | "LOGICAL_OR"
+    | "LT"
+    | "LTE"
+    | "GT"
+    | "GTE"
+    | "EQEQ"
+    | "NEQ"
     | "EQ"
     | "SEMICOLON"
     | "LPAREN"
@@ -97,9 +103,45 @@ export function lex(source: string): Result<Token[], TuffError> {
           },
         };
       }
+    } else if (ch === "<") {
+      if (i + 1 < source.length && source[i + 1] === "=") {
+        tokens.push({ type: "LTE", position: i });
+        i += 2;
+      } else {
+        tokens.push({ type: "LT", position: i });
+        i += 1;
+      }
+    } else if (ch === ">") {
+      if (i + 1 < source.length && source[i + 1] === "=") {
+        tokens.push({ type: "GTE", position: i });
+        i += 2;
+      } else {
+        tokens.push({ type: "GT", position: i });
+        i += 1;
+      }
     } else if (ch === "=") {
-      tokens.push({ type: "EQ", position: i });
-      i += 1;
+      if (i + 1 < source.length && source[i + 1] === "=") {
+        tokens.push({ type: "EQEQ", position: i });
+        i += 2;
+      } else {
+        tokens.push({ type: "EQ", position: i });
+        i += 1;
+      }
+    } else if (ch === "!") {
+      if (i + 1 < source.length && source[i + 1] === "=") {
+        tokens.push({ type: "NEQ", position: i });
+        i += 2;
+      } else {
+        return {
+          ok: false,
+          error: {
+            kind: "lex",
+            message: `unexpected character ${JSON.stringify(ch)}`,
+            position: i,
+            hint: "use '!=' for inequality, not a single '!'",
+          },
+        };
+      }
     } else if (ch === ";") {
       tokens.push({ type: "SEMICOLON", position: i });
       i += 1;

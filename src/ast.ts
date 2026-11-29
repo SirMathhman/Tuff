@@ -40,6 +40,26 @@ export interface BinaryOp {
 }
 
 /**
+ * A comparison operator.
+ *
+ * @purpose The set of operators a {@link Comparison} node can carry; ordering comparisons take integers while equality comparisons also accept booleans.
+ */
+export type CompOp = "<" | "<=" | ">" | ">=" | "==" | "!=";
+
+/**
+ * A comparison operation node.
+ *
+ * @purpose Compares two sub-expressions of the same type and yields a boolean.
+ */
+export interface Comparison {
+  kind: "comparison";
+  op: CompOp;
+  left: Expression;
+  right: Expression;
+  position: number;
+}
+
+/**
  * A logical-or operation node.
  *
  * @purpose Combines two boolean sub-expressions with `||`; the left side is evaluated first and the right side only when the left is false.
@@ -127,6 +147,7 @@ export type Expression =
   | IntLiteral
   | BoolLiteral
   | BinaryOp
+  | Comparison
   | LogicalOr
   | UnaryOp
   | VarRef

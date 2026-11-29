@@ -235,4 +235,44 @@ describe("interpretTuff", () => {
       value: 1,
     });
   });
+
+  test("interprets ordering comparisons of integers", () => {
+    expect(interpretTuff("1 < 2")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("2 < 1")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("2 <= 2")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("3 > 2")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("2 >= 3")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("interprets equality comparisons", () => {
+    expect(interpretTuff("1 == 1")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("1 != 2")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("true == true")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("true != false")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("returns an error when a boolean enters an ordering comparison", () => {
+    expect(interpretTuff("true < 1")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 5: type mismatch: got bool, expected int (booleans cannot be used with '<' or assigned to integer variables)",
+    });
+  });
+
+  test("returns an error when equality mixes types", () => {
+    expect(interpretTuff("1 == true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 2: type mismatch: got int, expected bool (only booleans may be combined with '==' or assigned to boolean variables)",
+    });
+  });
+
+  test("binds a comparison result to a boolean variable", () => {
+    expect(interpretTuff("let x = 1 < 2; x")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("combines comparisons with logical or", () => {
+    expect(interpretTuff("1 < 2 || 3 > 4")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("1 > 2 || 3 < 4")).toEqual({ ok: true, value: 1 });
+  });
 });
