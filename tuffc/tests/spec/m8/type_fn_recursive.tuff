@@ -1,0 +1,4 @@
+// expect: exit 1
+fn T(n : USize) : Type => if (n == 0) I32 else T(n - 1);
+let x : T(3) = 1;
+x

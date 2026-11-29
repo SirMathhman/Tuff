@@ -12,6 +12,12 @@ fn usage() -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // compile-time evaluation recurses; give it a generous stack
+    let child = std::thread::Builder::new().stack_size(1 << 29).spawn(real_main).expect("spawn");
+    child.join().unwrap_or(ExitCode::from(3))
+}
+
+fn real_main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
         return usage();

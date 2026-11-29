@@ -418,3 +418,10 @@ impl Free {
         }
     }
 }
+
+/// Free single-segment names of one expression.
+pub fn idents(e: &Expr, out: &mut HashSet<String>) {
+    let mut f = Free { scopes: vec![HashSet::new()], out: HashSet::new() };
+    f.expr(e);
+    out.extend(f.out);
+}

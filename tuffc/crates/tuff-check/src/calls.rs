@@ -265,6 +265,11 @@ impl<'l> Checker<'l> {
         }
         let rest = Lin { terms: l1.terms.iter().filter(|(x, _)| *x != v).cloned().collect(), c: l1.c };
         let e = rest.neg();
+        self.solve_lin(&e, arg_term, binds);
+    }
+
+    /// Solve `E == target` for a value generic whose placeholder appears alone in E.
+    fn solve_lin(&mut self, e: &Lin, arg_term: &Lin, binds: &mut [(String, GBind)]) {
         // find the unresolved value generics in E
         let params: Vec<(usize, String, Option<Ty>)> = binds
             .iter()
@@ -287,6 +292,31 @@ impl<'l> Checker<'l> {
             }
             let sol = Lin { terms: diff.terms.iter().map(|(x, k)| (*x, k / c)).collect(), c: diff.c / c };
             binds[i].1 = GBind::Val(ty.unwrap_or(Ty::usize()), sol);
+        }
+    }
+
+    /// Solve value generics from array lengths: `[T; L]` against `[T; 3]`.
+    pub fn solve_len(&mut self, pat: &Ty, act: &Ty, binds: &mut [(String, GBind)]) {
+        match (pat.base(), act.base()) {
+            (Ty::Array(e1, l1), Ty::Array(e2, l2)) => {
+                if let Len::Term(lin) = l1 {
+                    let target = match l2 {
+                        Len::Const(n) => Lin::constant(*n as i128),
+                        Len::Term(t) => t.clone(),
+                    };
+                    let lin = lin.clone();
+                    self.solve_lin(&lin, &target, binds);
+                }
+                self.solve_len(&e1.clone(), &e2.clone(), binds);
+            }
+            (Ty::Ptr { inner: a, .. }, Ty::Ptr { inner: b, .. }) => self.solve_len(&a.clone(), &b.clone(), binds),
+            (Ty::Slice(a), Ty::Slice(b)) => self.solve_len(&a.clone(), &b.clone(), binds),
+            (Ty::Tuple(a), Ty::Tuple(b)) if a.len() == b.len() => {
+                for (x, y) in a.clone().iter().zip(b.clone().iter()) {
+                    self.solve_len(x, y, binds);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -346,6 +376,10 @@ impl<'l> Checker<'l> {
         // compute the signature now so TFn knows its return type and parameter types
         let sig = self.sig_of(fid, binds);
         let ret = sig.ret.clone();
+        if matches!(ret.base(), Ty::TypeT) {
+            // type-level functions exist only at compile time
+            self.pending.retain(|p| p.inst != idx);
+        }
         self.out.fns[idx].ret = ret.base().clone();
         if is_extern {
             let mut ps = Vec::new();
@@ -886,6 +920,7 @@ impl<'l> Checker<'l> {
                     if let Some(term) = te.term.clone() {
                         self.solve_shape(pty, &term, &mut binds);
                     }
+                    self.solve_len(pty, &te.ty, &mut binds);
                 }
                 targs.push(te);
             }
@@ -975,7 +1010,8 @@ impl<'l> Checker<'l> {
                 let call = self.snippet(span);
                 self.err("T0007", span, &[("call", call), ("callee", callee), ("impurity", "is not pure".into())]);
             } else if !self.fn_is_total(fid) {
-                self.err("T0008", span, &[("fn", decl.name.clone()), ("why", "it may not terminate".into())]);
+                let why = self.total_reason.clone().unwrap_or_else(|| "it may not terminate".into());
+                self.err("T0008", span, &[("fn", decl.name.clone()), ("why", why)]);
             }
         }
         // 5. coerce arguments with dependent parameter types

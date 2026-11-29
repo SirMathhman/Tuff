@@ -1,0 +1,4 @@
+// expect: exit 2
+fn at[L : USize](a : *[I32; L], i : USize < L) : I32 => 2;
+let arr = [1, 2, 3];
+at(&arr, 1)

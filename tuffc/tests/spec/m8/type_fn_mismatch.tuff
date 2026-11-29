@@ -1,0 +1,4 @@
+// expect-error: T0001
+fn M(n : USize) : Type => [I32; n];
+let a : M(2) = [1, 2, 3];
+0

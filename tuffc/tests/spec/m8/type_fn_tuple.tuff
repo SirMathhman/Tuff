@@ -1,0 +1,4 @@
+// expect: exit 2
+fn Pair(T : Type) : Type => (T, T);
+let p : Pair(I32) = (1, 2);
+p.1

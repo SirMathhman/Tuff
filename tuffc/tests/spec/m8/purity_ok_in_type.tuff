@@ -1,0 +1,4 @@
+// expect: exit 1
+fn lim(x : I32) : I32 => x + 0 * 1;
+fn f(i : I32 < lim(5)) : I32 => 1;
+f(2)

@@ -291,6 +291,9 @@ pub struct Checker<'l> {
     pub closure_defs: Vec<crate::closures::ClosureDef>,
     pub fn_effects: HashMap<usize, (HashSet<usize>, HashSet<usize>)>,
     pub inst_cache: Vec<(usize, Vec<String>, usize)>,
+    pub fn_total: HashMap<usize, Result<(), String>>,
+    pub total_stack: Vec<usize>,
+    pub total_reason: Option<String>,
 }
 
 pub struct Sig {
@@ -328,6 +331,9 @@ impl<'l> Checker<'l> {
             closure_defs: Vec::new(),
             fn_effects: HashMap::new(),
             inst_cache: Vec::new(),
+            fn_total: HashMap::new(),
+            total_stack: Vec::new(),
+            total_reason: None,
         }
     }
 
@@ -749,6 +755,7 @@ impl<'l> Checker<'l> {
             (Ty::Union(x), Ty::Union(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| self.ty_eq_base(p, q) && self.refinement_eq(p, q)),
             (Ty::Dyn(i, a1), Ty::Dyn(j, a2)) => i == j && a1.len() == a2.len() && a1.iter().zip(a2.iter()).all(|(p, q)| p == q),
             (Ty::TypeVal(x), Ty::TypeVal(y)) => self.ty_eq_base(x, y),
+            (Ty::TypeVal(_), Ty::TypeT) | (Ty::TypeT, Ty::TypeVal(_)) => true,
             (x, y) => x == y,
         }
     }
