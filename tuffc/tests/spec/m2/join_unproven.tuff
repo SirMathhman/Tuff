@@ -1,0 +1,7 @@
+// expect-error: R0001
+fn d(x : I32 > 5) : I32 => x;
+fn g(c : Bool) : I32 => {
+  let v = if (c) 5 else 7;
+  d(v)
+};
+0

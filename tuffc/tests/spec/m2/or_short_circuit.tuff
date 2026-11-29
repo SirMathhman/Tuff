@@ -1,0 +1,4 @@
+// expect: exit 1
+fn d(x : I32 > 0) : I32 => x;
+fn ok(y : I32) : Bool => y <= 0 || d(y) == 2;
+if (ok(2)) 1 else 0

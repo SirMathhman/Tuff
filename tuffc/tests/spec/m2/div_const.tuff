@@ -1,0 +1,3 @@
+// expect: exit 2
+fn h(x : U32 < 100) : U32 < 51 => x / 2;
+h(5) as I32

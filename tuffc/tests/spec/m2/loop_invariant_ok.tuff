@@ -1,0 +1,7 @@
+// expect: exit 3
+fn cnt(n : USize < 100) : USize <= 100 => {
+  let mut i : USize <= n = 0;
+  while (i < n) i = i + 1;
+  i
+};
+cnt(3) as I32

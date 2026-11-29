@@ -1,0 +1,3 @@
+// expect: exit 1
+fn pos() : I32 > 0 => 1;
+pos()

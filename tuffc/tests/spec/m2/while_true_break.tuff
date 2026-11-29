@@ -1,0 +1,7 @@
+// expect: exit 4
+fn f() : I32 => {
+  let mut i : I32 >= 0 && <= 4 = 0;
+  loop { if (i >= 4) break; i = i + 1; };
+  i
+};
+f()
