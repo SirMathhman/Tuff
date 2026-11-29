@@ -1,3 +1,0 @@
-// expect-error: R0001
-let x : U8 = 300;
-0

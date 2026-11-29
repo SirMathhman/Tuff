@@ -1,4 +1,0 @@
-// expect: exit 104
-let s = "hello";
-let b = s as *[U8];
-if (0 < b.length) (*(b + 0)) as I32 else 0

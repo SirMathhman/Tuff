@@ -1,3 +1,0 @@
-// expect-error: R0002
-fn sq(x : I32 < 100) : I32 => x * x;
-0

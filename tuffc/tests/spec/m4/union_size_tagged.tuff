@@ -1,4 +1,0 @@
-// expect: exit 8
-struct A { v : I32 }
-struct B { w : I32 }
-SizeOf[A | B] as I32

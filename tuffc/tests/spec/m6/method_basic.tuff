@@ -1,5 +1,0 @@
-// expect: exit 4
-struct P { x : I32 }
-fn get(this : *P) : I32 => this.x;
-let p = P { x : 4 };
-p.get()

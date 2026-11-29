@@ -1,5 +1,0 @@
-// expect-error: O0005
-struct P { x : I32 }
-let p = P { x : 1 };
-p.x = 2;
-0

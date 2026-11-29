@@ -1,3 +1,0 @@
-// expect-error: R0001
-fn pos() : I32 > 0 => 0;
-0

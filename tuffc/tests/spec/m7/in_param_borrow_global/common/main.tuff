@@ -1,3 +1,0 @@
-let cfg : I32 = 5;
-let { m } = lg { p : &cfg };
-m

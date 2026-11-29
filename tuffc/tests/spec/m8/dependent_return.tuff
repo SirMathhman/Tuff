@@ -1,3 +1,0 @@
-// expect: exit 3
-fn len(n : USize < 100) : USize == n => n;
-len(3) as I32

@@ -1,2 +1,0 @@
-let { id } = gen { T : I32 };
-id(5)

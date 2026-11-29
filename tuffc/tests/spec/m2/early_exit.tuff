@@ -1,4 +1,0 @@
-// expect: exit 4
-fn d(x : I32 > 0) : I32 => x;
-fn g(y : I32) : I32 => { if (y <= 0) return 0; d(y) };
-g(4)

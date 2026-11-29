@@ -1,3 +1,0 @@
-// expect: exit 7
-fn id[T](x : T) : T => x;
-id(7)

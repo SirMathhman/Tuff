@@ -1,3 +1,0 @@
-// expect: exit 2
-fn inc(x : I32 < 2147483647) : I32 => x + 1;
-inc(1)

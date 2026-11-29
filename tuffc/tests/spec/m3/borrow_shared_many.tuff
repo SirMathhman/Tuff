@@ -1,5 +1,0 @@
-// expect: exit 2
-let x : I32 = 1;
-let a = &x;
-let b = &x;
-if (*a + *b == 2) 2 else 0

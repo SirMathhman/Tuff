@@ -1,4 +1,0 @@
-// expect: exit 8
-fn apply[F : (I32) => I32](f : F, x : I32) : I32 => f(x);
-let k : I32 = 5;
-if (apply((x : I32) => k, 3) == 5) 8 else 0

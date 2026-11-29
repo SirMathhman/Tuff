@@ -1,3 +1,0 @@
-// expect-error: U0001
-unsafe fn u() : I32 => 1;
-u()

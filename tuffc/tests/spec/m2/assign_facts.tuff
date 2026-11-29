@@ -1,4 +1,0 @@
-// expect: exit 5
-fn d(x : I32 > 0) : I32 => x;
-fn g() : I32 => { let mut v = 1; v = 5; d(v) };
-g()

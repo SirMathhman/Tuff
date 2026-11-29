@@ -1,3 +1,0 @@
-// expect-error: O0005
-fn f(x : I32) : I32 => { x = 2; x };
-0

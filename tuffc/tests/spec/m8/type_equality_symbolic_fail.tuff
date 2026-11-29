@@ -1,4 +1,0 @@
-// expect-error: T0001
-fn f(n : USize < 100, a : *[I32; n + 1]) : I32 => 1;
-let arr = [1, 2, 3, 4];
-f(2, &arr)

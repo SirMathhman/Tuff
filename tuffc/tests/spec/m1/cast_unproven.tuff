@@ -1,3 +1,0 @@
-// expect-error: R0007
-fn c(x : I32) : U8 => x as U8;
-0

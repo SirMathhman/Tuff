@@ -1,5 +1,0 @@
-// expect-error: T0014
-struct Some { v : I32 > -1000 && < 1000 }
-struct None {}
-fn g(o : Some | None) : I32 => o.v;
-0

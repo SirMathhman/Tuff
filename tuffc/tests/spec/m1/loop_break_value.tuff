@@ -1,3 +1,0 @@
-// expect: exit 5
-let v = loop { break 5; };
-v

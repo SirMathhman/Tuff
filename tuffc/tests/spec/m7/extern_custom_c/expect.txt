@@ -1,2 +1,0 @@
-entry: main
-expect: exit 4

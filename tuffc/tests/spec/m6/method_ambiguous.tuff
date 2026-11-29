@@ -1,6 +1,0 @@
-// expect-error: N0002
-struct P { x : I32 }
-fn get(this : *P) : I32 => 1;
-fn get(this : *P) : I32 => 2;
-let p = P { x : 4 };
-p.get()

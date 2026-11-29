@@ -1,3 +1,0 @@
-// expect-warning: W0003
-fn f() : I32 => { return 1; 2 };
-0

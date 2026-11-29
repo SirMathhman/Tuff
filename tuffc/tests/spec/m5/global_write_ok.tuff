@@ -1,6 +1,0 @@
-// expect: exit 0
-let mut g : I32 = 1;
-fn w() : Void => { g = 2; };
-w();
-w();
-0

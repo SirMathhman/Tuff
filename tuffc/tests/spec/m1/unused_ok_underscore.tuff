@@ -1,3 +1,0 @@
-// expect-ok
-fn f() : I32 => { let _x = 1; 2 };
-0

@@ -1,3 +1,0 @@
-// expect-error: R0001
-let z : 0 = 1;
-0

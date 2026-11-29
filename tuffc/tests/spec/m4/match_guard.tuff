@@ -1,3 +1,0 @@
-// expect: exit 2
-fn f(n : I32) : I32 => match (n) { case m if (m > 10) => 1; case _ => 2; };
-f(3)

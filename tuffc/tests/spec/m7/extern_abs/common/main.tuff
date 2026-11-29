@@ -1,3 +1,0 @@
-extern let { abs } = extern c;
-extern fn abs(x : I32 > -2147483648) : I32 >= 0;
-abs(-3)

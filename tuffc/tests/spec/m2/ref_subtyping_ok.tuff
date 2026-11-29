@@ -1,4 +1,0 @@
-// expect: exit 6
-fn d(x : I32 > 0) : I32 => x;
-fn g(y : I32 > 5) : I32 => d(y);
-g(6)

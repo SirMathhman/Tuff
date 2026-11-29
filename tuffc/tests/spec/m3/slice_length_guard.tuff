@@ -1,4 +1,0 @@
-// expect: exit 7
-fn first(s : *[I32]) : I32 => if (0 < s.length) *(s + 0) else 0;
-let a = [7, 8];
-first(&a)

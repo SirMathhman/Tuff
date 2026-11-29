@@ -1,3 +1,0 @@
-// expect-error: L0006
-let x = 300U8;
-0

@@ -1,3 +1,0 @@
-// expect: exit 2
-fn idx(n : USize, i : USize < n) : USize < n => i;
-idx(5, 2) as I32

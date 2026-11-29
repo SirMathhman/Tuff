@@ -1,2 +1,0 @@
-let { add1 } = lib;
-add1(4)

@@ -1,5 +1,0 @@
-extern let { mk } = extern mylib;
-out extern struct Pt { x : I32, y : I32 }
-extern fn mk(a : I32, b : I32) : Pt;
-let p = mk(1, 2);
-if (p.x == 1 && p.y == 2) 5 else 0

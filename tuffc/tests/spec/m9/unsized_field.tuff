@@ -1,3 +1,0 @@
-// expect-error: T0009
-struct S { s : Str }
-0

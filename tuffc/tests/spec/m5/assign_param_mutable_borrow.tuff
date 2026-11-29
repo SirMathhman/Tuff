@@ -1,5 +1,0 @@
-// expect: exit 2
-fn f(x : *mut I32) : Void => { *x = 2; };
-let mut y : I32 = 0;
-f(&mut y);
-y

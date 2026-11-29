@@ -1,3 +1,0 @@
-// expect-error: T0013
-fn f(a : I32) : I32 => a;
-f(1, 2)

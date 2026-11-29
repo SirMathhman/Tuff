@@ -1,6 +1,0 @@
-// expect: exit 3
-struct V { x : I32 > -1000 && < 1000 }
-fn add(this : V, o : V) : V => V { x : 3 };
-trait Add[V, V] satisfies V;
-let v = V { x : 1 } + V { x : 2 };
-v.x

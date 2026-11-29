@@ -1,6 +1,0 @@
-// expect: exit 5
-fn inc(p : *mut I32) : Void => { *p = 5; };
-fn go(p : *mut I32) : Void => { inc(p); };
-let mut v : I32 = 0;
-go(&mut v);
-v

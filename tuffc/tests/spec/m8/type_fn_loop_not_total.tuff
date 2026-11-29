@@ -1,4 +1,0 @@
-// expect-error: T0008
-fn T(n : USize) : Type => { let mut i : USize = 0; loop { i = i + 1; }; };
-let x : T(3) = 1;
-0

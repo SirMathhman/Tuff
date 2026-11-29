@@ -1,3 +1,0 @@
-// expect: exit 5
-let s = "hello";
-s.length as I32

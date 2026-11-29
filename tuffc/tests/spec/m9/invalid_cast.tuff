@@ -1,3 +1,0 @@
-// expect-error: T0012
-let x : I32 = 1;
-x as Void

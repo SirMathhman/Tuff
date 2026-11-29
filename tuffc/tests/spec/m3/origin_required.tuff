@@ -1,3 +1,0 @@
-// expect-ok
-fn first(a : *[I32; 2]) : *a I32 => a + 0;
-0

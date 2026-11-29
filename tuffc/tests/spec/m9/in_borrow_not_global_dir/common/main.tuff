@@ -1,2 +1,0 @@
-let { m } = lg { p : { let c : I32 = 5; &c } };
-m

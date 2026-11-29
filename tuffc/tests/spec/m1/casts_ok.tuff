@@ -1,3 +1,0 @@
-// expect: exit 200
-let x : I32 = 200;
-(x as U8) as I32

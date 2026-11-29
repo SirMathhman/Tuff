@@ -1,4 +1,0 @@
-// expect-error: R0001
-struct Fixed { len : USize < 10, v : I32 }
-let f = Fixed { len : 12, v : 1 };
-0

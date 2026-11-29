@@ -1,3 +1,0 @@
-// expect: exit 97
-let c = 'a';
-c as I32

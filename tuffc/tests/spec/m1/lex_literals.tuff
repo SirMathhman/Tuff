@@ -1,7 +1,0 @@
-// expect: exit 7
-let a = 0xFF_FFU16;
-let b = 0b101;
-let c = 0o7;
-let d = 1_0;
-// 5 + 7 - 5 ... keep it simple
-(b + 2) as I32

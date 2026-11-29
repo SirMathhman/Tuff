@@ -1,2 +1,0 @@
-// expect: exit 0
-/* a /* nested */ b */ 0

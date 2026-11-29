@@ -1,6 +1,0 @@
-// expect: exit 9
-struct P { x : I32 }
-fn set(this : *mut P, v : I32) : Void => { this.x = v; };
-let mut p = P { x : 1 };
-p.set(9);
-p.x

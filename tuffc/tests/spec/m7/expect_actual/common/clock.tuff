@@ -1,1 +1,0 @@
-out expect fn now() : U64 < 1000;

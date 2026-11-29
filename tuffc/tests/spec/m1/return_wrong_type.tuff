@@ -1,3 +1,0 @@
-// expect-error: T0001
-fn f() : I32 => { return true; };
-0

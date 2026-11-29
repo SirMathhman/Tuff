@@ -1,4 +1,0 @@
-// expect: exit 2
-fn at(a : *[I32; 3], i : USize < 3) : I32 => *(a + i);
-let a = [1, 2, 3];
-at(&a, 1)

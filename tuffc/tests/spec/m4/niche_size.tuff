@@ -1,2 +1,0 @@
-// expect: exit 8
-SizeOf[*I32 | 0] as I32

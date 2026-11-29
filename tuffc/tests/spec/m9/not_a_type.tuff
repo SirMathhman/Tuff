@@ -1,3 +1,0 @@
-// expect-error: T0017
-fn f(a : "text") : Void => ();
-0

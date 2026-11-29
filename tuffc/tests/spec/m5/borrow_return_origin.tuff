@@ -1,6 +1,0 @@
-// expect: exit 3
-fn pick(a : *I32, b : *I32) : *a I32 => a;
-let x : I32 = 3;
-let y : I32 = 4;
-let r = pick(&x, &y);
-*r

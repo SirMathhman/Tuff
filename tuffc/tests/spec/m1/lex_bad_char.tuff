@@ -1,3 +1,0 @@
-// expect-error: L0007
-let x = 1 # 2;
-0

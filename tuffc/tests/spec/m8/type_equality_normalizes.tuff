@@ -1,6 +1,0 @@
-// expect: exit 0
-fn f(a : *[I32; 4]) : Void => ();
-let arr = [1, 2, 3, 4];
-f(&arr);
-let b : [I32; 2 + 2] = arr;
-0

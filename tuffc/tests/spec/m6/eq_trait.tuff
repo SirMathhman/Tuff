@@ -1,7 +1,0 @@
-// expect: exit 1
-struct V { x : I32 }
-fn eq(this : *V, o : *V) : Bool => this.x == o.x;
-trait Eq satisfies V;
-let a = V { x : 1 };
-let b = V { x : 1 };
-if (a == b) 1 else 0

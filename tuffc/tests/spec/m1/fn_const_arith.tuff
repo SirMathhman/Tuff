@@ -1,4 +1,0 @@
-// expect: exit 12
-fn six() : I32 == 6 => 6;
-fn double(x : I32 < 100 && > -100) : I32 => x * 2;
-double(six())

@@ -1,7 +1,0 @@
-// expect-error: O0001
-struct B { v : I32 }
-fn take(b : B) : I32 => 0;
-let b = B { v : 1 };
-let mut i : I32 >= 0 && <= 3 = 0;
-while (i < 3) { take(b); i = i + 1; };
-0

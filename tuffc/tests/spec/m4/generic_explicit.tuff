@@ -1,3 +1,0 @@
-// expect: exit 3
-fn id[T](x : T) : T => x;
-id[I32](3)

@@ -1,5 +1,0 @@
-// expect-error: T0007
-let mut g : I32 = 5;
-fn bad() : I32 => { g = 6; 1 };
-fn h(i : I32 < bad()) : I32 => 0;
-0

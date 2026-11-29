@@ -1,3 +1,0 @@
-// expect-error: R0003
-fn first(s : *[I32]) : I32 => *(s + 0);
-0

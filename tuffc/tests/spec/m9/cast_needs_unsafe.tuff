@@ -1,4 +1,0 @@
-// expect-error: U0001
-let x : I32 = 1;
-let p = &x;
-p as USize

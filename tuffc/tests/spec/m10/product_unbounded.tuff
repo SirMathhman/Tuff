@@ -1,3 +1,0 @@
-// expect-error: R0002
-fn f(a : U64, b : U64) : U64 => a * b;
-0

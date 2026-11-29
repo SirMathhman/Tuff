@@ -1,4 +1,0 @@
-let { a } = first;
-let { b } = second;
-let r = if (a == 1 && b == 2) 7 else 0;
-r

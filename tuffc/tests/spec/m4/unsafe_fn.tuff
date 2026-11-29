@@ -1,3 +1,0 @@
-// expect: exit 1
-unsafe fn u() : I32 => 1;
-unsafe { u() }

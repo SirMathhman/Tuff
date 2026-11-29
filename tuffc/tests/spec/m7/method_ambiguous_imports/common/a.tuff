@@ -1,2 +1,0 @@
-let { P } = types;
-out fn get(this : *P) : I32 => 1;

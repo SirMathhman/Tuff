@@ -1,4 +1,0 @@
-// expect: exit 6
-let k : I32 = 2;
-let f = (x : I32 > -100 && < 100) => x * k;
-f(3)

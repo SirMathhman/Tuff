@@ -1,5 +1,0 @@
-// expect-error: T0003
-struct V { x : I32 }
-let a = V { x : 1 };
-let b = V { x : 1 };
-if (a == b) 1 else 0

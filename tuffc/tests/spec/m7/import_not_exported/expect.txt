@@ -1,2 +1,0 @@
-entry: main
-expect-error: N0006

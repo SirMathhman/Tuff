@@ -1,3 +1,0 @@
-let { counter } = lib;
-let { f } = other;
-f()

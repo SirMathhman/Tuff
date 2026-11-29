@@ -1,2 +1,0 @@
-let { counter } = lib;
-out fn f() : I32 => 3;

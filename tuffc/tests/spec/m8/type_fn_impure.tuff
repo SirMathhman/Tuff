@@ -1,5 +1,0 @@
-// expect-error: T0007
-let mut g : I32 = 0;
-fn T(n : USize) : Type => { g = 1; I32 };
-let x : T(3) = 1;
-0

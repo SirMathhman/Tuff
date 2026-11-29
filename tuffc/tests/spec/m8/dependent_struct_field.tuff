@@ -1,4 +1,0 @@
-// expect: exit 4
-struct Fixed { len : USize < 10, v : I32 }
-let f = Fixed { len : 4, v : 1 };
-f.len as I32

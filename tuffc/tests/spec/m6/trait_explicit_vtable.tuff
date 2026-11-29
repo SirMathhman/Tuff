@@ -1,8 +1,0 @@
-// expect: exit 7
-trait Sh { fn n(this : *This) : I32; }
-struct P { v : I32 }
-fn seven(this : *P) : I32 => 7;
-trait Sh satisfies P as { n : seven };
-fn call_it[T : Sh](x : *T) : I32 => x.seven();
-let p = P { v : 1 };
-call_it(&p)

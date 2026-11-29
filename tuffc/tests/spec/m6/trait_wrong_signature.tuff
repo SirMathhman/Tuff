@@ -1,6 +1,0 @@
-// expect-error: T0011
-trait Sh { fn n(this : *This) : I32; }
-struct P { v : I32 }
-fn n(this : *P) : Bool => true;
-trait Sh satisfies P;
-0

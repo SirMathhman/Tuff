@@ -1,4 +1,0 @@
-// expect: exit 2
-struct P { x : I32, y : I32 }
-let p = P { x : 1, y : 2 };
-p.y

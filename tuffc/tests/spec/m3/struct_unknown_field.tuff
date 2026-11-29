@@ -1,4 +1,0 @@
-// expect-error: T0014
-struct P { x : I32 }
-let p = P { x : 1 };
-p.z

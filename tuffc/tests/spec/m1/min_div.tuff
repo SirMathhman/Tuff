@@ -1,3 +1,0 @@
-// expect-error: R0005
-fn q(a : I32, b : I32 != 0) : I32 => a / b;
-0

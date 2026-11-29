@@ -1,4 +1,0 @@
-// expect: exit 5
-let t = (2, 3);
-let (a, b) = t;
-a + b

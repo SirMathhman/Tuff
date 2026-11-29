@@ -1,3 +1,0 @@
-// expect: exit 1
-let x : U32 = 1;
-unsafe { x as I32 }

@@ -1,3 +1,0 @@
-// expect: exit 6
-fn f(n : I32 > -100 && < 100) : I32 => match (n) { case 0 => 0; case k => k + 1; };
-f(5)

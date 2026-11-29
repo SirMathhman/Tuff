@@ -1,3 +1,0 @@
-// expect-error: L0005
-let x = 0b102;
-0

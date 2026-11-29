@@ -1,3 +1,0 @@
-// expect-error: T0001
-let x : I32 = true;
-0

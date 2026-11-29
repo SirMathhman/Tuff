@@ -1,3 +1,0 @@
-// expect-error: R0004
-fn div(a : I32, b : I32) : I32 => a / b;
-0

@@ -1,2 +1,0 @@
-in let n : I32;
-out let m : I32 = n;

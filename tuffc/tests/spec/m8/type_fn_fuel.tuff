@@ -1,4 +1,0 @@
-// expect-error: R0008
-fn T(n : USize) : Type => if (n == 0) I32 else T(n - 1);
-let x : T(10000000) = 1;
-0

@@ -1,2 +1,0 @@
-let { m } = lg { n : true };
-0

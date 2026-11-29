@@ -1,3 +1,0 @@
-// expect: exit 0
-fn get(p : *I32 | 0) : I32 => if (p != 0) 5 else 0;
-get(0)

@@ -1,2 +1,0 @@
-fn f() : I32 => { let c : I32 = 5; let { m } = lg { p : &c }; m };
-0

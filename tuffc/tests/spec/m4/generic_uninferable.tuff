@@ -1,3 +1,0 @@
-// expect-error: T0004
-fn zero[T]() : T => zero[T]();
-zero()

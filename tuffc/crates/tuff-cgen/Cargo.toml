@@ -1,9 +1,0 @@
-[package]
-name = "tuff-cgen"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-tuff-check = { path = "../tuff-check" }
-tuff-solver = { path = "../tuff-solver" }
-tuff-syntax = { path = "../tuff-syntax" }

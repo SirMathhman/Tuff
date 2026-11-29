@@ -1,3 +1,0 @@
-// expect-warning: W0004
-let r = if (true) 0 else 1;
-r

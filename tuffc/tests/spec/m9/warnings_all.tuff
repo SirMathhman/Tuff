@@ -1,3 +1,0 @@
-// expect-warning: W0001
-fn f() : I32 => { let unused = 1; 2 };
-0

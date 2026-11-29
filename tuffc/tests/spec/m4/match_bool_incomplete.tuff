@@ -1,3 +1,0 @@
-// expect-error: T0002
-let x = match (true) { case true => 1; };
-0

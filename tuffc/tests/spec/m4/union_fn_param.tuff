@@ -1,5 +1,0 @@
-// expect: exit 5
-struct Some { v : I32 > -1000 && < 1000 }
-struct None {}
-fn get(o : Some | None) : I32 => if (o is Some) o.v else 5;
-get(None {})

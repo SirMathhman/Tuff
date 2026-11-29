@@ -1,3 +1,0 @@
-// expect-warning: W0005
-unsafe { 0 };
-0
