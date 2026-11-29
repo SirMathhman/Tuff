@@ -1,46 +1,194 @@
-import type { Expression, Term } from "./ast.ts";
+import type { Expression } from "./ast.ts";
 import type { TuffError } from "./errors.ts";
 import type { Token } from "./lexer.ts";
 import type { Result } from "./result.ts";
+
+/**
+ * A cursor over the token stream.
+ *
+ * @purpose Tracks the parser's position so the grammar rules can share one stream.
+ */
+interface Cursor {
+  tokens: Token[];
+  index: number;
+}
+
+/**
+ * Reads the token at the cursor without advancing.
+ *
+ * @param cursor - The cursor to peek at.
+ * @returns The current token; the stream always ends in EOF, so this never fails.
+ * @purpose Lets a grammar rule inspect what comes next before committing to a branch.
+ */
+function peek(cursor: Cursor): Token {
+  const token = cursor.tokens[cursor.index];
+  return token ?? { type: "EOF", position: cursor.tokens.length };
+}
+
+/**
+ * Advances the cursor past the current token.
+ *
+ * @param cursor - The cursor to advance.
+ * @purpose Moves the parser forward after a rule has consumed a token.
+ */
+function advance(cursor: Cursor): void {
+  cursor.index += 1;
+}
 
 /**
  * Parses a token stream into a Tuff expression.
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed expression on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for the grammar `expression := INT (('+' | '-') INT)*`.
+ * @purpose Builds the AST for `expression := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | '(' expression ')'`, threading the preceding operator for diagnostics.
  */
 export function parse(tokens: Token[]): Result<Expression, TuffError> {
-  let i = 0;
-  const first = tokens[i];
-  if (first.type !== "INT") {
+  const cursor: Cursor = { tokens, index: 0 };
+  const expression = parseExpression(cursor, null);
+  if (!expression.ok) {
+    return expression;
+  }
+  const rest = peek(cursor);
+  if (rest.type !== "EOF") {
     return {
       ok: false,
       error: {
         kind: "parse",
-        message: "expected an integer literal",
-        position: first.position,
+        message: `unexpected ${describeToken(rest)}`,
+        position: rest.position,
       },
     };
   }
-  const terms: Term[] = [{ op: "+", value: Number(first.value) }];
-  i += 1;
-  while (tokens[i].type === "PLUS" || tokens[i].type === "MINUS") {
-    const op = tokens[i].type === "PLUS" ? "+" : "-";
-    i += 1;
-    const next = tokens[i];
-    if (next.type !== "INT") {
+  return { ok: true, value: expression.value };
+}
+
+/**
+ * Parses an additive expression: `term (('+' | '-') term)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines multiplicative terms with `+` and `-` at the lowest precedence level.
+ */
+function parseExpression(
+  cursor: Cursor,
+  precedingOp: "+" | "-" | "*" | "/" | null,
+): Result<Expression, TuffError> {
+  let left = parseTerm(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (peek(cursor).type === "PLUS" || peek(cursor).type === "MINUS") {
+    const op = peek(cursor).type === "PLUS" ? "+" : "-";
+    advance(cursor);
+    const right = parseTerm(cursor, op);
+    if (!right.ok) {
+      return right;
+    }
+    left = { ok: true, value: { kind: "binop", op, left: left.value, right: right.value } };
+  }
+  return left;
+}
+
+/**
+ * Parses a multiplicative term: `factor (('*' | '/') factor)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this term, for error messages.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines factors with `*` and `/` at the higher precedence level.
+ */
+function parseTerm(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): Result<Expression, TuffError> {
+  let left = parseFactor(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (peek(cursor).type === "MULTIPLY" || peek(cursor).type === "DIVIDE") {
+    const op = peek(cursor).type === "MULTIPLY" ? "*" : "/";
+    advance(cursor);
+    const right = parseFactor(cursor, op);
+    if (!right.ok) {
+      return right;
+    }
+    left = { ok: true, value: { kind: "binop", op, left: left.value, right: right.value } };
+  }
+  return left;
+}
+
+/**
+ * Parses a factor: an integer literal or a parenthesized expression.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this factor, for error messages.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Handles the atomic units of the grammar: literals and grouped sub-expressions.
+ */
+function parseFactor(cursor: Cursor, precedingOp: "+" | "-" | "*" | "/" | null): Result<Expression, TuffError> {
+  const token = peek(cursor);
+  if (token.type === "INT") {
+    advance(cursor);
+    return { ok: true, value: { kind: "int", value: Number(token.value) } };
+  }
+  if (token.type === "LPAREN") {
+    advance(cursor);
+    const inner = parseExpression(cursor, null);
+    if (!inner.ok) {
+      return inner;
+    }
+    const close = peek(cursor);
+    if (close.type !== "RPAREN") {
       return {
         ok: false,
         error: {
           kind: "parse",
-          message: `expected an integer literal after '${op}'`,
-          position: next.position,
+          message: "expected ')'",
+          position: close.position,
         },
       };
     }
-    terms.push({ op, value: Number(next.value) });
-    i += 1;
+    advance(cursor);
+    return { ok: true, value: inner.value };
   }
-  return { ok: true, value: terms.length === 1 ? { kind: "int", value: terms[0].value } : { kind: "sum", terms } };
+  const message =
+    precedingOp !== null
+      ? `expected an integer literal after '${precedingOp}'`
+      : token.type === "EOF"
+        ? "expected an integer literal"
+        : `unexpected ${describeToken(token)}`;
+  return {
+    ok: false,
+    error: {
+      kind: "parse",
+      message,
+      position: token.position,
+    },
+  };
+}
+
+/**
+ * Describes a token for error messages.
+ *
+ * @param token - The token to describe.
+ * @returns A human-readable name for the token.
+ * @purpose Produces stable wording for diagnostics about unexpected tokens.
+ */
+function describeToken(token: Token): string {
+  switch (token.type) {
+    case "INT":
+      return `integer literal ${JSON.stringify(token.value)}`;
+    case "PLUS":
+      return "'+'";
+    case "MINUS":
+      return "'-'";
+    case "MULTIPLY":
+      return "'*'";
+    case "DIVIDE":
+      return "'/'";
+    case "LPAREN":
+      return "'('";
+    case "RPAREN":
+      return "')'";
+    case "EOF":
+      return "end of input";
+  }
 }

@@ -5,10 +5,10 @@ import { parse } from "./parser.ts";
 import type { Result } from "./result.ts";
 
 /**
- * Interprets a Tuff source string as a sum of integer literals.
+ * Interprets a Tuff source string as an arithmetic expression.
  *
  * @param tuffSource - The Tuff source to interpret.
- * @returns The summed integer on success, or an error describing the invalid source.
+ * @returns The computed number on success, or an error describing the invalid source.
  * @purpose Entry point of the Tuff interpreter; turns source text into a result.
  */
 export function interpretTuff(tuffSource: string): Result<number> {
@@ -28,14 +28,22 @@ export function interpretTuff(tuffSource: string): Result<number> {
  *
  * @param expr - The expression to evaluate.
  * @returns The numeric value of the expression.
- * @purpose Walks the AST and computes the value of a sum of integer literals.
+ * @purpose Walks the binary AST and computes the value of an arithmetic expression.
  */
 function evaluate(expr: Expression): number {
   if (expr.kind === "int") {
     return expr.value;
   }
-  return expr.terms.reduce(
-    (total, term) => (term.op === "+" ? total + term.value : total - term.value),
-    0,
-  );
+  const left = evaluate(expr.left);
+  const right = evaluate(expr.right);
+  switch (expr.op) {
+    case "+":
+      return left + right;
+    case "-":
+      return left - right;
+    case "*":
+      return left * right;
+    case "/":
+      return left / right;
+  }
 }

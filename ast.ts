@@ -9,23 +9,22 @@ export interface IntLiteral {
 }
 
 /**
- * An integer literal with the operator that precedes it.
+ * A binary arithmetic operator.
  *
- * @purpose Pairs each term of a {@link Sum} with the operator that combines it.
+ * @purpose The set of operators a {@link BinaryOp} node can carry.
  */
-export interface Term {
-  op: "+" | "-";
-  value: number;
-}
+export type BinOp = "+" | "-" | "*" | "/";
 
 /**
- * A sum of integer literals.
+ * A binary operation node.
  *
- * @purpose Represents a `+`/`-`-separated sequence of integers in the Tuff AST.
+ * @purpose Represents two sub-expressions combined by an operator; the tree shape encodes precedence.
  */
-export interface Sum {
-  kind: "sum";
-  terms: Term[];
+export interface BinaryOp {
+  kind: "binop";
+  op: BinOp;
+  left: Expression;
+  right: Expression;
 }
 
 /**
@@ -33,4 +32,4 @@ export interface Sum {
  *
  * @purpose The union of all expression node types the parser can produce.
  */
-export type Expression = IntLiteral | Sum;
+export type Expression = IntLiteral | BinaryOp;

@@ -7,7 +7,7 @@ import type { Result } from "./result.ts";
  * @purpose The unit of source the parser consumes.
  */
 export interface Token {
-  type: "INT" | "PLUS" | "MINUS" | "EOF";
+  type: "INT" | "PLUS" | "MINUS" | "MULTIPLY" | "DIVIDE" | "LPAREN" | "RPAREN" | "EOF";
   value?: string;
   position: number;
 }
@@ -29,6 +29,18 @@ export function lex(source: string): Result<Token[], TuffError> {
       i += 1;
     } else if (ch === "-") {
       tokens.push({ type: "MINUS", position: i });
+      i += 1;
+    } else if (ch === "*") {
+      tokens.push({ type: "MULTIPLY", position: i });
+      i += 1;
+    } else if (ch === "/") {
+      tokens.push({ type: "DIVIDE", position: i });
+      i += 1;
+    } else if (ch === "(") {
+      tokens.push({ type: "LPAREN", position: i });
+      i += 1;
+    } else if (ch === ")") {
+      tokens.push({ type: "RPAREN", position: i });
       i += 1;
     } else if (ch >= "0" && ch <= "9") {
       const start = i;

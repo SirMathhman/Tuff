@@ -22,6 +22,10 @@ describe("interpretTuff", () => {
     expect(interpretTuff("2 + 3 - 4")).toEqual({ ok: true, value: 1 });
   });
 
+  test("applies multiplication before addition", () => {
+    expect(interpretTuff("2 + 3 * 4")).toEqual({ ok: true, value: 14 });
+  });
+
   test("returns an error for a double plus", () => {
     expect(interpretTuff("1 + +2")).toEqual({
       ok: false,
