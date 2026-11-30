@@ -495,4 +495,25 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 20: unexpected ';' (an expression is an integer, a variable, a boolean, a negation, an if-expression, or a grouped expression)",
     });
   });
+
+  test("treats a block ending in ';' as a statement", () => {
+    expect(interpretTuff("let mut x = 0; { x = 1; } x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("lets a block statement declare variables", () => {
+    expect(interpretTuff("{ let a = 1; let b = 2; } a + b")).toEqual({
+      ok: true,
+      value: 3,
+    });
+  });
+
+  test("keeps a block with a trailing expression as an expression", () => {
+    expect(interpretTuff("let mut x = 0; { x = 1; x } * 2")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
 });

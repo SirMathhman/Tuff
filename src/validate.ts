@@ -64,6 +64,14 @@ function validateProgram(
         type: initializer.value,
         mutable: statement.mutable,
       });
+    } else if (statement.kind === "block") {
+      const body = validateProgram(
+        { statements: statement.statements, tail: statement.tail },
+        bindings,
+      );
+      if (!body.ok) {
+        return body;
+      }
     } else {
       const value = validateExpression(statement.value, bindings);
       if (!value.ok) {

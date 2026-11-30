@@ -147,9 +147,9 @@ export interface AssignExpression {
 /**
  * A statement in a program body.
  *
- * @purpose The union of statement kinds that may appear at the top level or inside a block.
+ * @purpose The union of statement kinds that may appear at the top level or inside a block; a block with no trailing expression acts as a statement.
  */
-export type Statement = LetStatement | AssignExpression;
+export type Statement = LetStatement | AssignExpression | Block;
 
 /**
  * A `{ }`-delimited block of statements.

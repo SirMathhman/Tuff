@@ -1,5 +1,6 @@
 import type {
   BinOp,
+  Block,
   CompOp,
   Expression,
   LetStatement,
@@ -47,7 +48,7 @@ function advance(cursor: Cursor): void {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT '=' expr ';'`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | 'if' '(' expression ')' expression 'else' expression | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';' | block-stmt`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT | '-' factor | 'if' '(' expression ')' expression 'else' expression | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`; a block is a statement when its body ends in `;}` (nothing between the final `;` and the closing `}`), otherwise it is an expression.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -97,6 +98,12 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
         return statement;
       }
       statements.push(statement.value);
+    } else if (head.type === "LBRACE" && isStatementBlock(cursor)) {
+      const block = parseBlock(cursor);
+      if (!block.ok) {
+        return block;
+      }
+      statements.push(block.value);
     } else {
       break;
     }
@@ -114,6 +121,44 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
     tail = expression.value;
   }
   return { ok: true, value: { statements, tail } };
+}
+
+/**
+ * Parses a `{ ... }` block: `'{' stmt* expr? '}'`.
+ *
+ * @param cursor - The shared token cursor positioned on the opening `{`.
+ * @returns The parsed block, or a parse diagnostic.
+ * @purpose Shared by the expression grammar and the statement loop so a block parses identically in either position.
+ */
+function parseBlock(cursor: Cursor): Result<Block, TuffError> {
+  const open = peek(cursor);
+  advance(cursor);
+  const body = parseProgram(cursor);
+  if (!body.ok) {
+    return body;
+  }
+  const close = peek(cursor);
+  if (close.type !== "RBRACE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '}'",
+        position: close.position,
+        hint: "add a matching closing delimiter after the block",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "block",
+      statements: body.value.statements,
+      tail: body.value.tail,
+      position: open.position,
+    },
+  };
 }
 
 /**
@@ -138,6 +183,34 @@ function tokenValue(token: Token): string {
 function peekAt(cursor: Cursor, offset: number): Token {
   const token = cursor.tokens[cursor.index + offset];
   return token ?? { type: "EOF", position: cursor.tokens.length };
+}
+
+/**
+ * Decide whether the `{ ... }` block at the cursor acts as a statement rather than an expression.
+ *
+ * @param cursor - The cursor positioned on the opening `{`.
+ * @returns True when there is nothing between the block's final `;` and its closing `}` — i.e., the token immediately before the matching `}` is a semicolon.
+ * @purpose A block whose body ends in `;}` is a statement; a block with a trailing expression (or no trailing semicolon) remains an expression.
+ */
+function isStatementBlock(cursor: Cursor): boolean {
+  let depth = 0;
+  let i = cursor.index;
+  while (i < cursor.tokens.length) {
+    const t = peekAt(cursor, i - cursor.index);
+    if (t.type === "LBRACE") {
+      depth++;
+    } else if (t.type === "RBRACE") {
+      depth--;
+      if (depth === 0) {
+        return (
+          i > cursor.index &&
+          peekAt(cursor, i - cursor.index - 1).type === "SEMICOLON"
+        );
+      }
+    }
+    i++;
+  }
+  return false;
 }
 
 /**
@@ -613,33 +686,7 @@ function parseFactor(
     return { ok: true, value: inner.value };
   }
   if (token.type === "LBRACE") {
-    advance(cursor);
-    const body = parseProgram(cursor);
-    if (!body.ok) {
-      return body;
-    }
-    const close = peek(cursor);
-    if (close.type !== "RBRACE") {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: "expected '}'",
-          position: close.position,
-          hint: "add a matching closing delimiter after the block",
-        },
-      };
-    }
-    advance(cursor);
-    return {
-      ok: true,
-      value: {
-        kind: "block",
-        statements: body.value.statements,
-        tail: body.value.tail,
-        position: token.position,
-      },
-    };
+    return parseBlock(cursor);
   }
   const message =
     precedingOp !== null

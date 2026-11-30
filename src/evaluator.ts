@@ -43,6 +43,15 @@ export function evaluateProgram(
         mutable: statement.mutable,
       });
       lastValue = value;
+    } else if (statement.kind === "block") {
+      const body = evaluateProgram(
+        { statements: statement.statements, tail: statement.tail },
+        env,
+      );
+      if (!body.ok) {
+        return body;
+      }
+      lastValue = body;
     } else {
       const assigned = evaluate(statement.value, env);
       if (!assigned.ok) {
