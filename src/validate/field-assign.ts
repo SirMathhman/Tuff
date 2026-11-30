@@ -7,12 +7,11 @@ import {
   structError,
   typeMismatch,
   typesEqual,
-  validateExpression,
   type BindingTable,
   type FunctionTable,
   type StructTable,
   type TuffType,
-} from "./index.ts";
+} from "./types.ts";
 
 /**
  * Validates a field-assignment statement: the base variable must be declared
@@ -23,6 +22,7 @@ import {
  * @param bindings - The bindings visible at this point.
  * @param functions - The signatures of functions in scope, forwarded to the target walk.
  * @param structs - The definitions of structs in scope, for the target's field lookups.
+ * @param validateExpression - The expression rule, passed in (not imported) so this file stays a leaf and the dependency direction stays one-way.
  * @returns Ok on success, or the first validate diagnostic found.
  * @purpose Enforces the defined-and-mutable-binding-and-mutable-field rule for struct writes, mirroring the variable assignment rule.
  */
@@ -31,6 +31,12 @@ export function validateFieldAssign(
   bindings: BindingTable,
   functions: FunctionTable,
   structs: StructTable,
+  validateExpression: (
+    expr: Expression,
+    bindings: BindingTable,
+    functions: FunctionTable,
+    structs: StructTable,
+  ) => Result<TuffType, TuffError>,
 ): Result<TuffType | undefined, TuffError> {
   const target = validateExpression(
     statement.target,

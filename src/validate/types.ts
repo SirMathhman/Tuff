@@ -1,0 +1,179 @@
+import { type PrimitiveTuffType } from "../ast.ts";
+import { typeMismatchHint, type TuffError } from "../errors.ts";
+import type { ErrResult } from "../result.ts";
+
+/**
+ * An array type: a homogeneous sequence of one element type.
+ *
+ * @purpose Carries the element type inferred from an array literal so indexing can yield it.
+ */
+interface ArrayType {
+  kind: "array";
+  element: TuffType;
+  /** The declared length, present only when the array's type came from a `[Element; Length]` annotation. */
+  length?: number;
+}
+
+/**
+ * A struct type: a named user-defined record.
+ *
+ * @purpose Carries a struct's name so references, literals, and annotations can be compared by identity; the fields themselves live in the struct table.
+ */
+interface StructType {
+  kind: "struct";
+  name: string;
+}
+
+/**
+ * The value types Tuff distinguishes.
+ *
+ * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
+ */
+export type TuffType = PrimitiveTuffType | ArrayType | StructType;
+
+/**
+ * Reports whether a type is an array type.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is an {@link ArrayType}.
+ * @purpose Narrows a {@link TuffType} to its array form without repeating the shape test.
+ */
+export function isArrayType(type: TuffType): type is ArrayType {
+  return typeof type === "object" && type.kind === "array";
+}
+
+/**
+ * Reports whether a type is a struct type.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is a {@link StructType}.
+ * @purpose Narrows a {@link TuffType} to its struct form without repeating the shape test.
+ */
+export function isStructType(type: TuffType): type is StructType {
+  return typeof type === "object" && type.kind === "struct";
+}
+
+/**
+ * Renders a type for diagnostics.
+ *
+ * @param type - The type to render.
+ * @returns A source-facing name: `int`, `bool`, a width such as `u8`, or `array<T>` for an array.
+ * @purpose Gives error messages a readable name for every type, including nested arrays.
+ */
+export function formatType(type: TuffType): string {
+  if (isArrayType(type)) {
+    return type.length !== undefined
+      ? `array<${formatType(type.element)}, ${type.length}>`
+      : `array<${formatType(type.element)}>`;
+  }
+  if (isStructType(type)) {
+    return type.name;
+  }
+  return type;
+}
+
+/**
+ * Reports whether two types are identical.
+ *
+ * @param left - One type to compare.
+ * @param right - The other type to compare.
+ * @returns True when both types name the same value type, recursing into array element types and comparing declared array lengths exactly.
+ * @purpose Answers "are these two types the same?" for every site that needs identity — branch agreement, assignment targets, comparison operands, and array-element homogeneity.
+ */
+export function typesEqual(left: TuffType, right: TuffType): boolean {
+  if (isArrayType(left) && isArrayType(right)) {
+    return (
+      left.length === right.length && typesEqual(left.element, right.element)
+    );
+  }
+  // Structs compare by name: two structs with identical fields but different
+  // names are distinct types.
+  if (isStructType(left) && isStructType(right)) {
+    return left.name === right.name;
+  }
+  return left === right;
+}
+
+/**
+ * A variable's static properties during validation.
+ *
+ * @purpose Carries a variable's inferred type and whether it may be reassigned so references and assignment targets can be checked without executing anything.
+ */
+interface BindingInfo {
+  type: TuffType;
+  mutable: boolean;
+}
+
+/**
+ * The binding table during validation.
+ *
+ * @purpose Maps variable names to their static properties so name resolution and type checking share one pass.
+ */
+export type BindingTable = Map<string, BindingInfo>;
+
+/**
+ * A function's signature as seen by calls.
+ *
+ * @purpose Carries each parameter's type and the declared return type so call sites can be checked argument-by-argument without evaluating the body.
+ */
+interface FunctionSignature {
+  params: TuffType[];
+  returnType: TuffType;
+}
+
+/**
+ * The function table during validation.
+ *
+ * @purpose Maps function names to their signatures; collected in a pre-pass over every statement so recursion and forward calls resolve regardless of definition order.
+ */
+export type FunctionTable = Map<string, FunctionSignature>;
+
+/**
+ * A struct's fields as seen by literals and annotations.
+ *
+ * @purpose Carries each field's type so a literal can be checked field-by-field and a field access can yield its type.
+ */
+interface StructSignature {
+  fields: Map<string, TuffType>;
+  /** Field names declared `mut` in the definition; only these may be written. */
+  mutableFields: Set<string>;
+}
+
+/**
+ * The struct table during validation.
+ *
+ * @purpose Maps struct names to their fields; collected in a pre-pass over every statement so a body may use a struct defined later in the same body.
+ */
+export type StructTable = Map<string, StructSignature>;
+
+/**
+ * Builds a validate diagnostic for a struct-related rule.
+ *
+ * @purpose Keeps the struct literal, field access, and annotation checks' error shapes identical.
+ */
+export function structError(
+  message: string,
+  position: number,
+  hint: string,
+): ErrResult<TuffError> {
+  return { ok: false, error: { kind: "validate", message, position, hint } };
+}
+
+/**
+ * Builds a type-mismatch diagnostic for a value used where another type is required.
+ *
+ * @param actual - The type of the offending value.
+ * @param expected - The type the context requires.
+ * @param position - The source position of the offending expression.
+ * @param context - An optional construct name to include in the hint.
+ * @purpose Centralizes the type-rule wording so validation and evaluation read identically.
+ */
+export function typeMismatch(
+  actual: TuffType,
+  expected: TuffType,
+  position: number,
+  context?: string,
+): ErrResult<TuffError> {
+  const message = `type mismatch: got ${formatType(actual)}, expected ${formatType(expected)}`;
+  return { ok: false, error: { kind: "validate", message, position, hint: typeMismatchHint(formatType(expected), context) } };
+}
