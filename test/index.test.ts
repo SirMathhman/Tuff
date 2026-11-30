@@ -516,4 +516,23 @@ describe("interpretTuff", () => {
       value: 2,
     });
   });
+
+  test("treats an if-expression in statement position as a statement", () => {
+    expect(
+      interpretTuff("let mut x = 0; if (true) { x = 1; } else { x = 2; } x"),
+    ).toEqual({ ok: true, value: 1 });
+  });
+
+  test("selects the else branch of a statement if-expression", () => {
+    expect(
+      interpretTuff("let mut x = 0; if (false) { x = 1; } else { x = 2; } x"),
+    ).toEqual({ ok: true, value: 2 });
+  });
+
+  test("keeps an if-expression an expression in initializer position", () => {
+    expect(interpretTuff("let y = if (true) 1 else 2; y")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
 });

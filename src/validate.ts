@@ -1,4 +1,4 @@
-import type { Expression, Program } from "./ast.ts";
+import type { Block, Expression, Program, Statement } from "./ast.ts";
 import type { CompOp } from "./ast.ts";
 import { typeMismatchHint, type TuffError } from "./errors.ts";
 import type { ErrResult, Result } from "./result.ts";
@@ -55,43 +55,115 @@ function validateProgram(
   bindings: BindingTable,
 ): Result<TuffType | undefined, TuffError> {
   for (const statement of program.statements) {
-    if (statement.kind === "let") {
-      const initializer = validateExpression(statement.initializer, bindings);
-      if (!initializer.ok) {
-        return initializer;
-      }
-      bindings.set(statement.name, {
-        type: initializer.value,
-        mutable: statement.mutable,
-      });
-    } else if (statement.kind === "block") {
-      const body = validateProgram(
-        { statements: statement.statements, tail: statement.tail },
-        bindings,
-      );
-      if (!body.ok) {
-        return body;
-      }
-    } else {
-      const value = validateExpression(statement.value, bindings);
-      if (!value.ok) {
-        return value;
-      }
-      const check = checkAssignmentTarget(
-        statement.target.name,
-        statement.position,
-        value.value,
-        bindings,
-      );
-      if (!check.ok) {
-        return check;
-      }
+    const result = validateStatement(statement, bindings);
+    if (!result.ok) {
+      return result;
     }
   }
   if (program.tail !== null) {
     return validateExpression(program.tail, bindings);
   }
   return { ok: true, value: undefined };
+}
+
+/**
+ * Validates a single statement, updating the binding table when the statement declares a name.
+ *
+ * @param statement - The statement to validate.
+ * @param bindings - The bindings visible at this point; mutated by `let` declarations.
+ * @returns Ok on success, or the first validate diagnostic found.
+ * @purpose Shares one statement rule between program bodies and if-statement branches so both read identically.
+ */
+function validateStatement(
+  statement: Statement,
+  bindings: BindingTable,
+): Result<TuffType | undefined, TuffError> {
+  if (statement.kind === "let") {
+    const initializer = validateExpression(statement.initializer, bindings);
+    if (!initializer.ok) {
+      return initializer;
+    }
+    bindings.set(statement.name, {
+      type: initializer.value,
+      mutable: statement.mutable,
+    });
+    return { ok: true, value: initializer.value };
+  }
+  if (statement.kind === "block") {
+    const body = validateProgram(
+      { statements: statement.statements, tail: statement.tail },
+      bindings,
+    );
+    if (!body.ok) {
+      return body;
+    }
+    return { ok: true, value: body.value };
+  }
+  if (statement.kind === "if") {
+    if (
+      statement.thenBranch.kind !== "block" ||
+      statement.elseBranch.kind !== "block"
+    ) {
+      // Expression branches: this is an if-expression, validated with its
+      // usual rules (boolean condition and matching branch types).
+      return validateExpression(statement, bindings);
+    }
+    // Block branches: an if-statement. Each branch is a statement body, so
+    // neither needs to produce a value nor share a type.
+    const condition = validateExpression(statement.condition, bindings);
+    if (!condition.ok) {
+      return condition;
+    }
+    if (condition.value !== "bool") {
+      return typeMismatch(
+        condition.value,
+        "bool",
+        statement.position,
+        "if condition",
+      );
+    }
+    const thenBranch = validateBlockBody(statement.thenBranch, bindings);
+    if (!thenBranch.ok) {
+      return thenBranch;
+    }
+    const elseBranch = validateBlockBody(statement.elseBranch, bindings);
+    if (!elseBranch.ok) {
+      return elseBranch;
+    }
+    return { ok: true, value: undefined };
+  }
+  const value = validateExpression(statement.value, bindings);
+  if (!value.ok) {
+    return value;
+  }
+  const check = checkAssignmentTarget(
+    statement.target.name,
+    statement.position,
+    value.value,
+    bindings,
+  );
+  if (!check.ok) {
+    return check;
+  }
+  return { ok: true, value: value.value };
+}
+
+/**
+ * Validates a block's body as a statement sequence.
+ *
+ * @param block - The block whose body to validate.
+ * @param bindings - The bindings visible at this point.
+ * @returns Ok on success, or the first validate diagnostic found.
+ * @purpose Shared by block statements, block expressions, and if-statement branches so all three read identically.
+ */
+function validateBlockBody(
+  block: Block,
+  bindings: BindingTable,
+): Result<TuffType | undefined, TuffError> {
+  return validateProgram(
+    { statements: block.statements, tail: block.tail },
+    bindings,
+  );
 }
 
 /**

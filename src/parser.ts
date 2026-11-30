@@ -3,6 +3,7 @@ import type {
   Block,
   CompOp,
   Expression,
+  IfExpression,
   LetStatement,
   Program,
   Statement,
@@ -104,6 +105,14 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
         return block;
       }
       statements.push(block.value);
+    } else if (head.type === "IF") {
+      const statement = parseIfExpression(cursor);
+      if (!statement.ok) {
+        return statement;
+      }
+      // In statement position an if is an if-statement: its branches are
+      // statements, not value-producing expressions.
+      statements.push(statement.value as IfExpression);
     } else {
       break;
     }

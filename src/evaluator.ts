@@ -52,6 +52,12 @@ export function evaluateProgram(
         return body;
       }
       lastValue = body;
+    } else if (statement.kind === "if") {
+      const value = evaluate(statement, env);
+      if (!value.ok) {
+        return value;
+      }
+      lastValue = value;
     } else {
       const assigned = evaluate(statement.value, env);
       if (!assigned.ok) {
