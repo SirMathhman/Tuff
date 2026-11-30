@@ -55,20 +55,35 @@ function formatType(type: TuffType): string {
  *
  * @param left - One type to compare.
  * @param right - The other type to compare.
- * @returns True when both types name the same value type, recursing into array element types.
- * @purpose Compares types structurally so two array types with the same element type are equal despite being distinct objects.
+ * @returns True when both types name the same value type, recursing into array element types and comparing declared array lengths exactly.
+ * @purpose Answers "are these two types the same?" for every site that needs identity — branch agreement, assignment targets, comparison operands, and array-element homogeneity.
  */
 function typesEqual(left: TuffType, right: TuffType): boolean {
   if (isArrayType(left) && isArrayType(right)) {
-    // A missing length is a wildcard: it matches any declared length. Two
-    // declared lengths must agree.
-    const lengthsMatch =
-      left.length === undefined ||
-      right.length === undefined ||
-      left.length === right.length;
-    return lengthsMatch && typesEqual(left.element, right.element);
+    return (
+      left.length === right.length && typesEqual(left.element, right.element)
+    );
   }
   return left === right;
+}
+
+/**
+ * Reports whether an actual type satisfies an expected annotation.
+ *
+ * @param actual - The type produced by an expression.
+ * @param expected - The type declared by an annotation.
+ * @returns True when `actual` may stand in for `expected`; a missing length on the actual side is a wildcard that matches any declared length, while two declared lengths must agree.
+ * @purpose Answers "does this initializer satisfy that annotation?" at the let-annotation check, where an inferred array literal (no length) must be accepted against a declared `[Element; Length]`.
+ */
+function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
+  if (isArrayType(actual) && isArrayType(expected)) {
+    const lengthsMatch =
+      actual.length === undefined ||
+      expected.length === undefined ||
+      actual.length === expected.length;
+    return lengthsMatch && typesSatisfy(actual.element, expected.element);
+  }
+  return actual === expected;
 }
 
 /**
@@ -165,7 +180,7 @@ function validateStatement(
     let boundType = initializer.value;
     if (statement.annotation !== null) {
       const expected = annotationToTuffType(statement.annotation);
-      if (!typesEqual(initializer.value, expected)) {
+      if (!typesSatisfy(initializer.value, expected)) {
         return typeMismatch(
           initializer.value,
           expected,
