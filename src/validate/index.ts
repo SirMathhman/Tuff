@@ -1,6 +1,10 @@
 import type { Block, Expression, Program, Statement } from "../ast.ts";
 import type { CompOp } from "../ast.ts";
-import { typeNameToTuffType, type TypeAnnotation } from "../ast.ts";
+import {
+  typeNameToTuffType,
+  type PrimitiveTuffType,
+  type TypeAnnotation,
+} from "../ast.ts";
 import { typeMismatchHint, type TuffError } from "../errors.ts";
 import type { ErrResult, Result } from "../result.ts";
 
@@ -21,7 +25,7 @@ interface ArrayType {
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
  */
-type TuffType = "int" | "bool" | ArrayType;
+type TuffType = PrimitiveTuffType | ArrayType;
 
 /**
  * Reports whether a type is an array type.
@@ -35,10 +39,21 @@ function isArrayType(type: TuffType): type is ArrayType {
 }
 
 /**
+ * Reports whether a type is any integer type: plain `int` or a fixed-width width.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` names an integer value type.
+ * @purpose Lets arithmetic, ordering comparisons, and indexing accept every integer width, not just plain `int`.
+ */
+function isIntType(type: TuffType): type is PrimitiveTuffType {
+  return !isArrayType(type) && type !== "bool";
+}
+
+/**
  * Renders a type for diagnostics.
  *
  * @param type - The type to render.
- * @returns A source-facing name: `int`, `bool`, or `array<T>` for an array.
+ * @returns A source-facing name: `int`, `bool`, a width such as `u8`, or `array<T>` for an array.
  * @purpose Gives error messages a readable name for every type, including nested arrays.
  */
 function formatType(type: TuffType): string {
@@ -72,8 +87,8 @@ function typesEqual(left: TuffType, right: TuffType): boolean {
  *
  * @param actual - The type produced by an expression.
  * @param expected - The type declared by an annotation.
- * @returns True when `actual` may stand in for `expected`; a missing length on the actual side is a wildcard that matches any declared length, while two declared lengths must agree.
- * @purpose Answers "does this initializer satisfy that annotation?" at the let-annotation check, where an inferred array literal (no length) must be accepted against a declared `[Element; Length]`.
+ * @returns True when `actual` may stand in for `expected`; a missing length on the actual side is a wildcard that matches any declared length, while two declared lengths must agree. A fixed-width integer satisfies plain `int` (it is a subtype), but plain `int` does not satisfy a narrower width.
+ * @purpose Answers "does this initializer satisfy that annotation?" at the let-annotation check, where an inferred array literal (no length) must be accepted against a declared `[Element; Length]` and a suffixed literal against a plain `Int`.
  */
 function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
   if (isArrayType(actual) && isArrayType(expected)) {
@@ -83,7 +98,11 @@ function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
       actual.length === expected.length;
     return lengthsMatch && typesSatisfy(actual.element, expected.element);
   }
-  return actual === expected;
+  if (actual === expected) {
+    return true;
+  }
+  // A fixed-width integer is a subtype of plain int; the reverse is not.
+  return expected === "int" && isIntType(actual);
 }
 
 /**
@@ -101,6 +120,100 @@ function annotationToTuffType(annotation: TypeAnnotation): TuffType {
         element: typeNameToTuffType[annotation.element],
         length: annotation.length,
       };
+}
+
+/**
+ * Reports whether a primitive type is an unsigned fixed-width integer.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is `u8`, `u16`, `u32`, or `u64`.
+ * @purpose Lets unary negation reject unsigned widths, whose range cannot hold a negative value.
+ */
+function isUnsignedInt(type: PrimitiveTuffType): boolean {
+  return type === "u8" || type === "u16" || type === "u32" || type === "u64";
+}
+
+/**
+ * The inclusive numeric range a primitive integer type can hold.
+ *
+ * @param type - An integer type (plain `int` or a fixed-width width).
+ * @returns `[min, max]` for the type's two's-complement range.
+ * @purpose Gives {@link widenInt} the exact bounds of each width so it can find the narrowest type that holds both operands.
+ */
+function intRange(type: PrimitiveTuffType): [number, number] {
+  const specs: Record<PrimitiveTuffType, [boolean, number]> = {
+    int: [true, 32],
+    bool: [true, 0],
+    u8: [false, 8],
+    u16: [false, 16],
+    u32: [false, 32],
+    u64: [false, 64],
+    i8: [true, 8],
+    i16: [true, 16],
+    i32: [true, 32],
+    i64: [true, 64],
+  };
+  const [signed, bits] = specs[type];
+  if (signed) {
+    const half = Math.pow(2, bits - 1);
+    return [-half, half - 1];
+  }
+  return [0, Math.pow(2, bits) - 1];
+}
+
+/**
+ * Every integer type, used to search for a common supertype when widening.
+ *
+ * @purpose The candidate set {@link widenInt} searches for the narrowest type that holds both operands.
+ */
+const INT_TYPES: PrimitiveTuffType[] = [
+  "u8",
+  "u16",
+  "u32",
+  "u64",
+  "i8",
+  "i16",
+  "int",
+  "i64",
+];
+
+/**
+ * Widens two integer types to the result type of an arithmetic operation.
+ *
+ * @param left - One integer type.
+ * @param right - The other integer type.
+ * @returns The widened type, or null when no common type exists (`u64` and `i64`).
+ * @purpose Implements the confirmed widening rule: same type stays; a plain `int` adopts a suffixed operand's width; otherwise the narrowest type whose range contains both is chosen (larger width for same sign, next wider signed for same-bits mixed sign).
+ */
+function widenInt(
+  left: PrimitiveTuffType,
+  right: PrimitiveTuffType,
+): PrimitiveTuffType | null {
+  if (left === right) {
+    return left;
+  }
+  // A plain int adopts the suffixed side's width.
+  if (left === "int") {
+    return right;
+  }
+  if (right === "int") {
+    return left;
+  }
+  const [lMin, lMax] = intRange(left);
+  const [rMin, rMax] = intRange(right);
+  let best: PrimitiveTuffType | null = null;
+  let bestSize = Infinity;
+  for (const candidate of INT_TYPES) {
+    const [cMin, cMax] = intRange(candidate);
+    if (cMin <= lMin && cMin <= rMin && cMax >= lMax && cMax >= rMax) {
+      const size = cMax - cMin;
+      if (size < bestSize) {
+        best = candidate;
+        bestSize = size;
+      }
+    }
+  }
+  return best;
 }
 
 /**
@@ -338,7 +451,11 @@ function validateExpression(
   bindings: BindingTable,
 ): Result<TuffType, TuffError> {
   if (expr.kind === "int") {
-    return { ok: true, value: "int" };
+    // A suffixed literal carries its width; a plain literal is plain int.
+    return {
+      ok: true,
+      value: expr.width ? typeNameToTuffType[expr.width] : "int",
+    };
   }
   if (expr.kind === "bool") {
     return { ok: true, value: "bool" };
@@ -424,7 +541,7 @@ function validateExpression(
     if (!index.ok) {
       return index;
     }
-    if (index.value !== "int") {
+    if (!isIntType(index.value)) {
       return typeMismatch(index.value, "int", expr.position, "index");
     }
     return { ok: true, value: target.value.element };
@@ -461,10 +578,22 @@ function validateExpression(
       }
       return { ok: true, value: "bool" };
     }
-    if (operand.value !== "int") {
+    if (!isIntType(operand.value)) {
       return typeMismatch(operand.value, "int", expr.position);
     }
-    return { ok: true, value: "int" };
+    // Negating an unsigned width would leave its range, so it is rejected.
+    if (isUnsignedInt(operand.value)) {
+      return {
+        ok: false,
+        error: {
+          kind: "validate",
+          message: `cannot negate ${formatType(operand.value)}`,
+          position: expr.position,
+          hint: "unsigned integers have no negative values",
+        },
+      };
+    }
+    return { ok: true, value: operand.value };
   }
   if (expr.kind === "comparison") {
     const left = validateExpression(expr.left, bindings);
@@ -486,8 +615,10 @@ function validateExpression(
     // reads this flag, so a boolean and an integer that share a numeric
     // value can still be told apart. The check passes when the operand's
     // type is any of the named types.
-    expr.resolved = expr.typeNames.some(
-      (typeName) => typeNameToTuffType[typeName] === operand.value,
+    // A named type matches when the operand's type satisfies it; this lets
+    // `is Int` accept any fixed-width integer as a subtype of plain int.
+    expr.resolved = expr.typeNames.some((typeName) =>
+      typesSatisfy(operand.value, typeNameToTuffType[typeName]),
     );
     return { ok: true, value: "bool" };
   }
@@ -580,13 +711,22 @@ function validateExpression(
       if (pattern.kind === "wildcard") {
         continue;
       }
-      if (pattern.kind === "int" && subject.value !== "int") {
-        return typeMismatch(
-          "int",
-          subject.value,
-          pattern.position,
-          "match pattern",
-        );
+      if (pattern.kind === "int") {
+        // An int pattern matches only when its width equals the subject's.
+        const patternType = pattern.width
+          ? typeNameToTuffType[pattern.width]
+          : "int";
+        if (
+          !isIntType(subject.value) ||
+          !typesEqual(patternType, subject.value)
+        ) {
+          return typeMismatch(
+            patternType,
+            subject.value,
+            pattern.position,
+            "match pattern",
+          );
+        }
       }
       if (pattern.kind === "bool" && subject.value !== "bool") {
         return typeMismatch(
@@ -659,17 +799,29 @@ function validateExpression(
   if (!left.ok) {
     return left;
   }
-  if (left.value !== "int") {
+  if (!isIntType(left.value)) {
     return typeMismatch(left.value, "int", expr.position);
   }
   const right = validateExpression(expr.right, bindings);
   if (!right.ok) {
     return right;
   }
-  if (right.value !== "int") {
+  if (!isIntType(right.value)) {
     return typeMismatch(right.value, "int", expr.position);
   }
-  return { ok: true, value: "int" };
+  const widened = widenInt(left.value, right.value);
+  if (widened === null) {
+    return {
+      ok: false,
+      error: {
+        kind: "validate",
+        message: `no common type for ${formatType(left.value)} and ${formatType(right.value)}`,
+        position: expr.position,
+        hint: "these integer widths cannot be combined in arithmetic",
+      },
+    };
+  }
+  return { ok: true, value: widened };
 }
 
 /**
@@ -734,15 +886,18 @@ function checkComparison(
   position: number,
 ): Result<TuffType, TuffError> {
   if (op === "==" || op === "!=") {
-    if (!typesEqual(leftType, rightType)) {
+    // Equality compares any two integer widths against each other; otherwise
+    // the two sides must name the same type.
+    const bothInts = isIntType(leftType) && isIntType(rightType);
+    if (!bothInts && !typesEqual(leftType, rightType)) {
       return typeMismatch(leftType, rightType, position, op);
     }
     return { ok: true, value: "bool" };
   }
-  if (leftType !== "int") {
+  if (!isIntType(leftType)) {
     return typeMismatch(leftType, "int", position, op);
   }
-  if (rightType !== "int") {
+  if (!isIntType(rightType)) {
     return typeMismatch(rightType, "int", position, op);
   }
   return { ok: true, value: "bool" };

@@ -1,11 +1,46 @@
 /**
+ * A fixed-width integer literal's width suffix.
+ *
+ * @purpose The set of widths a suffixed integer literal (`3U8`, `4I16`) may name; each is a distinct static type and a subtype of plain `Int`.
+ */
+export const INT_WIDTHS = [
+  "U8",
+  "U16",
+  "U32",
+  "U64",
+  "I8",
+  "I16",
+  "I32",
+  "I64",
+] as const;
+
+/**
+ * A single fixed-width integer width name.
+ *
+ * @purpose One of the {@link INT_WIDTHS}; carried by suffixed literals and match patterns.
+ */
+export type IntWidth = (typeof INT_WIDTHS)[number];
+
+/**
+ * Reports whether a string is one of the fixed-width integer width names.
+ *
+ * @param name - The text to check.
+ * @returns True when `name` is one of the {@link INT_WIDTHS}.
+ * @purpose Lets the lexer and parser recognize a width suffix against the shared vocabulary.
+ */
+export function isIntWidth(name: string): name is IntWidth {
+  return (INT_WIDTHS as readonly string[]).includes(name);
+}
+
+/**
  * An integer literal node.
  *
- * @purpose Represents a single non-negative integer in the Tuff AST.
+ * @purpose Represents a single non-negative integer in the Tuff AST; an optional `width` names a fixed-width type for a suffixed literal.
  */
 export interface IntLiteral {
   kind: "int";
   value: number;
+  width?: IntWidth;
   position: number;
 }
 
@@ -129,6 +164,7 @@ export interface WhileStatement {
 export interface IntMatchPattern {
   kind: "int";
   value: number;
+  width?: IntWidth;
   position: number;
 }
 
@@ -185,20 +221,36 @@ export interface MatchExpression {
 }
 
 /**
+ * The validator's primitive value-type vocabulary.
+ *
+ * @purpose The set of non-array types the validator infers: plain `int`, `bool`, and each fixed-width integer width.
+ */
+export type PrimitiveTuffType =
+  "int" | "bool" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64";
+
+/**
  * The primitive type names Tuff accepts in source.
  *
  * @purpose The single source of truth for the type-name vocabulary, shared by the `is` type list and let annotations so adding a type is one edit here.
  */
-export type TypeName = "Int" | "Bool";
+export type TypeName = "Int" | "Bool" | IntWidth;
 
 /**
  * Maps each source type name to the validator's inferred-type vocabulary.
  *
  * @purpose Lets the parser validate a type name and the validator resolve it through one shared lookup instead of per-name branches.
  */
-export const typeNameToTuffType: Record<TypeName, "int" | "bool"> = {
+export const typeNameToTuffType: Record<TypeName, PrimitiveTuffType> = {
   Int: "int",
   Bool: "bool",
+  U8: "u8",
+  U16: "u16",
+  U32: "u32",
+  U64: "u64",
+  I8: "i8",
+  I16: "i16",
+  I32: "int",
+  I64: "i64",
 };
 
 /**
@@ -209,7 +261,7 @@ export const typeNameToTuffType: Record<TypeName, "int" | "bool"> = {
  * @purpose Lets the parser validate type names against the shared vocabulary.
  */
 export function isTypeName(name: string): name is TypeName {
-  return name === "Int" || name === "Bool";
+  return (Object.keys(typeNameToTuffType) as string[]).includes(name);
 }
 
 /**

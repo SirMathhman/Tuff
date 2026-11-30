@@ -1,5 +1,7 @@
+import type { IntWidth } from "./ast.ts";
 import type { TuffError } from "./errors.ts";
 import type { Result } from "./result.ts";
+import { isIntWidth } from "./ast.ts";
 
 /**
  * A lexical token.
@@ -52,6 +54,8 @@ export interface Token {
     | "COMMA"
     | "EOF";
   value?: string;
+  /** A fixed-width integer suffix (`U8`, `I16`, ...) on an INT token. */
+  width?: IntWidth;
   position: number;
 }
 
@@ -226,9 +230,34 @@ export function lex(source: string): Result<Token[], TuffError> {
       ) {
         i += 1;
       }
+      const numberEnd = i;
+      // A letter immediately after the digits names a fixed-width suffix
+      // (`3U8`); any other following character leaves a plain integer.
+      let width: IntWidth | undefined;
+      const next = source.charAt(i);
+      if ((next >= "a" && next <= "z") || (next >= "A" && next <= "Z")) {
+        const wordStart = i;
+        while (i < source.length && isIdentifierChar(source.charAt(i))) {
+          i += 1;
+        }
+        const word = source.slice(wordStart, i);
+        if (!isIntWidth(word)) {
+          return {
+            ok: false,
+            error: {
+              kind: "lex",
+              message: `unknown integer width '${word}'`,
+              position: wordStart,
+              hint: "use one of U8, U16, U32, U64, I8, I16, I32, or I64",
+            },
+          };
+        }
+        width = word;
+      }
       tokens.push({
         type: "INT",
-        value: source.slice(start, i),
+        value: source.slice(start, numberEnd),
+        width,
         position: start,
       });
     } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {

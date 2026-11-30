@@ -652,6 +652,7 @@ function parseMatchPattern(cursor: Cursor): Result<MatchPattern, TuffError> {
       value: {
         kind: "int",
         value: Number(tokenValue(token)),
+        width: token.width,
         position: token.position,
       },
     };
