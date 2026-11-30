@@ -100,58 +100,63 @@ function validateStatement(
     return { ok: true, value: body.value };
   }
   if (statement.kind === "if") {
+    const elseBranch = statement.elseBranch;
     if (
-      statement.thenBranch.kind !== "block" ||
-      statement.elseBranch.kind !== "block"
+      statement.thenBranch.kind === "block" &&
+      (elseBranch === null || elseBranch.kind === "block")
     ) {
-      // Expression branches: this is an if-expression, so every branch must
-      // yield a value. A block branch does so only when it ends in an
-      // expression; flag a valueless one precisely instead of falling
-      // through to the generic empty-program check.
-      const valueless =
-        statement.thenBranch.kind === "block" &&
-        statement.thenBranch.tail === null
-          ? statement.thenBranch
-          : statement.elseBranch.kind === "block" &&
-              statement.elseBranch.tail === null
-            ? statement.elseBranch
-            : null;
-      if (valueless !== null) {
-        return {
-          ok: false,
-          error: {
-            kind: "validate",
-            message: "if-expression branch has no value",
-            position: valueless.position,
-            hint: "end the block with an expression, or make both branches blocks to use an if-statement",
-          },
-        };
+      // Block branches (or a block then-branch with no else): an
+      // if-statement. Each branch is a statement body, so neither needs to
+      // produce a value nor share a type.
+      const condition = validateExpression(statement.condition, bindings);
+      if (!condition.ok) {
+        return condition;
       }
-      return validateExpression(statement, bindings);
+      if (condition.value !== "bool") {
+        return typeMismatch(
+          condition.value,
+          "bool",
+          statement.position,
+          "if condition",
+        );
+      }
+      const thenBranch = validateBlockBody(statement.thenBranch, bindings);
+      if (!thenBranch.ok) {
+        return thenBranch;
+      }
+      if (elseBranch !== null && elseBranch.kind === "block") {
+        const validatedElse = validateBlockBody(elseBranch, bindings);
+        if (!validatedElse.ok) {
+          return validatedElse;
+        }
+      }
+      return { ok: true, value: undefined };
     }
-    // Block branches: an if-statement. Each branch is a statement body, so
-    // neither needs to produce a value nor share a type.
-    const condition = validateExpression(statement.condition, bindings);
-    if (!condition.ok) {
-      return condition;
+    // Expression branches: this is an if-expression, so every branch must
+    // yield a value. A block branch does so only when it ends in an
+    // expression; flag a valueless one precisely instead of falling
+    // through to the generic empty-program check.
+    const valueless =
+      statement.thenBranch.kind === "block" &&
+      statement.thenBranch.tail === null
+        ? statement.thenBranch
+        : elseBranch !== null &&
+            elseBranch.kind === "block" &&
+            elseBranch.tail === null
+          ? elseBranch
+          : null;
+    if (valueless !== null) {
+      return {
+        ok: false,
+        error: {
+          kind: "validate",
+          message: "if-expression branch has no value",
+          position: valueless.position,
+          hint: "end the block with an expression, or make both branches blocks to use an if-statement",
+        },
+      };
     }
-    if (condition.value !== "bool") {
-      return typeMismatch(
-        condition.value,
-        "bool",
-        statement.position,
-        "if condition",
-      );
-    }
-    const thenBranch = validateBlockBody(statement.thenBranch, bindings);
-    if (!thenBranch.ok) {
-      return thenBranch;
-    }
-    const elseBranch = validateBlockBody(statement.elseBranch, bindings);
-    if (!elseBranch.ok) {
-      return elseBranch;
-    }
-    return { ok: true, value: undefined };
+    return validateExpression(statement, bindings);
   }
   const value = validateExpression(statement.value, bindings);
   if (!value.ok) {
@@ -313,6 +318,19 @@ function validateExpression(
     const thenBranch = validateExpression(expr.thenBranch, bindings);
     if (!thenBranch.ok) {
       return thenBranch;
+    }
+    if (expr.elseBranch === null) {
+      // Unreachable: the parser only produces a missing else branch in
+      // statement position, which the statement path handles separately.
+      return {
+        ok: false,
+        error: {
+          kind: "validate",
+          message: "if-expression has no else branch",
+          position: expr.position,
+          hint: "add an 'else' branch: 'if (condition) then else other'",
+        },
+      };
     }
     const elseBranch = validateExpression(expr.elseBranch, bindings);
     if (!elseBranch.ok) {

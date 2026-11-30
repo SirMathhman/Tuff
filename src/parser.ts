@@ -106,7 +106,7 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
       }
       statements.push(block.value);
     } else if (head.type === "IF") {
-      const statement = parseIfExpression(cursor);
+      const statement = parseIfExpression(cursor, true);
       if (!statement.ok) {
         return statement;
       }
@@ -671,7 +671,7 @@ function parseFactor(
     };
   }
   if (token.type === "IF") {
-    return parseIfExpression(cursor);
+    return parseIfExpression(cursor, false);
   }
   if (token.type === "LPAREN") {
     advance(cursor);
@@ -715,13 +715,17 @@ function parseFactor(
 }
 
 /**
- * Parses an if-expression: `'if' '(' expression ')' expression 'else' expression`.
+ * Parses an if-expression: `'if' '(' expression ')' expression ['else' expression]`.
  *
  * @param cursor - The shared token cursor.
+ * @param allowMissingElse - Whether a missing else branch is permitted; only if-statements (block then-branch) may omit it.
  * @returns The parsed if-expression, or a parse diagnostic.
  * @purpose Selects one of two branch expressions based on a parenthesized boolean condition.
  */
-function parseIfExpression(cursor: Cursor): Result<Expression, TuffError> {
+function parseIfExpression(
+  cursor: Cursor,
+  allowMissingElse: boolean,
+): Result<Expression, TuffError> {
   const ifToken = peek(cursor);
   advance(cursor);
   const open = peek(cursor);
@@ -759,7 +763,18 @@ function parseIfExpression(cursor: Cursor): Result<Expression, TuffError> {
     return thenBranch;
   }
   const elseToken = peek(cursor);
-  if (elseToken.type !== "ELSE") {
+  let elseBranch: Expression | null = null;
+  if (elseToken.type === "ELSE") {
+    advance(cursor);
+    const branch = parseOr(cursor, null);
+    if (!branch.ok) {
+      return branch;
+    }
+    elseBranch = branch.value;
+  } else if (!allowMissingElse || thenBranch.value.kind !== "block") {
+    // Only if-statements (block then-branch in statement position) may omit
+    // the else branch; anything that follows is the next statement or the
+    // program's tail expression.
     return {
       ok: false,
       error: {
@@ -770,18 +785,13 @@ function parseIfExpression(cursor: Cursor): Result<Expression, TuffError> {
       },
     };
   }
-  advance(cursor);
-  const elseBranch = parseOr(cursor, null);
-  if (!elseBranch.ok) {
-    return elseBranch;
-  }
   return {
     ok: true,
     value: {
       kind: "if",
       condition: condition.value,
       thenBranch: thenBranch.value,
-      elseBranch: elseBranch.value,
+      elseBranch,
       position: ifToken.position,
     },
   };

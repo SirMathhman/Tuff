@@ -98,13 +98,13 @@ export interface UnaryOp {
 /**
  * An if-expression node.
  *
- * @purpose Selects one of two branch expressions based on a boolean condition; both branches must share a type.
+ * @purpose Selects one of two branch expressions based on a boolean condition; both branches must share a type. In if-statement form (block branches) the else branch may be absent.
  */
 export interface IfExpression {
   kind: "if";
   condition: Expression;
   thenBranch: Expression;
-  elseBranch: Expression;
+  elseBranch: Expression | null;
   position: number;
 }
 

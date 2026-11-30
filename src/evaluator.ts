@@ -53,11 +53,27 @@ export function evaluateProgram(
       }
       lastValue = body;
     } else if (statement.kind === "if") {
-      const value = evaluate(statement, env);
-      if (!value.ok) {
-        return value;
+      // An else-less if-statement whose condition is false produces no value,
+      // so it must not overwrite the previous statement's value.
+      if (statement.elseBranch === null) {
+        const condition = evaluate(statement.condition, env);
+        if (!condition.ok) {
+          return condition;
+        }
+        if (condition.value === 1) {
+          const value = evaluate(statement.thenBranch, env);
+          if (!value.ok) {
+            return value;
+          }
+          lastValue = value;
+        }
+      } else {
+        const value = evaluate(statement, env);
+        if (!value.ok) {
+          return value;
+        }
+        lastValue = value;
       }
-      lastValue = value;
     } else {
       const assigned = evaluate(statement.value, env);
       if (!assigned.ok) {
@@ -222,9 +238,23 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     if (!condition.ok) {
       return condition;
     }
-    return condition.value === 1
-      ? evaluate(expr.thenBranch, env)
-      : evaluate(expr.elseBranch, env);
+    if (condition.value === 1) {
+      return evaluate(expr.thenBranch, env);
+    }
+    if (expr.elseBranch === null) {
+      // Unreachable: validation rejects else-less if-expressions before
+      // evaluation, so only if-statements reach here with a missing else.
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: "if-expression has no else branch",
+          position: expr.position,
+          hint: "add an 'else' branch: 'if (condition) then else other'",
+        },
+      };
+    }
+    return evaluate(expr.elseBranch, env);
   }
   if (expr.kind === "logical_and") {
     const left = evaluate(expr.left, env);

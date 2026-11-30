@@ -552,4 +552,26 @@ describe("interpretTuff", () => {
       value: 1,
     });
   });
+
+  test("skips an else-less if-statement when the condition is false", () => {
+    expect(interpretTuff("let mut x = 0; if (false) { x = 1; } x")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("runs an else-less if-statement when the condition is true", () => {
+    expect(interpretTuff("let mut x = 0; if (true) { x = 1; } x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("still requires an else branch on an if-expression", () => {
+    expect(interpretTuff("let y = if (true) 1; y")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 19: expected 'else' after the then branch (add an 'else' branch: 'if (condition) then else other')",
+    });
+  });
 });
