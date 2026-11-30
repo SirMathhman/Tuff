@@ -389,6 +389,92 @@ function validateExpression(
     }
     return { ok: true, value: "bool" };
   }
+  if (expr.kind === "match") {
+    const subject = validateExpression(expr.subject, bindings);
+    if (!subject.ok) {
+      return subject;
+    }
+    // Every pattern must name a value of the subject's type.
+    for (const matchCase of expr.cases) {
+      const pattern = matchCase.pattern;
+      if (pattern.kind === "wildcard") {
+        continue;
+      }
+      if (pattern.kind === "int" && subject.value !== "int") {
+        return typeMismatch(
+          "int",
+          subject.value,
+          pattern.position,
+          "match pattern",
+        );
+      }
+      if (pattern.kind === "bool" && subject.value !== "bool") {
+        return typeMismatch(
+          "bool",
+          subject.value,
+          pattern.position,
+          "match pattern",
+        );
+      }
+    }
+    // Exhaustiveness: a wildcard covers everything; otherwise every value of
+    // the subject's type needs its own case.
+    const hasWildcard = expr.cases.some(
+      (matchCase) => matchCase.pattern.kind === "wildcard",
+    );
+    if (!hasWildcard && subject.value === "bool") {
+      const seenTrue = expr.cases.some(
+        (matchCase) =>
+          matchCase.pattern.kind === "bool" && matchCase.pattern.value === true,
+      );
+      const seenFalse = expr.cases.some(
+        (matchCase) =>
+          matchCase.pattern.kind === "bool" &&
+          matchCase.pattern.value === false,
+      );
+      if (!seenTrue || !seenFalse) {
+        return {
+          ok: false,
+          error: {
+            kind: "validate",
+            message: "match is not exhaustive",
+            position: expr.position,
+            hint: "cover both 'true' and 'false', or add a '_' case",
+          },
+        };
+      }
+    }
+    if (!hasWildcard && subject.value === "int") {
+      return {
+        ok: false,
+        error: {
+          kind: "validate",
+          message: "match is not exhaustive",
+          position: expr.position,
+          hint: "integer matches need a '_' case to cover every value",
+        },
+      };
+    }
+    // Every arm must yield the same type; that type is the match's type.
+    let resultType: TuffType | null = null;
+    for (const matchCase of expr.cases) {
+      const body = validateExpression(matchCase.body, bindings);
+      if (!body.ok) {
+        return body;
+      }
+      if (resultType === null) {
+        resultType = body.value;
+      } else if (body.value !== resultType) {
+        return typeMismatch(
+          body.value,
+          resultType,
+          matchCase.position,
+          "match case",
+        );
+      }
+    }
+    return { ok: true, value: resultType ?? "int" };
+  }
   const left = validateExpression(expr.left, bindings);
   if (!left.ok) {
     return left;

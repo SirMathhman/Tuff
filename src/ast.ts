@@ -121,6 +121,69 @@ export interface WhileStatement {
 }
 
 /**
+ * An integer-literal match pattern.
+ *
+ * @purpose Matches a subject against one specific integer value.
+ */
+export interface IntMatchPattern {
+  kind: "int";
+  value: number;
+  position: number;
+}
+
+/**
+ * A boolean-literal match pattern.
+ *
+ * @purpose Matches a subject against `true` or `false`.
+ */
+export interface BoolMatchPattern {
+  kind: "bool";
+  value: boolean;
+  position: number;
+}
+
+/**
+ * The `_` wildcard match pattern.
+ *
+ * @purpose Matches any subject value; makes a match exhaustive on its own.
+ */
+export interface WildcardMatchPattern {
+  kind: "wildcard";
+  position: number;
+}
+
+/**
+ * A pattern in a match case: a literal or the `_` wildcard.
+ *
+ * @purpose Matches a subject against a concrete value (an integer or boolean literal) or anything at all (`wildcard`).
+ */
+export type MatchPattern =
+  IntMatchPattern | BoolMatchPattern | WildcardMatchPattern;
+
+/**
+ * A single arm of a match expression.
+ *
+ * @purpose Pairs a pattern with the expression that yields the match's value when the pattern matches.
+ */
+export interface MatchCase {
+  pattern: MatchPattern;
+  body: Expression;
+  position: number;
+}
+
+/**
+ * A match expression node.
+ *
+ * @purpose Selects one arm's value by comparing a subject against each pattern in order; the arms must be exhaustive over the subject's type and share a result type.
+ */
+export interface MatchExpression {
+  kind: "match";
+  subject: Expression;
+  cases: MatchCase[];
+  position: number;
+}
+
+/**
  * A reference to a declared variable.
  *
  * @purpose Represents a use of a name bound by a {@link LetStatement}.
@@ -190,6 +253,7 @@ export type Expression =
   | LogicalAnd
   | UnaryOp
   | IfExpression
+  | MatchExpression
   | VarRef
   | Block
   | AssignExpression;

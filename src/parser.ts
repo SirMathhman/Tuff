@@ -5,6 +5,8 @@ import type {
   Expression,
   IfExpression,
   LetStatement,
+  MatchCase,
+  MatchPattern,
   Program,
   Statement,
   WhileStatement,
@@ -50,7 +52,7 @@ function advance(cursor: Cursor): void {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';' | block-stmt | 'if' '(' expr ')' stmt-form | 'while' '(' expr ')' (block | stmt)`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT ('=' expression)? | '-' factor | 'if' '(' expression ')' expression ['else' expression] | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`; a block is a statement when its body ends in `;}` (nothing between the final `;` and the closing `}`), otherwise it is an expression.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';' | block-stmt | 'if' '(' expr ')' stmt-form | 'while' '(' expr ')' (block | stmt)`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT ('=' expression)? | '-' factor | 'if' '(' expression ')' expression ['else' expression] | 'match' '(' expression ')' '{' case+ '}' | '(' expression ')' | block`, `case := 'case' (INT | TRUE | FALSE | '_') '=>' expression ';'`, `block := '{' stmt* expr? '}'`; a block is a statement when its body ends in `;}` (nothing between the final `;` and the closing `}`), otherwise it is an expression.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -797,6 +799,9 @@ function parseFactor(
   if (token.type === "IF") {
     return parseIfExpression(cursor, false);
   }
+  if (token.type === "MATCH") {
+    return parseMatchExpression(cursor);
+  }
   if (token.type === "LPAREN") {
     advance(cursor);
     const inner = parseOr(cursor, null);
@@ -937,6 +942,195 @@ function parseIfExpression(
 }
 
 /**
+ * Parses a match expression: `'match' '(' expression ')' '{' case+ '}'`.
+ *
+ * Each case is `'case' pattern '=>' expression ';'`, where a pattern is an
+ * integer literal, a boolean literal, or the `_` wildcard. Every case body
+ * must be terminated by `;`.
+ *
+ * @param cursor - The shared token cursor, positioned at the `match` keyword.
+ * @returns The parsed match expression, or a parse diagnostic.
+ * @purpose Selects one arm's value by comparing a subject against each pattern in order.
+ */
+function parseMatchExpression(cursor: Cursor): Result<Expression, TuffError> {
+  const matchToken = peek(cursor);
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '(' after 'match'",
+        position: open.position,
+        hint: "wrap the subject in parentheses: 'match (subject) { case ... => ...; }'",
+      },
+    };
+  }
+  advance(cursor);
+  const subject = parseOr(cursor, null);
+  if (!subject.ok) {
+    return subject;
+  }
+  const close = peek(cursor);
+  if (close.type !== "RPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ')' after the subject",
+        position: close.position,
+        hint: "close the subject's parentheses before the cases",
+      },
+    };
+  }
+  advance(cursor);
+  const brace = peek(cursor);
+  if (brace.type !== "LBRACE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '{' after the subject",
+        position: brace.position,
+        hint: "open the case list with '{': 'match (subject) { case ... => ...; }'",
+      },
+    };
+  }
+  advance(cursor);
+  const cases: MatchCase[] = [];
+  for (;;) {
+    const head = peek(cursor);
+    if (head.type === "RBRACE") {
+      break;
+    }
+    if (head.type !== "CASE") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected 'case'",
+          position: head.position,
+          hint: "each arm starts with 'case pattern => expression;'",
+        },
+      };
+    }
+    const caseToken = head;
+    advance(cursor);
+    const pattern = parseMatchPattern(cursor);
+    if (!pattern.ok) {
+      return pattern;
+    }
+    const arrow = peek(cursor);
+    if (arrow.type !== "ARROW") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected '=>' after the pattern",
+          position: arrow.position,
+          hint: "separate the pattern from its body with '=>': 'case pattern => expression;'",
+        },
+      };
+    }
+    advance(cursor);
+    const body = parseOr(cursor, null);
+    if (!body.ok) {
+      return body;
+    }
+    const semicolon = peek(cursor);
+    if (semicolon.type !== "SEMICOLON") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected ';' after the case body",
+          position: semicolon.position,
+          hint: "end every case body with ';'",
+        },
+      };
+    }
+    advance(cursor);
+    cases.push({
+      pattern: pattern.value,
+      body: body.value,
+      position: caseToken.position,
+    });
+  }
+  const end = peek(cursor);
+  if (end.type !== "RBRACE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '}'",
+        position: end.position,
+        hint: "close the case list with '}'",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "match",
+      subject: subject.value,
+      cases,
+      position: matchToken.position,
+    },
+  };
+}
+
+/**
+ * Parses a match pattern: an integer literal, a boolean literal, or `_`.
+ *
+ * @param cursor - The shared token cursor, positioned at the pattern's first token.
+ * @returns The parsed pattern, or a parse diagnostic.
+ * @purpose Accepts the three pattern forms a match case allows.
+ */
+function parseMatchPattern(cursor: Cursor): Result<MatchPattern, TuffError> {
+  const token = peek(cursor);
+  if (token.type === "INT") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: {
+        kind: "int",
+        value: Number(tokenValue(token)),
+        position: token.position,
+      },
+    };
+  }
+  if (token.type === "TRUE" || token.type === "FALSE") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: {
+        kind: "bool",
+        value: token.type === "TRUE",
+        position: token.position,
+      },
+    };
+  }
+  if (token.type === "WILDCARD") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: { kind: "wildcard", position: token.position },
+    };
+  }
+  return {
+    ok: false,
+    error: {
+      kind: "parse",
+      message: "expected a pattern",
+      position: token.position,
+      hint: "a pattern is an integer literal, a boolean literal, or '_'",
+    },
+  };
+}
+
+/**
  * Describes a token for error messages.
  *
  * @param token - The token to describe.
@@ -959,6 +1153,14 @@ function describeToken(token: Token): string {
       return "'else'";
     case "WHILE":
       return "'while'";
+    case "MATCH":
+      return "'match'";
+    case "CASE":
+      return "'case'";
+    case "WILDCARD":
+      return "'_'";
+    case "ARROW":
+      return "'=>'";
     case "TRUE":
       return "'true'";
     case "FALSE":

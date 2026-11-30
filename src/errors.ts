@@ -40,6 +40,12 @@ export function typeMismatchHint(expected: string, context?: string): string {
     if (context === "if branch") {
       return "both branches of an if-expression must share a type";
     }
+    if (context === "match pattern") {
+      return "a match pattern must be a value of the subject's type";
+    }
+    if (context === "match case") {
+      return "every case body of a match must share a type";
+    }
     if (context === "!") {
       return expected === "bool"
         ? "only booleans may be negated with '!' or assigned to boolean variables"

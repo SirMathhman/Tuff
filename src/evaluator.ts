@@ -285,6 +285,35 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     }
     return evaluate(expr.right, env);
   }
+  if (expr.kind === "match") {
+    const subject = evaluate(expr.subject, env);
+    if (!subject.ok) {
+      return subject;
+    }
+    for (const matchCase of expr.cases) {
+      const pattern = matchCase.pattern;
+      const matches =
+        pattern.kind === "wildcard"
+          ? true
+          : pattern.kind === "int"
+            ? subject.value === pattern.value
+            : subject.value === (pattern.value ? 1 : 0);
+      if (matches) {
+        return evaluate(matchCase.body, env);
+      }
+    }
+    // Unreachable: validation rejects non-exhaustive matches before
+    // evaluation, so some arm always matches.
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: "no match case matched",
+        position: expr.position,
+        hint: "add a '_' case to cover every value",
+      },
+    };
+  }
   const left = evaluate(expr.left, env);
   if (!left.ok) {
     return left;

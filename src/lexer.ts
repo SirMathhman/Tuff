@@ -15,6 +15,10 @@ export interface Token {
     | "IF"
     | "ELSE"
     | "WHILE"
+    | "MATCH"
+    | "CASE"
+    | "WILDCARD"
+    | "ARROW"
     | "TRUE"
     | "FALSE"
     | "PLUS"
@@ -167,9 +171,27 @@ export function lex(source: string): Result<Token[], TuffError> {
       if (i + 1 < source.length && source[i + 1] === "=") {
         tokens.push({ type: "EQEQ", position: i });
         i += 2;
+      } else if (i + 1 < source.length && source[i + 1] === ">") {
+        tokens.push({ type: "ARROW", position: i });
+        i += 2;
       } else {
         tokens.push({ type: "EQ", position: i });
         i += 1;
+      }
+    } else if (ch === "_") {
+      if (i + 1 >= source.length || !isIdentifierChar(source.charAt(i + 1))) {
+        tokens.push({ type: "WILDCARD", position: i });
+        i += 1;
+      } else {
+        const start = i;
+        while (i < source.length && isIdentifierChar(source.charAt(i))) {
+          i += 1;
+        }
+        tokens.push({
+          type: "IDENT",
+          value: source.slice(start, i),
+          position: start,
+        });
       }
     } else if (ch === "!") {
       if (i + 1 < source.length && source[i + 1] === "=") {
@@ -198,11 +220,7 @@ export function lex(source: string): Result<Token[], TuffError> {
       });
     } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
       i += 1;
-    } else if (
-      (ch >= "a" && ch <= "z") ||
-      (ch >= "A" && ch <= "Z") ||
-      ch === "_"
-    ) {
+    } else if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
       const start = i;
       while (i < source.length && isIdentifierChar(source.charAt(i))) {
         i += 1;
@@ -219,11 +237,15 @@ export function lex(source: string): Result<Token[], TuffError> {
                 ? "ELSE"
                 : word === "while"
                   ? "WHILE"
-                  : word === "true"
-                    ? "TRUE"
-                    : word === "false"
-                      ? "FALSE"
-                      : "IDENT";
+                  : word === "match"
+                    ? "MATCH"
+                    : word === "case"
+                      ? "CASE"
+                      : word === "true"
+                        ? "TRUE"
+                        : word === "false"
+                          ? "FALSE"
+                          : "IDENT";
       tokens.push({ type, value: word, position: start });
     } else {
       return {
