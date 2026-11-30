@@ -1046,4 +1046,40 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 13: expected ';' after the element type, found integer literal \"2\" (separate the element type and length with ';')",
     });
   });
+
+  test("rejects an if-expression whose branches differ in declared array length", () => {
+    expect(
+      interpretTuff(
+        "let a : [Int; 3] = [1,2,3]; let b = [1,2,3,4]; if (true) a else b",
+      ),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 47: type mismatch: got array<int>, expected array<int, 3> (both branches of an if-expression must share a type)",
+    });
+    const validated = validateSource(
+      "let a : [Int; 3] = [1,2,3]; let b = [1,2,3,4]; if (true) a else b",
+    );
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects reassigning an annotated array to a different declared length", () => {
+    expect(
+      interpretTuff("let mut a : [Int; 3] = [1,2,3]; a = [1,2,3,4,5]; a"),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 32: type mismatch: got array<int>, expected array<int, 3> (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+    const validated = validateSource(
+      "let mut a : [Int; 3] = [1,2,3]; a = [1,2,3,4,5]; a",
+    );
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
 });
