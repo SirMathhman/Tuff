@@ -42,6 +42,46 @@ describe("interpretTuff", () => {
     });
   });
 
+  test("reads a variable through a 'this' reference", () => {
+    expect(interpretTuff("let x = 1; this.x")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("lets a 'this' reference participate in expressions", () => {
+    expect(interpretTuff("let x = 1; this.x + 1")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("rejects a bare 'this' not followed by a field access", () => {
+    expect(interpretTuff("let x = 1; this")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 15: expected '.' after 'this' ('this' names the current scope: write 'this.name' to read a variable)",
+    });
+  });
+
+  test("rejects a 'this.' with no variable name", () => {
+    expect(interpretTuff("let x = 1; this.")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 16: expected a variable name after 'this.' (name the variable to read: 'this.x')",
+    });
+  });
+
+  test("resolves a 'this' reference against the current scope", () => {
+    expect(interpretTuff("let x = 1; this.y")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 11: undefined variable 'y' (declare it with 'let name = value' before using it)",
+    });
+    const validated = validateSource("let x = 1; this.y");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
   test("interprets boolean literals as 1 and 0", () => {
     expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
     expect(interpretTuff("let x = false; x")).toEqual({ ok: true, value: 0 });

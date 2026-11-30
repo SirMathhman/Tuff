@@ -307,13 +307,55 @@ export function parseFactor(
   }
   if (token.type === "IDENT") {
     const identPosition = token.position;
+    const name = tokenValue(token);
+    if (name === "this") {
+      // 'this' names the current scope: 'this.x' reads the variable 'x' from
+      // the enclosing environment, so it desugars to a plain variable
+      // reference and reuses every existing resolution rule. A bare 'this'
+      // (not followed by '.name') is not a value on its own.
+      advance(cursor);
+      const dot = peek(cursor);
+      if (dot.type !== "DOT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected '.' after 'this'",
+            position: dot.position,
+            hint: "'this' names the current scope: write 'this.name' to read a variable",
+          },
+        };
+      }
+      advance(cursor);
+      const fieldToken = peek(cursor);
+      if (fieldToken.type !== "IDENT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a variable name after 'this.'",
+            position: fieldToken.position,
+            hint: "name the variable to read: 'this.x'",
+          },
+        };
+      }
+      advance(cursor);
+      return {
+        ok: true,
+        value: {
+          kind: "var",
+          name: tokenValue(fieldToken),
+          position: identPosition,
+        },
+      };
+    }
     advance(cursor);
     if (peek(cursor).type === "LBRACE") {
       // A name followed by '{' is a struct literal: 'Point { x : 3, y : 4 }'.
       return parseStructLiteral(
         cursor,
         parseOr,
-        tokenValue(token),
+        name,
         identPosition,
       );
     }
@@ -331,7 +373,7 @@ export function parseFactor(
           kind: "assign",
           target: {
             kind: "var",
-            name: tokenValue(token),
+            name,
             position: identPosition,
           },
           value: value.value,
@@ -341,7 +383,7 @@ export function parseFactor(
     }
     return {
       ok: true,
-      value: { kind: "var", name: tokenValue(token), position: identPosition },
+      value: { kind: "var", name, position: identPosition },
     };
   }
   if (token.type === "MINUS") {

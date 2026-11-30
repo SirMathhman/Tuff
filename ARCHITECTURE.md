@@ -296,7 +296,7 @@ parseNot          -> parse unary-not level ('!' not | additive)
 parseAdditive     -> parse additive level (left-assoc + / -), folding parseTerm
 parseTerm         -> parse multiplicative level (left-assoc * /), folding parsePostfix
 parsePostfix      -> parse postfix level (factor ('(' [expression (',' expression)*] ')')* '.' IDENT* '[' expression ']'*) — calls apply only to a bare name (a `var`), so `f(x)(y)` does not parse; field access applies to any expression — folding parseFactor
-parseFactor       -> parse INT | TRUE | FALSE | '[' expression (',' expression)* ']' | IDENT ('=' expression)? | IDENT '{' field (',' field)* '}' (a struct literal) | '-' factor | 'if' '(' expression ')' expression ['else' expression] (the else branch is required in expression position) | 'match' '(' expression ')' '{' case+ '}' | a grouped parseExpression delimited by `( )` or a block
+parseFactor       -> parse INT | TRUE | FALSE | '[' expression (',' expression)* ']' | IDENT ('=' expression)? | IDENT '{' field (',' field)* '}' (a struct literal) | 'this' '.' IDENT (a current-scope variable reference; desugars to a VarRef of the named variable) | '-' factor | 'if' '(' expression ')' expression ['else' expression] (the else branch is required in expression position) | 'match' '(' expression ')' '{' case+ '}' | a grouped parseExpression delimited by `( )` or a block
 ```
 
 ### Precedence and associativity
@@ -321,7 +321,7 @@ Validation lives in `src/validate/`, between parse and evaluate. It walks the AS
 
 ### Static name resolution
 
-Because name resolution is static, the validator also catches forward references (`x + 1; let x = 1`) that an interpreter-only check would miss. Once closures exist, this pass is where name resolution must live anyway; it is the home for future static checks (duplicate bindings, unused names) without touching the evaluator.
+Because name resolution is static, the validator also catches forward references (`x + 1; let x = 1`) that an interpreter-only check would miss. Once closures exist, this pass is where name resolution must live anyway; it is the home for future static checks (duplicate bindings, unused names) without touching the evaluator. A `this.NAME` reference desugars to a plain `VarRef(NAME)` at parse time, so it resolves through this same pass — no separate rule exists for it.
 
 ### Types compare structurally
 
