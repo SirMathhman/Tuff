@@ -8,6 +8,7 @@ import type {
   Statement,
   WhileStatement,
 } from "../ast.ts";
+import { isTypeName, type TypeName } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
 import {
@@ -103,12 +104,12 @@ function parseLetStatement(
   }
   advance(cursor);
   // An optional type annotation: `name : Int` or `name : Bool`.
-  let annotation: "Int" | "Bool" | null = null;
+  let annotation: TypeName | null = null;
   if (peek(cursor).type === "COLON") {
     advance(cursor);
     const typeToken = peek(cursor);
     const typeName = typeToken.type === "IDENT" ? tokenValue(typeToken) : "";
-    if (typeName !== "Int" && typeName !== "Bool") {
+    if (!isTypeName(typeName)) {
       return {
         ok: false,
         error: {

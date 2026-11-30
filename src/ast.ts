@@ -184,6 +184,34 @@ export interface MatchExpression {
 }
 
 /**
+ * The primitive type names Tuff accepts in source.
+ *
+ * @purpose The single source of truth for the type-name vocabulary, shared by the `is` type list and let annotations so adding a type is one edit here.
+ */
+export type TypeName = "Int" | "Bool";
+
+/**
+ * Maps each source type name to the validator's inferred-type vocabulary.
+ *
+ * @purpose Lets the parser validate a type name and the validator resolve it through one shared lookup instead of per-name branches.
+ */
+export const typeNameToTuffType: Record<TypeName, "int" | "bool"> = {
+  Int: "int",
+  Bool: "bool",
+};
+
+/**
+ * Reports whether a string is a recognized type name.
+ *
+ * @param name - The identifier text to check.
+ * @returns True when `name` is one of the {@link TypeName}s.
+ * @purpose Lets the parser validate type names against the shared vocabulary.
+ */
+export function isTypeName(name: string): name is TypeName {
+  return name === "Int" || name === "Bool";
+}
+
+/**
  * A type-check expression node.
  *
  * @purpose Tests whether an expression's static type is any of a list of named primitives (`expr is Int`, `expr is Bool | Int`) and yields a boolean; the check is resolved during validation into `resolved`, so evaluation only reads that flag.
@@ -191,7 +219,7 @@ export interface MatchExpression {
 export interface TypeCheck {
   kind: "type_check";
   operand: Expression;
-  typeNames: ("Int" | "Bool")[];
+  typeNames: TypeName[];
   position: number;
   resolved: boolean;
 }
@@ -216,7 +244,7 @@ export interface LetStatement {
   kind: "let";
   name: string;
   mutable: boolean;
-  annotation: "Int" | "Bool" | null;
+  annotation: TypeName | null;
   initializer: Expression;
   position: number;
 }

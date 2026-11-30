@@ -1,5 +1,6 @@
 import type { Block, Expression, Program, Statement } from "../ast.ts";
 import type { CompOp } from "../ast.ts";
+import { typeNameToTuffType } from "../ast.ts";
 import { typeMismatchHint, type TuffError } from "../errors.ts";
 import type { ErrResult, Result } from "../result.ts";
 
@@ -85,8 +86,7 @@ function validateStatement(
     }
     // An annotation is a static constraint: the initializer must match it.
     if (statement.annotation !== null) {
-      const expected: TuffType =
-        statement.annotation === "Int" ? "int" : "bool";
+      const expected = typeNameToTuffType[statement.annotation];
       if (initializer.value !== expected) {
         return typeMismatch(
           initializer.value,
@@ -333,8 +333,8 @@ function validateExpression(
     // reads this flag, so a boolean and an integer that share a numeric
     // value can still be told apart. The check passes when the operand's
     // type is any of the named types.
-    expr.resolved = expr.typeNames.some((typeName) =>
-      typeName === "Int" ? operand.value === "int" : operand.value === "bool",
+    expr.resolved = expr.typeNames.some(
+      (typeName) => typeNameToTuffType[typeName] === operand.value,
     );
     return { ok: true, value: "bool" };
   }

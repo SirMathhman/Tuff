@@ -1,4 +1,5 @@
 import type { Expression } from "../ast.ts";
+import { isTypeName, type TypeName } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
 import {
@@ -109,12 +110,12 @@ export function parseRelational(
     const opToken = peek(cursor);
     if (opToken.type === "IS") {
       advance(cursor);
-      const typeNames: ("Int" | "Bool")[] = [];
+      const typeNames: TypeName[] = [];
       for (;;) {
         const nameToken = peek(cursor);
         const typeName =
           nameToken.type === "IDENT" ? tokenValue(nameToken) : "";
-        if (typeName !== "Int" && typeName !== "Bool") {
+        if (!isTypeName(typeName)) {
           return {
             ok: false,
             error: {
