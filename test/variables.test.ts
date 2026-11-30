@@ -66,6 +66,38 @@ describe("interpretTuff", () => {
     ).toEqual({ ok: true, value: 1 });
   });
 
+  test("rejects reading a variable declared after a 'this' snapshot", () => {
+    expect(interpretTuff("let x = 1; let s = this; let y = 2; s.y")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 37: no variable 'y' in scope (name a variable declared before the 'this' snapshot)",
+    });
+    const validated = validateSource("let x = 1; let s = this; let y = 2; s.y");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("reads a parameter off a self-typed result from a forward call", () => {
+    expect(
+      interpretTuff("fn A() : Int => B(5).y; fn B(y : Int) : B => { this }; A()"),
+    ).toEqual({ ok: true, value: 5 });
+  });
+
+  test("freezes each 'this' snapshot at its own point in the program", () => {
+    // The earlier snapshot lacks 'y'; the later one has it.
+    expect(interpretTuff("let x = 1; let a = this; let y = 2; let b = this; a.y")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 51: no variable 'y' in scope (name a variable declared before the 'this' snapshot)",
+    });
+    expect(interpretTuff("let x = 1; let a = this; let y = 2; let b = this; b.y")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
   test("rejects a 'this.' with no variable name", () => {
     expect(interpretTuff("let x = 1; this.")).toEqual({
       ok: false,

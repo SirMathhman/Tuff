@@ -1,6 +1,7 @@
 import type {
   Block,
   Expression,
+  FunctionParam,
   Program,
   Statement,
   StructDef,
@@ -22,6 +23,8 @@ import {
   isArrayType,
   isScopeType,
   isStructType,
+  scopeContains,
+  scopeTypesEqual,
   structError,
   typesEqual,
   typeMismatch,
@@ -61,10 +64,10 @@ function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
   if (isStructType(actual) && isStructType(expected)) {
     return actual.name === expected.name;
   }
-  // A snapshot satisfies another only when both captured the same scope, so a
-  // field read through one sees exactly the bindings visible there.
+  // A snapshot satisfies another only when both captured the same bindings, so
+  // a field read through one sees exactly the names visible there.
   if (isScopeType(actual) && isScopeType(expected)) {
-    return actual.bindings === expected.bindings;
+    return scopeTypesEqual(actual, expected);
   }
   if (actual === expected) {
     return true;
@@ -92,6 +95,15 @@ function annotationToTuffType(annotation: TypeAnnotation): TuffType {
     };
   }
   return { kind: "struct", name: annotation.name };
+}
+
+// The binding table a function body sees: the enclosing bindings plus its parameters.
+function paramTable(bindings: BindingTable, params: FunctionParam[]): BindingTable {
+  const table = new Map(bindings);
+  for (const param of params) {
+    table.set(param.name, { type: typeNameToTuffType[param.type], mutable: false });
+  }
+  return table;
 }
 
 /**
@@ -131,11 +143,13 @@ function validateProgram(
   for (const statement of program.statements) {
     if (statement.kind === "fn") {
       // A self return type names the scope snapshot the function returns, so
-      // calls yield the open-ended scope shape rather than a primitive.
+      // calls yield the open-ended scope shape rather than a primitive; the
+      // table includes the parameters so a forward call can read them off the
+      // result (fn validation re-registers with the body's locals added).
       const returnType =
         typeof statement.returnType === "string"
           ? typeNameToTuffType[statement.returnType]
-          : ({ kind: "scope", bindings } as TuffType);
+          : ({ kind: "scope", bindings: paramTable(bindings, statement.params) } as TuffType);
       functions.set(statement.name, {
         params: statement.params.map((param) => typeNameToTuffType[param.type]),
         returnType,
@@ -256,13 +270,7 @@ function validateStatement(
     // The signature was registered by the pre-pass; here the body is checked
     // with the parameters bound, and its inferred type must satisfy the
     // declared return type.
-    const paramBindings: BindingTable = new Map(bindings);
-    for (const param of statement.params) {
-      paramBindings.set(param.name, {
-        type: typeNameToTuffType[param.type],
-        mutable: false,
-      });
-    }
+    const paramBindings = paramTable(bindings, statement.params);
     // A self return type names the snapshot the body's bare 'this' produces;
     // that snapshot captures the body's own binding table, so re-register the
     // signature with it (the pre-pass only had the enclosing table) to make
@@ -282,14 +290,19 @@ function validateStatement(
     if (!body.ok) {
       return body;
     }
-    // A self return type expects the scope snapshot the body's bare 'this'
-    // produces; that snapshot captures the body's own binding table (the
-    // parameters plus the enclosing scope), so the check compares against it.
+    // A self return type expects the body's bare 'this' snapshot, which
+    // captures the parameters plus any locals the body declares, so the check
+    // accepts a snapshot containing the declared parameters, not an exact match.
     const expected: TuffType =
       typeof statement.returnType === "string"
         ? typeNameToTuffType[statement.returnType]
         : { kind: "scope", bindings: paramBindings };
-    if (!typesSatisfy(body.value, expected)) {
+    const satisfies =
+      typeof statement.returnType !== "string" &&
+      isScopeType(body.value)
+        ? scopeContains(expected, body.value)
+        : typesSatisfy(body.value, expected);
+    if (!satisfies) {
       return typeMismatch(body.value, expected, statement.position, "return");
     }
     return { ok: true, value: undefined };
@@ -508,9 +521,10 @@ export function validateExpression(
     return { ok: true, value: bound.type };
   }
   if (expr.kind === "scope") {
-    // A bare 'this' snapshots the bindings in scope; the type carries this
-    // table so a later field read resolves against exactly these bindings.
-    return { ok: true, value: { kind: "scope", bindings } };
+    // A bare 'this' snapshots the bindings in scope at this point; the type
+    // carries a frozen copy so later declarations cannot grow the stored
+    // snapshot and diverge from what the evaluator captured.
+    return { ok: true, value: { kind: "scope", bindings: new Map(bindings) } };
   }
   if (expr.kind === "call") {
     const signature = functions.get(expr.name);

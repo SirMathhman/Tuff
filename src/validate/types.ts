@@ -75,6 +75,51 @@ export function isScopeType(type: TuffType): type is ScopeType {
 }
 
 /**
+ * Reports whether two scope-snapshot types capture the same bindings.
+ *
+ * @param left - One scope type to compare.
+ * @param right - The other scope type to compare.
+ * @returns True when both snapshots captured the same set of names, each with an identical type.
+ * @purpose Compares snapshots by their frozen contents rather than table identity, so a snapshot taken from a live table still matches the table it was taken from even after the table grows.
+ */
+export function scopeTypesEqual(left: TuffType, right: TuffType): boolean {
+  if (!isScopeType(left) || !isScopeType(right)) {
+    return false;
+  }
+  if (left.bindings.size !== right.bindings.size) {
+    return false;
+  }
+  for (const [name, info] of left.bindings) {
+    const other = right.bindings.get(name);
+    if (other === undefined || !typesEqual(info.type, other.type)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Reports whether one scope snapshot captured at least the bindings of another.
+ *
+ * @param base - The scope type whose bindings must all be present.
+ * @param candidate - The scope type being checked to contain them.
+ * @returns True when every binding in `base` appears in `candidate` with an identical type.
+ * @purpose Lets a self-typed function's return check accept the body's snapshot, which captures the parameters plus any locals the body declares.
+ */
+export function scopeContains(base: TuffType, candidate: TuffType): boolean {
+  if (!isScopeType(base) || !isScopeType(candidate)) {
+    return false;
+  }
+  for (const [name, info] of base.bindings) {
+    const other = candidate.bindings.get(name);
+    if (other === undefined || !typesEqual(info.type, other.type)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Renders a type for diagnostics.
  *
  * @param type - The type to render.
@@ -115,10 +160,10 @@ export function typesEqual(left: TuffType, right: TuffType): boolean {
   if (isStructType(left) && isStructType(right)) {
     return left.name === right.name;
   }
-  // Two snapshots agree only when they captured the same scope, so a field
-  // read through one sees exactly the bindings that were visible there.
+  // Two snapshots agree when they captured the same bindings, so a field read
+  // through one sees exactly the names that were visible there.
   if (isScopeType(left) && isScopeType(right)) {
-    return left.bindings === right.bindings;
+    return scopeTypesEqual(left, right);
   }
   return left === right;
 }
