@@ -643,9 +643,9 @@ function parseFactor(
   }
   const message =
     precedingOp !== null
-      ? `expected an integer literal after '${precedingOp}'`
+      ? `expected an expression after '${precedingOp}'`
       : token.type === "EOF"
-        ? "expected an integer literal"
+        ? "expected an expression"
         : `unexpected ${describeToken(token)}`;
   return {
     ok: false,
@@ -653,7 +653,7 @@ function parseFactor(
       kind: "parse",
       message,
       position: token.position,
-      hint: "close the expression with an integer literal or a parenthesized group",
+      hint: "an expression is an integer, a variable, a boolean, a negation, an if-expression, or a grouped expression",
     },
   };
 }

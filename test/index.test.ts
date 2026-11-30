@@ -63,7 +63,7 @@ describe("interpretTuff", () => {
     expect(interpretTuff("-")).toEqual({
       ok: false,
       error:
-        "invalid Tuff source at position 1: expected an integer literal (close the expression with an integer literal or a parenthesized group)",
+        "invalid Tuff source at position 1: expected an expression (an expression is an integer, a variable, a boolean, a negation, an if-expression, or a grouped expression)",
     });
   });
 
@@ -91,7 +91,7 @@ describe("interpretTuff", () => {
     expect(interpretTuff("1 + +2")).toEqual({
       ok: false,
       error:
-        "invalid Tuff source at position 4: expected an integer literal after '+' (close the expression with an integer literal or a parenthesized group)",
+        "invalid Tuff source at position 4: expected an expression after '+' (an expression is an integer, a variable, a boolean, a negation, an if-expression, or a grouped expression)",
     });
   });
 
@@ -485,6 +485,14 @@ describe("interpretTuff", () => {
       ok: false,
       error:
         "invalid Tuff source at position 17: division by zero (replace the divisor with a non-zero value)",
+    });
+  });
+
+  test("returns an error when a compound operator has no value", () => {
+    expect(interpretTuff("let mut x = 1; x += ; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 20: unexpected ';' (an expression is an integer, a variable, a boolean, a negation, an if-expression, or a grouped expression)",
     });
   });
 });
