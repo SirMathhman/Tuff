@@ -31,9 +31,9 @@ import {
   typesEqual,
   typeMismatch,
   type BindingTable,
-  type FunctionTable,
   type StructTable,
   type TuffType,
+  type ValidateContext,
 } from "./types.ts";
 
 /**
@@ -109,7 +109,13 @@ export function validate(program: Program): Result<Program, TuffError> {
   // it is created here and threaded down so inner scopes never mistake their
   // own bindings for top-level ones.
   const root = new Map();
-  const result = validateProgram(program, root, root, new Map(), new Map());
+  const ctx: ValidateContext = {
+    bindings: root,
+    globalBindings: root,
+    functions: new Map(),
+    structs: new Map(),
+  };
+  const result = validateProgram(program, ctx);
   if (!result.ok) {
     return result;
   }
@@ -127,11 +133,9 @@ export function validate(program: Program): Result<Program, TuffError> {
  */
 function validateProgram(
   program: Program,
-  bindings: BindingTable,
-  globalBindings: BindingTable,
-  functions: FunctionTable,
-  structs: StructTable,
+  ctx: ValidateContext,
 ): Result<TuffType | undefined, TuffError> {
+  const { bindings, functions, structs } = ctx;
   // A pre-pass registers every function signature and struct definition
   // before any statement is validated, so a body may call its own function
   // (recursion) or one defined later in the same body (forward call), and
@@ -156,13 +160,13 @@ function validateProgram(
     }
   }
   for (const statement of program.statements) {
-    const result = validateStatement(statement, bindings, globalBindings, functions, structs);
+    const result = validateStatement(statement, ctx);
     if (!result.ok) {
       return result;
     }
   }
   if (program.tail !== null) {
-    return validateExpression(program.tail, bindings, globalBindings, functions, structs);
+    return validateExpression(program.tail, ctx);
   }
   return { ok: true, value: undefined };
 }
@@ -197,11 +201,9 @@ function registerStruct(statement: StructDef, structs: StructTable): void {
  */
 function validateStatement(
   statement: Statement,
-  bindings: BindingTable,
-  globalBindings: BindingTable,
-  functions: FunctionTable,
-  structs: StructTable,
+  ctx: ValidateContext,
 ): Result<TuffType | undefined, TuffError> {
+  const { bindings, functions, structs } = ctx;
   if (statement.kind === "struct") {
     // The definition was registered by the pre-pass; declaring it here again
     // is a no-op that keeps the table consistent for nested bodies.
@@ -211,10 +213,7 @@ function validateStatement(
   if (statement.kind === "let") {
     const initializer = validateExpression(
       statement.initializer,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!initializer.ok) {
       return initializer;
@@ -255,10 +254,7 @@ function validateStatement(
   if (statement.kind === "block") {
     const body = validateProgram(
       { statements: statement.statements, tail: statement.tail },
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!body.ok) {
       return body;
@@ -280,13 +276,7 @@ function validateStatement(
         returnType: { kind: "scope", bindings: paramBindings },
       });
     }
-    const body = validateExpression(
-      statement.body,
-      paramBindings,
-      globalBindings,
-      functions,
-      structs,
-    );
+    const body = validateExpression(statement.body, { ...ctx, bindings: paramBindings });
     if (!body.ok) {
       return body;
     }
@@ -319,10 +309,7 @@ function validateStatement(
       // statement body, so neither needs to produce a value nor share a type.
       const condition = validateExpression(
         statement.condition,
-        bindings,
-      globalBindings,
-      functions,
-      structs,
+        ctx
       );
       if (!condition.ok) {
         return condition;
@@ -339,17 +326,11 @@ function validateStatement(
         statement.thenBranch.kind === "block"
           ? validateBlockBody(
               statement.thenBranch,
-              bindings,
-      globalBindings,
-      functions,
-      structs,
+              ctx
             )
           : validateExpression(
               statement.thenBranch,
-              bindings,
-      globalBindings,
-      functions,
-      structs,
+              ctx
             );
       if (!thenBranch.ok) {
         return thenBranch;
@@ -357,8 +338,8 @@ function validateStatement(
       if (elseBranch !== null) {
         const validatedElse =
           elseBranch.kind === "block"
-            ? validateBlockBody(elseBranch, bindings, globalBindings, functions, structs)
-            : validateExpression(elseBranch, bindings, globalBindings, functions, structs);
+            ? validateBlockBody(elseBranch, ctx)
+            : validateExpression(elseBranch, ctx);
         if (!validatedElse.ok) {
           return validatedElse;
         }
@@ -389,15 +370,12 @@ function validateStatement(
         },
       };
     }
-    return validateExpression(statement, bindings, globalBindings, functions, structs);
+    return validateExpression(statement, ctx);
   }
   if (statement.kind === "while") {
     const condition = validateExpression(
       statement.condition,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!condition.ok) {
       return condition;
@@ -412,10 +390,7 @@ function validateStatement(
     }
     const body = validateStatement(
       statement.body,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!body.ok) {
       return body;
@@ -423,32 +398,12 @@ function validateStatement(
     return { ok: true, value: undefined };
   }
   if (statement.kind === "field_assign") {
-    return validateFieldAssign(
-      statement,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
-      validateExpression,
-    );
+    return validateFieldAssign(statement, ctx, validateExpression);
   }
   if (statement.kind === "index_assign") {
-    return validateIndexAssign(
-      statement,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
-      validateExpression,
-    );
+    return validateIndexAssign(statement, ctx, validateExpression);
   }
-  const value = validateExpression(
-    statement.value,
-    bindings,
-      globalBindings,
-      functions,
-      structs,
-  );
+  const value = validateExpression(statement.value, ctx);
   if (!value.ok) {
     return value;
   }
@@ -475,37 +430,24 @@ function validateStatement(
  */
 function validateBlockBody(
   block: Block,
-  bindings: BindingTable,
-  globalBindings: BindingTable,
-  functions: FunctionTable,
-  structs: StructTable,
+  ctx: ValidateContext,
 ): Result<TuffType | undefined, TuffError> {
-  return validateProgram(
-    { statements: block.statements, tail: block.tail },
-    bindings,
-      globalBindings,
-      functions,
-      structs,
-  );
+  return validateProgram({ statements: block.statements, tail: block.tail }, ctx);
 }
 
 /**
  * Validates an expression, resolving every name it contains and inferring its type.
  *
  * @param expr - The expression to validate.
- * @param bindings - The bindings visible at this point.
- * @param functions - The signatures of functions in scope, for call checks.
- * @param structs - The definitions of structs in scope, for literals, field access, and `is` checks.
+ * @param ctx - The validation context: current-scope bindings, the root table for `global.this`, and the function/struct tables.
  * @returns The inferred type on success, or the first validate diagnostic found.
  * @purpose Walks the AST without computing values, checking references, assignment targets, and type rules.
  */
 export function validateExpression(
   expr: Expression,
-  bindings: BindingTable,
-  globalBindings: BindingTable,
-  functions: FunctionTable,
-  structs: StructTable,
+  ctx: ValidateContext,
 ): Result<TuffType, TuffError> {
+  const { bindings, globalBindings, functions, structs } = ctx;
   if (expr.kind === "int") {
     // A suffixed literal carries its width; a plain literal is plain int.
     return {
@@ -571,10 +513,7 @@ export function validateExpression(
     for (let i = 0; i < expr.args.length; i += 1) {
       const arg = validateExpression(
         expr.args[i]!,
-        bindings,
-      globalBindings,
-      functions,
-      structs,
+        ctx
       );
       if (!arg.ok) {
         return arg;
@@ -595,10 +534,7 @@ export function validateExpression(
   if (expr.kind === "assign") {
     const value = validateExpression(
       expr.value,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!value.ok) {
       return value;
@@ -620,10 +556,7 @@ export function validateExpression(
     for (const element of expr.elements) {
       const validated = validateExpression(
         element,
-        bindings,
-      globalBindings,
-      functions,
-      structs,
+        ctx
       );
       if (!validated.ok) {
         return validated;
@@ -658,10 +591,7 @@ export function validateExpression(
   if (expr.kind === "index") {
     const target = validateExpression(
       expr.target,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!target.ok) {
       return target;
@@ -674,7 +604,7 @@ export function validateExpression(
         "index target",
       );
     }
-    const index = validateExpression(expr.index, bindings, globalBindings, functions, structs);
+    const index = validateExpression(expr.index, ctx);
     if (!index.ok) {
       return index;
     }
@@ -713,10 +643,7 @@ export function validateExpression(
       seen.add(field.name);
       const value = validateExpression(
         field.value,
-        bindings,
-      globalBindings,
-      functions,
-      structs,
+        ctx
       );
       if (!value.ok) {
         return value;
@@ -744,10 +671,7 @@ export function validateExpression(
   if (expr.kind === "field") {
     const target = validateExpression(
       expr.target,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!target.ok) {
       return target;
@@ -788,10 +712,7 @@ export function validateExpression(
   if (expr.kind === "block") {
     const body = validateProgram(
       { statements: expr.statements, tail: expr.tail },
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!body.ok) {
       return body;
@@ -812,10 +733,7 @@ export function validateExpression(
   if (expr.kind === "unary") {
     const operand = validateExpression(
       expr.operand,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!operand.ok) {
       return operand;
@@ -844,11 +762,11 @@ export function validateExpression(
     return { ok: true, value: operand.value };
   }
   if (expr.kind === "comparison") {
-    const left = validateExpression(expr.left, bindings, globalBindings, functions, structs);
+    const left = validateExpression(expr.left, ctx);
     if (!left.ok) {
       return left;
     }
-    const right = validateExpression(expr.right, bindings, globalBindings, functions, structs);
+    const right = validateExpression(expr.right, ctx);
     if (!right.ok) {
       return right;
     }
@@ -857,10 +775,7 @@ export function validateExpression(
   if (expr.kind === "type_check") {
     const operand = validateExpression(
       expr.operand,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!operand.ok) {
       return operand;
@@ -897,14 +812,14 @@ export function validateExpression(
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "logical_or") {
-    const left = validateExpression(expr.left, bindings, globalBindings, functions, structs);
+    const left = validateExpression(expr.left, ctx);
     if (!left.ok) {
       return left;
     }
     if (left.value !== "bool") {
       return typeMismatch(left.value, "bool", expr.position);
     }
-    const right = validateExpression(expr.right, bindings, globalBindings, functions, structs);
+    const right = validateExpression(expr.right, ctx);
     if (!right.ok) {
       return right;
     }
@@ -916,10 +831,7 @@ export function validateExpression(
   if (expr.kind === "if") {
     const condition = validateExpression(
       expr.condition,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!condition.ok) {
       return condition;
@@ -934,10 +846,7 @@ export function validateExpression(
     }
     const thenBranch = validateExpression(
       expr.thenBranch,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!thenBranch.ok) {
       return thenBranch;
@@ -957,10 +866,7 @@ export function validateExpression(
     }
     const elseBranch = validateExpression(
       expr.elseBranch,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!elseBranch.ok) {
       return elseBranch;
@@ -976,14 +882,14 @@ export function validateExpression(
     return { ok: true, value: thenBranch.value };
   }
   if (expr.kind === "logical_and") {
-    const left = validateExpression(expr.left, bindings, globalBindings, functions, structs);
+    const left = validateExpression(expr.left, ctx);
     if (!left.ok) {
       return left;
     }
     if (left.value !== "bool") {
       return typeMismatch(left.value, "bool", expr.position, "&&");
     }
-    const right = validateExpression(expr.right, bindings, globalBindings, functions, structs);
+    const right = validateExpression(expr.right, ctx);
     if (!right.ok) {
       return right;
     }
@@ -995,10 +901,7 @@ export function validateExpression(
   if (expr.kind === "match") {
     const subject = validateExpression(
       expr.subject,
-      bindings,
-      globalBindings,
-      functions,
-      structs,
+      ctx
     );
     if (!subject.ok) {
       return subject;
@@ -1078,10 +981,7 @@ export function validateExpression(
     for (const matchCase of expr.cases) {
       const body = validateExpression(
         matchCase.body,
-        bindings,
-      globalBindings,
-      functions,
-      structs,
+        ctx
       );
       if (!body.ok) {
         return body;
@@ -1099,14 +999,14 @@ export function validateExpression(
     }
     return { ok: true, value: resultType ?? "int" };
   }
-  const left = validateExpression(expr.left, bindings, globalBindings, functions, structs);
+  const left = validateExpression(expr.left, ctx);
   if (!left.ok) {
     return left;
   }
   if (!isIntType(left.value)) {
     return typeMismatch(left.value, "int", expr.position);
   }
-  const right = validateExpression(expr.right, bindings, globalBindings, functions, structs);
+  const right = validateExpression(expr.right, ctx);
   if (!right.ok) {
     return right;
   }

@@ -7,10 +7,8 @@ import {
   structError,
   typeMismatch,
   typesEqual,
-  type BindingTable,
-  type FunctionTable,
-  type StructTable,
   type TuffType,
+  type ValidateContext,
 } from "./types.ts";
 
 /**
@@ -19,35 +17,21 @@ import {
  * and the assigned value must match that field's type.
  *
  * @param statement - The field-assignment statement to validate.
- * @param bindings - The bindings visible at this point.
- * @param globalBindings - The top-level binding table, the target of `global.this` reads and writes.
- * @param functions - The signatures of functions in scope, forwarded to the target walk.
- * @param structs - The definitions of structs in scope, for the target's field lookups.
+ * @param ctx - The validation context: current-scope bindings, the root table for `global.this`, and the function/struct tables.
  * @param validateExpression - The expression rule, passed in (not imported) so this file stays a leaf and the dependency direction stays one-way.
  * @returns Ok on success, or the first validate diagnostic found.
  * @purpose Enforces the defined-and-mutable-binding-and-mutable-field rule for struct writes, mirroring the variable assignment rule.
  */
 export function validateFieldAssign(
   statement: FieldAssign,
-  bindings: BindingTable,
-  globalBindings: BindingTable,
-  functions: FunctionTable,
-  structs: StructTable,
+  ctx: ValidateContext,
   validateExpression: (
     expr: Expression,
-    bindings: BindingTable,
-    globalBindings: BindingTable,
-    functions: FunctionTable,
-    structs: StructTable,
+    ctx: ValidateContext,
   ) => Result<TuffType, TuffError>,
 ): Result<TuffType | undefined, TuffError> {
-  const target = validateExpression(
-    statement.target,
-    bindings,
-    globalBindings,
-    functions,
-    structs,
-  );
+  const { bindings, globalBindings, structs } = ctx;
+  const target = validateExpression(statement.target, ctx);
   if (!target.ok) {
     return target;
   }
@@ -97,13 +81,7 @@ export function validateFieldAssign(
       `declare it with 'mut ${statement.field} : Type' in the struct definition to allow writes`,
     );
   }
-  const value = validateExpression(
-    statement.value,
-    bindings,
-    globalBindings,
-    functions,
-    structs,
-  );
+  const value = validateExpression(statement.value, ctx);
   if (!value.ok) {
     return value;
   }

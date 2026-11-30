@@ -6,10 +6,8 @@ import {
   isArrayType,
   typeMismatch,
   typesEqual,
-  type BindingTable,
-  type FunctionTable,
-  type StructTable,
   type TuffType,
+  type ValidateContext,
 } from "./types.ts";
 
 /**
@@ -19,35 +17,21 @@ import {
  * array's element type.
  *
  * @param statement - The index-assignment statement to validate.
- * @param bindings - The bindings visible at this point.
- * @param globalBindings - The top-level binding table, the target of `global.this` reads and writes.
- * @param functions - The signatures of functions in scope, forwarded to the sub-expression checks.
- * @param structs - The definitions of structs in scope, forwarded to the sub-expression checks.
+ * @param ctx - The validation context: current-scope bindings, the root table for `global.this`, and the function/struct tables.
  * @param validateExpression - The expression rule, passed in (not imported) so this file stays a leaf and the dependency direction stays one-way.
  * @returns Ok on success, or the first validate diagnostic found.
  * @purpose Enforces the mutable-binding rule for array-element writes, mirroring the field-assignment rule; arrays have no per-element `mut` flag, so only the binding's mutability is checked.
  */
 export function validateIndexAssign(
   statement: IndexAssign,
-  bindings: BindingTable,
-  globalBindings: BindingTable,
-  functions: FunctionTable,
-  structs: StructTable,
+  ctx: ValidateContext,
   validateExpression: (
     expr: Expression,
-    bindings: BindingTable,
-    globalBindings: BindingTable,
-    functions: FunctionTable,
-    structs: StructTable,
+    ctx: ValidateContext,
   ) => Result<TuffType, TuffError>,
 ): Result<TuffType | undefined, TuffError> {
-  const target = validateExpression(
-    statement.target,
-    bindings,
-    globalBindings,
-    functions,
-    structs,
-  );
+  const { bindings, globalBindings } = ctx;
+  const target = validateExpression(statement.target, ctx);
   if (!target.ok) {
     return target;
   }
@@ -85,13 +69,7 @@ export function validateIndexAssign(
       };
     }
   }
-  const index = validateExpression(
-    statement.index,
-    bindings,
-    globalBindings,
-    functions,
-    structs,
-  );
+  const index = validateExpression(statement.index, ctx);
   if (!index.ok) {
     return index;
   }
@@ -101,13 +79,7 @@ export function validateIndexAssign(
   if (!indexIsInt) {
     return typeMismatch(index.value, "int", statement.position, "index");
   }
-  const value = validateExpression(
-    statement.value,
-    bindings,
-    globalBindings,
-    functions,
-    structs,
-  );
+  const value = validateExpression(statement.value, ctx);
   if (!value.ok) {
     return value;
   }

@@ -269,6 +269,18 @@ interface StructSignature {
 export type StructTable = Map<string, StructSignature>;
 
 /**
+ * The shared state threaded through validation, mirroring the evaluator's `Env`.
+ *
+ * @purpose Bundles the four tables every rule needs into one context object so adding shared state is a single-signature change rather than touching every call site; `bindings` is the current scope while `globalBindings` is the root table that `global.this` resolves against.
+ */
+export interface ValidateContext {
+  bindings: BindingTable;
+  globalBindings: BindingTable;
+  functions: FunctionTable;
+  structs: StructTable;
+}
+
+/**
  * Builds a validate diagnostic for a struct-related rule.
  *
  * @purpose Keeps the struct literal, field access, and annotation checks' error shapes identical.
