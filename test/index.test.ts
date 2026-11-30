@@ -596,4 +596,12 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 32: expected ';' after the then branch (end the if-statement with ';', or add an 'else' branch: 'if (condition) then else other')",
     });
   });
+
+  test("reports an empty block expression with a validate diagnostic", () => {
+    const validated = validateSource("{ }");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
 });

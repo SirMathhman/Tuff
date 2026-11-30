@@ -256,7 +256,7 @@ function validateExpression(
       return {
         ok: false,
         error: {
-          kind: "eval",
+          kind: "validate",
           message: "empty program has no value",
           position: 0,
           hint: "add an expression after the statements",
