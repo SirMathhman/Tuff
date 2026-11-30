@@ -4,9 +4,58 @@ import jsdoc from "eslint-plugin-jsdoc";
 import prettier from "eslint-config-prettier";
 
 /**
+ * A local ESLint plugin providing the `max-content-lines` rule: a file may
+ * contain at most 1000 lines that carry at least one token. Blank lines and
+ * comment-only lines (including lines inside block comments) never carry a
+ * token, so they do not count toward the limit.
+ *
+ * @purpose Enforces a per-file size ceiling measured in real content, not raw line count.
+ */
+const maxContentLinesPlugin = {
+  rules: {
+    "max-content-lines": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Limit the number of lines that contain at least one token to 1000.",
+        },
+        schema: [
+          {
+            type: "object",
+            properties: {
+              max: { type: "integer", minimum: 1 },
+            },
+            additionalProperties: false,
+          },
+        ],
+      },
+      create(context) {
+        const max = context.options[0]?.max ?? 1000;
+        return {
+          Program(node) {
+            const lines = new Set();
+            for (const token of context.sourceCode.getTokens(node)) {
+              lines.add(token.loc.start.line);
+            }
+            if (lines.size > max) {
+              context.report({
+                node,
+                message: `File has ${lines.size} content lines; the maximum is ${max} (comments and blank lines do not count).`,
+              });
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
+/**
  * Flat ESLint configuration for the package: recommended JS + TypeScript
  * rules, a ban on `throw` statements (use Result monads instead), JSDoc
- * required on all exported members, and Prettier (last, to disable
+ * required on all exported members, a 1000-content-line-per-file limit
+ * (comments and whitespace excluded), and Prettier (last, to disable
  * conflicting stylistic rules).
  *
  * @purpose Single source of lint rules so code style and documentation are enforced uniformly.
@@ -15,6 +64,12 @@ export default tseslint.config(
   { ignores: ["node_modules/"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    plugins: { local: maxContentLinesPlugin },
+    rules: {
+      "local/max-content-lines": ["error", { max: 1000 }],
+    },
+  },
   {
     rules: {
       "no-restricted-syntax": [
