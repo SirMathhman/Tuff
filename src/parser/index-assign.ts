@@ -25,6 +25,9 @@ import {
 export function isIndexAssignStart(cursor: Cursor): boolean {
   let offset = 1;
   for (;;) {
+    if (offset >= cursor.tokens.length) {
+      return false;
+    }
     const token = peekAt(cursor, offset);
     if (token.type === "DOT") {
       if (peekAt(cursor, offset + 1).type !== "IDENT") {
@@ -35,6 +38,12 @@ export function isIndexAssignStart(cursor: Cursor): boolean {
       let depth = 1;
       offset += 1;
       while (depth > 0) {
+        // An unclosed '[' never balances; end the scan so the statement
+        // falls through to the expression parse, which reports the missing
+        // ']' at the right position.
+        if (offset >= cursor.tokens.length) {
+          return false;
+        }
         const inner = peekAt(cursor, offset);
         if (inner.type === "LBRACKET") {
           depth += 1;

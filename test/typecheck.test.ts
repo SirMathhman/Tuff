@@ -358,4 +358,12 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 18: array index out of bounds (use an index between 0 and one less than the array's length)",
     });
   });
+
+  test("reports a missing ']' in an element write without scanning past the end", () => {
+    expect(interpretTuff("let mut x = [0]; x[0 = 1]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 21: expected ']' (add a matching closing bracket after the index expression)",
+    });
+  });
 });
