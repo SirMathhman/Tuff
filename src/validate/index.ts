@@ -15,6 +15,7 @@ import {
 import { typeMismatchHint, type TuffError } from "../errors.ts";
 import { isUnsignedInt, widenInt } from "../intwidth.ts";
 import type { ErrResult, Result } from "../result.ts";
+import { validateFieldAssign } from "./field-assign.ts";
 
 /**
  * An array type: a homogeneous sequence of one element type.
@@ -43,7 +44,7 @@ interface StructType {
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
  */
-type TuffType = PrimitiveTuffType | ArrayType | StructType;
+export type TuffType = PrimitiveTuffType | ArrayType | StructType;
 
 /**
  * Reports whether a type is an array type.
@@ -63,7 +64,7 @@ function isArrayType(type: TuffType): type is ArrayType {
  * @returns True when `type` is a {@link StructType}.
  * @purpose Narrows a {@link TuffType} to its struct form without repeating the shape test.
  */
-function isStructType(type: TuffType): type is StructType {
+export function isStructType(type: TuffType): type is StructType {
   return typeof type === "object" && type.kind === "struct";
 }
 
@@ -85,7 +86,7 @@ function isIntType(type: TuffType): type is PrimitiveTuffType {
  * @returns A source-facing name: `int`, `bool`, a width such as `u8`, or `array<T>` for an array.
  * @purpose Gives error messages a readable name for every type, including nested arrays.
  */
-function formatType(type: TuffType): string {
+export function formatType(type: TuffType): string {
   if (isArrayType(type)) {
     return type.length !== undefined
       ? `array<${formatType(type.element)}, ${type.length}>`
@@ -105,7 +106,7 @@ function formatType(type: TuffType): string {
  * @returns True when both types name the same value type, recursing into array element types and comparing declared array lengths exactly.
  * @purpose Answers "are these two types the same?" for every site that needs identity — branch agreement, assignment targets, comparison operands, and array-element homogeneity.
  */
-function typesEqual(left: TuffType, right: TuffType): boolean {
+export function typesEqual(left: TuffType, right: TuffType): boolean {
   if (isArrayType(left) && isArrayType(right)) {
     return (
       left.length === right.length && typesEqual(left.element, right.element)
@@ -181,7 +182,7 @@ interface BindingInfo {
  *
  * @purpose Maps variable names to their static properties so name resolution and type checking share one pass.
  */
-type BindingTable = Map<string, BindingInfo>;
+export type BindingTable = Map<string, BindingInfo>;
 
 /**
  * A function's signature as seen by calls.
@@ -198,7 +199,7 @@ interface FunctionSignature {
  *
  * @purpose Maps function names to their signatures; collected in a pre-pass over every statement so recursion and forward calls resolve regardless of definition order.
  */
-type FunctionTable = Map<string, FunctionSignature>;
+export type FunctionTable = Map<string, FunctionSignature>;
 
 /**
  * A struct's fields as seen by literals and annotations.
@@ -207,6 +208,8 @@ type FunctionTable = Map<string, FunctionSignature>;
  */
 interface StructSignature {
   fields: Map<string, TuffType>;
+  /** Field names declared `mut` in the definition; only these may be written. */
+  mutableFields: Set<string>;
 }
 
 /**
@@ -214,7 +217,7 @@ interface StructSignature {
  *
  * @purpose Maps struct names to their fields; collected in a pre-pass over every statement so a body may use a struct defined later in the same body.
  */
-type StructTable = Map<string, StructSignature>;
+export type StructTable = Map<string, StructSignature>;
 
 /**
  * Validates a parsed program: every variable reference and assignment target must be declared beforehand and mutable when assigned, and every expression must respect the type rules.
@@ -283,21 +286,22 @@ function validateProgram(
  */
 function registerStruct(statement: StructDef, structs: StructTable): void {
   const fields = new Map<string, TuffType>();
+  const mutableFields = new Set<string>();
   for (const field of statement.fields) {
     fields.set(field.name, annotationToTuffType(field.type));
+    if (field.mutable) {
+      mutableFields.add(field.name);
+    }
   }
-  structs.set(statement.name, { fields });
+  structs.set(statement.name, { fields, mutableFields });
 }
 
 /**
  * Builds a validate diagnostic for a struct-related rule.
  *
- * @param message - The diagnostic message.
- * @param position - The source position the diagnostic points at.
- * @param hint - The hint shown under the message.
  * @purpose Keeps the struct literal, field access, and annotation checks' error shapes identical.
  */
-function structError(
+export function structError(
   message: string,
   position: number,
   hint: string,
@@ -311,7 +315,6 @@ function structError(
  * @param statement - The statement to validate.
  * @param bindings - The bindings visible at this point; mutated by `let` declarations.
  * @param functions - The signatures of functions in scope, for call checks.
- * @returns Ok on success, or the first validate diagnostic found.
  * @purpose Shares one statement rule between program bodies and if-statement branches so both read identically.
  */
 function validateStatement(
@@ -517,6 +520,9 @@ function validateStatement(
     }
     return { ok: true, value: undefined };
   }
+  if (statement.kind === "field_assign") {
+    return validateFieldAssign(statement, bindings, functions, structs);
+  }
   const value = validateExpression(
     statement.value,
     bindings,
@@ -571,7 +577,7 @@ function validateBlockBody(
  * @returns The inferred type on success, or the first validate diagnostic found.
  * @purpose Walks the AST without computing values, checking references, assignment targets, and type rules.
  */
-function validateExpression(
+export function validateExpression(
   expr: Expression,
   bindings: BindingTable,
   functions: FunctionTable,
@@ -1236,22 +1242,14 @@ function checkComparison(
  * @param expected - The type the context requires.
  * @param position - The source position of the offending expression.
  * @param context - An optional construct name to include in the hint.
- * @returns A validate diagnostic naming both types.
  * @purpose Centralizes the type-rule wording so validation and evaluation read identically.
  */
-function typeMismatch(
+export function typeMismatch(
   actual: TuffType,
   expected: TuffType,
   position: number,
   context?: string,
 ): ErrResult<TuffError> {
-  return {
-    ok: false,
-    error: {
-      kind: "validate",
-      message: `type mismatch: got ${formatType(actual)}, expected ${formatType(expected)}`,
-      position,
-      hint: typeMismatchHint(formatType(expected), context),
-    },
-  };
+  const message = `type mismatch: got ${formatType(actual)}, expected ${formatType(expected)}`;
+  return { ok: false, error: { kind: "validate", message, position, hint: typeMismatchHint(formatType(expected), context) } };
 }

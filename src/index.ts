@@ -14,6 +14,7 @@ export type {
   Comparison,
   Block,
   Expression,
+  FieldAssign,
   IfExpression,
   IndexExpression,
   IntLiteral,

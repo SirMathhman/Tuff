@@ -16,6 +16,10 @@ import { isTypeName, type TypeAnnotation } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
 import {
+  isFieldAssignStart,
+  parseFieldAssignStatement,
+} from "./field-assign.ts";
+import {
   advance,
   compoundOp,
   describeToken,
@@ -57,6 +61,13 @@ export function parseStatement(
     (peekAt(cursor, 1).type === "EQ" || compoundOp(peekAt(cursor, 1)) !== null)
   ) {
     return parseAssignStatement(cursor, parseOr);
+  }
+  if (
+    head.type === "IDENT" &&
+    peekAt(cursor, 1).type === "DOT" &&
+    isFieldAssignStart(cursor)
+  ) {
+    return parseFieldAssignStatement(cursor, parseOr);
   }
   if (head.type === "LBRACE" && isStatementBlock(cursor)) {
     return parseBlock(cursor);
@@ -192,11 +203,11 @@ function parseTypeAnnotation(
 /**
  * Parses a struct definition statement:
  * `'struct' IDENT '{' field (',' field)* '}'`, where each field is
- * `IDENT ':' TypeName`.
+ * `['mut'] IDENT ':' TypeName`.
  *
  * @param cursor - The shared token cursor positioned on the `struct` keyword.
  * @returns The parsed struct definition, or a parse diagnostic.
- * @purpose Declares a named struct with typed fields; every field requires a type annotation.
+ * @purpose Declares a named struct with typed fields; every field requires a type annotation, and a `mut` field may later be written through a field-assignment statement.
  */
 function parseStructStatement(cursor: Cursor): Result<StructDef, TuffError> {
   const structToken = peek(cursor);
@@ -230,6 +241,11 @@ function parseStructStatement(cursor: Cursor): Result<StructDef, TuffError> {
   const fields: StructField[] = [];
   if (peek(cursor).type !== "RBRACE") {
     for (;;) {
+      let mutable = false;
+      if (peek(cursor).type === "MUT") {
+        mutable = true;
+        advance(cursor);
+      }
       const fieldName = peek(cursor);
       if (fieldName.type !== "IDENT") {
         return {
@@ -262,6 +278,7 @@ function parseStructStatement(cursor: Cursor): Result<StructDef, TuffError> {
       fields.push({
         name: tokenValue(fieldName),
         type: annotation.value,
+        mutable,
         position: fieldName.position,
       });
       const sep = peek(cursor);

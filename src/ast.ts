@@ -377,6 +377,19 @@ export interface AssignExpression {
 }
 
 /**
+ * A field-assignment statement.
+ *
+ * @purpose Writes one field of a struct value (`pt.x = 1`, `o.inner.v = 2`); the target is a chain of field accesses ending at a mutable field, and the value must match that field's declared type.
+ */
+export interface FieldAssign {
+  kind: "field_assign";
+  target: Expression;
+  field: string;
+  value: Expression;
+  position: number;
+}
+
+/**
  * A named parameter of a function definition.
  *
  * @purpose Pairs a parameter name with its required type annotation so calls can be checked argument-by-argument.
@@ -409,6 +422,7 @@ export interface FunctionDef {
 export type Statement =
   | LetStatement
   | AssignExpression
+  | FieldAssign
   | Block
   | IfExpression
   | WhileStatement
@@ -447,11 +461,12 @@ export interface FunctionCall {
 /**
  * A named field of a struct definition.
  *
- * @purpose Pairs a field name with its required type annotation so literals can be checked field-by-field.
+ * @purpose Pairs a field name with its required type annotation so literals can be checked field-by-field; `mutable` fields may later be written through a {@link FieldAssign}.
  */
 export interface StructField {
   name: string;
   type: TypeAnnotation;
+  mutable: boolean;
   position: number;
 }
 

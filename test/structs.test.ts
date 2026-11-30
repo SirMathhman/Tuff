@@ -119,4 +119,108 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 44: type mismatch: got P, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
     });
   });
+
+  test("writes a mutable field and reads it back", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int, y : Int } let mut p = P { x : 1, y : 2 }; p.x = 5; p.x + p.y",
+      ),
+    ).toEqual({ ok: true, value: 7 });
+  });
+
+  test("updates a mutable field with a compound operator", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int } let mut p = P { x : 3 }; p.x += 4; p.x",
+      ),
+    ).toEqual({ ok: true, value: 7 });
+  });
+
+  test("writes a nested mutable field through a chain", () => {
+    expect(
+      interpretTuff(
+        "struct Inner { mut v : Int } struct Outer { inner : Inner, n : Int } let mut o = Outer { inner : Inner { v : 5 }, n : 2 }; o.inner.v = 9; o.inner.v + o.n",
+      ),
+    ).toEqual({ ok: true, value: 11 });
+  });
+
+  test("rejects a field write on a non-mutable binding", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int } let p = P { x : 1 }; p.x = 2; p.x",
+      ),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 47: variable 'p' is not mutable (declare it with 'let mut name = value' to allow its fields to be written)",
+    });
+  });
+
+  test("rejects writing a non-mutable field", () => {
+    expect(
+      interpretTuff(
+        "struct P { x : Int } let mut p = P { x : 1 }; p.x = 2; p.x",
+      ),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 47: field 'x' is not mutable (declare it with 'mut x : Type' in the struct definition to allow writes)",
+    });
+  });
+
+  test("rejects a field write whose value mismatches the field's type", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int } let mut p = P { x : 1 }; p.x = true; p.x",
+      ),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 51: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+  });
+
+  test("rejects a field write naming an unknown field", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int } let mut p = P { x : 1 }; p.y = 2; p.x",
+      ),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 51: struct 'P' has no field 'y' (name one of P's fields: x)",
+    });
+  });
+
+  test("rejects a field write on a non-struct target", () => {
+    expect(interpretTuff("let n = 5; n.x = 1;")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 12: cannot write a field of int (only struct values have fields)",
+    });
+  });
+
+  test("keeps reading fields after a mutation", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int, y : Int } let mut p = P { x : 1, y : 2 }; p.x = 10; p.y * p.x",
+      ),
+    ).toEqual({ ok: true, value: 20 });
+  });
+
+  test("writes a mutable field inside a while body", () => {
+    expect(
+      interpretTuff(
+        "struct C { mut n : Int } let mut c = C { n : 0 }; while (c.n < 3) { c.n += 1; } c.n",
+      ),
+    ).toEqual({ ok: true, value: 3 });
+  });
+
+  test("writes a captured mutable field from a function body", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int } let mut p = P { x : 1 }; fn bump() : Int => { p.x = 9; p.x }; bump()",
+      ),
+    ).toEqual({ ok: true, value: 9 });
+  });
 });

@@ -1,4 +1,10 @@
-import type { Expression, IfExpression, Program, Statement } from "../ast.ts";
+import type {
+  Expression,
+  FieldAssign,
+  IfExpression,
+  Program,
+  Statement,
+} from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
 
@@ -252,6 +258,9 @@ function evaluateStatement(
     // A loop yields no value of its own.
     return { ok: true, value: undefined };
   }
+  if (statement.kind === "field_assign") {
+    return evaluateFieldAssign(statement, env);
+  }
   const assigned = evaluate(statement.value, env);
   if (!assigned.ok) {
     return assigned;
@@ -281,6 +290,60 @@ function evaluateStatement(
   }
   binding.value = assigned.value;
   return { ok: true, value: assigned.value };
+}
+
+/**
+ * Evaluates a field-assignment statement: walks the target chain to the
+ * struct record holding the field, then stores the assigned value there.
+ *
+ * @param statement - The field-assignment statement to evaluate.
+ * @param env - The variable environment used to resolve the target's base name.
+ * @returns The assigned value on success, or an eval diagnostic for a non-struct target or a missing field — defensive re-checks of rules validation already enforced.
+ * @purpose Gives struct writes one rule shared by the program body and a while loop's body, mirroring the variable assignment rule.
+ */
+function evaluateFieldAssign(
+  statement: FieldAssign,
+  env: Env,
+): Result<Value, TuffError> {
+  const assigned = evaluate(statement.value, env);
+  if (!assigned.ok) {
+    return assigned;
+  }
+  // The target is the record holding the assigned field: a variable for
+  // `p.x`, a nested field access for `o.inner.v`.
+  const holderResult = evaluate(statement.target, env);
+  if (!holderResult.ok) {
+    return holderResult;
+  }
+  const holder = holderResult.value;
+  if (
+    typeof holder !== "object" ||
+    Array.isArray(holder) ||
+    holder.kind !== "struct"
+  ) {
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: "cannot write a field of a non-struct",
+        position: statement.position,
+        hint: "only struct values have fields",
+      },
+    };
+  }
+  if (holder.fields.get(statement.field) === undefined) {
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: `struct has no field '${statement.field}'`,
+        position: statement.position,
+        hint: "name a field declared on the struct",
+      },
+    };
+  }
+  holder.fields.set(statement.field, assigned.value);
+  return assigned;
 }
 
 /**
