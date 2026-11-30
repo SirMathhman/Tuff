@@ -5,9 +5,20 @@ import type { Result } from "../result.ts";
 /**
  * A runtime value Tuff can hold.
  *
- * @purpose Booleans and integers are plain numbers; arrays are number sequences. Validation confines arrays to array literals and indexing, so every other operator sees a number.
+ * @purpose Booleans and integers are plain numbers; arrays are number sequences; functions are closures. Validation confines arrays to array literals and indexing, so every other operator sees a number.
  */
-export type Value = number | number[];
+export type Value = number | number[] | FunctionValue;
+
+/**
+ * A function value: a body expression closed over its defining environment.
+ *
+ * @purpose Carries the parameters' names and the body so a call can bind arguments in a child scope that falls back to the captured environment, letting closures see later mutations of captured bindings.
+ */
+interface FunctionValue {
+  params: string[];
+  body: Expression;
+  env: Env;
+}
 
 /**
  * A single variable binding.
@@ -22,9 +33,52 @@ interface Binding {
 /**
  * The variable environment during evaluation.
  *
- * @purpose Maps declared variable names to their bindings so references and assignments can be resolved.
+ * @purpose Maps declared variable names to their bindings so references and assignments can be resolved; `parent` chains a function-call scope to the closure's captured environment.
  */
-export type Env = Map<string, Binding>;
+export interface Env {
+  bindings: Map<string, Binding>;
+  parent?: Env;
+}
+
+/**
+ * Resolves a name through the environment chain.
+ *
+ * @param env - The environment to start from.
+ * @param name - The name to resolve.
+ * @returns The binding at the nearest enclosing scope, or undefined when no scope declares the name.
+ * @purpose Gives references one place to walk the scope chain so a call scope falls back to its closure's captured environment.
+ */
+function envGet(env: Env, name: string): Binding | undefined {
+  let scope: Env | undefined = env;
+  while (scope !== undefined) {
+    const binding = scope.bindings.get(name);
+    if (binding !== undefined) {
+      return binding;
+    }
+    scope = scope.parent;
+  }
+  return undefined;
+}
+
+/**
+ * Declares or rebinds a name in the nearest enclosing scope that knows it.
+ *
+ * @param env - The environment to start from.
+ * @param name - The name to bind.
+ * @param binding - The binding to store.
+ * @purpose Gives assignments one place to find an existing binding up the scope chain so mutations land where the name was declared.
+ */
+function envSet(env: Env, name: string, binding: Binding): void {
+  // A name already declared somewhere in the chain is rebound at its nearest
+  // declaring scope (so a call can reassign a captured mutable binding); a
+  // fresh name binds at the starting scope so a function body's lets never
+  // leak into the captured environment.
+  let scope: Env | undefined = env;
+  while (scope !== undefined && scope.bindings.get(name) === undefined) {
+    scope = scope.parent;
+  }
+  (scope ?? env).bindings.set(name, binding);
+}
 
 /**
  * Narrows a runtime value to the number a numeric operator expects.
@@ -46,6 +100,17 @@ function numberValue(
         message: "an array reached a numeric operator",
         position,
         hint: "arrays may only be built with literals and read with indexing",
+      },
+    };
+  }
+  if (typeof value === "object") {
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: "a function reached a numeric operator",
+        position,
+        hint: "functions may only be defined and called",
       },
     };
   }
@@ -110,7 +175,7 @@ function evaluateStatement(
     if (!value.ok) {
       return value;
     }
-    env.set(statement.name, {
+    envSet(env, statement.name, {
       value: value.value,
       mutable: statement.mutable,
     });
@@ -125,6 +190,19 @@ function evaluateStatement(
       return body;
     }
     return { ok: true, value: body.value };
+  }
+  if (statement.kind === "fn") {
+    // The closure captures this environment by reference, so later mutations
+    // of captured bindings are visible when the function is called.
+    envSet(env, statement.name, {
+      value: {
+        params: statement.params.map((param) => param.name),
+        body: statement.body,
+        env,
+      },
+      mutable: false,
+    });
+    return { ok: true, value: undefined };
   }
   if (statement.kind === "if") {
     return evaluateIf(statement, env);
@@ -150,7 +228,7 @@ function evaluateStatement(
   if (!assigned.ok) {
     return assigned;
   }
-  const binding = env.get(statement.target.name);
+  const binding = envGet(env, statement.target.name);
   if (binding === undefined) {
     return {
       ok: false,
@@ -193,7 +271,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return { ok: true, value: expr.value ? 1 : 0 };
   }
   if (expr.kind === "var") {
-    const bound = env.get(expr.name);
+    const bound = envGet(env, expr.name);
     if (bound === undefined) {
       return {
         ok: false,
@@ -206,6 +284,49 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
       };
     }
     return { ok: true, value: bound.value };
+  }
+  if (expr.kind === "call") {
+    const bound = envGet(env, expr.name);
+    if (bound === undefined) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: `undefined function '${expr.name}'`,
+          position: expr.position,
+          hint: "define it with 'fn name(...) : Type => ...' before calling it",
+        },
+      };
+    }
+    // Validation guarantees the callee is a function, so anything that is
+    // neither a number nor an array is one.
+    const callee = bound.value as FunctionValue;
+    const args: Value[] = [];
+    for (const arg of expr.args) {
+      const value = evaluate(arg, env);
+      if (!value.ok) {
+        return value;
+      }
+      args.push(value.value);
+    }
+    // Arguments bind in a fresh scope whose parent is the closure's captured
+    // environment, so parameters shadow captured bindings while everything
+    // else resolves through the capture.
+    const callEnv: Env = {
+      bindings: new Map(),
+      parent: callee.env,
+    };
+    for (let i = 0; i < callee.params.length; i += 1) {
+      callEnv.bindings.set(callee.params[i]!, {
+        value: args[i]!,
+        mutable: false,
+      });
+    }
+    const body = evaluate(callee.body, callEnv);
+    if (!body.ok) {
+      return body;
+    }
+    return { ok: true, value: body.value };
   }
   if (expr.kind === "array_literal") {
     const elements: number[] = [];
@@ -266,7 +387,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     if (!value.ok) {
       return value;
     }
-    const binding = env.get(expr.target.name);
+    const binding = envGet(env, expr.target.name);
     if (binding === undefined) {
       return {
         ok: false,

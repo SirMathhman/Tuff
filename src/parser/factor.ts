@@ -94,6 +94,8 @@ export function describeToken(token: Token): string {
       return "'let'";
     case "MUT":
       return "'mut'";
+    case "FN":
+      return "'fn'";
     case "IF":
       return "'if'";
     case "ELSE":

@@ -49,6 +49,12 @@ export function typeMismatchHint(expected: string, context?: string): string {
     if (context === "let annotation") {
       return "the initializer's type must match the declared type";
     }
+    if (context === "return") {
+      return "the function body's type must satisfy the declared return type";
+    }
+    if (context === "function argument") {
+      return "each argument's type must satisfy its parameter's type";
+    }
     if (context === "array element") {
       return "every element of an array literal must share a type";
     }

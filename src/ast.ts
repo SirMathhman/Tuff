@@ -355,12 +355,42 @@ export interface AssignExpression {
 }
 
 /**
+ * A named parameter of a function definition.
+ *
+ * @purpose Pairs a parameter name with its required type annotation so calls can be checked argument-by-argument.
+ */
+export interface FunctionParam {
+  name: string;
+  type: TypeName;
+  position: number;
+}
+
+/**
+ * A function definition statement.
+ *
+ * @purpose Binds a name to a function with typed parameters and an expression body; the body captures the environment it is defined in, and the declared return type constrains the body's inferred type.
+ */
+export interface FunctionDef {
+  kind: "fn";
+  name: string;
+  params: FunctionParam[];
+  returnType: TypeName;
+  body: Expression;
+  position: number;
+}
+
+/**
  * A statement in a program body.
  *
  * @purpose The union of statement kinds that may appear at the top level or inside a block; a block with no trailing expression and an if-expression act as statements.
  */
 export type Statement =
-  LetStatement | AssignExpression | Block | IfExpression | WhileStatement;
+  | LetStatement
+  | AssignExpression
+  | Block
+  | IfExpression
+  | WhileStatement
+  | FunctionDef;
 
 /**
  * A `{ }`-delimited block of statements.
@@ -379,6 +409,23 @@ export interface Block {
  *
  * @purpose The union of all expression node types the parser can produce.
  */
+/**
+ * A function call expression.
+ *
+ * @purpose Invokes a named function with one argument per parameter; the call yields the function's return type.
+ */
+export interface FunctionCall {
+  kind: "call";
+  name: string;
+  args: Expression[];
+  position: number;
+}
+
+/**
+ * An expression in Tuff source.
+ *
+ * @purpose The union of value-producing constructs the parser can build; every member carries its source position for diagnostics.
+ */
 export type Expression =
   | IntLiteral
   | BoolLiteral
@@ -393,6 +440,7 @@ export type Expression =
   | VarRef
   | ArrayLiteral
   | IndexExpression
+  | FunctionCall
   | Block
   | AssignExpression;
 

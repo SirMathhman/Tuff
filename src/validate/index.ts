@@ -141,6 +141,23 @@ interface BindingInfo {
 type BindingTable = Map<string, BindingInfo>;
 
 /**
+ * A function's signature as seen by calls.
+ *
+ * @purpose Carries each parameter's type and the declared return type so call sites can be checked argument-by-argument without evaluating the body.
+ */
+interface FunctionSignature {
+  params: TuffType[];
+  returnType: TuffType;
+}
+
+/**
+ * The function table during validation.
+ *
+ * @purpose Maps function names to their signatures; collected in a pre-pass over every statement so recursion and forward calls resolve regardless of definition order.
+ */
+type FunctionTable = Map<string, FunctionSignature>;
+
+/**
  * Validates a parsed program: every variable reference and assignment target must be declared beforehand and mutable when assigned, and every expression must respect the type rules.
  *
  * @param program - The program to validate.
@@ -148,7 +165,7 @@ type BindingTable = Map<string, BindingInfo>;
  * @purpose Catches name-related and type errors statically, before evaluation executes any arithmetic.
  */
 export function validate(program: Program): Result<Program, TuffError> {
-  const result = validateProgram(program, new Map());
+  const result = validateProgram(program, new Map(), new Map());
   if (!result.ok) {
     return result;
   }
@@ -160,21 +177,34 @@ export function validate(program: Program): Result<Program, TuffError> {
  *
  * @param program - The program body to validate.
  * @param bindings - The bindings visible at the start of the body.
+ * @param functions - The signatures of functions defined in this body, collected up front so recursion and forward calls resolve.
  * @returns Ok on success, or the first validate diagnostic found.
  * @purpose Mirrors the evaluator's execution order so validation sees exactly the names evaluation would see.
  */
 function validateProgram(
   program: Program,
   bindings: BindingTable,
+  functions: FunctionTable,
 ): Result<TuffType | undefined, TuffError> {
+  // A pre-pass registers every function signature before any statement is
+  // validated, so a body may call its own function (recursion) or one
+  // defined later in the same body (forward call).
   for (const statement of program.statements) {
-    const result = validateStatement(statement, bindings);
+    if (statement.kind === "fn") {
+      functions.set(statement.name, {
+        params: statement.params.map((param) => typeNameToTuffType[param.type]),
+        returnType: typeNameToTuffType[statement.returnType],
+      });
+    }
+  }
+  for (const statement of program.statements) {
+    const result = validateStatement(statement, bindings, functions);
     if (!result.ok) {
       return result;
     }
   }
   if (program.tail !== null) {
-    return validateExpression(program.tail, bindings);
+    return validateExpression(program.tail, bindings, functions);
   }
   return { ok: true, value: undefined };
 }
@@ -184,15 +214,21 @@ function validateProgram(
  *
  * @param statement - The statement to validate.
  * @param bindings - The bindings visible at this point; mutated by `let` declarations.
+ * @param functions - The signatures of functions in scope, for call checks.
  * @returns Ok on success, or the first validate diagnostic found.
  * @purpose Shares one statement rule between program bodies and if-statement branches so both read identically.
  */
 function validateStatement(
   statement: Statement,
   bindings: BindingTable,
+  functions: FunctionTable,
 ): Result<TuffType | undefined, TuffError> {
   if (statement.kind === "let") {
-    const initializer = validateExpression(statement.initializer, bindings);
+    const initializer = validateExpression(
+      statement.initializer,
+      bindings,
+      functions,
+    );
     if (!initializer.ok) {
       return initializer;
     }
@@ -220,11 +256,33 @@ function validateStatement(
     const body = validateProgram(
       { statements: statement.statements, tail: statement.tail },
       bindings,
+      functions,
     );
     if (!body.ok) {
       return body;
     }
     return { ok: true, value: body.value };
+  }
+  if (statement.kind === "fn") {
+    // The signature was registered by the pre-pass; here the body is checked
+    // with the parameters bound, and its inferred type must satisfy the
+    // declared return type.
+    const paramBindings: BindingTable = new Map(bindings);
+    for (const param of statement.params) {
+      paramBindings.set(param.name, {
+        type: typeNameToTuffType[param.type],
+        mutable: false,
+      });
+    }
+    const body = validateExpression(statement.body, paramBindings, functions);
+    if (!body.ok) {
+      return body;
+    }
+    const expected = typeNameToTuffType[statement.returnType];
+    if (!typesSatisfy(body.value, expected)) {
+      return typeMismatch(body.value, expected, statement.position, "return");
+    }
+    return { ok: true, value: undefined };
   }
   if (statement.kind === "if") {
     const elseBranch = statement.elseBranch;
@@ -236,7 +294,11 @@ function validateStatement(
       // An if-statement: a block then-branch with an absent or block else
       // branch, or an expression then-branch with no else. Each branch is a
       // statement body, so neither needs to produce a value nor share a type.
-      const condition = validateExpression(statement.condition, bindings);
+      const condition = validateExpression(
+        statement.condition,
+        bindings,
+        functions,
+      );
       if (!condition.ok) {
         return condition;
       }
@@ -250,16 +312,16 @@ function validateStatement(
       }
       const thenBranch =
         statement.thenBranch.kind === "block"
-          ? validateBlockBody(statement.thenBranch, bindings)
-          : validateExpression(statement.thenBranch, bindings);
+          ? validateBlockBody(statement.thenBranch, bindings, functions)
+          : validateExpression(statement.thenBranch, bindings, functions);
       if (!thenBranch.ok) {
         return thenBranch;
       }
       if (elseBranch !== null) {
         const validatedElse =
           elseBranch.kind === "block"
-            ? validateBlockBody(elseBranch, bindings)
-            : validateExpression(elseBranch, bindings);
+            ? validateBlockBody(elseBranch, bindings, functions)
+            : validateExpression(elseBranch, bindings, functions);
         if (!validatedElse.ok) {
           return validatedElse;
         }
@@ -290,10 +352,14 @@ function validateStatement(
         },
       };
     }
-    return validateExpression(statement, bindings);
+    return validateExpression(statement, bindings, functions);
   }
   if (statement.kind === "while") {
-    const condition = validateExpression(statement.condition, bindings);
+    const condition = validateExpression(
+      statement.condition,
+      bindings,
+      functions,
+    );
     if (!condition.ok) {
       return condition;
     }
@@ -305,13 +371,13 @@ function validateStatement(
         "while condition",
       );
     }
-    const body = validateStatement(statement.body, bindings);
+    const body = validateStatement(statement.body, bindings, functions);
     if (!body.ok) {
       return body;
     }
     return { ok: true, value: undefined };
   }
-  const value = validateExpression(statement.value, bindings);
+  const value = validateExpression(statement.value, bindings, functions);
   if (!value.ok) {
     return value;
   }
@@ -332,16 +398,19 @@ function validateStatement(
  *
  * @param block - The block whose body to validate.
  * @param bindings - The bindings visible at this point.
+ * @param functions - The signatures of functions in scope, forwarded to the body.
  * @returns Ok on success, or the first validate diagnostic found.
  * @purpose Validates an if-statement's block branch as a statement body; mirrors the block-statement rule so both read identically.
  */
 function validateBlockBody(
   block: Block,
   bindings: BindingTable,
+  functions: FunctionTable,
 ): Result<TuffType | undefined, TuffError> {
   return validateProgram(
     { statements: block.statements, tail: block.tail },
     bindings,
+    functions,
   );
 }
 
@@ -350,12 +419,14 @@ function validateBlockBody(
  *
  * @param expr - The expression to validate.
  * @param bindings - The bindings visible at this point.
+ * @param functions - The signatures of functions in scope, for call checks.
  * @returns The inferred type on success, or the first validate diagnostic found.
  * @purpose Walks the AST without computing values, checking references, assignment targets, and type rules.
  */
 function validateExpression(
   expr: Expression,
   bindings: BindingTable,
+  functions: FunctionTable,
 ): Result<TuffType, TuffError> {
   if (expr.kind === "int") {
     // A suffixed literal carries its width; a plain literal is plain int.
@@ -382,8 +453,50 @@ function validateExpression(
     }
     return { ok: true, value: bound.type };
   }
+  if (expr.kind === "call") {
+    const signature = functions.get(expr.name);
+    if (signature === undefined) {
+      return {
+        ok: false,
+        error: {
+          kind: "validate",
+          message: `undefined function '${expr.name}'`,
+          position: expr.position,
+          hint: "define it with 'fn name(...) : Type => ...' before calling it",
+        },
+      };
+    }
+    if (expr.args.length !== signature.params.length) {
+      return {
+        ok: false,
+        error: {
+          kind: "validate",
+          message: `${expr.name} takes ${signature.params.length} argument${signature.params.length === 1 ? "" : "s"}, got ${expr.args.length}`,
+          position: expr.position,
+          hint: "pass one argument per parameter",
+        },
+      };
+    }
+    for (let i = 0; i < expr.args.length; i += 1) {
+      const arg = validateExpression(expr.args[i]!, bindings, functions);
+      if (!arg.ok) {
+        return arg;
+      }
+      // An argument must satisfy its parameter's type, so a suffixed literal
+      // may stand in for a plain Int parameter but not the reverse.
+      if (!typesSatisfy(arg.value, signature.params[i]!)) {
+        return typeMismatch(
+          arg.value,
+          signature.params[i]!,
+          expr.args[i]!.position,
+          "function argument",
+        );
+      }
+    }
+    return { ok: true, value: signature.returnType };
+  }
   if (expr.kind === "assign") {
-    const value = validateExpression(expr.value, bindings);
+    const value = validateExpression(expr.value, bindings, functions);
     if (!value.ok) {
       return value;
     }
@@ -400,7 +513,7 @@ function validateExpression(
     // has to hold a non-number inside an array.
     let elementType: TuffType | null = null;
     for (const element of expr.elements) {
-      const validated = validateExpression(element, bindings);
+      const validated = validateExpression(element, bindings, functions);
       if (!validated.ok) {
         return validated;
       }
@@ -432,7 +545,7 @@ function validateExpression(
     };
   }
   if (expr.kind === "index") {
-    const target = validateExpression(expr.target, bindings);
+    const target = validateExpression(expr.target, bindings, functions);
     if (!target.ok) {
       return target;
     }
@@ -444,7 +557,7 @@ function validateExpression(
         "index target",
       );
     }
-    const index = validateExpression(expr.index, bindings);
+    const index = validateExpression(expr.index, bindings, functions);
     if (!index.ok) {
       return index;
     }
@@ -457,6 +570,7 @@ function validateExpression(
     const body = validateProgram(
       { statements: expr.statements, tail: expr.tail },
       bindings,
+      functions,
     );
     if (!body.ok) {
       return body;
@@ -475,7 +589,7 @@ function validateExpression(
     return { ok: true, value: body.value };
   }
   if (expr.kind === "unary") {
-    const operand = validateExpression(expr.operand, bindings);
+    const operand = validateExpression(expr.operand, bindings, functions);
     if (!operand.ok) {
       return operand;
     }
@@ -503,18 +617,18 @@ function validateExpression(
     return { ok: true, value: operand.value };
   }
   if (expr.kind === "comparison") {
-    const left = validateExpression(expr.left, bindings);
+    const left = validateExpression(expr.left, bindings, functions);
     if (!left.ok) {
       return left;
     }
-    const right = validateExpression(expr.right, bindings);
+    const right = validateExpression(expr.right, bindings, functions);
     if (!right.ok) {
       return right;
     }
     return checkComparison(expr.op, left.value, right.value, expr.position);
   }
   if (expr.kind === "type_check") {
-    const operand = validateExpression(expr.operand, bindings);
+    const operand = validateExpression(expr.operand, bindings, functions);
     if (!operand.ok) {
       return operand;
     }
@@ -530,14 +644,14 @@ function validateExpression(
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "logical_or") {
-    const left = validateExpression(expr.left, bindings);
+    const left = validateExpression(expr.left, bindings, functions);
     if (!left.ok) {
       return left;
     }
     if (left.value !== "bool") {
       return typeMismatch(left.value, "bool", expr.position);
     }
-    const right = validateExpression(expr.right, bindings);
+    const right = validateExpression(expr.right, bindings, functions);
     if (!right.ok) {
       return right;
     }
@@ -547,7 +661,7 @@ function validateExpression(
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "if") {
-    const condition = validateExpression(expr.condition, bindings);
+    const condition = validateExpression(expr.condition, bindings, functions);
     if (!condition.ok) {
       return condition;
     }
@@ -559,7 +673,7 @@ function validateExpression(
         "if condition",
       );
     }
-    const thenBranch = validateExpression(expr.thenBranch, bindings);
+    const thenBranch = validateExpression(expr.thenBranch, bindings, functions);
     if (!thenBranch.ok) {
       return thenBranch;
     }
@@ -576,7 +690,7 @@ function validateExpression(
         },
       };
     }
-    const elseBranch = validateExpression(expr.elseBranch, bindings);
+    const elseBranch = validateExpression(expr.elseBranch, bindings, functions);
     if (!elseBranch.ok) {
       return elseBranch;
     }
@@ -591,14 +705,14 @@ function validateExpression(
     return { ok: true, value: thenBranch.value };
   }
   if (expr.kind === "logical_and") {
-    const left = validateExpression(expr.left, bindings);
+    const left = validateExpression(expr.left, bindings, functions);
     if (!left.ok) {
       return left;
     }
     if (left.value !== "bool") {
       return typeMismatch(left.value, "bool", expr.position, "&&");
     }
-    const right = validateExpression(expr.right, bindings);
+    const right = validateExpression(expr.right, bindings, functions);
     if (!right.ok) {
       return right;
     }
@@ -608,7 +722,7 @@ function validateExpression(
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "match") {
-    const subject = validateExpression(expr.subject, bindings);
+    const subject = validateExpression(expr.subject, bindings, functions);
     if (!subject.ok) {
       return subject;
     }
@@ -685,7 +799,7 @@ function validateExpression(
     // Every arm must yield the same type; that type is the match's type.
     let resultType: TuffType | null = null;
     for (const matchCase of expr.cases) {
-      const body = validateExpression(matchCase.body, bindings);
+      const body = validateExpression(matchCase.body, bindings, functions);
       if (!body.ok) {
         return body;
       }
@@ -702,14 +816,14 @@ function validateExpression(
     }
     return { ok: true, value: resultType ?? "int" };
   }
-  const left = validateExpression(expr.left, bindings);
+  const left = validateExpression(expr.left, bindings, functions);
   if (!left.ok) {
     return left;
   }
   if (!isIntType(left.value)) {
     return typeMismatch(left.value, "int", expr.position);
   }
-  const right = validateExpression(expr.right, bindings);
+  const right = validateExpression(expr.right, bindings, functions);
   if (!right.ok) {
     return right;
   }

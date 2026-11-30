@@ -1,0 +1,290 @@
+import { describe, expect, test } from "bun:test";
+import { interpretTuff, lex, parse, validate } from "../src/index.ts";
+
+/**
+ * Runs the pipeline up to (and including) validation, returning the raw diagnostic.
+ *
+ * @purpose Lets tests assert on the diagnostic kind, which interpretTuff formats away.
+ */
+function validateSource(source: string) {
+  const lexed = lex(source);
+  if (!lexed.ok) {
+    return lexed;
+  }
+  const parsed = parse(lexed.value);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  return validate(parsed.value);
+}
+
+describe("interpretTuff", () => {
+  test("reassigns a mutable variable", () => {
+    expect(interpretTuff("let mut x = 0; x = 1; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("returns an error when assigning to an immutable variable", () => {
+    expect(interpretTuff("let x = 1; x = 2; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 11: variable 'x' is not mutable (declare it with 'let mut name = value' to allow reassignment)",
+    });
+  });
+
+  test("returns an error when assigning to an undefined variable", () => {
+    expect(interpretTuff("x = 1; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: undefined variable 'x' (declare it with 'let name = value' before using it)",
+    });
+  });
+
+  test("interprets boolean literals as 1 and 0", () => {
+    expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("let x = false; x")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("returns an error when a boolean enters arithmetic", () => {
+    expect(interpretTuff("true + true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 5: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+    const validated = validateSource("true + true");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("returns an error when assigning a boolean to an integer variable", () => {
+    expect(interpretTuff("let mut x = 0; x = true; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 15: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+    const validated = validateSource("let mut x = 0; x = true; x");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("keeps a boolean's type across a block boundary", () => {
+    expect(interpretTuff("let x = { true }; x + 1")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 20: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+    const validated = validateSource("let x = { true }; x + 1");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("lets a block return a boolean value", () => {
+    expect(interpretTuff("let x = { true }; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("keeps a boolean's type across nested blocks", () => {
+    expect(interpretTuff("let x = { { true } }; x + 1")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 24: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+  });
+
+  test("interprets logical or of boolean literals", () => {
+    expect(interpretTuff("true || false")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("false || false")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("false || true")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("checks both operands of logical or statically", () => {
+    // Even though evaluation short-circuits on a true left side, validation
+    // type-checks both operands, so an integer right side is rejected.
+    expect(interpretTuff("true || 1 / 0")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 5: type mismatch: got int, expected bool (only booleans may be combined with '||' or assigned to boolean variables)",
+    });
+  });
+
+  test("returns an error when an integer enters logical or", () => {
+    expect(interpretTuff("1 || true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 2: type mismatch: got int, expected bool (only booleans may be combined with '||' or assigned to boolean variables)",
+    });
+    const validated = validateSource("1 || true");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("stores a logical or result in a boolean variable", () => {
+    expect(interpretTuff("let x = true || false; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("interprets ordering comparisons of integers", () => {
+    expect(interpretTuff("1 < 2")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("2 < 1")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("2 <= 2")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("3 > 2")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("2 >= 3")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("interprets equality comparisons", () => {
+    expect(interpretTuff("1 == 1")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("1 != 2")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("true == true")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("true != false")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("returns an error when a boolean enters an ordering comparison", () => {
+    expect(interpretTuff("true < 1")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 5: type mismatch: got bool, expected int (booleans cannot be used with '<' or assigned to integer variables)",
+    });
+  });
+
+  test("returns an error when equality mixes types", () => {
+    expect(interpretTuff("1 == true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 2: type mismatch: got int, expected bool (only booleans may be combined with '==' or assigned to boolean variables)",
+    });
+  });
+
+  test("binds a comparison result to a boolean variable", () => {
+    expect(interpretTuff("let x = 1 < 2; x")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("combines comparisons with logical or", () => {
+    expect(interpretTuff("1 < 2 || 3 > 4")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("1 > 2 || 3 < 4")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("interprets logical and of boolean literals", () => {
+    expect(interpretTuff("true && true")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("true && false")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("false && true")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("checks both operands of logical and statically", () => {
+    // Even though evaluation short-circuits on a false left side, validation
+    // type-checks both operands, so an integer right side is rejected.
+    expect(interpretTuff("false && 1 / 0")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 6: type mismatch: got int, expected bool (only booleans may be combined with '&&' or assigned to boolean variables)",
+    });
+  });
+
+  test("returns an error when an integer enters logical and", () => {
+    expect(interpretTuff("1 && true")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 2: type mismatch: got int, expected bool (only booleans may be combined with '&&' or assigned to boolean variables)",
+    });
+    const validated = validateSource("1 && true");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("binds logical and tighter than logical or", () => {
+    // false || (true && false) -> false
+    expect(interpretTuff("false || true && false")).toEqual({
+      ok: true,
+      value: 0,
+    });
+    // (true && false) || true -> true
+    expect(interpretTuff("true && false || true")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    // true || (false && false) -> true
+    expect(interpretTuff("true || false && false")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    // (false && true) || true -> true
+    expect(interpretTuff("false && true || true")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("stores a logical and result in a boolean variable", () => {
+    expect(interpretTuff("let x = true && false; x")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("interprets logical not of boolean literals", () => {
+    expect(interpretTuff("!true")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("!false")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("!!true")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("returns an error when an integer is negated", () => {
+    expect(interpretTuff("!1")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: type mismatch: got int, expected bool (only booleans may be negated with '!' or assigned to boolean variables)",
+    });
+    const validated = validateSource("!1");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("binds logical not tighter than comparisons", () => {
+    expect(interpretTuff("!1 < 2")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: type mismatch: got int, expected bool (only booleans may be negated with '!' or assigned to boolean variables)",
+    });
+    expect(interpretTuff("!(1 < 2)")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("combines logical not with comparisons and logical operators", () => {
+    expect(interpretTuff("!false && true")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("!(1 > 2) || false")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("reassigns a mutable variable with compound operators", () => {
+    expect(interpretTuff("let mut x = 1; x += 2; x")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(interpretTuff("let mut x = 5; x -= 2; x")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(interpretTuff("let mut x = 2; x *= 3; x")).toEqual({
+      ok: true,
+      value: 6,
+    });
+    expect(interpretTuff("let mut x = 7; x /= 2; x")).toEqual({
+      ok: true,
+      value: 3,
+    });
+  });
+});

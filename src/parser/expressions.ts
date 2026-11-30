@@ -246,14 +246,14 @@ export function parseAdditive(
 }
 
 /**
- * Parses a postfix expression: `factor ('[' expression ']')*`, left-associative.
+ * Parses a postfix expression: `factor ('[' expression ']' | '(' [expression (',' expression)*] ')')*`, left-associative.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this expression, for error messages.
  * @param parseFactor - The atomic rule, used for the base expression.
- * @param parseExpression - The top-level expression rule, used for each index expression.
+ * @param parseExpression - The top-level expression rule, used for each index expression and call argument.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Applies array indexing (`target[index]`) as the tightest-binding operation, so `a[0] * 2` reads as `(a[0]) * 2`.
+ * @purpose Applies array indexing (`target[index]`) and function calls (`name(args)`) as the tightest-binding operations, so `a[0] * 2` reads as `(a[0]) * 2`.
  */
 export function parsePostfix(
   cursor: Cursor,
@@ -264,6 +264,48 @@ export function parsePostfix(
   let left = parseFactor(cursor, precedingOp);
   if (!left.ok) {
     return left;
+  }
+  while (peek(cursor).type === "LPAREN" && left.value.kind === "var") {
+    const open = peek(cursor);
+    advance(cursor);
+    const args: Expression[] = [];
+    if (peek(cursor).type !== "RPAREN") {
+      for (;;) {
+        const arg = parseExpression(cursor, null);
+        if (!arg.ok) {
+          return arg;
+        }
+        args.push(arg.value);
+        const sep = peek(cursor);
+        if (sep.type === "COMMA") {
+          advance(cursor);
+          continue;
+        }
+        break;
+      }
+    }
+    const close = peek(cursor);
+    if (close.type !== "RPAREN") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected ')' after the last argument",
+          position: close.position,
+          hint: "close the argument list with ')'",
+        },
+      };
+    }
+    advance(cursor);
+    left = {
+      ok: true,
+      value: {
+        kind: "call",
+        name: left.value.name,
+        args,
+        position: open.position,
+      },
+    };
   }
   while (peek(cursor).type === "LBRACKET") {
     const open = peek(cursor);

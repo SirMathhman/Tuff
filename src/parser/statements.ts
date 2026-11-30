@@ -1,6 +1,8 @@
 import type {
   Block,
   Expression,
+  FunctionDef,
+  FunctionParam,
   IfExpression,
   LetStatement,
   MatchCase,
@@ -69,7 +71,192 @@ export function parseStatement(
   if (head.type === "WHILE") {
     return parseWhileStatement(cursor, parseOr, parseBlock);
   }
+  if (head.type === "FN") {
+    return parseFnStatement(cursor, parseOr);
+  }
   return { ok: true, value: null };
+}
+
+/**
+ * Parses a function definition statement:
+ * `'fn' IDENT '(' [param (',' param)*] ')' ':' TypeName '=>' expr ';'`,
+ * where each param is `IDENT ':' TypeName`.
+ *
+ * @param cursor - The shared token cursor positioned on the `fn` keyword.
+ * @param parseOr - The top-level expression rule, used for the body.
+ * @returns The parsed function definition, or a parse diagnostic.
+ * @purpose Binds a name to a function with typed parameters and an expression body; annotations are required on every parameter and on the return type.
+ */
+function parseFnStatement(
+  cursor: Cursor,
+  parseOr: ExprRule,
+): Result<FunctionDef, TuffError> {
+  const fnToken = peek(cursor);
+  advance(cursor);
+  const name = peek(cursor);
+  if (name.type !== "IDENT") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected a function name after 'fn'",
+        position: name.position,
+        hint: "give the function a name made of letters, digits, and underscores",
+      },
+    };
+  }
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '(' after the function name",
+        position: open.position,
+        hint: "wrap the parameter list in parentheses: 'fn name(a : Int) : Int => ...'",
+      },
+    };
+  }
+  advance(cursor);
+  const params: FunctionParam[] = [];
+  if (peek(cursor).type !== "RPAREN") {
+    for (;;) {
+      const paramName = peek(cursor);
+      if (paramName.type !== "IDENT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a parameter name",
+            position: paramName.position,
+            hint: "name each parameter before its type annotation",
+          },
+        };
+      }
+      advance(cursor);
+      const colon = peek(cursor);
+      if (colon.type !== "COLON") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected ':' after the parameter name",
+            position: colon.position,
+            hint: "annotate the parameter's type: 'name : Int'",
+          },
+        };
+      }
+      advance(cursor);
+      const typeToken = peek(cursor);
+      const typeName = typeToken.type === "IDENT" ? tokenValue(typeToken) : "";
+      if (!isTypeName(typeName)) {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a type name after ':'",
+            position: typeToken.position,
+            hint: "name the expected type: 'Int' or 'Bool'",
+          },
+        };
+      }
+      advance(cursor);
+      params.push({
+        name: tokenValue(paramName),
+        type: typeName,
+        position: paramName.position,
+      });
+      const sep = peek(cursor);
+      if (sep.type === "COMMA") {
+        advance(cursor);
+        continue;
+      }
+      break;
+    }
+  }
+  const close = peek(cursor);
+  if (close.type !== "RPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ')' after the parameter list",
+        position: close.position,
+        hint: "close the parameter list with ')'",
+      },
+    };
+  }
+  advance(cursor);
+  const returnColon = peek(cursor);
+  if (returnColon.type !== "COLON") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ':' after the parameter list",
+        position: returnColon.position,
+        hint: "annotate the return type: 'fn name(a : Int) : Int => ...'",
+      },
+    };
+  }
+  advance(cursor);
+  const returnTypeToken = peek(cursor);
+  const returnType =
+    returnTypeToken.type === "IDENT" ? tokenValue(returnTypeToken) : "";
+  if (!isTypeName(returnType)) {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected a type name after ':'",
+        position: returnTypeToken.position,
+        hint: "name the expected type: 'Int' or 'Bool'",
+      },
+    };
+  }
+  advance(cursor);
+  const arrow = peek(cursor);
+  if (arrow.type !== "ARROW") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '=>' after the return type",
+        position: arrow.position,
+        hint: "separate the signature from the body with '=>'",
+      },
+    };
+  }
+  advance(cursor);
+  const body = parseOr(cursor, null);
+  if (!body.ok) {
+    return body;
+  }
+  const semi = peek(cursor);
+  if (semi.type !== "SEMICOLON") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ';' after the function body",
+        position: semi.position,
+        hint: "end the function definition with ';'",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "fn",
+      name: tokenValue(name),
+      params,
+      returnType,
+      body: body.value,
+      position: fnToken.position,
+    },
+  };
 }
 
 /**

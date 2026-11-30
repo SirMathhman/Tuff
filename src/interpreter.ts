@@ -25,7 +25,7 @@ export function interpretTuff(tuffSource: string): Result<Value> {
   if (!validated.ok) {
     return { ok: false, error: formatError(validated.error) };
   }
-  const evaluated = evaluateProgram(validated.value, new Map());
+  const evaluated = evaluateProgram(validated.value, { bindings: new Map() });
   if (!evaluated.ok) {
     return { ok: false, error: formatError(evaluated.error) };
   }
