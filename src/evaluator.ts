@@ -1,4 +1,4 @@
-import type { Expression, Program } from "./ast.ts";
+import type { Expression, IfExpression, Program } from "./ast.ts";
 import type { TuffError } from "./errors.ts";
 import type { Result } from "./result.ts";
 
@@ -53,26 +53,14 @@ export function evaluateProgram(
       }
       lastValue = body;
     } else if (statement.kind === "if") {
-      // An else-less if-statement whose condition is false produces no value,
-      // so it must not overwrite the previous statement's value.
-      if (statement.elseBranch === null) {
-        const condition = evaluate(statement.condition, env);
-        if (!condition.ok) {
-          return condition;
-        }
-        if (condition.value === 1) {
-          const value = evaluate(statement.thenBranch, env);
-          if (!value.ok) {
-            return value;
-          }
-          lastValue = value;
-        }
-      } else {
-        const value = evaluate(statement, env);
-        if (!value.ok) {
-          return value;
-        }
-        lastValue = value;
+      const outcome = evaluateIf(statement, env);
+      if (!outcome.ok) {
+        return outcome;
+      }
+      // An else-less if-statement whose condition is false produces no
+      // value, so it must not overwrite the previous statement's value.
+      if (outcome.value !== undefined) {
+        lastValue = { ok: true, value: outcome.value };
       }
     } else {
       const assigned = evaluate(statement.value, env);
@@ -234,14 +222,11 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     return evaluate(expr.right, env);
   }
   if (expr.kind === "if") {
-    const condition = evaluate(expr.condition, env);
-    if (!condition.ok) {
-      return condition;
+    const outcome = evaluateIf(expr, env);
+    if (!outcome.ok) {
+      return outcome;
     }
-    if (condition.value === 1) {
-      return evaluate(expr.thenBranch, env);
-    }
-    if (expr.elseBranch === null) {
+    if (outcome.value === undefined) {
       // Unreachable: validation rejects else-less if-expressions before
       // evaluation, so only if-statements reach here with a missing else.
       return {
@@ -254,7 +239,7 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
         },
       };
     }
-    return evaluate(expr.elseBranch, env);
+    return { ok: true, value: outcome.value };
   }
   if (expr.kind === "logical_and") {
     const left = evaluate(expr.left, env);
@@ -295,4 +280,37 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
       }
       return { ok: true, value: Math.trunc(left.value / right.value) };
   }
+}
+
+/**
+ * Evaluates an if node to a value, or to no value at all.
+ *
+ * @param expr - The if node to evaluate.
+ * @param env - The variable environment used to resolve references.
+ * @returns The chosen branch's value, `undefined` when no branch ran (an else-less if-statement with a false condition), or an eval diagnostic.
+ * @purpose Single rule for both if forms so the "no branch ran" outcome is expressible; only used inside the evaluator.
+ */
+function evaluateIf(
+  expr: IfExpression,
+  env: Env,
+): Result<number | undefined, TuffError> {
+  const condition = evaluate(expr.condition, env);
+  if (!condition.ok) {
+    return condition;
+  }
+  if (condition.value === 1) {
+    const thenBranch = evaluate(expr.thenBranch, env);
+    if (!thenBranch.ok) {
+      return thenBranch;
+    }
+    return { ok: true, value: thenBranch.value };
+  }
+  if (expr.elseBranch === null) {
+    return { ok: true, value: undefined };
+  }
+  const elseBranch = evaluate(expr.elseBranch, env);
+  if (!elseBranch.ok) {
+    return elseBranch;
+  }
+  return { ok: true, value: elseBranch.value };
 }
