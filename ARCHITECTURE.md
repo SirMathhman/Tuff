@@ -24,7 +24,7 @@ A run of letters, digits, and underscores that does not start with a digit.
 
 ### Keywords
 
-The words `let`, `mut`, `fn`, `struct`, `if`, `else`, `while`, `match`, `case`, `is`, `true`, and `false` are lexed as the `LET`, `MUT`, `FN`, `STRUCT`, `IF`, `ELSE`, `WHILE`, `MATCH`, `CASE`, `IS`, `TRUE`, and `FALSE` keywords; every other identifier is an `IDENT`.
+The words `let`, `mut`, `fn`, `struct`, `if`, `else`, `while`, `match`, `case`, `is`, `true`, and `false` are lexed as the `LET`, `MUT`, `FN`, `STRUCT`, `IF`, `ELSE`, `WHILE`, `MATCH`, `CASE`, `IS`, `TRUE`, and `FALSE` keywords; every other identifier is an `IDENT`. `this` is lexed as an ordinary `IDENT` but is reserved in expression position: a factor beginning with it must be `this.NAME` (a current-scope variable reference), so it cannot be read as a plain variable (`let this = 1; this` is a parse error) while it remains usable as a struct field name (`p.this`). In statement position, `this.NAME = value` is likewise a parse error ("'this' names the current scope: write 'NAME = value' to assign") rather than a field assignment, so the diagnostic never points at a nonexistent variable named `this`.
 
 ### Type names
 

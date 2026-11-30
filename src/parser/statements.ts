@@ -68,6 +68,29 @@ export function parseStatement(
   }
   if (
     head.type === "IDENT" &&
+    tokenValue(head) === "this" &&
+    peekAt(cursor, 1).type === "DOT" &&
+    peekAt(cursor, 2).type === "IDENT" &&
+    (peekAt(cursor, 3).type === "EQ" ||
+      compoundOp(peekAt(cursor, 3)) !== null)
+  ) {
+    // 'this' names the current scope, so 'this.x = value' cannot be a field
+    // write; steer the user to the plain assignment form instead of letting
+    // it fall into the field-assignment scan and fail as an undefined 'this'.
+    // A bare 'this.x' read (no assignment operator) still falls through to
+    // the trailing-expression parse.
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "'this' names the current scope: write 'x = value' to assign",
+        position: head.position,
+        hint: "assign the variable directly: 'x = value'",
+      },
+    };
+  }
+  if (
+    head.type === "IDENT" &&
     peekAt(cursor, 1).type === "DOT" &&
     isFieldAssignStart(cursor)
   ) {

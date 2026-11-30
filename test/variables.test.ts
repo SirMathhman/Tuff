@@ -82,6 +82,14 @@ describe("interpretTuff", () => {
     }
   });
 
+  test("rejects a 'this' write with an assignment-shaped diagnostic", () => {
+    expect(interpretTuff("let mut x = 0; this.x = 1; this.x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 15: 'this' names the current scope: write 'x = value' to assign (assign the variable directly: 'x = value')",
+    });
+  });
+
   test("interprets boolean literals as 1 and 0", () => {
     expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
     expect(interpretTuff("let x = false; x")).toEqual({ ok: true, value: 0 });
