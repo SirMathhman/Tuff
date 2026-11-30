@@ -47,6 +47,9 @@ export interface Token {
     | "RPAREN"
     | "LBRACE"
     | "RBRACE"
+    | "LBRACKET"
+    | "RBRACKET"
+    | "COMMA"
     | "EOF";
   value?: string;
   position: number;
@@ -123,6 +126,15 @@ export function lex(source: string): Result<Token[], TuffError> {
       i += 1;
     } else if (ch === "}") {
       tokens.push({ type: "RBRACE", position: i });
+      i += 1;
+    } else if (ch === "[") {
+      tokens.push({ type: "LBRACKET", position: i });
+      i += 1;
+    } else if (ch === "]") {
+      tokens.push({ type: "RBRACKET", position: i });
+      i += 1;
+    } else if (ch === ",") {
+      tokens.push({ type: "COMMA", position: i });
       i += 1;
     } else if (ch === "|") {
       if (i + 1 < source.length && source[i + 1] === "|") {
@@ -257,7 +269,7 @@ export function lex(source: string): Result<Token[], TuffError> {
           kind: "lex",
           message: `unexpected character ${JSON.stringify(ch)}`,
           position: i,
-          hint: "use only digits, letters, + - * / = : ; ( ) { } and whitespace",
+          hint: "use only digits, letters, + - * / = : ; , [ ] ( ) { } and whitespace",
         },
       };
     }

@@ -5,11 +5,58 @@ import { typeMismatchHint, type TuffError } from "../errors.ts";
 import type { ErrResult, Result } from "../result.ts";
 
 /**
- * The primitive value types Tuff distinguishes.
+ * An array type: a homogeneous sequence of one element type.
+ *
+ * @purpose Carries the element type inferred from an array literal so indexing can yield it.
+ */
+interface ArrayType {
+  kind: "array";
+  element: TuffType;
+}
+
+/**
+ * The value types Tuff distinguishes.
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
  */
-type TuffType = "int" | "bool";
+type TuffType = "int" | "bool" | ArrayType;
+
+/**
+ * Reports whether a type is an array type.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is an {@link ArrayType}.
+ * @purpose Narrows a {@link TuffType} to its array form without repeating the shape test.
+ */
+function isArrayType(type: TuffType): type is ArrayType {
+  return typeof type === "object";
+}
+
+/**
+ * Renders a type for diagnostics.
+ *
+ * @param type - The type to render.
+ * @returns A source-facing name: `int`, `bool`, or `array<T>` for an array.
+ * @purpose Gives error messages a readable name for every type, including nested arrays.
+ */
+function formatType(type: TuffType): string {
+  return isArrayType(type) ? `array<${formatType(type.element)}>` : type;
+}
+
+/**
+ * Reports whether two types are identical.
+ *
+ * @param left - One type to compare.
+ * @param right - The other type to compare.
+ * @returns True when both types name the same value type, recursing into array element types.
+ * @purpose Compares types structurally so two array types with the same element type are equal despite being distinct objects.
+ */
+function typesEqual(left: TuffType, right: TuffType): boolean {
+  if (isArrayType(left) && isArrayType(right)) {
+    return typesEqual(left.element, right.element);
+  }
+  return left === right;
+}
 
 /**
  * A variable's static properties during validation.
@@ -275,6 +322,65 @@ function validateExpression(
       value.value,
       bindings,
     );
+  }
+  if (expr.kind === "array_literal") {
+    // All elements must share one primitive type; that type is the array's
+    // element type. Array-typed elements are rejected so the evaluator never
+    // has to hold a non-number inside an array.
+    let elementType: TuffType | null = null;
+    for (const element of expr.elements) {
+      const validated = validateExpression(element, bindings);
+      if (!validated.ok) {
+        return validated;
+      }
+      if (isArrayType(validated.value)) {
+        return {
+          ok: false,
+          error: {
+            kind: "validate",
+            message: "array elements cannot be arrays",
+            position: element.position,
+            hint: "use only integers or booleans as array elements",
+          },
+        };
+      }
+      if (elementType === null) {
+        elementType = validated.value;
+      } else if (!typesEqual(validated.value, elementType)) {
+        return typeMismatch(
+          validated.value,
+          elementType,
+          element.position,
+          "array element",
+        );
+      }
+    }
+    return {
+      ok: true,
+      value: { kind: "array", element: elementType ?? "int" },
+    };
+  }
+  if (expr.kind === "index") {
+    const target = validateExpression(expr.target, bindings);
+    if (!target.ok) {
+      return target;
+    }
+    if (!isArrayType(target.value)) {
+      return typeMismatch(
+        target.value,
+        { kind: "array", element: "int" },
+        expr.position,
+        "index target",
+      );
+    }
+    const index = validateExpression(expr.index, bindings);
+    if (!index.ok) {
+      return index;
+    }
+    if (index.value !== "int") {
+      return typeMismatch(index.value, "int", expr.position, "index");
+    }
+    return { ok: true, value: target.value.element };
   }
   if (expr.kind === "block") {
     const body = validateProgram(
@@ -581,7 +687,7 @@ function checkComparison(
   position: number,
 ): Result<TuffType, TuffError> {
   if (op === "==" || op === "!=") {
-    if (leftType !== rightType) {
+    if (!typesEqual(leftType, rightType)) {
       return typeMismatch(leftType, rightType, position, op);
     }
     return { ok: true, value: "bool" };
@@ -615,9 +721,9 @@ function typeMismatch(
     ok: false,
     error: {
       kind: "validate",
-      message: `type mismatch: got ${actual}, expected ${expected}`,
+      message: `type mismatch: got ${formatType(actual)}, expected ${formatType(expected)}`,
       position,
-      hint: typeMismatchHint(expected, context),
+      hint: typeMismatchHint(formatType(expected), context),
     },
   };
 }

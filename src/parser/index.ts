@@ -15,6 +15,7 @@ import {
   parseAnd,
   parseNot,
   parseOr,
+  parsePostfix,
   parseRelational,
   parseTerm,
 } from "./expressions.ts";
@@ -29,7 +30,7 @@ import {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT [':' ('Int' | 'Bool')] '=' expr ';' | IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';' | block-stmt | 'if' '(' expr ')' stmt-form | 'while' '(' expr ')' (block | stmt)`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not | 'is' ('Int' | 'Bool' ('|' ('Int' | 'Bool'))*))`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT ('=' expression)? | '-' factor | 'if' '(' expression ')' expression ['else' expression] | 'match' '(' expression ')' '{' case+ '}' | '(' expression ')' | block`, `case := 'case' (INT | TRUE | FALSE | '_') '=>' expression ';'`, `block := '{' stmt* expr? '}'`; a block is a statement when its body ends in `;}` (nothing between the final `;` and the closing `}`), otherwise it is an expression.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT [':' ('Int' | 'Bool')] '=' expr ';' | IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';' | block-stmt | 'if' '(' expr ')' stmt-form | 'while' '(' expr ')' (block | stmt)`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not | 'is' ('Int' | 'Bool' ('|' ('Int' | 'Bool'))*))`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := postfix (('*' | '/') postfix)*`, `postfix := factor ('[' expression ']')*`, `factor := INT | TRUE | FALSE | IDENT ('=' expression)? | '-' factor | 'if' '(' expression ')' expression ['else' expression] | 'match' '(' expression ')' '{' case+ '}' | '(' expression ')' | '[' expression (',' expression)* ']' | block`, `case := 'case' (INT | TRUE | FALSE | '_') '=>' expression ';'`, `block := '{' stmt* expr? '}'`; a block is a statement when its body ends in `;}` (nothing between the final `;` and the closing `}`), otherwise it is an expression.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -144,8 +145,11 @@ const parseFactorFn: ExprRule = (cursor, precedingOp) =>
     parseBlock,
   );
 
+const parsePostfixFn: ExprRule = (cursor, precedingOp) =>
+  parsePostfix(cursor, precedingOp, parseFactorFn, parseOrFn);
+
 const parseTermFn: ExprRule = (cursor, precedingOp) =>
-  parseTerm(cursor, precedingOp, parseFactorFn);
+  parseTerm(cursor, precedingOp, parsePostfixFn);
 
 const parseAdditiveFn: ExprRule = (cursor, precedingOp) =>
   parseAdditive(cursor, precedingOp, parseTermFn);

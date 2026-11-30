@@ -49,6 +49,15 @@ export function typeMismatchHint(expected: string, context?: string): string {
     if (context === "let annotation") {
       return "the initializer's type must match the declared type";
     }
+    if (context === "array element") {
+      return "every element of an array literal must share a type";
+    }
+    if (context === "index target") {
+      return "only arrays may be indexed";
+    }
+    if (context === "index") {
+      return "an array index must be an integer";
+    }
     if (context === "!") {
       return expected === "bool"
         ? "only booleans may be negated with '!' or assigned to boolean variables"

@@ -163,6 +163,12 @@ export function describeToken(token: Token): string {
       return "'{'";
     case "RBRACE":
       return "'}'";
+    case "LBRACKET":
+      return "'['";
+    case "RBRACKET":
+      return "']'";
+    case "COMMA":
+      return "','";
     case "EOF":
       return "end of input";
   }
@@ -250,7 +256,11 @@ export function parseFactor(
     advance(cursor);
     return {
       ok: true,
-      value: { kind: "int", value: Number(tokenValue(token)) },
+      value: {
+        kind: "int",
+        value: Number(tokenValue(token)),
+        position: token.position,
+      },
     };
   }
   if (token.type === "TRUE" || token.type === "FALSE") {
@@ -346,6 +356,46 @@ export function parseFactor(
   }
   if (token.type === "LBRACE") {
     return parseBlock(cursor);
+  }
+  if (token.type === "LBRACKET") {
+    advance(cursor);
+    const elements: Expression[] = [];
+    if (peek(cursor).type !== "RBRACKET") {
+      for (;;) {
+        const element = parseOr(cursor, null);
+        if (!element.ok) {
+          return element;
+        }
+        elements.push(element.value);
+        const sep = peek(cursor);
+        if (sep.type === "COMMA") {
+          advance(cursor);
+          continue;
+        }
+        break;
+      }
+    }
+    const close = peek(cursor);
+    if (close.type !== "RBRACKET") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected ']'",
+          position: close.position,
+          hint: "add a matching closing bracket after the last element",
+        },
+      };
+    }
+    advance(cursor);
+    return {
+      ok: true,
+      value: {
+        kind: "array_literal",
+        elements,
+        position: token.position,
+      },
+    };
   }
   const message =
     precedingOp !== null

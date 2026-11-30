@@ -903,4 +903,110 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 2: unexpected '|' (remove the extra tokens or close any open groups)",
     });
   });
+
+  test("sums the elements of an array literal by index", () => {
+    expect(
+      interpretTuff("let array = [1, 2, 3]; array[0] + array[1] + array[2]"),
+    ).toEqual({ ok: true, value: 6 });
+  });
+
+  test("reads a single element from an array", () => {
+    expect(interpretTuff("let a = [1, 2, 3]; a[1]")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("binds indexing tighter than arithmetic", () => {
+    expect(interpretTuff("let a = [1, 2]; a[0] * 2")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("indexes into a boolean array", () => {
+    expect(interpretTuff("let a = [true, false]; a[0]")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("compares two indexed values", () => {
+    expect(interpretTuff("let a = [1, 2]; a[0] < a[1]")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("yields an empty array from an empty literal", () => {
+    expect(interpretTuff("let a = []; a")).toEqual({ ok: true, value: [] });
+  });
+
+  test("rejects an array literal whose elements differ in type", () => {
+    expect(interpretTuff("let a = [1, true]; a")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 12: type mismatch: got bool, expected int (every element of an array literal must share a type)",
+    });
+    const validated = validateSource("let a = [1, true]; a");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects an out-of-bounds array index", () => {
+    expect(interpretTuff("let a = [1, 2]; a[5]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 17: array index out of bounds (use an index between 0 and one less than the array's length)",
+    });
+  });
+
+  test("rejects a negative array index", () => {
+    expect(interpretTuff("let a = [1, 2]; a[-1]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 17: array index out of bounds (use an index between 0 and one less than the array's length)",
+    });
+  });
+
+  test("rejects a non-integer array index", () => {
+    expect(interpretTuff("let a = [1, 2]; a[true]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 17: type mismatch: got bool, expected int (an array index must be an integer)",
+    });
+    const validated = validateSource("let a = [1, 2]; a[true]");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects indexing a non-array value", () => {
+    expect(interpretTuff("let x = 5; x[0]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 12: type mismatch: got int, expected array<int> (only arrays may be indexed)",
+    });
+    const validated = validateSource("let x = 5; x[0]");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects an array literal whose elements are arrays", () => {
+    expect(interpretTuff("let a = [[1, 2], [3, 4]]; a[1][0]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 9: array elements cannot be arrays (use only integers or booleans as array elements)",
+    });
+    const validated = validateSource("let a = [[1, 2], [3, 4]]; a[1][0]");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
 });

@@ -6,6 +6,7 @@
 export interface IntLiteral {
   kind: "int";
   value: number;
+  position: number;
 }
 
 /**
@@ -225,6 +226,29 @@ export interface TypeCheck {
 }
 
 /**
+ * An array literal node.
+ *
+ * @purpose Represents `[e1, e2, ...]`; all elements must share a single static type, which becomes the array's element type.
+ */
+export interface ArrayLiteral {
+  kind: "array_literal";
+  elements: Expression[];
+  position: number;
+}
+
+/**
+ * An array-indexing expression node.
+ *
+ * @purpose Reads one element from an array (`target[index]`); the target must be an array and the index an integer, yielding the array's element type.
+ */
+export interface IndexExpression {
+  kind: "index";
+  target: Expression;
+  index: Expression;
+  position: number;
+}
+
+/**
  * A reference to a declared variable.
  *
  * @purpose Represents a use of a name bound by a {@link LetStatement}.
@@ -298,6 +322,8 @@ export type Expression =
   | MatchExpression
   | TypeCheck
   | VarRef
+  | ArrayLiteral
+  | IndexExpression
   | Block
   | AssignExpression;
 

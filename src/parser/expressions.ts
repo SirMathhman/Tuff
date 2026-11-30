@@ -246,20 +246,73 @@ export function parseAdditive(
 }
 
 /**
- * Parses a multiplicative term: `factor (('*' | '/') factor)*`, left-associative.
+ * Parses a postfix expression: `factor ('[' expression ']')*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @param parseFactor - The atomic rule, used for the base expression.
+ * @param parseExpression - The top-level expression rule, used for each index expression.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Applies array indexing (`target[index]`) as the tightest-binding operation, so `a[0] * 2` reads as `(a[0]) * 2`.
+ */
+export function parsePostfix(
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+  parseFactor: ExprRule,
+  parseExpression: ExprRule,
+): Result<Expression, TuffError> {
+  let left = parseFactor(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (peek(cursor).type === "LBRACKET") {
+    const open = peek(cursor);
+    advance(cursor);
+    const index = parseExpression(cursor, null);
+    if (!index.ok) {
+      return index;
+    }
+    const close = peek(cursor);
+    if (close.type !== "RBRACKET") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected ']'",
+          position: close.position,
+          hint: "add a matching closing bracket after the index expression",
+        },
+      };
+    }
+    advance(cursor);
+    left = {
+      ok: true,
+      value: {
+        kind: "index",
+        target: left.value,
+        index: index.value,
+        position: open.position,
+      },
+    };
+  }
+  return left;
+}
+
+/**
+ * Parses a multiplicative term: `postfix (('*' | '/') postfix)*`, left-associative.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this term, for error messages.
- * @param parseFactor - The atomic rule, used for each operand.
+ * @param parsePostfix - The tighter-level rule, used for each operand.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Combines factors with `*` and `/` at the higher precedence level.
+ * @purpose Combines postfix expressions with `*` and `/` at the higher precedence level.
  */
 export function parseTerm(
   cursor: Cursor,
   precedingOp: PrecedingOp,
-  parseFactor: ExprRule,
+  parsePostfix: ExprRule,
 ): Result<Expression, TuffError> {
-  let left = parseFactor(cursor, precedingOp);
+  let left = parsePostfix(cursor, precedingOp);
   if (!left.ok) {
     return left;
   }
@@ -267,7 +320,7 @@ export function parseTerm(
     const opToken = peek(cursor);
     const op = opToken.type === "MULTIPLY" ? "*" : "/";
     advance(cursor);
-    const right = parseFactor(cursor, op);
+    const right = parsePostfix(cursor, op);
     if (!right.ok) {
       return right;
     }

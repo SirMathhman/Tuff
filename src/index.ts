@@ -4,6 +4,7 @@
  * @purpose Exposes the abstract syntax tree for consumers of the package.
  */
 export type {
+  ArrayLiteral,
   AssignExpression,
   BinaryOp,
   BinOp,
@@ -13,6 +14,7 @@ export type {
   Block,
   Expression,
   IfExpression,
+  IndexExpression,
   IntLiteral,
   LetStatement,
   LogicalAnd,
@@ -37,6 +39,13 @@ export { formatError, type TuffError } from "./errors.ts";
  * @purpose Exposes the public API that turns Tuff source text into a result.
  */
 export { interpretTuff } from "./interpreter.ts";
+
+/**
+ * A runtime value Tuff can hold: a number (integer or boolean) or a number array.
+ *
+ * @purpose Exposes the value type carried by {@link interpretTuff}'s success branch.
+ */
+export type { Value } from "./evaluator/index.ts";
 
 /**
  * The lexical token type and the lexer.

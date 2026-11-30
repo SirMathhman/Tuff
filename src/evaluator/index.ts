@@ -3,12 +3,19 @@ import type { TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
 
 /**
+ * A runtime value Tuff can hold.
+ *
+ * @purpose Booleans and integers are plain numbers; arrays are number sequences. Validation confines arrays to array literals and indexing, so every other operator sees a number.
+ */
+export type Value = number | number[];
+
+/**
  * A single variable binding.
  *
  * @purpose Carries a variable's current value together with whether it may be reassigned.
  */
 interface Binding {
-  value: number;
+  value: Value;
   mutable: boolean;
 }
 
@@ -18,6 +25,32 @@ interface Binding {
  * @purpose Maps declared variable names to their bindings so references and assignments can be resolved.
  */
 export type Env = Map<string, Binding>;
+
+/**
+ * Narrows a runtime value to the number a numeric operator expects.
+ *
+ * @param value - The value to read as a number.
+ * @param position - The source position to report if the value is not a number.
+ * @returns The value as a number on success, or an eval diagnostic when the value is an array, which validation forbids at every numeric site.
+ * @purpose Gives every arithmetic, comparison, and boolean site one place to read a number without repeating the array check.
+ */
+function numberValue(
+  value: Value,
+  position: number,
+): Result<number, TuffError> {
+  if (Array.isArray(value)) {
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: "an array reached a numeric operator",
+        position,
+        hint: "arrays may only be built with literals and read with indexing",
+      },
+    };
+  }
+  return { ok: true, value };
+}
 
 /**
  * Evaluates a parsed program: statements followed by an optional trailing expression.
@@ -30,8 +63,8 @@ export type Env = Map<string, Binding>;
 export function evaluateProgram(
   program: Program,
   env: Env,
-): Result<number, TuffError> {
-  let lastValue: Result<number, TuffError> | null = null;
+): Result<Value, TuffError> {
+  let lastValue: Result<Value, TuffError> | null = null;
   for (const statement of program.statements) {
     const outcome = evaluateStatement(statement, env);
     if (!outcome.ok) {
@@ -71,7 +104,7 @@ export function evaluateProgram(
 function evaluateStatement(
   statement: Statement,
   env: Env,
-): Result<number | undefined, TuffError> {
+): Result<Value | undefined, TuffError> {
   if (statement.kind === "let") {
     const value = evaluate(statement.initializer, env);
     if (!value.ok) {
@@ -152,7 +185,7 @@ function evaluateStatement(
  * @returns The numeric value on success, or an eval diagnostic for division by zero or an undefined variable.
  * @purpose Walks the AST and computes the value of an expression; type rules are enforced statically by the validation stage.
  */
-function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
+function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
   if (expr.kind === "int") {
     return { ok: true, value: expr.value };
   }
@@ -173,6 +206,60 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
       };
     }
     return { ok: true, value: bound.value };
+  }
+  if (expr.kind === "array_literal") {
+    const elements: number[] = [];
+    for (const element of expr.elements) {
+      const value = evaluate(element, env);
+      if (!value.ok) {
+        return value;
+      }
+      const elementValue = numberValue(value.value, element.position);
+      if (!elementValue.ok) {
+        return elementValue;
+      }
+      elements.push(elementValue.value);
+    }
+    return { ok: true, value: elements };
+  }
+  if (expr.kind === "index") {
+    const target = evaluate(expr.target, env);
+    if (!target.ok) {
+      return target;
+    }
+    if (!Array.isArray(target.value)) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: "cannot index a non-array",
+          position: expr.position,
+          hint: "only arrays may be indexed",
+        },
+      };
+    }
+    const index = evaluate(expr.index, env);
+    if (!index.ok) {
+      return index;
+    }
+    const offset = numberValue(index.value, expr.position);
+    if (!offset.ok) {
+      return offset;
+    }
+    if (offset.value < 0 || offset.value >= target.value.length) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: "array index out of bounds",
+          position: expr.position,
+          hint: "use an index between 0 and one less than the array's length",
+        },
+      };
+    }
+    // The bounds check above guarantees this index is valid.
+    const element = target.value[offset.value]!;
+    return { ok: true, value: element };
   }
   if (expr.kind === "assign") {
     const value = evaluate(expr.value, env);
@@ -216,10 +303,14 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     if (!operand.ok) {
       return operand;
     }
-    if (expr.op === "!") {
-      return { ok: true, value: operand.value === 1 ? 0 : 1 };
+    const operandValue = numberValue(operand.value, expr.position);
+    if (!operandValue.ok) {
+      return operandValue;
     }
-    return { ok: true, value: -operand.value };
+    if (expr.op === "!") {
+      return { ok: true, value: operandValue.value === 1 ? 0 : 1 };
+    }
+    return { ok: true, value: -operandValue.value };
   }
   if (expr.kind === "type_check") {
     // The check was resolved during validation, where types are known; here
@@ -240,19 +331,39 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     if (!right.ok) {
       return right;
     }
+    const leftValue = numberValue(left.value, expr.position);
+    if (!leftValue.ok) {
+      return leftValue;
+    }
+    const rightValue = numberValue(right.value, expr.position);
+    if (!rightValue.ok) {
+      return rightValue;
+    }
     switch (expr.op) {
       case "<":
-        return { ok: true, value: left.value < right.value ? 1 : 0 };
+        return { ok: true, value: leftValue.value < rightValue.value ? 1 : 0 };
       case "<=":
-        return { ok: true, value: left.value <= right.value ? 1 : 0 };
+        return {
+          ok: true,
+          value: leftValue.value <= rightValue.value ? 1 : 0,
+        };
       case ">":
-        return { ok: true, value: left.value > right.value ? 1 : 0 };
+        return { ok: true, value: leftValue.value > rightValue.value ? 1 : 0 };
       case ">=":
-        return { ok: true, value: left.value >= right.value ? 1 : 0 };
+        return {
+          ok: true,
+          value: leftValue.value >= rightValue.value ? 1 : 0,
+        };
       case "==":
-        return { ok: true, value: left.value === right.value ? 1 : 0 };
+        return {
+          ok: true,
+          value: leftValue.value === rightValue.value ? 1 : 0,
+        };
       case "!=":
-        return { ok: true, value: left.value !== right.value ? 1 : 0 };
+        return {
+          ok: true,
+          value: leftValue.value !== rightValue.value ? 1 : 0,
+        };
     }
   }
   if (expr.kind === "logical_or") {
@@ -260,7 +371,11 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     if (!left.ok) {
       return left;
     }
-    if (left.value === 1) {
+    const leftValue = numberValue(left.value, expr.position);
+    if (!leftValue.ok) {
+      return leftValue;
+    }
+    if (leftValue.value === 1) {
       return { ok: true, value: 1 };
     }
     return evaluate(expr.right, env);
@@ -290,7 +405,11 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     if (!left.ok) {
       return left;
     }
-    if (left.value !== 1) {
+    const leftValue = numberValue(left.value, expr.position);
+    if (!leftValue.ok) {
+      return leftValue;
+    }
+    if (leftValue.value !== 1) {
       return { ok: true, value: 0 };
     }
     return evaluate(expr.right, env);
@@ -300,14 +419,18 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     if (!subject.ok) {
       return subject;
     }
+    const subjectValue = numberValue(subject.value, expr.position);
+    if (!subjectValue.ok) {
+      return subjectValue;
+    }
     for (const matchCase of expr.cases) {
       const pattern = matchCase.pattern;
       const matches =
         pattern.kind === "wildcard"
           ? true
           : pattern.kind === "int"
-            ? subject.value === pattern.value
-            : subject.value === (pattern.value ? 1 : 0);
+            ? subjectValue.value === pattern.value
+            : subjectValue.value === (pattern.value ? 1 : 0);
       if (matches) {
         return evaluate(matchCase.body, env);
       }
@@ -332,15 +455,23 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
   if (!right.ok) {
     return right;
   }
+  const leftValue = numberValue(left.value, expr.position);
+  if (!leftValue.ok) {
+    return leftValue;
+  }
+  const rightValue = numberValue(right.value, expr.position);
+  if (!rightValue.ok) {
+    return rightValue;
+  }
   switch (expr.op) {
     case "+":
-      return { ok: true, value: left.value + right.value };
+      return { ok: true, value: leftValue.value + rightValue.value };
     case "-":
-      return { ok: true, value: left.value - right.value };
+      return { ok: true, value: leftValue.value - rightValue.value };
     case "*":
-      return { ok: true, value: left.value * right.value };
+      return { ok: true, value: leftValue.value * rightValue.value };
     case "/":
-      if (right.value === 0) {
+      if (rightValue.value === 0) {
         return {
           ok: false,
           error: {
@@ -351,7 +482,10 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
           },
         };
       }
-      return { ok: true, value: Math.trunc(left.value / right.value) };
+      return {
+        ok: true,
+        value: Math.trunc(leftValue.value / rightValue.value),
+      };
   }
 }
 
@@ -366,12 +500,16 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
 function evaluateIf(
   expr: IfExpression,
   env: Env,
-): Result<number | undefined, TuffError> {
+): Result<Value | undefined, TuffError> {
   const condition = evaluate(expr.condition, env);
   if (!condition.ok) {
     return condition;
   }
-  if (condition.value === 1) {
+  const conditionValue = numberValue(condition.value, expr.position);
+  if (!conditionValue.ok) {
+    return conditionValue;
+  }
+  if (conditionValue.value === 1) {
     const thenBranch = evaluate(expr.thenBranch, env);
     if (!thenBranch.ok) {
       return thenBranch;
