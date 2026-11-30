@@ -311,6 +311,20 @@ function validateExpression(
     }
     return checkComparison(expr.op, left.value, right.value, expr.position);
   }
+  if (expr.kind === "type_check") {
+    const operand = validateExpression(expr.operand, bindings);
+    if (!operand.ok) {
+      return operand;
+    }
+    // The check is resolved here, where types are known: evaluation only
+    // reads this flag, so a boolean and an integer that share a numeric
+    // value can still be told apart.
+    expr.resolved =
+      expr.typeName === "Int"
+        ? operand.value === "int"
+        : operand.value === "bool";
+    return { ok: true, value: "bool" };
+  }
   if (expr.kind === "logical_or") {
     const left = validateExpression(expr.left, bindings);
     if (!left.ok) {

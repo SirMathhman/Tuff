@@ -19,6 +19,7 @@ export type {
   LogicalOr,
   Program,
   Statement,
+  TypeCheck,
   UnaryOp,
   VarRef,
 } from "./ast.ts";

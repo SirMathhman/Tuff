@@ -17,6 +17,7 @@ export interface Token {
     | "WHILE"
     | "MATCH"
     | "CASE"
+    | "IS"
     | "WILDCARD"
     | "ARROW"
     | "TRUE"
@@ -241,11 +242,13 @@ export function lex(source: string): Result<Token[], TuffError> {
                     ? "MATCH"
                     : word === "case"
                       ? "CASE"
-                      : word === "true"
-                        ? "TRUE"
-                        : word === "false"
-                          ? "FALSE"
-                          : "IDENT";
+                      : word === "is"
+                        ? "IS"
+                        : word === "true"
+                          ? "TRUE"
+                          : word === "false"
+                            ? "FALSE"
+                            : "IDENT";
       tokens.push({ type, value: word, position: start });
     } else {
       return {

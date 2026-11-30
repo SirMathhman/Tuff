@@ -184,6 +184,19 @@ export interface MatchExpression {
 }
 
 /**
+ * A type-check expression node.
+ *
+ * @purpose Tests whether an expression's static type is a named primitive (`Int` or `Bool`) and yields a boolean; the check is resolved during validation into `resolved`, so evaluation only reads that flag.
+ */
+export interface TypeCheck {
+  kind: "type_check";
+  operand: Expression;
+  typeName: "Int" | "Bool";
+  position: number;
+  resolved: boolean;
+}
+
+/**
  * A reference to a declared variable.
  *
  * @purpose Represents a use of a name bound by a {@link LetStatement}.
@@ -254,6 +267,7 @@ export type Expression =
   | UnaryOp
   | IfExpression
   | MatchExpression
+  | TypeCheck
   | VarRef
   | Block
   | AssignExpression;

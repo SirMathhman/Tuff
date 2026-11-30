@@ -103,6 +103,8 @@ export function describeToken(token: Token): string {
       return "'match'";
     case "CASE":
       return "'case'";
+    case "IS":
+      return "'is'";
     case "WILDCARD":
       return "'_'";
     case "ARROW":

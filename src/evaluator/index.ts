@@ -221,6 +221,16 @@ function evaluate(expr: Expression, env: Env): Result<number, TuffError> {
     }
     return { ok: true, value: -operand.value };
   }
+  if (expr.kind === "type_check") {
+    // The check was resolved during validation, where types are known; here
+    // we only evaluate the operand so its own errors still surface, then
+    // report the precomputed answer.
+    const operand = evaluate(expr.operand, env);
+    if (!operand.ok) {
+      return operand;
+    }
+    return { ok: true, value: expr.resolved ? 1 : 0 };
+  }
   if (expr.kind === "comparison") {
     const left = evaluate(expr.left, env);
     if (!left.ok) {

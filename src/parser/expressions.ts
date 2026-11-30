@@ -5,6 +5,7 @@ import {
   advance,
   comparisonOp,
   peek,
+  tokenValue,
   type Cursor,
   type ExprRule,
   type PrecedingOp,
@@ -87,13 +88,13 @@ export function parseAnd(
 }
 
 /**
- * Parses a relational expression: `not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, left-associative.
+ * Parses a relational expression: `not (('<' | '<=' | '>' | '>=' | '==' | '!=') not | 'is' ('Int' | 'Bool'))*`, left-associative.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this expression, for error messages.
  * @param parseNot - The tighter-level rule, used for each operand.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Combines negated expressions with comparison operators between arithmetic and logical operators.
+ * @purpose Combines negated expressions with comparison operators and the `is` type check between arithmetic and logical operators.
  */
 export function parseRelational(
   cursor: Cursor,
@@ -106,6 +107,34 @@ export function parseRelational(
   }
   while (true) {
     const opToken = peek(cursor);
+    if (opToken.type === "IS") {
+      advance(cursor);
+      const nameToken = peek(cursor);
+      const typeName = nameToken.type === "IDENT" ? tokenValue(nameToken) : "";
+      if (typeName !== "Int" && typeName !== "Bool") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a type name after 'is'",
+            position: nameToken.position,
+            hint: "name the type being checked: 'Int' or 'Bool'",
+          },
+        };
+      }
+      advance(cursor);
+      left = {
+        ok: true,
+        value: {
+          kind: "type_check",
+          operand: left.value,
+          typeName,
+          position: opToken.position,
+          resolved: false,
+        },
+      };
+      continue;
+    }
     const op = comparisonOp(opToken);
     if (op === null) {
       break;

@@ -804,4 +804,43 @@ describe("interpretTuff", () => {
       ),
     ).toEqual({ ok: true, value: 1 });
   });
+
+  test("checks an expression's static type with 'is'", () => {
+    expect(interpretTuff("true is Bool")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("false is Bool")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("1 is Int")).toEqual({ ok: true, value: 1 });
+    // A boolean and an integer share a numeric value, so the check must be
+    // resolved by type, not by value.
+    expect(interpretTuff("true is Int")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("1 is Bool")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("checks a variable's type with 'is'", () => {
+    expect(interpretTuff("let x = true; x is Bool")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(interpretTuff("let x = 5; x is Int")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("binds 'is' tighter than logical operators", () => {
+    // (true is Bool) && false -> false
+    expect(interpretTuff("true is Bool && false")).toEqual({
+      ok: true,
+      value: 0,
+    });
+    // (1 + 2) is Int -> true
+    expect(interpretTuff("1 + 2 is Int")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("returns an error when 'is' is followed by a non-type name", () => {
+    expect(interpretTuff("true is Foo")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 8: expected a type name after 'is' (name the type being checked: 'Int' or 'Bool')",
+    });
+  });
 });
