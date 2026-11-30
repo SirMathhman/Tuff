@@ -96,6 +96,46 @@ describe("interpretTuff", () => {
     });
   });
 
+  test("writes a struct field through a 'this' reference", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int } let mut p = P { x : 1 }; this.p.x = 2; this.p.x",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+  });
+
+  test("rejects a struct-field write through a 'this' reference when the binding is not mutable", () => {
+    expect(
+      interpretTuff(
+        "struct P { mut x : Int } let p = P { x : 1 }; this.p.x = 2; this.p.x",
+      ),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 52: variable 'p' is not mutable (declare it with 'let mut name = value' to allow its fields to be written)",
+    });
+  });
+
+  test("writes an array element through a 'this' reference", () => {
+    expect(
+      interpretTuff(
+        "let mut a : [Int; 3] = [1, 2, 3]; this.a[0] = 9; this.a[0]",
+      ),
+    ).toEqual({ ok: true, value: 9 });
+  });
+
+  test("rejects an array-element write through a 'this' reference when the binding is not mutable", () => {
+    expect(
+      interpretTuff(
+        "let a : [Int; 3] = [1, 2, 3]; this.a[0] = 9; this.a[0]",
+      ),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 36: variable 'a' is not mutable (declare it with 'let mut name = value' to allow its elements to be written)",
+    });
+  });
+
   test("interprets boolean literals as 1 and 0", () => {
     expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
     expect(interpretTuff("let x = false; x")).toEqual({ ok: true, value: 0 });

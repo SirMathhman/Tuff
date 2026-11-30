@@ -72,16 +72,19 @@ export function parseStatement(
     peekAt(cursor, 1).type === "DOT" &&
     peekAt(cursor, 2).type === "IDENT" &&
     (peekAt(cursor, 3).type === "EQ" ||
-      compoundOp(peekAt(cursor, 3)) !== null)
+      compoundOp(peekAt(cursor, 3)) !== null ||
+      peekAt(cursor, 3).type === "DOT" ||
+      peekAt(cursor, 3).type === "LBRACKET")
   ) {
-    // 'this' names the current scope, so 'this.x = value' assigns to the
-    // variable 'x': skip the 'this .' prefix and let the plain assignment
-    // parse handle the rest (target, operator, value, ';'). A bare 'this.x'
-    // read (no assignment operator) still falls through to the
+    // 'this' names the current scope, so a 'this.' write resolves through the
+    // named variable exactly as its read does: skip the 'this .' prefix and
+    // re-dispatch, so 'this.x = v', 'this.p.x = v', and 'this.a[0] = v'
+    // become plain, field, and element writes on the named variable. A bare
+    // 'this.x' read (no assignment-shaped chain) still falls through to the
     // trailing-expression parse.
     advance(cursor);
     advance(cursor);
-    return parseAssignStatement(cursor, parseOr);
+    return parseStatement(cursor, parseOr, parseBlock);
   }
   if (
     head.type === "IDENT" &&
