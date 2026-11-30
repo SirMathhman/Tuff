@@ -351,6 +351,16 @@ export interface VarRef {
 }
 
 /**
+ * A bare `this` expression.
+ *
+ * @purpose Evaluates to a snapshot of the variable bindings in scope at that point; a snapshot is read back by name through field access (`this.x` still desugars to a plain variable reference, so only the bare form produces a snapshot).
+ */
+export interface ScopeExpression {
+  kind: "scope";
+  position: number;
+}
+
+/**
  * A `let` binding statement.
  *
  * @purpose Binds a name to the value of an initializer expression; `mutable` bindings may later be reassigned, and an optional `annotation` names the expected type for the initializer to match.
@@ -414,6 +424,17 @@ export interface FunctionParam {
 }
 
 /**
+ * A function's own name used as its return type (`fn Stub() : Stub => ...`).
+ *
+ * @purpose Names the scope-snapshot value the function returns — the same value its bare `this` produces — so the return check compares against that shape instead of a primitive type name.
+ */
+export interface SelfReturnAnnotation {
+  kind: "self";
+  name: string;
+  position: number;
+}
+
+/**
  * A function definition statement.
  *
  * @purpose Binds a name to a function with typed parameters and an expression body; the body captures the environment it is defined in, and the declared return type constrains the body's inferred type.
@@ -422,7 +443,7 @@ export interface FunctionDef {
   kind: "fn";
   name: string;
   params: FunctionParam[];
-  returnType: TypeName;
+  returnType: TypeName | SelfReturnAnnotation;
   body: Expression;
   position: number;
 }
@@ -548,6 +569,7 @@ export type Expression =
   | MatchExpression
   | TypeCheck
   | VarRef
+  | ScopeExpression
   | ArrayLiteral
   | IndexExpression
   | FunctionCall

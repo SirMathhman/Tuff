@@ -14,7 +14,12 @@ import type { Result } from "../result.ts";
  *
  * @purpose Booleans and integers are plain numbers; arrays are number sequences; functions are closures; structs are field records. Validation confines arrays to array literals and indexing, so every other operator sees a number.
  */
-export type Value = number | number[] | FunctionValue | StructValue;
+export type Value =
+  | number
+  | number[]
+  | FunctionValue
+  | StructValue
+  | ScopeValue;
 
 /**
  * A function value: a body expression closed over its defining environment.
@@ -35,6 +40,16 @@ interface FunctionValue {
  */
 interface StructValue {
   kind: "struct";
+  fields: Map<string, Value>;
+}
+
+/**
+ * A scope-snapshot value: the bindings visible at a bare `this`.
+ *
+ * @purpose Carries each binding's value under its name (nearest scope wins) so field access can read it back; `kind` distinguishes it from a struct value, which is also a non-array object.
+ */
+interface ScopeValue {
+  kind: "scope";
   fields: Map<string, Value>;
 }
 
@@ -96,6 +111,28 @@ function envSet(env: Env, name: string, binding: Binding): void {
     scope = scope.parent;
   }
   (scope ?? env).bindings.set(name, binding);
+}
+
+/**
+ * Collects every binding visible from an environment into one snapshot.
+ *
+ * @param env - The environment to snapshot.
+ * @returns A map of each visible name to its value, with the nearest scope winning.
+ * @purpose Gives a bare `this` one place to flatten the scope chain into a readable record.
+ */
+function envSnapshot(env: Env): Map<string, Value> {
+  const fields = new Map<string, Value>();
+  let scope: Env | undefined = env;
+  while (scope !== undefined) {
+    for (const [name, binding] of scope.bindings) {
+      // Walk innermost-first and keep the first (nearest) occurrence.
+      if (!fields.has(name)) {
+        fields.set(name, binding.value);
+      }
+    }
+    scope = scope.parent;
+  }
+  return fields;
 }
 
 /**
@@ -442,6 +479,10 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     }
     return { ok: true, value: bound.value };
   }
+  if (expr.kind === "scope") {
+    // A bare 'this' snapshots every binding visible here, nearest scope first.
+    return { ok: true, value: { kind: "scope", fields: envSnapshot(env) } };
+  }
   if (expr.kind === "call") {
     const bound = envGet(env, expr.name);
     if (bound === undefined) {
@@ -574,11 +615,11 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     if (!target.ok) {
       return target;
     }
-    const structValue = target.value;
+    const record = target.value;
     if (
-      typeof structValue !== "object" ||
-      Array.isArray(structValue) ||
-      structValue.kind !== "struct"
+      typeof record !== "object" ||
+      Array.isArray(record) ||
+      (record.kind !== "struct" && record.kind !== "scope")
     ) {
       return {
         ok: false,
@@ -590,7 +631,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
         },
       };
     }
-    const fieldValue = structValue.fields.get(expr.field);
+    const fieldValue = record.fields.get(expr.field);
     if (fieldValue === undefined) {
       return {
         ok: false,

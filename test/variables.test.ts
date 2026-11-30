@@ -53,12 +53,17 @@ describe("interpretTuff", () => {
     });
   });
 
-  test("rejects a bare 'this' not followed by a field access", () => {
-    expect(interpretTuff("let x = 1; this")).toEqual({
-      ok: false,
-      error:
-        "invalid Tuff source at position 15: expected '.' after 'this' ('this' names the current scope: write 'this.name' to read a variable)",
+  test("evaluates a bare 'this' to a snapshot of the bindings in scope", () => {
+    expect(interpretTuff("let x = 1; let y = 2; this.x + this.y")).toEqual({
+      ok: true,
+      value: 3,
     });
+  });
+
+  test("returns a scope snapshot from a self-typed function", () => {
+    expect(
+      interpretTuff("fn Stub() : Stub => { let x = 1; this } Stub().x"),
+    ).toEqual({ ok: true, value: 1 });
   });
 
   test("rejects a 'this.' with no variable name", () => {

@@ -20,6 +20,7 @@ import { validateIndexAssign } from "./index-assign.ts";
 import {
   formatType,
   isArrayType,
+  isScopeType,
   isStructType,
   structError,
   typesEqual,
@@ -59,6 +60,11 @@ function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
   }
   if (isStructType(actual) && isStructType(expected)) {
     return actual.name === expected.name;
+  }
+  // A snapshot satisfies another only when both captured the same scope, so a
+  // field read through one sees exactly the bindings visible there.
+  if (isScopeType(actual) && isScopeType(expected)) {
+    return actual.bindings === expected.bindings;
   }
   if (actual === expected) {
     return true;
@@ -124,9 +130,15 @@ function validateProgram(
   // use a struct defined later in the same body.
   for (const statement of program.statements) {
     if (statement.kind === "fn") {
+      // A self return type names the scope snapshot the function returns, so
+      // calls yield the open-ended scope shape rather than a primitive.
+      const returnType =
+        typeof statement.returnType === "string"
+          ? typeNameToTuffType[statement.returnType]
+          : ({ kind: "scope", bindings } as TuffType);
       functions.set(statement.name, {
         params: statement.params.map((param) => typeNameToTuffType[param.type]),
-        returnType: typeNameToTuffType[statement.returnType],
+        returnType,
       });
     }
     if (statement.kind === "struct") {
@@ -251,6 +263,16 @@ function validateStatement(
         mutable: false,
       });
     }
+    // A self return type names the snapshot the body's bare 'this' produces;
+    // that snapshot captures the body's own binding table, so re-register the
+    // signature with it (the pre-pass only had the enclosing table) to make
+    // calls yield a scope whose members resolve against exactly these bindings.
+    if (typeof statement.returnType !== "string") {
+      functions.set(statement.name, {
+        params: statement.params.map((param) => typeNameToTuffType[param.type]),
+        returnType: { kind: "scope", bindings: paramBindings },
+      });
+    }
     const body = validateExpression(
       statement.body,
       paramBindings,
@@ -260,7 +282,13 @@ function validateStatement(
     if (!body.ok) {
       return body;
     }
-    const expected = typeNameToTuffType[statement.returnType];
+    // A self return type expects the scope snapshot the body's bare 'this'
+    // produces; that snapshot captures the body's own binding table (the
+    // parameters plus the enclosing scope), so the check compares against it.
+    const expected: TuffType =
+      typeof statement.returnType === "string"
+        ? typeNameToTuffType[statement.returnType]
+        : { kind: "scope", bindings: paramBindings };
     if (!typesSatisfy(body.value, expected)) {
       return typeMismatch(body.value, expected, statement.position, "return");
     }
@@ -479,6 +507,11 @@ export function validateExpression(
     }
     return { ok: true, value: bound.type };
   }
+  if (expr.kind === "scope") {
+    // A bare 'this' snapshots the bindings in scope; the type carries this
+    // table so a later field read resolves against exactly these bindings.
+    return { ok: true, value: { kind: "scope", bindings } };
+  }
   if (expr.kind === "call") {
     const signature = functions.get(expr.name);
     if (signature === undefined) {
@@ -673,6 +706,20 @@ export function validateExpression(
     );
     if (!target.ok) {
       return target;
+    }
+    if (isScopeType(target.value)) {
+      // A snapshot's members are the bindings that were in scope when it was
+      // taken, so a field reads back the binding's type from the table the
+      // snapshot captured — not the surrounding scope where the read happens.
+      const bound = target.value.bindings.get(expr.field);
+      if (bound === undefined) {
+        return structError(
+          `no variable '${expr.field}' in scope`,
+          expr.position,
+          "name a variable declared before the 'this' snapshot",
+        );
+      }
+      return { ok: true, value: bound.type };
     }
     if (!isStructType(target.value)) {
       return structError(

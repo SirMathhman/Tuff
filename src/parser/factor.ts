@@ -312,17 +312,16 @@ export function parseFactor(
       // 'this' names the current scope: 'this.x' reads the variable 'x' from
       // the enclosing environment, so it desugars to a plain variable
       // reference and reuses every existing resolution rule. A bare 'this'
-      // (not followed by '.name') is not a value on its own.
+      // (not followed by '.name') evaluates to a snapshot of the bindings in
+      // scope, readable back by name through field access.
       advance(cursor);
       const dot = peek(cursor);
       if (dot.type !== "DOT") {
         return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected '.' after 'this'",
-            position: dot.position,
-            hint: "'this' names the current scope: write 'this.name' to read a variable",
+          ok: true,
+          value: {
+            kind: "scope",
+            position: identPosition,
           },
         };
       }

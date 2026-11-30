@@ -25,11 +25,21 @@ interface StructType {
 }
 
 /**
+ * A scope-snapshot type: the value a bare `this` produces.
+ *
+ * @purpose Carries the binding table the snapshot was taken from so field access on it resolves against exactly those bindings rather than the surrounding scope; `bindings` is the table's identity, letting two snapshots compare by the scope they captured.
+ */
+interface ScopeType {
+  kind: "scope";
+  bindings: BindingTable;
+}
+
+/**
  * The value types Tuff distinguishes.
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
  */
-export type TuffType = PrimitiveTuffType | ArrayType | StructType;
+export type TuffType = PrimitiveTuffType | ArrayType | StructType | ScopeType;
 
 /**
  * Reports whether a type is an array type.
@@ -54,6 +64,17 @@ export function isStructType(type: TuffType): type is StructType {
 }
 
 /**
+ * Reports whether a type is a scope-snapshot type.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is a {@link ScopeType}.
+ * @purpose Narrows a {@link TuffType} to its scope form without repeating the shape test.
+ */
+export function isScopeType(type: TuffType): type is ScopeType {
+  return typeof type === "object" && type.kind === "scope";
+}
+
+/**
  * Renders a type for diagnostics.
  *
  * @param type - The type to render.
@@ -68,6 +89,9 @@ export function formatType(type: TuffType): string {
   }
   if (isStructType(type)) {
     return type.name;
+  }
+  if (isScopeType(type)) {
+    return "scope";
   }
   return type;
 }
@@ -90,6 +114,11 @@ export function typesEqual(left: TuffType, right: TuffType): boolean {
   // names are distinct types.
   if (isStructType(left) && isStructType(right)) {
     return left.name === right.name;
+  }
+  // Two snapshots agree only when they captured the same scope, so a field
+  // read through one sees exactly the bindings that were visible there.
+  if (isScopeType(left) && isScopeType(right)) {
+    return left.bindings === right.bindings;
   }
   return left === right;
 }

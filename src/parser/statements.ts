@@ -465,9 +465,20 @@ function parseFnStatement(
   }
   advance(cursor);
   const returnTypeToken = peek(cursor);
-  const returnType =
+  const returnTypeText =
     returnTypeToken.type === "IDENT" ? tokenValue(returnTypeToken) : "";
-  if (!isTypeName(returnType)) {
+  let returnType: FunctionDef["returnType"];
+  if (isTypeName(returnTypeText)) {
+    returnType = returnTypeText;
+  } else if (returnTypeText === tokenValue(name)) {
+    // A function may name itself as its return type: it then returns the
+    // scope snapshot its bare 'this' produces.
+    returnType = {
+      kind: "self",
+      name: tokenValue(name),
+      position: returnTypeToken.position,
+    };
+  } else {
     return {
       ok: false,
       error: {
@@ -496,19 +507,27 @@ function parseFnStatement(
   if (!body.ok) {
     return body;
   }
-  const semi = peek(cursor);
-  if (semi.type !== "SEMICOLON") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ';' after the function body",
-        position: semi.position,
-        hint: "end the function definition with ';'",
-      },
-    };
+  // A block body delimits itself with '}', so its terminating ';' is optional;
+  // an expression body still needs one to end the definition.
+  if (body.value.kind === "block") {
+    if (peek(cursor).type === "SEMICOLON") {
+      advance(cursor);
+    }
+  } else {
+    const semi = peek(cursor);
+    if (semi.type !== "SEMICOLON") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected ';' after the function body",
+          position: semi.position,
+          hint: "end the function definition with ';'",
+        },
+      };
+    }
+    advance(cursor);
   }
-  advance(cursor);
   return {
     ok: true,
     value: {
