@@ -260,4 +260,102 @@ describe("interpretTuff", () => {
       expect(validated.error.kind).toBe("validate");
     }
   });
+
+  test("writes a mutable array element and reads it back", () => {
+    expect(interpretTuff("let mut x = [0]; x[0] = 1; x[0]")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("updates an array element with a compound operator", () => {
+    expect(interpretTuff("let mut x = [0]; x[0] += 1; x[0]")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("writes an element of an array field through a chain", () => {
+    expect(
+      interpretTuff(
+        "struct A { xs : [Int; 3] } let mut a = A { xs : [1, 2, 3] }; a.xs[0] = 9; a.xs[0] + a.xs[1] + a.xs[2]",
+      ),
+    ).toEqual({ ok: true, value: 14 });
+  });
+
+  test("writes an array element inside a while body", () => {
+    expect(
+      interpretTuff(
+        "let mut x = [0, 0]; let mut i = 0; while (i < 2) { x[i] = i + 1; i += 1; } x[0] + x[1]",
+      ),
+    ).toEqual({ ok: true, value: 3 });
+  });
+
+  test("writes a captured array element from a function body", () => {
+    expect(
+      interpretTuff(
+        "let mut x = [0]; fn bump() : Int => { x[0] = 9; x[0] }; bump()",
+      ),
+    ).toEqual({ ok: true, value: 9 });
+  });
+
+  test("rejects an element write on a non-mutable binding", () => {
+    expect(interpretTuff("let x = [0]; x[0] = 1; x[0]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 14: variable 'x' is not mutable (declare it with 'let mut name = value' to allow its elements to be written)",
+    });
+    const validated = validateSource("let x = [0]; x[0] = 1; x[0]");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects an element write on a non-array target", () => {
+    expect(interpretTuff("let n = 5; n[0] = 1;")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 12: cannot write an element of int (only array values have elements that can be written)",
+    });
+    const validated = validateSource("let n = 5; n[0] = 1;");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects a non-integer index in an element write", () => {
+    expect(interpretTuff("let mut x = [0]; x[true] = 1; x[0]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 18: type mismatch: got bool, expected int (an array index must be an integer)",
+    });
+    const validated = validateSource("let mut x = [0]; x[true] = 1; x[0]");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects an element write whose value mismatches the element type", () => {
+    expect(interpretTuff("let mut x = [0]; x[0] = true; x[0]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 18: type mismatch: got bool, expected int (booleans cannot be used in arithmetic or assigned to integer variables)",
+    });
+    const validated = validateSource("let mut x = [0]; x[0] = true; x[0]");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects an out-of-bounds element write", () => {
+    expect(interpretTuff("let mut x = [0]; x[5] = 1; x[0]")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 18: array index out of bounds (use an index between 0 and one less than the array's length)",
+    });
+  });
 });

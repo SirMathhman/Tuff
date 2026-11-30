@@ -16,6 +16,7 @@ import { type TuffError } from "../errors.ts";
 import { isUnsignedInt, widenInt } from "../intwidth.ts";
 import type { Result } from "../result.ts";
 import { validateFieldAssign } from "./field-assign.ts";
+import { validateIndexAssign } from "./index-assign.ts";
 import {
   formatType,
   isArrayType,
@@ -377,6 +378,15 @@ function validateStatement(
   }
   if (statement.kind === "field_assign") {
     return validateFieldAssign(
+      statement,
+      bindings,
+      functions,
+      structs,
+      validateExpression,
+    );
+  }
+  if (statement.kind === "index_assign") {
+    return validateIndexAssign(
       statement,
       bindings,
       functions,

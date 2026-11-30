@@ -2,6 +2,7 @@ import type {
   Expression,
   FieldAssign,
   IfExpression,
+  IndexAssign,
   Program,
   Statement,
 } from "../ast.ts";
@@ -261,6 +262,9 @@ function evaluateStatement(
   if (statement.kind === "field_assign") {
     return evaluateFieldAssign(statement, env);
   }
+  if (statement.kind === "index_assign") {
+    return evaluateIndexAssign(statement, env);
+  }
   const assigned = evaluate(statement.value, env);
   if (!assigned.ok) {
     return assigned;
@@ -343,6 +347,68 @@ function evaluateFieldAssign(
     };
   }
   holder.fields.set(statement.field, assigned.value);
+  return assigned;
+}
+
+/**
+ * Evaluates an index-assignment statement: walks the target chain to the
+ * array holding the element, then stores the assigned value at the index.
+ *
+ * @param statement - The index-assignment statement to evaluate.
+ * @param env - The variable environment used to resolve the target's base name.
+ * @returns The assigned value on success, or an eval diagnostic for a non-array target or an out-of-bounds index — defensive re-checks of rules validation already enforced.
+ * @purpose Gives array-element writes one rule shared by the program body and a while loop's body, mirroring the field-assignment rule.
+ */
+function evaluateIndexAssign(
+  statement: IndexAssign,
+  env: Env,
+): Result<Value, TuffError> {
+  const assigned = evaluate(statement.value, env);
+  if (!assigned.ok) {
+    return assigned;
+  }
+  // The target is the array holding the assigned element: a variable for
+  // `x[0]`, a nested access such as `o.arr` for `o.arr[0]`.
+  const holderResult = evaluate(statement.target, env);
+  if (!holderResult.ok) {
+    return holderResult;
+  }
+  const holder = holderResult.value;
+  if (!Array.isArray(holder)) {
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: "cannot write an element of a non-array",
+        position: statement.position,
+        hint: "only arrays have elements that can be written",
+      },
+    };
+  }
+  const index = evaluate(statement.index, env);
+  if (!index.ok) {
+    return index;
+  }
+  const offset = numberValue(index.value, statement.position);
+  if (!offset.ok) {
+    return offset;
+  }
+  if (offset.value < 0 || offset.value >= holder.length) {
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: "array index out of bounds",
+        position: statement.position,
+        hint: "use an index between 0 and one less than the array's length",
+      },
+    };
+  }
+  const element = numberValue(assigned.value, statement.position);
+  if (!element.ok) {
+    return element;
+  }
+  holder[offset.value] = element.value;
   return assigned;
 }
 

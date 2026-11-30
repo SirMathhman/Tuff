@@ -20,6 +20,10 @@ import {
   parseFieldAssignStatement,
 } from "./field-assign.ts";
 import {
+  isIndexAssignStart,
+  parseIndexAssignStatement,
+} from "./index-assign.ts";
+import {
   advance,
   compoundOp,
   describeToken,
@@ -68,6 +72,9 @@ export function parseStatement(
     isFieldAssignStart(cursor)
   ) {
     return parseFieldAssignStatement(cursor, parseOr);
+  }
+  if (head.type === "IDENT" && isIndexAssignStart(cursor)) {
+    return parseIndexAssignStatement(cursor, parseOr);
   }
   if (head.type === "LBRACE" && isStatementBlock(cursor)) {
     return parseBlock(cursor);

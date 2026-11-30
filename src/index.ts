@@ -16,6 +16,7 @@ export type {
   Expression,
   FieldAssign,
   IfExpression,
+  IndexAssign,
   IndexExpression,
   IntLiteral,
   LetStatement,

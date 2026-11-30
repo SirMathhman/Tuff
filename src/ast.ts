@@ -390,6 +390,19 @@ export interface FieldAssign {
 }
 
 /**
+ * An index-assignment statement.
+ *
+ * @purpose Writes one element of an array value (`x[0] = 1`, `o.arr[1] = 2`); the target is the array-holding expression and the index names the slot to write, and the value must match the array's element type.
+ */
+export interface IndexAssign {
+  kind: "index_assign";
+  target: Expression;
+  index: Expression;
+  value: Expression;
+  position: number;
+}
+
+/**
  * A named parameter of a function definition.
  *
  * @purpose Pairs a parameter name with its required type annotation so calls can be checked argument-by-argument.
@@ -423,6 +436,7 @@ export type Statement =
   | LetStatement
   | AssignExpression
   | FieldAssign
+  | IndexAssign
   | Block
   | IfExpression
   | WhileStatement
