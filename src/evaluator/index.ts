@@ -5,9 +5,9 @@ import type { Result } from "../result.ts";
 /**
  * A runtime value Tuff can hold.
  *
- * @purpose Booleans and integers are plain numbers; arrays are number sequences; functions are closures. Validation confines arrays to array literals and indexing, so every other operator sees a number.
+ * @purpose Booleans and integers are plain numbers; arrays are number sequences; functions are closures; structs are field records. Validation confines arrays to array literals and indexing, so every other operator sees a number.
  */
-export type Value = number | number[] | FunctionValue;
+export type Value = number | number[] | FunctionValue | StructValue;
 
 /**
  * A function value: a body expression closed over its defining environment.
@@ -15,9 +15,20 @@ export type Value = number | number[] | FunctionValue;
  * @purpose Carries the parameters' names and the body so a call can bind arguments in a child scope that falls back to the captured environment, letting closures see later mutations of captured bindings.
  */
 interface FunctionValue {
+  kind: "function";
   params: string[];
   body: Expression;
   env: Env;
+}
+
+/**
+ * A struct value: a record of field values.
+ *
+ * @purpose Carries each field's value under its name so field access can read it; `kind` distinguishes it from a function value, which is also a non-array object.
+ */
+interface StructValue {
+  kind: "struct";
+  fields: Map<string, Value>;
 }
 
 /**
@@ -104,6 +115,17 @@ function numberValue(
     };
   }
   if (typeof value === "object") {
+    if (value.kind === "struct") {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: "a struct reached a numeric operator",
+          position,
+          hint: "read a struct's fields with '.' before using them in arithmetic",
+        },
+      };
+    }
     return {
       ok: false,
       error: {
@@ -196,12 +218,18 @@ function evaluateStatement(
     // of captured bindings are visible when the function is called.
     envSet(env, statement.name, {
       value: {
+        kind: "function",
         params: statement.params.map((param) => param.name),
         body: statement.body,
         env,
       },
       mutable: false,
     });
+    return { ok: true, value: undefined };
+  }
+  if (statement.kind === "struct") {
+    // A struct declaration has no runtime effect; its name is resolved
+    // statically by validation, so evaluation simply skips it.
     return { ok: true, value: undefined };
   }
   if (statement.kind === "if") {
@@ -298,11 +326,16 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
         },
       };
     }
-    // A function value is a non-array object; a number or array here means a
-    // variable shadows the function name at runtime, which validation cannot
-    // see because it tracks functions and variables in separate tables.
+    // A function value carries kind "function"; a number, array, or struct
+    // here means a variable shadows the function name at runtime, which
+    // validation cannot see because it tracks functions and variables in
+    // separate tables.
     const callee = bound.value;
-    if (typeof callee !== "object" || Array.isArray(callee)) {
+    if (
+      typeof callee !== "object" ||
+      Array.isArray(callee) ||
+      callee.kind !== "function"
+    ) {
       return {
         ok: false,
         error: {
@@ -393,6 +426,54 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     // The bounds check above guarantees this index is valid.
     const element = target.value[offset.value]!;
     return { ok: true, value: element };
+  }
+  if (expr.kind === "struct_literal") {
+    // Validation already checked that every field appears exactly once with a
+    // matching type; here we only build the record.
+    const fields = new Map<string, Value>();
+    for (const field of expr.fields) {
+      const value = evaluate(field.value, env);
+      if (!value.ok) {
+        return value;
+      }
+      fields.set(field.name, value.value);
+    }
+    return { ok: true, value: { kind: "struct", fields } };
+  }
+  if (expr.kind === "field") {
+    const target = evaluate(expr.target, env);
+    if (!target.ok) {
+      return target;
+    }
+    const structValue = target.value;
+    if (
+      typeof structValue !== "object" ||
+      Array.isArray(structValue) ||
+      structValue.kind !== "struct"
+    ) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: "cannot read a field from a non-struct",
+          position: expr.position,
+          hint: "only struct values have fields",
+        },
+      };
+    }
+    const fieldValue = structValue.fields.get(expr.field);
+    if (fieldValue === undefined) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: `struct has no field '${expr.field}'`,
+          position: expr.position,
+          hint: "name a field declared on the struct",
+        },
+      };
+    }
+    return { ok: true, value: fieldValue };
   }
   if (expr.kind === "assign") {
     const value = evaluate(expr.value, env);

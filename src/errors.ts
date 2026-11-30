@@ -58,6 +58,9 @@ export function typeMismatchHint(expected: string, context?: string): string {
     if (context === "array element") {
       return "every element of an array literal must share a type";
     }
+    if (context === "struct field") {
+      return "each field's value must satisfy its declared type";
+    }
     if (context === "index target") {
       return "only arrays may be indexed";
     }

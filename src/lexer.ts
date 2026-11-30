@@ -15,6 +15,7 @@ export interface Token {
     | "LET"
     | "MUT"
     | "FN"
+    | "STRUCT"
     | "IF"
     | "ELSE"
     | "WHILE"
@@ -53,6 +54,7 @@ export interface Token {
     | "LBRACKET"
     | "RBRACKET"
     | "COMMA"
+    | "DOT"
     | "EOF";
   value?: string;
   /** A fixed-width integer suffix (`U8`, `I16`, ...) on an INT token. */
@@ -140,6 +142,9 @@ export function lex(source: string): Result<Token[], TuffError> {
       i += 1;
     } else if (ch === ",") {
       tokens.push({ type: "COMMA", position: i });
+      i += 1;
+    } else if (ch === ".") {
+      tokens.push({ type: "DOT", position: i });
       i += 1;
     } else if (ch === "|") {
       if (i + 1 < source.length && source[i + 1] === "|") {
@@ -276,23 +281,25 @@ export function lex(source: string): Result<Token[], TuffError> {
             ? "MUT"
             : word === "fn"
               ? "FN"
-              : word === "if"
-                ? "IF"
-                : word === "else"
-                  ? "ELSE"
-                  : word === "while"
-                    ? "WHILE"
-                    : word === "match"
-                      ? "MATCH"
-                      : word === "case"
-                        ? "CASE"
-                        : word === "is"
-                          ? "IS"
-                          : word === "true"
-                            ? "TRUE"
-                            : word === "false"
-                              ? "FALSE"
-                              : "IDENT";
+              : word === "struct"
+                ? "STRUCT"
+                : word === "if"
+                  ? "IF"
+                  : word === "else"
+                    ? "ELSE"
+                    : word === "while"
+                      ? "WHILE"
+                      : word === "match"
+                        ? "MATCH"
+                        : word === "case"
+                          ? "CASE"
+                          : word === "is"
+                            ? "IS"
+                            : word === "true"
+                              ? "TRUE"
+                              : word === "false"
+                                ? "FALSE"
+                                : "IDENT";
       tokens.push({ type, value: word, position: start });
     } else {
       return {
@@ -301,7 +308,7 @@ export function lex(source: string): Result<Token[], TuffError> {
           kind: "lex",
           message: `unexpected character ${JSON.stringify(ch)}`,
           position: i,
-          hint: "use only digits, letters, + - * / = : ; , [ ] ( ) { } and whitespace",
+          hint: "use only digits, letters, + - * / = : ; , . [ ] ( ) { } and whitespace",
         },
       };
     }

@@ -8,6 +8,8 @@ import type {
   MatchCase,
   MatchPattern,
   Statement,
+  StructDef,
+  StructField,
   WhileStatement,
 } from "../ast.ts";
 import { isTypeName, type TypeAnnotation } from "../ast.ts";
@@ -74,7 +76,224 @@ export function parseStatement(
   if (head.type === "FN") {
     return parseFnStatement(cursor, parseOr);
   }
+  if (head.type === "STRUCT") {
+    return parseStructStatement(cursor);
+  }
   return { ok: true, value: null };
+}
+
+/**
+ * Parses a type annotation: `':' ('[Element; Length]' | TypeName)`, where a
+ * type name may also be a user-defined struct name.
+ *
+ * @param cursor - The shared token cursor positioned on the `:`.
+ * @returns The parsed annotation, or a parse diagnostic.
+ * @purpose Shared by let statements and struct fields so the annotation grammar cannot drift between the two.
+ */
+function parseTypeAnnotation(
+  cursor: Cursor,
+): Result<TypeAnnotation, TuffError> {
+  advance(cursor);
+  const head = peek(cursor);
+  if (head.type === "LBRACKET") {
+    advance(cursor);
+    const elementToken = peek(cursor);
+    const elementName =
+      elementToken.type === "IDENT" ? tokenValue(elementToken) : "";
+    if (!isTypeName(elementName)) {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected a type name after ':'",
+          position: elementToken.position,
+          hint: "name the expected type: 'Int' or 'Bool'",
+        },
+      };
+    }
+    advance(cursor);
+    const semi = peek(cursor);
+    if (semi.type !== "SEMICOLON") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: `expected ';' after the element type, found ${describeToken(semi)}`,
+          position: semi.position,
+          hint: "separate the element type and length with ';'",
+        },
+      };
+    }
+    advance(cursor);
+    const lengthToken = peek(cursor);
+    if (lengthToken.type !== "INT") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: `expected an integer length, found ${describeToken(lengthToken)}`,
+          position: lengthToken.position,
+          hint: "give the array's declared length as a non-negative integer",
+        },
+      };
+    }
+    const length = Number(tokenValue(lengthToken));
+    if (length === 0) {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "array length must be at least 1",
+          position: lengthToken.position,
+          hint: "declare a length of one or more elements",
+        },
+      };
+    }
+    advance(cursor);
+    const close = peek(cursor);
+    if (close.type !== "RBRACKET") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: `expected ']' after the array length, found ${describeToken(close)}`,
+          position: close.position,
+          hint: "close the array annotation with ']'",
+        },
+      };
+    }
+    advance(cursor);
+    return { ok: true, value: { element: elementName, length } };
+  }
+  const nameToken = head;
+  if (nameToken.type !== "IDENT") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected a type name after ':'",
+        position: nameToken.position,
+        hint: "name the expected type: 'Int' or 'Bool'",
+      },
+    };
+  }
+  const name = tokenValue(nameToken);
+  advance(cursor);
+  // A primitive name stays a plain type name; any other name is treated as a
+  // struct name, which validation resolves against the struct table.
+  return {
+    ok: true,
+    value: isTypeName(name)
+      ? name
+      : { kind: "struct", name, position: nameToken.position },
+  };
+}
+
+/**
+ * Parses a struct definition statement:
+ * `'struct' IDENT '{' field (',' field)* '}'`, where each field is
+ * `IDENT ':' TypeName`.
+ *
+ * @param cursor - The shared token cursor positioned on the `struct` keyword.
+ * @returns The parsed struct definition, or a parse diagnostic.
+ * @purpose Declares a named struct with typed fields; every field requires a type annotation.
+ */
+function parseStructStatement(cursor: Cursor): Result<StructDef, TuffError> {
+  const structToken = peek(cursor);
+  advance(cursor);
+  const name = peek(cursor);
+  if (name.type !== "IDENT") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected a struct name after 'struct'",
+        position: name.position,
+        hint: "give the struct a name made of letters, digits, and underscores",
+      },
+    };
+  }
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LBRACE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '{' after the struct name",
+        position: open.position,
+        hint: "wrap the field list in braces: 'struct Point { x : Int, y : Int }'",
+      },
+    };
+  }
+  advance(cursor);
+  const fields: StructField[] = [];
+  if (peek(cursor).type !== "RBRACE") {
+    for (;;) {
+      const fieldName = peek(cursor);
+      if (fieldName.type !== "IDENT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a field name",
+            position: fieldName.position,
+            hint: "name each field before its type annotation",
+          },
+        };
+      }
+      advance(cursor);
+      const colon = peek(cursor);
+      if (colon.type !== "COLON") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected ':' after the field name",
+            position: colon.position,
+            hint: "annotate the field's type: 'x : Int'",
+          },
+        };
+      }
+      const annotation = parseTypeAnnotation(cursor);
+      if (!annotation.ok) {
+        return annotation;
+      }
+      fields.push({
+        name: tokenValue(fieldName),
+        type: annotation.value,
+        position: fieldName.position,
+      });
+      const sep = peek(cursor);
+      if (sep.type === "COMMA") {
+        advance(cursor);
+        continue;
+      }
+      break;
+    }
+  }
+  const close = peek(cursor);
+  if (close.type !== "RBRACE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '}' after the last field",
+        position: close.position,
+        hint: "close the struct definition with '}'",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "struct",
+      name: tokenValue(name),
+      fields,
+      position: structToken.position,
+    },
+  };
 }
 
 /**
@@ -291,96 +510,14 @@ function parseLetStatement(
     };
   }
   advance(cursor);
-  // An optional type annotation: `name : Int`, `name : Bool`, or `name : [Element; Length]`.
+  // An optional type annotation: `name : Int`, `name : Bool`, `name : [Element; Length]`, or `name : Point`.
   let annotation: TypeAnnotation | null = null;
   if (peek(cursor).type === "COLON") {
-    advance(cursor);
-    const head = peek(cursor);
-    if (head.type === "LBRACKET") {
-      advance(cursor);
-      const elementToken = peek(cursor);
-      const elementName =
-        elementToken.type === "IDENT" ? tokenValue(elementToken) : "";
-      if (!isTypeName(elementName)) {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected a type name after ':'",
-            position: elementToken.position,
-            hint: "name the expected type: 'Int' or 'Bool'",
-          },
-        };
-      }
-      advance(cursor);
-      const semi = peek(cursor);
-      if (semi.type !== "SEMICOLON") {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: `expected ';' after the element type, found ${describeToken(semi)}`,
-            position: semi.position,
-            hint: "separate the element type and length with ';'",
-          },
-        };
-      }
-      advance(cursor);
-      const lengthToken = peek(cursor);
-      if (lengthToken.type !== "INT") {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: `expected an integer length, found ${describeToken(lengthToken)}`,
-            position: lengthToken.position,
-            hint: "give the array's declared length as a non-negative integer",
-          },
-        };
-      }
-      const length = Number(tokenValue(lengthToken));
-      if (length === 0) {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "array length must be at least 1",
-            position: lengthToken.position,
-            hint: "declare a length of one or more elements",
-          },
-        };
-      }
-      advance(cursor);
-      const close = peek(cursor);
-      if (close.type !== "RBRACKET") {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: `expected ']' after the array length, found ${describeToken(close)}`,
-            position: close.position,
-            hint: "close the array annotation with ']'",
-          },
-        };
-      }
-      advance(cursor);
-      annotation = { element: elementName, length };
-    } else {
-      const typeName = head.type === "IDENT" ? tokenValue(head) : "";
-      if (!isTypeName(typeName)) {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected a type name after ':'",
-            position: head.position,
-            hint: "name the expected type: 'Int' or 'Bool'",
-          },
-        };
-      }
-      annotation = typeName;
-      advance(cursor);
+    const parsed = parseTypeAnnotation(cursor);
+    if (!parsed.ok) {
+      return parsed;
     }
+    annotation = parsed.value;
   }
   const eq = peek(cursor);
   if (eq.type !== "EQ") {

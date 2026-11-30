@@ -1,6 +1,13 @@
-import type { Block, Expression, Program, Statement } from "../ast.ts";
+import type {
+  Block,
+  Expression,
+  Program,
+  Statement,
+  StructDef,
+} from "../ast.ts";
 import type { CompOp } from "../ast.ts";
 import {
+  isTypeName,
   typeNameToTuffType,
   type PrimitiveTuffType,
   type TypeAnnotation,
@@ -22,11 +29,21 @@ interface ArrayType {
 }
 
 /**
+ * A struct type: a named user-defined record.
+ *
+ * @purpose Carries a struct's name so references, literals, and annotations can be compared by identity; the fields themselves live in the struct table.
+ */
+interface StructType {
+  kind: "struct";
+  name: string;
+}
+
+/**
  * The value types Tuff distinguishes.
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
  */
-type TuffType = PrimitiveTuffType | ArrayType;
+type TuffType = PrimitiveTuffType | ArrayType | StructType;
 
 /**
  * Reports whether a type is an array type.
@@ -36,7 +53,18 @@ type TuffType = PrimitiveTuffType | ArrayType;
  * @purpose Narrows a {@link TuffType} to its array form without repeating the shape test.
  */
 function isArrayType(type: TuffType): type is ArrayType {
-  return typeof type === "object";
+  return typeof type === "object" && type.kind === "array";
+}
+
+/**
+ * Reports whether a type is a struct type.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is a {@link StructType}.
+ * @purpose Narrows a {@link TuffType} to its struct form without repeating the shape test.
+ */
+function isStructType(type: TuffType): type is StructType {
+  return typeof type === "object" && type.kind === "struct";
 }
 
 /**
@@ -47,7 +75,7 @@ function isArrayType(type: TuffType): type is ArrayType {
  * @purpose Lets arithmetic, ordering comparisons, and indexing accept every integer width, not just plain `int`.
  */
 function isIntType(type: TuffType): type is PrimitiveTuffType {
-  return !isArrayType(type) && type !== "bool";
+  return typeof type === "string" && type !== "bool";
 }
 
 /**
@@ -58,12 +86,15 @@ function isIntType(type: TuffType): type is PrimitiveTuffType {
  * @purpose Gives error messages a readable name for every type, including nested arrays.
  */
 function formatType(type: TuffType): string {
-  if (!isArrayType(type)) {
-    return type;
+  if (isArrayType(type)) {
+    return type.length !== undefined
+      ? `array<${formatType(type.element)}, ${type.length}>`
+      : `array<${formatType(type.element)}>`;
   }
-  return type.length !== undefined
-    ? `array<${formatType(type.element)}, ${type.length}>`
-    : `array<${formatType(type.element)}>`;
+  if (isStructType(type)) {
+    return type.name;
+  }
+  return type;
 }
 
 /**
@@ -79,6 +110,11 @@ function typesEqual(left: TuffType, right: TuffType): boolean {
     return (
       left.length === right.length && typesEqual(left.element, right.element)
     );
+  }
+  // Structs compare by name: two structs with identical fields but different
+  // names are distinct types.
+  if (isStructType(left) && isStructType(right)) {
+    return left.name === right.name;
   }
   return left === right;
 }
@@ -99,6 +135,9 @@ function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
       actual.length === expected.length;
     return lengthsMatch && typesSatisfy(actual.element, expected.element);
   }
+  if (isStructType(actual) && isStructType(expected)) {
+    return actual.name === expected.name;
+  }
   if (actual === expected) {
     return true;
   }
@@ -114,13 +153,17 @@ function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
  * @purpose Gives the let check one place to turn either annotation form into a comparable type.
  */
 function annotationToTuffType(annotation: TypeAnnotation): TuffType {
-  return typeof annotation === "string"
-    ? typeNameToTuffType[annotation]
-    : {
-        kind: "array",
-        element: typeNameToTuffType[annotation.element],
-        length: annotation.length,
-      };
+  if (typeof annotation === "string") {
+    return typeNameToTuffType[annotation];
+  }
+  if ("element" in annotation) {
+    return {
+      kind: "array",
+      element: typeNameToTuffType[annotation.element],
+      length: annotation.length,
+    };
+  }
+  return { kind: "struct", name: annotation.name };
 }
 
 /**
@@ -158,6 +201,22 @@ interface FunctionSignature {
 type FunctionTable = Map<string, FunctionSignature>;
 
 /**
+ * A struct's fields as seen by literals and annotations.
+ *
+ * @purpose Carries each field's type so a literal can be checked field-by-field and a field access can yield its type.
+ */
+interface StructSignature {
+  fields: Map<string, TuffType>;
+}
+
+/**
+ * The struct table during validation.
+ *
+ * @purpose Maps struct names to their fields; collected in a pre-pass over every statement so a body may use a struct defined later in the same body.
+ */
+type StructTable = Map<string, StructSignature>;
+
+/**
  * Validates a parsed program: every variable reference and assignment target must be declared beforehand and mutable when assigned, and every expression must respect the type rules.
  *
  * @param program - The program to validate.
@@ -165,7 +224,7 @@ type FunctionTable = Map<string, FunctionSignature>;
  * @purpose Catches name-related and type errors statically, before evaluation executes any arithmetic.
  */
 export function validate(program: Program): Result<Program, TuffError> {
-  const result = validateProgram(program, new Map(), new Map());
+  const result = validateProgram(program, new Map(), new Map(), new Map());
   if (!result.ok) {
     return result;
   }
@@ -185,10 +244,12 @@ function validateProgram(
   program: Program,
   bindings: BindingTable,
   functions: FunctionTable,
+  structs: StructTable,
 ): Result<TuffType | undefined, TuffError> {
-  // A pre-pass registers every function signature before any statement is
-  // validated, so a body may call its own function (recursion) or one
-  // defined later in the same body (forward call).
+  // A pre-pass registers every function signature and struct definition
+  // before any statement is validated, so a body may call its own function
+  // (recursion) or one defined later in the same body (forward call), and
+  // use a struct defined later in the same body.
   for (const statement of program.statements) {
     if (statement.kind === "fn") {
       functions.set(statement.name, {
@@ -196,17 +257,52 @@ function validateProgram(
         returnType: typeNameToTuffType[statement.returnType],
       });
     }
+    if (statement.kind === "struct") {
+      registerStruct(statement, structs);
+    }
   }
   for (const statement of program.statements) {
-    const result = validateStatement(statement, bindings, functions);
+    const result = validateStatement(statement, bindings, functions, structs);
     if (!result.ok) {
       return result;
     }
   }
   if (program.tail !== null) {
-    return validateExpression(program.tail, bindings, functions);
+    return validateExpression(program.tail, bindings, functions, structs);
   }
   return { ok: true, value: undefined };
+}
+
+/**
+ * Registers a struct definition in the struct table, resolving each field's
+ * annotation to its inferred type.
+ *
+ * @param statement - The struct definition to register.
+ * @param structs - The struct table to add it to.
+ * @purpose Gives literals, annotations, and `is` checks one place to look up a struct's fields.
+ */
+function registerStruct(statement: StructDef, structs: StructTable): void {
+  const fields = new Map<string, TuffType>();
+  for (const field of statement.fields) {
+    fields.set(field.name, annotationToTuffType(field.type));
+  }
+  structs.set(statement.name, { fields });
+}
+
+/**
+ * Builds a validate diagnostic for a struct-related rule.
+ *
+ * @param message - The diagnostic message.
+ * @param position - The source position the diagnostic points at.
+ * @param hint - The hint shown under the message.
+ * @purpose Keeps the struct literal, field access, and annotation checks' error shapes identical.
+ */
+function structError(
+  message: string,
+  position: number,
+  hint: string,
+): ErrResult<TuffError> {
+  return { ok: false, error: { kind: "validate", message, position, hint } };
 }
 
 /**
@@ -222,12 +318,20 @@ function validateStatement(
   statement: Statement,
   bindings: BindingTable,
   functions: FunctionTable,
+  structs: StructTable,
 ): Result<TuffType | undefined, TuffError> {
+  if (statement.kind === "struct") {
+    // The definition was registered by the pre-pass; declaring it here again
+    // is a no-op that keeps the table consistent for nested bodies.
+    registerStruct(statement, structs);
+    return { ok: true, value: undefined };
+  }
   if (statement.kind === "let") {
     const initializer = validateExpression(
       statement.initializer,
       bindings,
       functions,
+      structs,
     );
     if (!initializer.ok) {
       return initializer;
@@ -235,6 +339,19 @@ function validateStatement(
     // An annotation is a static constraint: the initializer must match it, and the binding takes the annotated type so a declared length travels with the name.
     let boundType = initializer.value;
     if (statement.annotation !== null) {
+      // A struct annotation names a user-defined struct; an unknown name is
+      // reported where the name appears, matching the primitive-name wording.
+      if (
+        typeof statement.annotation !== "string" &&
+        !("element" in statement.annotation) &&
+        !structs.has(statement.annotation.name)
+      ) {
+        return structError(
+          "expected a type name after ':'",
+          statement.annotation.position,
+          "name the expected type: 'Int' or 'Bool'",
+        );
+      }
       const expected = annotationToTuffType(statement.annotation);
       if (!typesSatisfy(initializer.value, expected)) {
         return typeMismatch(
@@ -257,6 +374,7 @@ function validateStatement(
       { statements: statement.statements, tail: statement.tail },
       bindings,
       functions,
+      structs,
     );
     if (!body.ok) {
       return body;
@@ -274,7 +392,12 @@ function validateStatement(
         mutable: false,
       });
     }
-    const body = validateExpression(statement.body, paramBindings, functions);
+    const body = validateExpression(
+      statement.body,
+      paramBindings,
+      functions,
+      structs,
+    );
     if (!body.ok) {
       return body;
     }
@@ -298,6 +421,7 @@ function validateStatement(
         statement.condition,
         bindings,
         functions,
+        structs,
       );
       if (!condition.ok) {
         return condition;
@@ -312,16 +436,26 @@ function validateStatement(
       }
       const thenBranch =
         statement.thenBranch.kind === "block"
-          ? validateBlockBody(statement.thenBranch, bindings, functions)
-          : validateExpression(statement.thenBranch, bindings, functions);
+          ? validateBlockBody(
+              statement.thenBranch,
+              bindings,
+              functions,
+              structs,
+            )
+          : validateExpression(
+              statement.thenBranch,
+              bindings,
+              functions,
+              structs,
+            );
       if (!thenBranch.ok) {
         return thenBranch;
       }
       if (elseBranch !== null) {
         const validatedElse =
           elseBranch.kind === "block"
-            ? validateBlockBody(elseBranch, bindings, functions)
-            : validateExpression(elseBranch, bindings, functions);
+            ? validateBlockBody(elseBranch, bindings, functions, structs)
+            : validateExpression(elseBranch, bindings, functions, structs);
         if (!validatedElse.ok) {
           return validatedElse;
         }
@@ -352,13 +486,14 @@ function validateStatement(
         },
       };
     }
-    return validateExpression(statement, bindings, functions);
+    return validateExpression(statement, bindings, functions, structs);
   }
   if (statement.kind === "while") {
     const condition = validateExpression(
       statement.condition,
       bindings,
       functions,
+      structs,
     );
     if (!condition.ok) {
       return condition;
@@ -371,13 +506,23 @@ function validateStatement(
         "while condition",
       );
     }
-    const body = validateStatement(statement.body, bindings, functions);
+    const body = validateStatement(
+      statement.body,
+      bindings,
+      functions,
+      structs,
+    );
     if (!body.ok) {
       return body;
     }
     return { ok: true, value: undefined };
   }
-  const value = validateExpression(statement.value, bindings, functions);
+  const value = validateExpression(
+    statement.value,
+    bindings,
+    functions,
+    structs,
+  );
   if (!value.ok) {
     return value;
   }
@@ -406,11 +551,13 @@ function validateBlockBody(
   block: Block,
   bindings: BindingTable,
   functions: FunctionTable,
+  structs: StructTable,
 ): Result<TuffType | undefined, TuffError> {
   return validateProgram(
     { statements: block.statements, tail: block.tail },
     bindings,
     functions,
+    structs,
   );
 }
 
@@ -420,6 +567,7 @@ function validateBlockBody(
  * @param expr - The expression to validate.
  * @param bindings - The bindings visible at this point.
  * @param functions - The signatures of functions in scope, for call checks.
+ * @param structs - The definitions of structs in scope, for literals, field access, and `is` checks.
  * @returns The inferred type on success, or the first validate diagnostic found.
  * @purpose Walks the AST without computing values, checking references, assignment targets, and type rules.
  */
@@ -427,6 +575,7 @@ function validateExpression(
   expr: Expression,
   bindings: BindingTable,
   functions: FunctionTable,
+  structs: StructTable,
 ): Result<TuffType, TuffError> {
   if (expr.kind === "int") {
     // A suffixed literal carries its width; a plain literal is plain int.
@@ -478,7 +627,12 @@ function validateExpression(
       };
     }
     for (let i = 0; i < expr.args.length; i += 1) {
-      const arg = validateExpression(expr.args[i]!, bindings, functions);
+      const arg = validateExpression(
+        expr.args[i]!,
+        bindings,
+        functions,
+        structs,
+      );
       if (!arg.ok) {
         return arg;
       }
@@ -496,7 +650,7 @@ function validateExpression(
     return { ok: true, value: signature.returnType };
   }
   if (expr.kind === "assign") {
-    const value = validateExpression(expr.value, bindings, functions);
+    const value = validateExpression(expr.value, bindings, functions, structs);
     if (!value.ok) {
       return value;
     }
@@ -513,7 +667,12 @@ function validateExpression(
     // has to hold a non-number inside an array.
     let elementType: TuffType | null = null;
     for (const element of expr.elements) {
-      const validated = validateExpression(element, bindings, functions);
+      const validated = validateExpression(
+        element,
+        bindings,
+        functions,
+        structs,
+      );
       if (!validated.ok) {
         return validated;
       }
@@ -545,7 +704,12 @@ function validateExpression(
     };
   }
   if (expr.kind === "index") {
-    const target = validateExpression(expr.target, bindings, functions);
+    const target = validateExpression(
+      expr.target,
+      bindings,
+      functions,
+      structs,
+    );
     if (!target.ok) {
       return target;
     }
@@ -557,7 +721,7 @@ function validateExpression(
         "index target",
       );
     }
-    const index = validateExpression(expr.index, bindings, functions);
+    const index = validateExpression(expr.index, bindings, functions, structs);
     if (!index.ok) {
       return index;
     }
@@ -566,11 +730,97 @@ function validateExpression(
     }
     return { ok: true, value: target.value.element };
   }
+  if (expr.kind === "struct_literal") {
+    const definition = structs.get(expr.name);
+    if (definition === undefined) {
+      return structError(
+        `undefined struct '${expr.name}'`,
+        expr.position,
+        "define it with 'struct Name { ... }' before using it",
+      );
+    }
+    // Every field must appear exactly once, in any order, satisfying its type.
+    const seen = new Set<string>();
+    for (const field of expr.fields) {
+      const fieldType = definition.fields.get(field.name);
+      if (fieldType === undefined) {
+        return structError(
+          `struct '${expr.name}' has no field '${field.name}'`,
+          field.position,
+          `name one of ${expr.name}'s fields: ${[...definition.fields.keys()].join(", ")}`,
+        );
+      }
+      if (seen.has(field.name)) {
+        return structError(
+          `duplicate field '${field.name}' in a ${expr.name} literal`,
+          field.position,
+          "give each field exactly one value",
+        );
+      }
+      seen.add(field.name);
+      const value = validateExpression(
+        field.value,
+        bindings,
+        functions,
+        structs,
+      );
+      if (!value.ok) {
+        return value;
+      }
+      if (!typesSatisfy(value.value, fieldType)) {
+        return typeMismatch(
+          value.value,
+          fieldType,
+          field.position,
+          "struct field",
+        );
+      }
+    }
+    for (const fieldName of definition.fields.keys()) {
+      if (!seen.has(fieldName)) {
+        return structError(
+          `missing field '${fieldName}' in a ${expr.name} literal`,
+          expr.position,
+          `give every field of ${expr.name} a value`,
+        );
+      }
+    }
+    return { ok: true, value: { kind: "struct", name: expr.name } };
+  }
+  if (expr.kind === "field") {
+    const target = validateExpression(
+      expr.target,
+      bindings,
+      functions,
+      structs,
+    );
+    if (!target.ok) {
+      return target;
+    }
+    if (!isStructType(target.value)) {
+      return structError(
+        `cannot read a field from ${formatType(target.value)}`,
+        expr.position,
+        "only struct values have fields",
+      );
+    }
+    const definition = structs.get(target.value.name);
+    const fieldType = definition?.fields.get(expr.field);
+    if (fieldType === undefined) {
+      return structError(
+        `struct '${target.value.name}' has no field '${expr.field}'`,
+        expr.position,
+        `name one of ${target.value.name}'s fields: ${definition ? [...definition.fields.keys()].join(", ") : ""}`,
+      );
+    }
+    return { ok: true, value: fieldType };
+  }
   if (expr.kind === "block") {
     const body = validateProgram(
       { statements: expr.statements, tail: expr.tail },
       bindings,
       functions,
+      structs,
     );
     if (!body.ok) {
       return body;
@@ -589,7 +839,12 @@ function validateExpression(
     return { ok: true, value: body.value };
   }
   if (expr.kind === "unary") {
-    const operand = validateExpression(expr.operand, bindings, functions);
+    const operand = validateExpression(
+      expr.operand,
+      bindings,
+      functions,
+      structs,
+    );
     if (!operand.ok) {
       return operand;
     }
@@ -617,18 +872,23 @@ function validateExpression(
     return { ok: true, value: operand.value };
   }
   if (expr.kind === "comparison") {
-    const left = validateExpression(expr.left, bindings, functions);
+    const left = validateExpression(expr.left, bindings, functions, structs);
     if (!left.ok) {
       return left;
     }
-    const right = validateExpression(expr.right, bindings, functions);
+    const right = validateExpression(expr.right, bindings, functions, structs);
     if (!right.ok) {
       return right;
     }
     return checkComparison(expr.op, left.value, right.value, expr.position);
   }
   if (expr.kind === "type_check") {
-    const operand = validateExpression(expr.operand, bindings, functions);
+    const operand = validateExpression(
+      expr.operand,
+      bindings,
+      functions,
+      structs,
+    );
     if (!operand.ok) {
       return operand;
     }
@@ -638,20 +898,40 @@ function validateExpression(
     // type is any of the named types.
     // A named type matches when the operand's type satisfies it; this lets
     // `is Int` accept any fixed-width integer as a subtype of plain int.
-    expr.resolved = expr.typeNames.some((typeName) =>
-      typesSatisfy(operand.value, typeNameToTuffType[typeName]),
-    );
+    // A name that is not a primitive must name a struct in scope, matched
+    // by identity; anything else is reported as an unknown type name.
+    let resolved = false;
+    for (const typeNameRef of expr.typeNames) {
+      const typeName = typeNameRef.name;
+      if (isTypeName(typeName)) {
+        if (typesSatisfy(operand.value, typeNameToTuffType[typeName])) {
+          resolved = true;
+        }
+        continue;
+      }
+      if (!structs.has(typeName)) {
+        return structError(
+          "expected a type name after 'is'",
+          typeNameRef.position,
+          "name the types being checked: 'Int' and/or 'Bool', separated by '|'",
+        );
+      }
+      if (isStructType(operand.value) && operand.value.name === typeName) {
+        resolved = true;
+      }
+    }
+    expr.resolved = resolved;
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "logical_or") {
-    const left = validateExpression(expr.left, bindings, functions);
+    const left = validateExpression(expr.left, bindings, functions, structs);
     if (!left.ok) {
       return left;
     }
     if (left.value !== "bool") {
       return typeMismatch(left.value, "bool", expr.position);
     }
-    const right = validateExpression(expr.right, bindings, functions);
+    const right = validateExpression(expr.right, bindings, functions, structs);
     if (!right.ok) {
       return right;
     }
@@ -661,7 +941,12 @@ function validateExpression(
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "if") {
-    const condition = validateExpression(expr.condition, bindings, functions);
+    const condition = validateExpression(
+      expr.condition,
+      bindings,
+      functions,
+      structs,
+    );
     if (!condition.ok) {
       return condition;
     }
@@ -673,7 +958,12 @@ function validateExpression(
         "if condition",
       );
     }
-    const thenBranch = validateExpression(expr.thenBranch, bindings, functions);
+    const thenBranch = validateExpression(
+      expr.thenBranch,
+      bindings,
+      functions,
+      structs,
+    );
     if (!thenBranch.ok) {
       return thenBranch;
     }
@@ -690,7 +980,12 @@ function validateExpression(
         },
       };
     }
-    const elseBranch = validateExpression(expr.elseBranch, bindings, functions);
+    const elseBranch = validateExpression(
+      expr.elseBranch,
+      bindings,
+      functions,
+      structs,
+    );
     if (!elseBranch.ok) {
       return elseBranch;
     }
@@ -705,14 +1000,14 @@ function validateExpression(
     return { ok: true, value: thenBranch.value };
   }
   if (expr.kind === "logical_and") {
-    const left = validateExpression(expr.left, bindings, functions);
+    const left = validateExpression(expr.left, bindings, functions, structs);
     if (!left.ok) {
       return left;
     }
     if (left.value !== "bool") {
       return typeMismatch(left.value, "bool", expr.position, "&&");
     }
-    const right = validateExpression(expr.right, bindings, functions);
+    const right = validateExpression(expr.right, bindings, functions, structs);
     if (!right.ok) {
       return right;
     }
@@ -722,7 +1017,12 @@ function validateExpression(
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "match") {
-    const subject = validateExpression(expr.subject, bindings, functions);
+    const subject = validateExpression(
+      expr.subject,
+      bindings,
+      functions,
+      structs,
+    );
     if (!subject.ok) {
       return subject;
     }
@@ -799,7 +1099,12 @@ function validateExpression(
     // Every arm must yield the same type; that type is the match's type.
     let resultType: TuffType | null = null;
     for (const matchCase of expr.cases) {
-      const body = validateExpression(matchCase.body, bindings, functions);
+      const body = validateExpression(
+        matchCase.body,
+        bindings,
+        functions,
+        structs,
+      );
       if (!body.ok) {
         return body;
       }
@@ -816,14 +1121,14 @@ function validateExpression(
     }
     return { ok: true, value: resultType ?? "int" };
   }
-  const left = validateExpression(expr.left, bindings, functions);
+  const left = validateExpression(expr.left, bindings, functions, structs);
   if (!left.ok) {
     return left;
   }
   if (!isIntType(left.value)) {
     return typeMismatch(left.value, "int", expr.position);
   }
-  const right = validateExpression(expr.right, bindings, functions);
+  const right = validateExpression(expr.right, bindings, functions, structs);
   if (!right.ok) {
     return right;
   }

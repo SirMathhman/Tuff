@@ -1,5 +1,4 @@
-import type { Expression } from "../ast.ts";
-import { isTypeName, type TypeName } from "../ast.ts";
+import type { Expression, TypeNameRef } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
 import {
@@ -110,12 +109,12 @@ export function parseRelational(
     const opToken = peek(cursor);
     if (opToken.type === "IS") {
       advance(cursor);
-      const typeNames: TypeName[] = [];
+      // A type list names primitives or user-defined structs; whether a name
+      // resolves is checked during validation against the struct table.
+      const typeNames: TypeNameRef[] = [];
       for (;;) {
         const nameToken = peek(cursor);
-        const typeName =
-          nameToken.type === "IDENT" ? tokenValue(nameToken) : "";
-        if (!isTypeName(typeName)) {
+        if (nameToken.type !== "IDENT") {
           return {
             ok: false,
             error: {
@@ -126,7 +125,10 @@ export function parseRelational(
             },
           };
         }
-        typeNames.push(typeName);
+        typeNames.push({
+          name: tokenValue(nameToken),
+          position: nameToken.position,
+        });
         advance(cursor);
         if (peek(cursor).type !== "PIPE") {
           break;
@@ -246,14 +248,14 @@ export function parseAdditive(
 }
 
 /**
- * Parses a postfix expression: `factor ('[' expression ']' | '(' [expression (',' expression)*] ')')*`, left-associative.
+ * Parses a postfix expression: `factor ('.' IDENT | '[' expression ']' | '(' [expression (',' expression)*] ')')*`, left-associative.
  *
  * @param cursor - The shared token cursor.
  * @param precedingOp - The operator immediately before this expression, for error messages.
  * @param parseFactor - The atomic rule, used for the base expression.
  * @param parseExpression - The top-level expression rule, used for each index expression and call argument.
  * @returns The parsed expression, or a parse diagnostic.
- * @purpose Applies array indexing (`target[index]`) and function calls (`name(args)`) as the tightest-binding operations, so `a[0] * 2` reads as `(a[0]) * 2`.
+ * @purpose Applies field access (`pt.x`), array indexing (`target[index]`), and function calls (`name(args)`) as the tightest-binding operations, so `a[0] * 2` reads as `(a[0]) * 2`.
  */
 export function parsePostfix(
   cursor: Cursor,
@@ -304,6 +306,32 @@ export function parsePostfix(
         name: left.value.name,
         args,
         position: open.position,
+      },
+    };
+  }
+  while (peek(cursor).type === "DOT") {
+    const dot = peek(cursor);
+    advance(cursor);
+    const fieldToken = peek(cursor);
+    if (fieldToken.type !== "IDENT") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected a field name after '.'",
+          position: fieldToken.position,
+          hint: "name the field to read: 'pt.x'",
+        },
+      };
+    }
+    advance(cursor);
+    left = {
+      ok: true,
+      value: {
+        kind: "field",
+        target: left.value,
+        field: tokenValue(fieldToken),
+        position: dot.position,
       },
     };
   }

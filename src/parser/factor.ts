@@ -1,4 +1,10 @@
-import type { BinOp, Block, CompOp, Expression } from "../ast.ts";
+import type {
+  BinOp,
+  Block,
+  CompOp,
+  Expression,
+  StructLiteral,
+} from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import { intWidthRange } from "../intwidth.ts";
 import type { Token } from "../lexer.ts";
@@ -96,6 +102,8 @@ export function describeToken(token: Token): string {
       return "'mut'";
     case "FN":
       return "'fn'";
+    case "STRUCT":
+      return "'struct'";
     case "IF":
       return "'if'";
     case "ELSE":
@@ -172,6 +180,8 @@ export function describeToken(token: Token): string {
       return "']'";
     case "COMMA":
       return "','";
+    case "DOT":
+      return "'.'";
     case "EOF":
       return "end of input";
   }
@@ -298,6 +308,15 @@ export function parseFactor(
   if (token.type === "IDENT") {
     const identPosition = token.position;
     advance(cursor);
+    if (peek(cursor).type === "LBRACE") {
+      // A name followed by '{' is a struct literal: 'Point { x : 3, y : 4 }'.
+      return parseStructLiteral(
+        cursor,
+        parseOr,
+        tokenValue(token),
+        identPosition,
+      );
+    }
     if (peek(cursor).type === "EQ") {
       // A simple assignment is an expression: 'name = value'. Compound
       // assignments ('+=' and friends) remain statement-only.
@@ -432,5 +451,88 @@ export function parseFactor(
       position: token.position,
       hint: "an expression is an integer, a variable, a boolean, a negation, an if-expression, or a grouped expression",
     },
+  };
+}
+
+/**
+ * Parses a struct literal body: `'{' field (',' field)* '}'`, where each
+ * field is `IDENT ':' expression`.
+ *
+ * @param cursor - The shared token cursor positioned on the opening `{`.
+ * @param parseOr - The top-level expression rule, used for each field value.
+ * @param name - The struct name the literal builds a value of.
+ * @param position - The source position of the struct name.
+ * @returns The parsed struct literal, or a parse diagnostic.
+ * @purpose Builds the literal node; which fields exist and in what order is checked during validation against the struct definition.
+ */
+function parseStructLiteral(
+  cursor: Cursor,
+  parseOr: ExprRule,
+  name: string,
+  position: number,
+): Result<StructLiteral, TuffError> {
+  advance(cursor);
+  const fields: StructLiteral["fields"] = [];
+  if (peek(cursor).type !== "RBRACE") {
+    for (;;) {
+      const fieldName = peek(cursor);
+      if (fieldName.type !== "IDENT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a field name",
+            position: fieldName.position,
+            hint: "name each field before its value: 'x : 3'",
+          },
+        };
+      }
+      advance(cursor);
+      const colon = peek(cursor);
+      if (colon.type !== "COLON") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected ':' after the field name",
+            position: colon.position,
+            hint: "separate the field name from its value with ':'",
+          },
+        };
+      }
+      advance(cursor);
+      const value = parseOr(cursor, null);
+      if (!value.ok) {
+        return value;
+      }
+      fields.push({
+        name: tokenValue(fieldName),
+        value: value.value,
+        position: fieldName.position,
+      });
+      const sep = peek(cursor);
+      if (sep.type === "COMMA") {
+        advance(cursor);
+        continue;
+      }
+      break;
+    }
+  }
+  const close = peek(cursor);
+  if (close.type !== "RBRACE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '}' after the last field",
+        position: close.position,
+        hint: "close the struct literal with '}'",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: { kind: "struct_literal", name, fields, position },
   };
 }

@@ -275,21 +275,43 @@ export interface ArrayAnnotation {
 }
 
 /**
- * A type annotation on a let statement.
+ * A struct type annotation.
  *
- * @purpose Either a named primitive or an array shape; the initializer must match it exactly.
+ * @purpose Names a user-defined struct in an annotation (`let pt : Point`, `origin : Point`); the name resolves against the struct table during validation.
  */
-export type TypeAnnotation = TypeName | ArrayAnnotation;
+export interface StructAnnotation {
+  kind: "struct";
+  name: string;
+  position: number;
+}
+
+/**
+ * A type annotation on a let statement or struct field.
+ *
+ * @purpose Either a named primitive, an array shape, or a named struct; the initializer must match it exactly.
+ */
+export type TypeAnnotation = TypeName | ArrayAnnotation | StructAnnotation;
+
+/**
+ * A single named type in a type-check list.
+ *
+ * @purpose Pairs a type name (a primitive or a struct) with its source position so validation can report an unknown name precisely.
+ */
+export interface TypeNameRef {
+  name: string;
+  position: number;
+}
 
 /**
  * A type-check expression node.
  *
- * @purpose Tests whether an expression's static type is any of a list of named primitives (`expr is Int`, `expr is Bool | Int`) and yields a boolean; the check is resolved during validation into `resolved`, so evaluation only reads that flag.
+ * @purpose Tests whether an expression's static type is any of a list of named types (`expr is Int`, `expr is Bool | Int`, `pt is Point`) and yields a boolean; the check is resolved during validation into `resolved`, so evaluation only reads that flag.
  */
 export interface TypeCheck {
   kind: "type_check";
   operand: Expression;
-  typeNames: TypeName[];
+  /** Named types being checked: primitive type names plus any struct names in scope. */
+  typeNames: TypeNameRef[];
   position: number;
   resolved: boolean;
 }
@@ -390,7 +412,8 @@ export type Statement =
   | Block
   | IfExpression
   | WhileStatement
-  | FunctionDef;
+  | FunctionDef
+  | StructDef;
 
 /**
  * A `{ }`-delimited block of statements.
@@ -422,6 +445,64 @@ export interface FunctionCall {
 }
 
 /**
+ * A named field of a struct definition.
+ *
+ * @purpose Pairs a field name with its required type annotation so literals can be checked field-by-field.
+ */
+export interface StructField {
+  name: string;
+  type: TypeAnnotation;
+  position: number;
+}
+
+/**
+ * A struct definition statement.
+ *
+ * @purpose Declares a named struct with typed fields; the name lives in its own namespace and may be used in annotations, literals, and `is` checks.
+ */
+export interface StructDef {
+  kind: "struct";
+  name: string;
+  fields: StructField[];
+  position: number;
+}
+
+/**
+ * A named field of a struct literal.
+ *
+ * @purpose Pairs a field name with its value expression so validation can check it against the struct definition.
+ */
+export interface StructLiteralField {
+  name: string;
+  value: Expression;
+  position: number;
+}
+
+/**
+ * A struct literal expression.
+ *
+ * @purpose Builds a value of a named struct (`Point { x : 3, y : 4 }`); every field must appear exactly once, in any order.
+ */
+export interface StructLiteral {
+  kind: "struct_literal";
+  name: string;
+  fields: StructLiteralField[];
+  position: number;
+}
+
+/**
+ * A field-access expression.
+ *
+ * @purpose Reads one field from a struct value (`pt.x`); the target must be a struct and the field must exist on it, yielding the field's type.
+ */
+export interface FieldAccess {
+  kind: "field";
+  target: Expression;
+  field: string;
+  position: number;
+}
+
+/**
  * An expression in Tuff source.
  *
  * @purpose The union of value-producing constructs the parser can build; every member carries its source position for diagnostics.
@@ -441,6 +522,8 @@ export type Expression =
   | ArrayLiteral
   | IndexExpression
   | FunctionCall
+  | StructLiteral
+  | FieldAccess
   | Block
   | AssignExpression;
 
