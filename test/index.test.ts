@@ -535,4 +535,21 @@ describe("interpretTuff", () => {
       value: 1,
     });
   });
+
+  test("reports a valueless block branch of a mixed-branch if precisely", () => {
+    expect(
+      interpretTuff("let mut x = 0; if (true) { x = 1; } else 2 x"),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 25: if-expression branch has no value (end the block with an expression, or make both branches blocks to use an if-statement)",
+    });
+  });
+
+  test("evaluates a mixed-branch if whose block branch yields a value", () => {
+    expect(interpretTuff("if (true) { 1 } else 2")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
 });

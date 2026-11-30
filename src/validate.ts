@@ -104,8 +104,29 @@ function validateStatement(
       statement.thenBranch.kind !== "block" ||
       statement.elseBranch.kind !== "block"
     ) {
-      // Expression branches: this is an if-expression, validated with its
-      // usual rules (boolean condition and matching branch types).
+      // Expression branches: this is an if-expression, so every branch must
+      // yield a value. A block branch does so only when it ends in an
+      // expression; flag a valueless one precisely instead of falling
+      // through to the generic empty-program check.
+      const valueless =
+        statement.thenBranch.kind === "block" &&
+        statement.thenBranch.tail === null
+          ? statement.thenBranch
+          : statement.elseBranch.kind === "block" &&
+              statement.elseBranch.tail === null
+            ? statement.elseBranch
+            : null;
+      if (valueless !== null) {
+        return {
+          ok: false,
+          error: {
+            kind: "validate",
+            message: "if-expression branch has no value",
+            position: valueless.position,
+            hint: "end the block with an expression, or make both branches blocks to use an if-statement",
+          },
+        };
+      }
       return validateExpression(statement, bindings);
     }
     // Block branches: an if-statement. Each branch is a statement body, so
@@ -154,7 +175,7 @@ function validateStatement(
  * @param block - The block whose body to validate.
  * @param bindings - The bindings visible at this point.
  * @returns Ok on success, or the first validate diagnostic found.
- * @purpose Shared by block statements, block expressions, and if-statement branches so all three read identically.
+ * @purpose Validates an if-statement's block branch as a statement body; mirrors the block-statement rule so both read identically.
  */
 function validateBlockBody(
   block: Block,
