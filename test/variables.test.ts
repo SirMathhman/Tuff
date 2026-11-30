@@ -173,6 +173,73 @@ describe("interpretTuff", () => {
     });
   });
 
+  test("reads a top-level variable through a 'global.this' reference", () => {
+    expect(interpretTuff("let x = 1; global.this.x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("lets a 'global.this' reference participate in expressions", () => {
+    expect(interpretTuff("let x = 1; global.this.x + 1")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("evaluates a bare 'global.this' to a snapshot of the top-level bindings", () => {
+    expect(interpretTuff("let x = 1; let y = 2; global.this.x + global.this.y")).toEqual({
+      ok: true,
+      value: 3,
+    });
+  });
+
+  test("reads the live top-level value through 'global.this' where a 'this' snapshot is frozen", () => {
+    expect(interpretTuff("let mut x = 1; let s = this; x = 2; s.x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(interpretTuff("let mut x = 1; let s = this; x = 2; global.this.x")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("assigns to a mutable top-level variable through a 'global.this' reference", () => {
+    expect(interpretTuff("let mut x = 0; global.this.x = 1; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("applies a compound operator through a 'global.this' reference", () => {
+    expect(interpretTuff("let mut x = 0; global.this.x += 1; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("rejects reading an undeclared variable through a 'global.this' reference", () => {
+    expect(interpretTuff("let x = 1; global.this.y")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 11: undefined variable 'y' (declare it at the top level with 'let name = value' before using it)",
+    });
+    const validated = validateSource("let x = 1; global.this.y");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects a write through a 'global.this' reference when the binding is not mutable", () => {
+    expect(interpretTuff("let x = 1; global.this.x = 2; x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 23: variable 'x' is not mutable (declare it with 'let mut name = value' to allow reassignment)",
+    });
+  });
+
   test("interprets boolean literals as 1 and 0", () => {
     expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
     expect(interpretTuff("let x = false; x")).toEqual({ ok: true, value: 0 });

@@ -71,6 +71,8 @@ interface Binding {
 export interface Env {
   bindings: Map<string, Binding>;
   parent?: Env;
+  /** The top-level environment, the target of `global.this` reads and writes. */
+  root?: Env;
 }
 
 /**
@@ -195,6 +197,9 @@ export function evaluateProgram(
   program: Program,
   env: Env,
 ): Result<Value, TuffError> {
+  // The first environment is the top level; nested bodies inherit the pointer
+  // so 'global.this' always reaches the outermost bindings.
+  env.root ??= env;
   let lastValue: Result<Value, TuffError> | null = null;
   for (const statement of program.statements) {
     const outcome = evaluateStatement(statement, env);
@@ -465,7 +470,9 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return { ok: true, value: expr.value ? 1 : 0 };
   }
   if (expr.kind === "var") {
-    const bound = envGet(env, expr.name);
+    // A 'global.this.name' read resolves only against the top-level
+    // environment, ignoring any inner binding that shadows the name.
+    const bound = envGet(expr.global ? env.root ?? env : env, expr.name);
     if (bound === undefined) {
       return {
         ok: false,
@@ -480,8 +487,16 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return { ok: true, value: bound.value };
   }
   if (expr.kind === "scope") {
-    // A bare 'this' snapshots every binding visible here, nearest scope first.
-    return { ok: true, value: { kind: "scope", fields: envSnapshot(env) } };
+    // A bare 'this' snapshots every binding visible here, nearest scope
+    // first. A bare 'global.this' snapshots only the top-level bindings.
+    const fields = expr.global
+      ? new Map(
+          [...(env.root ?? env).bindings].map(
+            ([name, binding]) => [name, binding.value] as [string, Value],
+          ),
+        )
+      : envSnapshot(env);
+    return { ok: true, value: { kind: "scope", fields } };
   }
   if (expr.kind === "call") {
     const bound = envGet(env, expr.name);
@@ -530,6 +545,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     const callEnv: Env = {
       bindings: new Map(),
       parent: callee.env,
+      root: callee.env.root ?? env.root ?? env,
     };
     for (let i = 0; i < callee.params.length; i += 1) {
       callEnv.bindings.set(callee.params[i]!, {
@@ -650,7 +666,12 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     if (!value.ok) {
       return value;
     }
-    const binding = envGet(env, expr.target.name);
+    // A 'global.this.name = v' write rebinds the top-level variable, so the
+    // lookup and mutation target the root environment.
+    const binding = envGet(
+      expr.target.global ? env.root ?? env : env,
+      expr.target.name,
+    );
     if (binding === undefined) {
       return {
         ok: false,

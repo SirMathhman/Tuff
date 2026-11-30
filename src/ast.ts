@@ -347,16 +347,20 @@ export interface IndexExpression {
 export interface VarRef {
   kind: "var";
   name: string;
+  /** True when the reference names a top-level binding via `global.this.name`, ignoring any inner shadowing. */
+  global?: boolean;
   position: number;
 }
 
 /**
  * A bare `this` expression.
  *
- * @purpose Evaluates to a snapshot of the variable bindings in scope at that point; a snapshot is read back by name through field access (`this.x` still desugars to a plain variable reference, so only the bare form produces a snapshot).
+ * @purpose Evaluates to a snapshot of the variable bindings in scope at that point; a snapshot is read back by name through field access (`this.x` still desugars to a plain variable reference, so only the bare form produces a snapshot). With `global` set, the snapshot captures only the top-level bindings.
  */
 export interface ScopeExpression {
   kind: "scope";
+  /** True when the snapshot captures only the top-level bindings (`global.this`). */
+  global?: boolean;
   position: number;
 }
 

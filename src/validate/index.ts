@@ -6,21 +6,23 @@ import type {
   Statement,
   StructDef,
 } from "../ast.ts";
-import type { CompOp } from "../ast.ts";
 import {
   isTypeName,
   typeNameToTuffType,
-  type PrimitiveTuffType,
   type TypeAnnotation,
 } from "../ast.ts";
 import { type TuffError } from "../errors.ts";
 import { isUnsignedInt, widenInt } from "../intwidth.ts";
 import type { Result } from "../result.ts";
+import { checkAssignmentTarget } from "./assignment.ts";
+import { checkComparison } from "./comparison.ts";
 import { validateFieldAssign } from "./field-assign.ts";
 import { validateIndexAssign } from "./index-assign.ts";
 import {
   formatType,
   isArrayType,
+  isGlobalScopeType,
+  isIntType,
   isScopeType,
   isStructType,
   scopeContains,
@@ -33,17 +35,6 @@ import {
   type StructTable,
   type TuffType,
 } from "./types.ts";
-
-/**
- * Reports whether a type is any integer type: plain `int` or a fixed-width width.
- *
- * @param type - The type to check.
- * @returns True when `type` names an integer value type.
- * @purpose Lets arithmetic, ordering comparisons, and indexing accept every integer width, not just plain `int`.
- */
-function isIntType(type: TuffType): type is PrimitiveTuffType {
-  return typeof type === "string" && type !== "bool";
-}
 
 /**
  * Reports whether an actual type satisfies an expected annotation.
@@ -114,7 +105,11 @@ function paramTable(bindings: BindingTable, params: FunctionParam[]): BindingTab
  * @purpose Catches name-related and type errors statically, before evaluation executes any arithmetic.
  */
 export function validate(program: Program): Result<Program, TuffError> {
-  const result = validateProgram(program, new Map(), new Map(), new Map());
+  // The root table doubles as the target of 'global.this' reads and writes:
+  // it is created here and threaded down so inner scopes never mistake their
+  // own bindings for top-level ones.
+  const root = new Map();
+  const result = validateProgram(program, root, root, new Map(), new Map());
   if (!result.ok) {
     return result;
   }
@@ -133,6 +128,7 @@ export function validate(program: Program): Result<Program, TuffError> {
 function validateProgram(
   program: Program,
   bindings: BindingTable,
+  globalBindings: BindingTable,
   functions: FunctionTable,
   structs: StructTable,
 ): Result<TuffType | undefined, TuffError> {
@@ -160,13 +156,13 @@ function validateProgram(
     }
   }
   for (const statement of program.statements) {
-    const result = validateStatement(statement, bindings, functions, structs);
+    const result = validateStatement(statement, bindings, globalBindings, functions, structs);
     if (!result.ok) {
       return result;
     }
   }
   if (program.tail !== null) {
-    return validateExpression(program.tail, bindings, functions, structs);
+    return validateExpression(program.tail, bindings, globalBindings, functions, structs);
   }
   return { ok: true, value: undefined };
 }
@@ -202,6 +198,7 @@ function registerStruct(statement: StructDef, structs: StructTable): void {
 function validateStatement(
   statement: Statement,
   bindings: BindingTable,
+  globalBindings: BindingTable,
   functions: FunctionTable,
   structs: StructTable,
 ): Result<TuffType | undefined, TuffError> {
@@ -215,6 +212,7 @@ function validateStatement(
     const initializer = validateExpression(
       statement.initializer,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -258,6 +256,7 @@ function validateStatement(
     const body = validateProgram(
       { statements: statement.statements, tail: statement.tail },
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -284,6 +283,7 @@ function validateStatement(
     const body = validateExpression(
       statement.body,
       paramBindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -320,8 +320,9 @@ function validateStatement(
       const condition = validateExpression(
         statement.condition,
         bindings,
-        functions,
-        structs,
+      globalBindings,
+      functions,
+      structs,
       );
       if (!condition.ok) {
         return condition;
@@ -339,14 +340,16 @@ function validateStatement(
           ? validateBlockBody(
               statement.thenBranch,
               bindings,
-              functions,
-              structs,
+      globalBindings,
+      functions,
+      structs,
             )
           : validateExpression(
               statement.thenBranch,
               bindings,
-              functions,
-              structs,
+      globalBindings,
+      functions,
+      structs,
             );
       if (!thenBranch.ok) {
         return thenBranch;
@@ -354,8 +357,8 @@ function validateStatement(
       if (elseBranch !== null) {
         const validatedElse =
           elseBranch.kind === "block"
-            ? validateBlockBody(elseBranch, bindings, functions, structs)
-            : validateExpression(elseBranch, bindings, functions, structs);
+            ? validateBlockBody(elseBranch, bindings, globalBindings, functions, structs)
+            : validateExpression(elseBranch, bindings, globalBindings, functions, structs);
         if (!validatedElse.ok) {
           return validatedElse;
         }
@@ -386,12 +389,13 @@ function validateStatement(
         },
       };
     }
-    return validateExpression(statement, bindings, functions, structs);
+    return validateExpression(statement, bindings, globalBindings, functions, structs);
   }
   if (statement.kind === "while") {
     const condition = validateExpression(
       statement.condition,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -409,6 +413,7 @@ function validateStatement(
     const body = validateStatement(
       statement.body,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -421,6 +426,7 @@ function validateStatement(
     return validateFieldAssign(
       statement,
       bindings,
+      globalBindings,
       functions,
       structs,
       validateExpression,
@@ -430,6 +436,7 @@ function validateStatement(
     return validateIndexAssign(
       statement,
       bindings,
+      globalBindings,
       functions,
       structs,
       validateExpression,
@@ -438,8 +445,9 @@ function validateStatement(
   const value = validateExpression(
     statement.value,
     bindings,
-    functions,
-    structs,
+      globalBindings,
+      functions,
+      structs,
   );
   if (!value.ok) {
     return value;
@@ -468,14 +476,16 @@ function validateStatement(
 function validateBlockBody(
   block: Block,
   bindings: BindingTable,
+  globalBindings: BindingTable,
   functions: FunctionTable,
   structs: StructTable,
 ): Result<TuffType | undefined, TuffError> {
   return validateProgram(
     { statements: block.statements, tail: block.tail },
     bindings,
-    functions,
-    structs,
+      globalBindings,
+      functions,
+      structs,
   );
 }
 
@@ -492,6 +502,7 @@ function validateBlockBody(
 export function validateExpression(
   expr: Expression,
   bindings: BindingTable,
+  globalBindings: BindingTable,
   functions: FunctionTable,
   structs: StructTable,
 ): Result<TuffType, TuffError> {
@@ -506,7 +517,9 @@ export function validateExpression(
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "var") {
-    const bound = bindings.get(expr.name);
+    // A 'global.this.name' read resolves against the top-level table only,
+    // ignoring any inner binding that shadows the name.
+    const bound = (expr.global ? globalBindings : bindings).get(expr.name);
     if (bound === undefined) {
       return {
         ok: false,
@@ -514,7 +527,9 @@ export function validateExpression(
           kind: "validate",
           message: `undefined variable '${expr.name}'`,
           position: expr.position,
-          hint: "declare it with 'let name = value' before using it",
+          hint: expr.global
+            ? "declare it at the top level with 'let name = value' before using it"
+            : "declare it with 'let name = value' before using it",
         },
       };
     }
@@ -523,8 +538,11 @@ export function validateExpression(
   if (expr.kind === "scope") {
     // A bare 'this' snapshots the bindings in scope at this point; the type
     // carries a frozen copy so later declarations cannot grow the stored
-    // snapshot and diverge from what the evaluator captured.
-    return { ok: true, value: { kind: "scope", bindings: new Map(bindings) } };
+    // snapshot and diverge from what the evaluator captured. A bare
+    // 'global.this' snapshots only the top-level bindings.
+    return expr.global
+      ? { ok: true, value: { kind: "global_scope", bindings: new Map(globalBindings) } }
+      : { ok: true, value: { kind: "scope", bindings: new Map(bindings) } };
   }
   if (expr.kind === "call") {
     const signature = functions.get(expr.name);
@@ -554,8 +572,9 @@ export function validateExpression(
       const arg = validateExpression(
         expr.args[i]!,
         bindings,
-        functions,
-        structs,
+      globalBindings,
+      functions,
+      structs,
       );
       if (!arg.ok) {
         return arg;
@@ -574,15 +593,23 @@ export function validateExpression(
     return { ok: true, value: signature.returnType };
   }
   if (expr.kind === "assign") {
-    const value = validateExpression(expr.value, bindings, functions, structs);
+    const value = validateExpression(
+      expr.value,
+      bindings,
+      globalBindings,
+      functions,
+      structs,
+    );
     if (!value.ok) {
       return value;
     }
+    // A 'global.this.name = v' write rebinds the top-level variable, so the
+    // defined-and-mutable rule applies to the root table.
     return checkAssignmentTarget(
       expr.target.name,
       expr.position,
       value.value,
-      bindings,
+      expr.target.global ? globalBindings : bindings,
     );
   }
   if (expr.kind === "array_literal") {
@@ -594,8 +621,9 @@ export function validateExpression(
       const validated = validateExpression(
         element,
         bindings,
-        functions,
-        structs,
+      globalBindings,
+      functions,
+      structs,
       );
       if (!validated.ok) {
         return validated;
@@ -631,6 +659,7 @@ export function validateExpression(
     const target = validateExpression(
       expr.target,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -645,7 +674,7 @@ export function validateExpression(
         "index target",
       );
     }
-    const index = validateExpression(expr.index, bindings, functions, structs);
+    const index = validateExpression(expr.index, bindings, globalBindings, functions, structs);
     if (!index.ok) {
       return index;
     }
@@ -685,8 +714,9 @@ export function validateExpression(
       const value = validateExpression(
         field.value,
         bindings,
-        functions,
-        structs,
+      globalBindings,
+      functions,
+      structs,
       );
       if (!value.ok) {
         return value;
@@ -715,16 +745,18 @@ export function validateExpression(
     const target = validateExpression(
       expr.target,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
     if (!target.ok) {
       return target;
     }
-    if (isScopeType(target.value)) {
+    if (isScopeType(target.value) || isGlobalScopeType(target.value)) {
       // A snapshot's members are the bindings that were in scope when it was
       // taken, so a field reads back the binding's type from the table the
       // snapshot captured — not the surrounding scope where the read happens.
+      // A 'global.this' snapshot captured only the top-level bindings.
       const bound = target.value.bindings.get(expr.field);
       if (bound === undefined) {
         return structError(
@@ -757,6 +789,7 @@ export function validateExpression(
     const body = validateProgram(
       { statements: expr.statements, tail: expr.tail },
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -780,6 +813,7 @@ export function validateExpression(
     const operand = validateExpression(
       expr.operand,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -810,11 +844,11 @@ export function validateExpression(
     return { ok: true, value: operand.value };
   }
   if (expr.kind === "comparison") {
-    const left = validateExpression(expr.left, bindings, functions, structs);
+    const left = validateExpression(expr.left, bindings, globalBindings, functions, structs);
     if (!left.ok) {
       return left;
     }
-    const right = validateExpression(expr.right, bindings, functions, structs);
+    const right = validateExpression(expr.right, bindings, globalBindings, functions, structs);
     if (!right.ok) {
       return right;
     }
@@ -824,6 +858,7 @@ export function validateExpression(
     const operand = validateExpression(
       expr.operand,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -862,14 +897,14 @@ export function validateExpression(
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "logical_or") {
-    const left = validateExpression(expr.left, bindings, functions, structs);
+    const left = validateExpression(expr.left, bindings, globalBindings, functions, structs);
     if (!left.ok) {
       return left;
     }
     if (left.value !== "bool") {
       return typeMismatch(left.value, "bool", expr.position);
     }
-    const right = validateExpression(expr.right, bindings, functions, structs);
+    const right = validateExpression(expr.right, bindings, globalBindings, functions, structs);
     if (!right.ok) {
       return right;
     }
@@ -882,6 +917,7 @@ export function validateExpression(
     const condition = validateExpression(
       expr.condition,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -899,6 +935,7 @@ export function validateExpression(
     const thenBranch = validateExpression(
       expr.thenBranch,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -921,6 +958,7 @@ export function validateExpression(
     const elseBranch = validateExpression(
       expr.elseBranch,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -938,14 +976,14 @@ export function validateExpression(
     return { ok: true, value: thenBranch.value };
   }
   if (expr.kind === "logical_and") {
-    const left = validateExpression(expr.left, bindings, functions, structs);
+    const left = validateExpression(expr.left, bindings, globalBindings, functions, structs);
     if (!left.ok) {
       return left;
     }
     if (left.value !== "bool") {
       return typeMismatch(left.value, "bool", expr.position, "&&");
     }
-    const right = validateExpression(expr.right, bindings, functions, structs);
+    const right = validateExpression(expr.right, bindings, globalBindings, functions, structs);
     if (!right.ok) {
       return right;
     }
@@ -958,6 +996,7 @@ export function validateExpression(
     const subject = validateExpression(
       expr.subject,
       bindings,
+      globalBindings,
       functions,
       structs,
     );
@@ -1040,8 +1079,9 @@ export function validateExpression(
       const body = validateExpression(
         matchCase.body,
         bindings,
-        functions,
-        structs,
+      globalBindings,
+      functions,
+      structs,
       );
       if (!body.ok) {
         return body;
@@ -1059,14 +1099,14 @@ export function validateExpression(
     }
     return { ok: true, value: resultType ?? "int" };
   }
-  const left = validateExpression(expr.left, bindings, functions, structs);
+  const left = validateExpression(expr.left, bindings, globalBindings, functions, structs);
   if (!left.ok) {
     return left;
   }
   if (!isIntType(left.value)) {
     return typeMismatch(left.value, "int", expr.position);
   }
-  const right = validateExpression(expr.right, bindings, functions, structs);
+  const right = validateExpression(expr.right, bindings, globalBindings, functions, structs);
   if (!right.ok) {
     return right;
   }
@@ -1088,81 +1128,3 @@ export function validateExpression(
   return { ok: true, value: widened };
 }
 
-/**
- * Checks that an assignment target is declared, mutable, and of the same type as the assigned value.
- *
- * @param name - The variable being assigned.
- * @param position - The source position of the assignment.
- * @param valueType - The inferred type of the assigned value.
- * @param bindings - The bindings visible at this point.
- * @returns Ok when the target is assignable, or a validate diagnostic.
- * @purpose Centralizes the defined-and-mutable-and-same-type rule so every assignment site shares one implementation.
- */
-function checkAssignmentTarget(
-  name: string,
-  position: number,
-  valueType: TuffType,
-  bindings: BindingTable,
-): Result<TuffType, TuffError> {
-  const bound = bindings.get(name);
-  if (bound === undefined) {
-    return {
-      ok: false,
-      error: {
-        kind: "validate",
-        message: `undefined variable '${name}'`,
-        position,
-        hint: "declare it with 'let name = value' before using it",
-      },
-    };
-  }
-  if (!bound.mutable) {
-    return {
-      ok: false,
-      error: {
-        kind: "validate",
-        message: `variable '${name}' is not mutable`,
-        position,
-        hint: "declare it with 'let mut name = value' to allow reassignment",
-      },
-    };
-  }
-  if (!typesEqual(valueType, bound.type)) {
-    return typeMismatch(valueType, bound.type, position);
-  }
-  return { ok: true, value: bound.type };
-}
-
-/**
- * Checks that a comparison's operands respect its type rule: ordering comparisons take integers, equality comparisons take two values of the same type.
- *
- * @param op - The comparison operator.
- * @param leftType - The inferred type of the left operand.
- * @param rightType - The inferred type of the right operand.
- * @param position - The source position of the comparison.
- * @returns Ok with the boolean result type, or a validate diagnostic.
- * @purpose Centralizes the comparison type rule so every comparison site shares one implementation.
- */
-function checkComparison(
-  op: CompOp,
-  leftType: TuffType,
-  rightType: TuffType,
-  position: number,
-): Result<TuffType, TuffError> {
-  if (op === "==" || op === "!=") {
-    // Equality compares any two integer widths against each other; otherwise
-    // the two sides must name the same type.
-    const bothInts = isIntType(leftType) && isIntType(rightType);
-    if (!bothInts && !typesEqual(leftType, rightType)) {
-      return typeMismatch(leftType, rightType, position, op);
-    }
-    return { ok: true, value: "bool" };
-  }
-  if (!isIntType(leftType)) {
-    return typeMismatch(leftType, "int", position, op);
-  }
-  if (!isIntType(rightType)) {
-    return typeMismatch(rightType, "int", position, op);
-  }
-  return { ok: true, value: "bool" };
-}

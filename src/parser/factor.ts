@@ -98,6 +98,8 @@ export function describeToken(token: Token): string {
       return `variable ${JSON.stringify(token.value)}`;
     case "LET":
       return "'let'";
+    case "GLOBAL":
+      return "'global'";
     case "MUT":
       return "'mut'";
     case "FN":
@@ -305,10 +307,79 @@ export function parseFactor(
       },
     };
   }
-  if (token.type === "IDENT") {
+  if (token.type === "GLOBAL") {
+      // 'global' pins the scope mechanism to the top level: 'global.this.x'
+      // reads the top-level 'x' even when an inner binding shadows it, and a
+      // bare 'global.this' snapshots only the top-level bindings. The result
+      // carries the `global` flag so later stages resolve against the root
+      // environment instead of the current one.
+      const identPosition = token.position;
+      advance(cursor);
+      const firstDot = peek(cursor);
+      if (firstDot.type !== "DOT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected '.' after 'global'",
+            position: firstDot.position,
+            hint: "'global' addresses the top-level scope: 'global.this.x'",
+          },
+        };
+      }
+      advance(cursor);
+      const thisToken = peek(cursor);
+      if (thisToken.type !== "IDENT" || tokenValue(thisToken) !== "this") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected 'this' after 'global.'",
+            position: thisToken.position,
+            hint: "'global' addresses the top-level scope: 'global.this.x'",
+          },
+        };
+      }
+      advance(cursor);
+      const dot = peek(cursor);
+      if (dot.type !== "DOT") {
+        return {
+          ok: true,
+          value: {
+            kind: "scope",
+            position: identPosition,
+            global: true,
+          },
+        };
+      }
+      advance(cursor);
+      const fieldToken = peek(cursor);
+      if (fieldToken.type !== "IDENT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a variable name after 'global.this.'",
+            position: fieldToken.position,
+            hint: "name the top-level variable to read: 'global.this.x'",
+          },
+        };
+      }
+      advance(cursor);
+      return {
+        ok: true,
+        value: {
+          kind: "var",
+          name: tokenValue(fieldToken),
+          position: identPosition,
+          global: true,
+        },
+      };
+    }
+    if (token.type === "IDENT") {
     const identPosition = token.position;
     const name = tokenValue(token);
-    if (name === "this") {
+      if (name === "this") {
       // 'this' names the current scope: 'this.x' reads the variable 'x' from
       // the enclosing environment, so it desugars to a plain variable
       // reference and reuses every existing resolution rule. A bare 'this'
@@ -332,9 +403,9 @@ export function parseFactor(
           ok: false,
           error: {
             kind: "parse",
-            message: "expected a variable name after 'this.'",
+              message: "expected a variable name after 'this.'",
             position: fieldToken.position,
-            hint: "name the variable to read: 'this.x'",
+              hint: "name the variable to read: 'this.x'",
           },
         };
       }

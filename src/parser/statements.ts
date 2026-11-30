@@ -87,6 +87,33 @@ export function parseStatement(
     return parseStatement(cursor, parseOr, parseBlock);
   }
   if (
+    head.type === "GLOBAL" &&
+    peekAt(cursor, 1).type === "DOT" &&
+    peekAt(cursor, 2).type === "IDENT" &&
+    tokenValue(peekAt(cursor, 2)) === "this" &&
+    peekAt(cursor, 3).type === "DOT" &&
+    peekAt(cursor, 4).type === "IDENT" &&
+    (peekAt(cursor, 5).type === "EQ" ||
+      compoundOp(peekAt(cursor, 5)) !== null ||
+      peekAt(cursor, 5).type === "DOT" ||
+      peekAt(cursor, 5).type === "LBRACKET")
+  ) {
+    // 'global.this' pins the same mechanism to the top-level scope: skip the
+    // 'global . this .' prefix and re-dispatch, then mark the resulting
+    // assignment target as global so it resolves against the root
+    // environment.
+    advance(cursor);
+    advance(cursor);
+    advance(cursor);
+    advance(cursor);
+    const statement = parseStatement(cursor, parseOr, parseBlock);
+    if (!statement.ok || statement.value === null) {
+      return statement;
+    }
+    markGlobalTarget(statement.value);
+    return statement;
+  }
+  if (
     head.type === "IDENT" &&
     peekAt(cursor, 1).type === "DOT" &&
     isFieldAssignStart(cursor)
@@ -1099,4 +1126,33 @@ function isStatementBlock(cursor: Cursor): boolean {
     i++;
   }
   return false;
+}
+
+/**
+ * Marks every assignment target inside a re-dispatched 'global.this.' write as global.
+ *
+ * @param statement - The statement parsed after skipping the 'global this .' prefix.
+ * @purpose The re-dispatch parses the write as if it started at the named variable, so the resulting target nodes are plain; this walks them and sets the `global` flag so later stages resolve against the root environment.
+ */
+function markGlobalTarget(statement: Statement): void {
+  const targets: Expression[] = [];
+  if (statement.kind === "assign") {
+    targets.push(statement.target);
+    if (statement.value.kind === "binop") {
+      // A compound operator desugars to 'target = target op value'; the
+      // desugared read of the target is global too.
+      targets.push(statement.value.left);
+    }
+  } else if (statement.kind === "field_assign" || statement.kind === "index_assign") {
+    targets.push(statement.target);
+  }
+  for (const target of targets) {
+    let node: Expression = target;
+    while (node.kind === "field" || node.kind === "index") {
+      node = node.target;
+    }
+    if (node.kind === "var") {
+      node.global = true;
+    }
+  }
 }

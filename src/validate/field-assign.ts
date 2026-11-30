@@ -20,6 +20,7 @@ import {
  *
  * @param statement - The field-assignment statement to validate.
  * @param bindings - The bindings visible at this point.
+ * @param globalBindings - The top-level binding table, the target of `global.this` reads and writes.
  * @param functions - The signatures of functions in scope, forwarded to the target walk.
  * @param structs - The definitions of structs in scope, for the target's field lookups.
  * @param validateExpression - The expression rule, passed in (not imported) so this file stays a leaf and the dependency direction stays one-way.
@@ -29,11 +30,13 @@ import {
 export function validateFieldAssign(
   statement: FieldAssign,
   bindings: BindingTable,
+  globalBindings: BindingTable,
   functions: FunctionTable,
   structs: StructTable,
   validateExpression: (
     expr: Expression,
     bindings: BindingTable,
+    globalBindings: BindingTable,
     functions: FunctionTable,
     structs: StructTable,
   ) => Result<TuffType, TuffError>,
@@ -41,6 +44,7 @@ export function validateFieldAssign(
   const target = validateExpression(
     statement.target,
     bindings,
+    globalBindings,
     functions,
     structs,
   );
@@ -62,7 +66,9 @@ export function validateFieldAssign(
     root = root.target;
   }
   if (root.kind === "var") {
-    const bound = bindings.get(root.name);
+    // A 'global.this.' write reaches the top-level binding, so its mutability
+    // is judged against the root table even when an inner binding shadows it.
+    const bound = (root.global ? globalBindings : bindings).get(root.name);
     if (bound !== undefined && !bound.mutable) {
       return {
         ok: false,
@@ -94,6 +100,7 @@ export function validateFieldAssign(
   const value = validateExpression(
     statement.value,
     bindings,
+    globalBindings,
     functions,
     structs,
   );

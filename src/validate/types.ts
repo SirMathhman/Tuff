@@ -35,11 +35,26 @@ interface ScopeType {
 }
 
 /**
+ * A global-scope-snapshot type: the value a bare `global.this` produces.
+ *
+ * @purpose Carries the frozen root binding table the snapshot was taken from so field access on it resolves against exactly the top-level bindings, excluding inner scopes.
+ */
+interface GlobalScopeType {
+  kind: "global_scope";
+  bindings: BindingTable;
+}
+
+/**
  * The value types Tuff distinguishes.
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
  */
-export type TuffType = PrimitiveTuffType | ArrayType | StructType | ScopeType;
+export type TuffType =
+  | PrimitiveTuffType
+  | ArrayType
+  | StructType
+  | ScopeType
+  | GlobalScopeType;
 
 /**
  * Reports whether a type is an array type.
@@ -72,6 +87,28 @@ export function isStructType(type: TuffType): type is StructType {
  */
 export function isScopeType(type: TuffType): type is ScopeType {
   return typeof type === "object" && type.kind === "scope";
+}
+
+/**
+ * Reports whether a type is a global-scope-snapshot type.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is a {@link GlobalScopeType}.
+ * @purpose Narrows a {@link TuffType} to its global-scope form without repeating the shape test.
+ */
+export function isGlobalScopeType(type: TuffType): type is GlobalScopeType {
+  return typeof type === "object" && type.kind === "global_scope";
+}
+
+/**
+ * Reports whether a type is any integer type: plain `int` or a fixed-width width.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` names an integer value type.
+ * @purpose Lets arithmetic, ordering comparisons, and indexing accept every integer width, not just plain `int`.
+ */
+export function isIntType(type: TuffType): type is PrimitiveTuffType {
+  return typeof type === "string" && type !== "bool";
 }
 
 /**
@@ -138,6 +175,9 @@ export function formatType(type: TuffType): string {
   if (isScopeType(type)) {
     return "scope";
   }
+  if (isGlobalScopeType(type)) {
+    return "global scope";
+  }
   return type;
 }
 
@@ -161,9 +201,17 @@ export function typesEqual(left: TuffType, right: TuffType): boolean {
     return left.name === right.name;
   }
   // Two snapshots agree when they captured the same bindings, so a field read
-  // through one sees exactly the names that were visible there.
+  // through one sees exactly the names that were visible there. A current-scope
+  // snapshot and a global snapshot never agree: they capture different scopes
+  // even when the frozen contents happen to match.
   if (isScopeType(left) && isScopeType(right)) {
     return scopeTypesEqual(left, right);
+  }
+  if (isGlobalScopeType(left) && isGlobalScopeType(right)) {
+    return scopeTypesEqual(
+      { kind: "scope", bindings: left.bindings },
+      { kind: "scope", bindings: right.bindings },
+    );
   }
   return left === right;
 }
