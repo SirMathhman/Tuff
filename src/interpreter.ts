@@ -1,9 +1,9 @@
 import { formatError } from "./errors.ts";
-import { evaluateProgram } from "./evaluator.ts";
+import { evaluateProgram } from "./evaluator/index.ts";
 import { lex } from "./lexer.ts";
-import { parse } from "./parser.ts";
+import { parse } from "./parser/index.ts";
 import type { Result } from "./result.ts";
-import { validate } from "./validate.ts";
+import { validate } from "./validate/index.ts";
 
 /**
  * Interprets a Tuff source string as a program of let statements and an expression.

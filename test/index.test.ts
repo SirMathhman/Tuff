@@ -768,4 +768,40 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 30: expected ';' after the case body (end every case body with ';')",
     });
   });
+
+  test("matches a variable subject", () => {
+    expect(
+      interpretTuff("let x = 5; match (x) { case 5 => 1; case _ => 0; }"),
+    ).toEqual({ ok: true, value: 1 });
+  });
+
+  test("never evaluates a non-matching arm", () => {
+    expect(
+      interpretTuff("match (false) { case true => 1 / 0; case false => 2; }"),
+    ).toEqual({ ok: true, value: 2 });
+  });
+
+  test("rejects an empty case list as not exhaustive", () => {
+    expect(interpretTuff("match (1) { }")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: match is not exhaustive (integer matches need a '_' case to cover every value)",
+    });
+  });
+
+  test("rejects an identifier where a pattern is required", () => {
+    expect(interpretTuff("match (1) { case x => 1; }")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 17: expected a pattern (a pattern is an integer literal, a boolean literal, or '_')",
+    });
+  });
+
+  test("lets duplicate patterns fall through to the first match", () => {
+    expect(
+      interpretTuff(
+        "match (true) { case true => 1; case true => 2; case false => 3; }",
+      ),
+    ).toEqual({ ok: true, value: 1 });
+  });
 });

@@ -49,14 +49,14 @@ export { lex, type Token } from "./lexer.ts";
  *
  * @purpose Exposes the parser for consumers that build the AST directly.
  */
-export { parse } from "./parser.ts";
+export { parse } from "./parser/index.ts";
 
 /**
  * The static validation stage.
  *
  * @purpose Exposes the validator so consumers can check names and types without evaluating.
  */
-export { validate } from "./validate.ts";
+export { validate } from "./validate/index.ts";
 
 /**
  * The Result monad and its branches.

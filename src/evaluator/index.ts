@@ -1,6 +1,6 @@
-import type { Expression, IfExpression, Program, Statement } from "./ast.ts";
-import type { TuffError } from "./errors.ts";
-import type { Result } from "./result.ts";
+import type { Expression, IfExpression, Program, Statement } from "../ast.ts";
+import type { TuffError } from "../errors.ts";
+import type { Result } from "../result.ts";
 
 /**
  * A single variable binding.

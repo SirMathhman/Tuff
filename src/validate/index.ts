@@ -1,7 +1,7 @@
-import type { Block, Expression, Program, Statement } from "./ast.ts";
-import type { CompOp } from "./ast.ts";
-import { typeMismatchHint, type TuffError } from "./errors.ts";
-import type { ErrResult, Result } from "./result.ts";
+import type { Block, Expression, Program, Statement } from "../ast.ts";
+import type { CompOp } from "../ast.ts";
+import { typeMismatchHint, type TuffError } from "../errors.ts";
+import type { ErrResult, Result } from "../result.ts";
 
 /**
  * The primitive value types Tuff distinguishes.

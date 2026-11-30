@@ -10,10 +10,10 @@ import type {
   Program,
   Statement,
   WhileStatement,
-} from "./ast.ts";
-import type { TuffError } from "./errors.ts";
-import type { Token } from "./lexer.ts";
-import type { Result } from "./result.ts";
+} from "../ast.ts";
+import type { TuffError } from "../errors.ts";
+import type { Token } from "../lexer.ts";
+import type { Result } from "../result.ts";
 
 /**
  * A cursor over the token stream.
