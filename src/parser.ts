@@ -7,6 +7,7 @@ import type {
   LetStatement,
   Program,
   Statement,
+  WhileStatement,
 } from "./ast.ts";
 import type { TuffError } from "./errors.ts";
 import type { Token } from "./lexer.ts";
@@ -49,7 +50,7 @@ function advance(cursor: Cursor): void {
  *
  * @param tokens - The token stream produced by {@link lex}.
  * @returns The parsed program on success, or a parse diagnostic on the first grammar violation.
- * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';' | block-stmt`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT ('=' expression)? | '-' factor | 'if' '(' expression ')' expression ['else' expression] | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`; a block is a statement when its body ends in `;}` (nothing between the final `;` and the closing `}`), otherwise it is an expression.
+ * @purpose Builds the AST for `program := stmt* expr?`, `stmt := 'let' ['mut'] IDENT '=' expr ';' | IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';' | block-stmt | 'if' '(' expr ')' stmt-form | 'while' '(' expr ')' (block | stmt)`, `expression := or ('||' or)*`, `or := and ('&&' and)*`, `and := relational`, `relational := not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, `not := '!' not | additive`, `additive := term (('+' | '-') term)*`, `term := factor (('*' | '/') factor)*`, `factor := INT | TRUE | FALSE | IDENT ('=' expression)? | '-' factor | 'if' '(' expression ')' expression ['else' expression] | '(' expression ')' | block`, `block := '{' stmt* expr? '}'`; a block is a statement when its body ends in `;}` (nothing between the final `;` and the closing `}`), otherwise it is an expression.
  */
 export function parse(tokens: Token[]): Result<Program, TuffError> {
   const cursor: Cursor = { tokens, index: 0 };
@@ -113,6 +114,12 @@ function parseProgram(cursor: Cursor): Result<Program, TuffError> {
       // In statement position an if is an if-statement: its branches are
       // statements, not value-producing expressions.
       statements.push(statement.value as IfExpression);
+    } else if (head.type === "WHILE") {
+      const statement = parseWhileStatement(cursor);
+      if (!statement.ok) {
+        return statement;
+      }
+      statements.push(statement.value);
     } else {
       break;
     }
@@ -367,6 +374,106 @@ function compoundOp(token: Token): BinOp | null {
     default:
       return null;
   }
+}
+
+/**
+ * Parses a `while` statement: `'while' '(' expression ')' body`.
+ *
+ * @param cursor - The shared token cursor positioned on the `while` keyword.
+ * @returns The parsed while statement, or a parse diagnostic.
+ * @purpose Repeats its single-statement body while a parenthesized boolean condition holds.
+ */
+function parseWhileStatement(
+  cursor: Cursor,
+): Result<WhileStatement, TuffError> {
+  const whileToken = peek(cursor);
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '(' after 'while'",
+        position: open.position,
+        hint: "wrap the condition in parentheses: 'while (condition) body'",
+      },
+    };
+  }
+  advance(cursor);
+  const condition = parseOr(cursor, null);
+  if (!condition.ok) {
+    return condition;
+  }
+  const close = peek(cursor);
+  if (close.type !== "RPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ')' after the condition",
+        position: close.position,
+        hint: "close the condition's parentheses before the body",
+      },
+    };
+  }
+  advance(cursor);
+  const body = parseWhileBody(cursor);
+  if (!body.ok) {
+    return body;
+  }
+  return {
+    ok: true,
+    value: {
+      kind: "while",
+      condition: condition.value,
+      body: body.value,
+      position: whileToken.position,
+    },
+  };
+}
+
+/**
+ * Parses a while loop's body: a `{ ... }` block, or one self-terminating statement.
+ *
+ * @param cursor - The shared token cursor positioned on the body's first token.
+ * @returns The parsed body statement, or a parse diagnostic.
+ * @purpose Mirrors the statement loop's dispatch so a while body accepts exactly the statements a program body does, but only one of them.
+ */
+function parseWhileBody(cursor: Cursor): Result<Statement, TuffError> {
+  const head = peek(cursor);
+  if (head.type === "LBRACE") {
+    return parseBlock(cursor);
+  }
+  if (head.type === "LET") {
+    return parseLetStatement(cursor);
+  }
+  if (
+    head.type === "IDENT" &&
+    (peekAt(cursor, 1).type === "EQ" || compoundOp(peekAt(cursor, 1)) !== null)
+  ) {
+    return parseAssignStatement(cursor);
+  }
+  if (head.type === "IF") {
+    const statement = parseIfExpression(cursor, true);
+    if (!statement.ok) {
+      return statement;
+    }
+    // In statement position an if is an if-statement, not an expression.
+    return { ok: true, value: statement.value as IfExpression };
+  }
+  if (head.type === "WHILE") {
+    return parseWhileStatement(cursor);
+  }
+  return {
+    ok: false,
+    error: {
+      kind: "parse",
+      message: "expected a statement after the condition",
+      position: head.position,
+      hint: "give the loop a body: a '{ ... }' block or a single statement ending in ';'",
+    },
+  };
 }
 
 /**
@@ -856,6 +963,8 @@ function describeToken(token: Token): string {
       return "'if'";
     case "ELSE":
       return "'else'";
+    case "WHILE":
+      return "'while'";
     case "TRUE":
       return "'true'";
     case "FALSE":

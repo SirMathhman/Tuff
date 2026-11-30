@@ -109,6 +109,18 @@ export interface IfExpression {
 }
 
 /**
+ * A `while` loop statement.
+ *
+ * @purpose Repeats its single-statement body while a boolean condition holds; the loop itself produces no value.
+ */
+export interface WhileStatement {
+  kind: "while";
+  condition: Expression;
+  body: Statement;
+  position: number;
+}
+
+/**
  * A reference to a declared variable.
  *
  * @purpose Represents a use of a name bound by a {@link LetStatement}.
@@ -149,7 +161,8 @@ export interface AssignExpression {
  *
  * @purpose The union of statement kinds that may appear at the top level or inside a block; a block with no trailing expression and an if-expression act as statements.
  */
-export type Statement = LetStatement | AssignExpression | Block | IfExpression;
+export type Statement =
+  LetStatement | AssignExpression | Block | IfExpression | WhileStatement;
 
 /**
  * A `{ }`-delimited block of statements.

@@ -165,6 +165,25 @@ function validateStatement(
     }
     return validateExpression(statement, bindings);
   }
+  if (statement.kind === "while") {
+    const condition = validateExpression(statement.condition, bindings);
+    if (!condition.ok) {
+      return condition;
+    }
+    if (condition.value !== "bool") {
+      return typeMismatch(
+        condition.value,
+        "bool",
+        statement.position,
+        "while condition",
+      );
+    }
+    const body = validateStatement(statement.body, bindings);
+    if (!body.ok) {
+      return body;
+    }
+    return { ok: true, value: undefined };
+  }
   const value = validateExpression(statement.value, bindings);
   if (!value.ok) {
     return value;

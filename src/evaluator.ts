@@ -1,4 +1,4 @@
-import type { Expression, IfExpression, Program } from "./ast.ts";
+import type { Expression, IfExpression, Program, Statement } from "./ast.ts";
 import type { TuffError } from "./errors.ts";
 import type { Result } from "./result.ts";
 
@@ -33,65 +33,15 @@ export function evaluateProgram(
 ): Result<number, TuffError> {
   let lastValue: Result<number, TuffError> | null = null;
   for (const statement of program.statements) {
-    if (statement.kind === "let") {
-      const value = evaluate(statement.initializer, env);
-      if (!value.ok) {
-        return value;
-      }
-      env.set(statement.name, {
-        value: value.value,
-        mutable: statement.mutable,
-      });
-      lastValue = value;
-    } else if (statement.kind === "block") {
-      const body = evaluateProgram(
-        { statements: statement.statements, tail: statement.tail },
-        env,
-      );
-      if (!body.ok) {
-        return body;
-      }
-      lastValue = body;
-    } else if (statement.kind === "if") {
-      const outcome = evaluateIf(statement, env);
-      if (!outcome.ok) {
-        return outcome;
-      }
-      // An else-less if-statement whose condition is false produces no
-      // value, so it must not overwrite the previous statement's value.
-      if (outcome.value !== undefined) {
-        lastValue = { ok: true, value: outcome.value };
-      }
-    } else {
-      const assigned = evaluate(statement.value, env);
-      if (!assigned.ok) {
-        return assigned;
-      }
-      const binding = env.get(statement.target.name);
-      if (binding === undefined) {
-        return {
-          ok: false,
-          error: {
-            kind: "eval",
-            message: `undefined variable '${statement.target.name}'`,
-            position: statement.position,
-            hint: "declare it with 'let name = value' before using it",
-          },
-        };
-      }
-      if (!binding.mutable) {
-        return {
-          ok: false,
-          error: {
-            kind: "eval",
-            message: `variable '${statement.target.name}' is not mutable`,
-            position: statement.position,
-            hint: "declare it with 'let mut name = value' to allow reassignment",
-          },
-        };
-      }
-      binding.value = assigned.value;
-      lastValue = assigned;
+    const outcome = evaluateStatement(statement, env);
+    if (!outcome.ok) {
+      return outcome;
+    }
+    // A statement that produces no value (an else-less if-statement with a
+    // false condition, or a while loop) must not overwrite the previous
+    // statement's value.
+    if (outcome.value !== undefined) {
+      lastValue = { ok: true, value: outcome.value };
     }
   }
   const finalValue =
@@ -108,6 +58,90 @@ export function evaluateProgram(
       hint: "add an expression after the statements",
     },
   };
+}
+
+/**
+ * Evaluates a single statement, updating the environment as needed.
+ *
+ * @param statement - The statement to evaluate.
+ * @param env - The variable environment used to resolve references and assignments.
+ * @returns The statement's value, `undefined` when the statement produces none (a while loop, or an else-less if-statement whose condition is false), or an eval diagnostic.
+ * @purpose Single rule shared by the program body and a while loop's body so both read identically.
+ */
+function evaluateStatement(
+  statement: Statement,
+  env: Env,
+): Result<number | undefined, TuffError> {
+  if (statement.kind === "let") {
+    const value = evaluate(statement.initializer, env);
+    if (!value.ok) {
+      return value;
+    }
+    env.set(statement.name, {
+      value: value.value,
+      mutable: statement.mutable,
+    });
+    return { ok: true, value: value.value };
+  }
+  if (statement.kind === "block") {
+    const body = evaluateProgram(
+      { statements: statement.statements, tail: statement.tail },
+      env,
+    );
+    if (!body.ok) {
+      return body;
+    }
+    return { ok: true, value: body.value };
+  }
+  if (statement.kind === "if") {
+    return evaluateIf(statement, env);
+  }
+  if (statement.kind === "while") {
+    for (;;) {
+      const condition = evaluate(statement.condition, env);
+      if (!condition.ok) {
+        return condition;
+      }
+      if (condition.value !== 1) {
+        break;
+      }
+      const body = evaluateStatement(statement.body, env);
+      if (!body.ok) {
+        return body;
+      }
+    }
+    // A loop yields no value of its own.
+    return { ok: true, value: undefined };
+  }
+  const assigned = evaluate(statement.value, env);
+  if (!assigned.ok) {
+    return assigned;
+  }
+  const binding = env.get(statement.target.name);
+  if (binding === undefined) {
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: `undefined variable '${statement.target.name}'`,
+        position: statement.position,
+        hint: "declare it with 'let name = value' before using it",
+      },
+    };
+  }
+  if (!binding.mutable) {
+    return {
+      ok: false,
+      error: {
+        kind: "eval",
+        message: `variable '${statement.target.name}' is not mutable`,
+        position: statement.position,
+        hint: "declare it with 'let mut name = value' to allow reassignment",
+      },
+    };
+  }
+  binding.value = assigned.value;
+  return { ok: true, value: assigned.value };
 }
 
 /**

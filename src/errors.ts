@@ -34,6 +34,9 @@ export function typeMismatchHint(expected: string, context?: string): string {
     if (context === "if condition") {
       return "the if-expression's condition must be a boolean";
     }
+    if (context === "while condition") {
+      return "the while loop's condition must be a boolean";
+    }
     if (context === "if branch") {
       return "both branches of an if-expression must share a type";
     }
