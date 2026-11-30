@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "lint": "eslint . && tsc --noEmit && node scripts/check-file-limit.mjs",
+    "lint": "eslint . && tsc --noEmit && node scripts/check-file-limit.mjs && node scripts/check-doc-sections.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
