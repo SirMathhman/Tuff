@@ -652,4 +652,36 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 15: type mismatch: got int, expected bool (the while loop's condition must be a boolean)",
     });
   });
+
+  test("runs a nested while inside a block body", () => {
+    expect(
+      interpretTuff(
+        "let mut x = 0; while (x < 3) { let mut y = 0; while (y < 2) y += 1; x += 1; } x",
+      ),
+    ).toEqual({ ok: true, value: 3 });
+  });
+
+  test("runs an if-statement with block branches as a while body", () => {
+    expect(
+      interpretTuff(
+        "let mut x = 0; while (x < 4) if (x < 2) { x = x + 1; } else { x = x + 2; } x",
+      ),
+    ).toEqual({ ok: true, value: 4 });
+  });
+
+  test("reads a variable captured into a local inside a block body", () => {
+    expect(
+      interpretTuff(
+        "let mut x = 0; while (x < 2) { let mut t = x; x = t + 1; } x",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+  });
+
+  test("rejects a while loop with no body", () => {
+    expect(interpretTuff("while (true)")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 12: expected a statement after the condition (give the loop a body: a '{ ... }' block or a single statement ending in ';')",
+    });
+  });
 });

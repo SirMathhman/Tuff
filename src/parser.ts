@@ -74,6 +74,47 @@ export function parse(tokens: Token[]): Result<Program, TuffError> {
 }
 
 /**
+ * Parses one statement in statement position, or reports that the current
+ * token does not start a statement.
+ *
+ * This is the single statement rule shared by the program loop and the
+ * while-body parser, so the two can never drift apart.
+ *
+ * @param cursor - The shared token cursor.
+ * @returns The parsed statement, `null` when the current token starts no
+ *   statement (the caller decides what that means), or a parse diagnostic.
+ * @purpose Shared statement-position dispatch for programs and while bodies.
+ */
+function parseStatement(cursor: Cursor): Result<Statement | null, TuffError> {
+  const head = peek(cursor);
+  if (head.type === "LET") {
+    return parseLetStatement(cursor);
+  }
+  if (
+    head.type === "IDENT" &&
+    (peekAt(cursor, 1).type === "EQ" || compoundOp(peekAt(cursor, 1)) !== null)
+  ) {
+    return parseAssignStatement(cursor);
+  }
+  if (head.type === "LBRACE" && isStatementBlock(cursor)) {
+    return parseBlock(cursor);
+  }
+  if (head.type === "IF") {
+    const statement = parseIfExpression(cursor, true);
+    if (!statement.ok) {
+      return statement;
+    }
+    // In statement position an if is an if-statement: its branches are
+    // statements, not value-producing expressions.
+    return { ok: true, value: statement.value as IfExpression };
+  }
+  if (head.type === "WHILE") {
+    return parseWhileStatement(cursor);
+  }
+  return { ok: true, value: null };
+}
+
+/**
  * Parses a sequence of statements followed by an optional trailing expression.
  *
  * @param cursor - The shared token cursor.
@@ -83,46 +124,14 @@ export function parse(tokens: Token[]): Result<Program, TuffError> {
 function parseProgram(cursor: Cursor): Result<Program, TuffError> {
   const statements: Statement[] = [];
   while (true) {
-    const head = peek(cursor);
-    if (head.type === "LET") {
-      const statement = parseLetStatement(cursor);
-      if (!statement.ok) {
-        return statement;
-      }
-      statements.push(statement.value);
-    } else if (
-      head.type === "IDENT" &&
-      (peekAt(cursor, 1).type === "EQ" ||
-        compoundOp(peekAt(cursor, 1)) !== null)
-    ) {
-      const statement = parseAssignStatement(cursor);
-      if (!statement.ok) {
-        return statement;
-      }
-      statements.push(statement.value);
-    } else if (head.type === "LBRACE" && isStatementBlock(cursor)) {
-      const block = parseBlock(cursor);
-      if (!block.ok) {
-        return block;
-      }
-      statements.push(block.value);
-    } else if (head.type === "IF") {
-      const statement = parseIfExpression(cursor, true);
-      if (!statement.ok) {
-        return statement;
-      }
-      // In statement position an if is an if-statement: its branches are
-      // statements, not value-producing expressions.
-      statements.push(statement.value as IfExpression);
-    } else if (head.type === "WHILE") {
-      const statement = parseWhileStatement(cursor);
-      if (!statement.ok) {
-        return statement;
-      }
-      statements.push(statement.value);
-    } else {
+    const statement = parseStatement(cursor);
+    if (!statement.ok) {
+      return statement;
+    }
+    if (statement.value === null) {
       break;
     }
+    statements.push(statement.value);
   }
   let tail: Expression | null = null;
   if (
@@ -438,33 +447,18 @@ function parseWhileStatement(
  *
  * @param cursor - The shared token cursor positioned on the body's first token.
  * @returns The parsed body statement, or a parse diagnostic.
- * @purpose Mirrors the statement loop's dispatch so a while body accepts exactly the statements a program body does, but only one of them.
+ * @purpose Delegates to the shared statement rule so a while body accepts exactly the statements a program body does, but requires one of them.
  */
 function parseWhileBody(cursor: Cursor): Result<Statement, TuffError> {
+  const statement = parseStatement(cursor);
+  if (!statement.ok) {
+    return statement;
+  }
+  const body = statement.value;
+  if (body !== null) {
+    return { ok: true, value: body };
+  }
   const head = peek(cursor);
-  if (head.type === "LBRACE") {
-    return parseBlock(cursor);
-  }
-  if (head.type === "LET") {
-    return parseLetStatement(cursor);
-  }
-  if (
-    head.type === "IDENT" &&
-    (peekAt(cursor, 1).type === "EQ" || compoundOp(peekAt(cursor, 1)) !== null)
-  ) {
-    return parseAssignStatement(cursor);
-  }
-  if (head.type === "IF") {
-    const statement = parseIfExpression(cursor, true);
-    if (!statement.ok) {
-      return statement;
-    }
-    // In statement position an if is an if-statement, not an expression.
-    return { ok: true, value: statement.value as IfExpression };
-  }
-  if (head.type === "WHILE") {
-    return parseWhileStatement(cursor);
-  }
   return {
     ok: false,
     error: {
