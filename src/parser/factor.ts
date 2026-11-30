@@ -1,33 +1,8 @@
-import type { BinOp, Block, CompOp, Expression, IntWidth } from "../ast.ts";
+import type { BinOp, Block, CompOp, Expression } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
+import { intWidthRange } from "../intwidth.ts";
 import type { Token } from "../lexer.ts";
 import type { Result } from "../result.ts";
-
-/**
- * The inclusive two's-complement range a fixed-width integer width can hold.
- *
- * @param width - The width name (`U8`, `I16`, ...).
- * @returns `[min, max]` for that width.
- * @purpose Gives the parser the exact bounds to reject an out-of-range suffixed literal at parse time.
- */
-function intWidthRange(width: IntWidth): [number, number] {
-  const specs: Record<IntWidth, [boolean, number]> = {
-    U8: [false, 8],
-    U16: [false, 16],
-    U32: [false, 32],
-    U64: [false, 64],
-    I8: [true, 8],
-    I16: [true, 16],
-    I32: [true, 32],
-    I64: [true, 64],
-  };
-  const [signed, bits] = specs[width];
-  if (signed) {
-    const half = Math.pow(2, bits - 1);
-    return [-half, half - 1];
-  }
-  return [0, Math.pow(2, bits) - 1];
-}
 
 /**
  * A cursor over the token stream.
