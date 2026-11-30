@@ -1,6 +1,6 @@
 import type { Block, Expression, Program, Statement } from "../ast.ts";
 import type { CompOp } from "../ast.ts";
-import { typeNameToTuffType } from "../ast.ts";
+import { typeNameToTuffType, type TypeAnnotation } from "../ast.ts";
 import { typeMismatchHint, type TuffError } from "../errors.ts";
 import type { ErrResult, Result } from "../result.ts";
 
@@ -12,6 +12,8 @@ import type { ErrResult, Result } from "../result.ts";
 interface ArrayType {
   kind: "array";
   element: TuffType;
+  /** The declared length, present only when the array's type came from a `[Element; Length]` annotation. */
+  length?: number;
 }
 
 /**
@@ -40,7 +42,12 @@ function isArrayType(type: TuffType): type is ArrayType {
  * @purpose Gives error messages a readable name for every type, including nested arrays.
  */
 function formatType(type: TuffType): string {
-  return isArrayType(type) ? `array<${formatType(type.element)}>` : type;
+  if (!isArrayType(type)) {
+    return type;
+  }
+  return type.length !== undefined
+    ? `array<${formatType(type.element)}, ${type.length}>`
+    : `array<${formatType(type.element)}>`;
 }
 
 /**
@@ -53,9 +60,32 @@ function formatType(type: TuffType): string {
  */
 function typesEqual(left: TuffType, right: TuffType): boolean {
   if (isArrayType(left) && isArrayType(right)) {
-    return typesEqual(left.element, right.element);
+    // A missing length is a wildcard: it matches any declared length. Two
+    // declared lengths must agree.
+    const lengthsMatch =
+      left.length === undefined ||
+      right.length === undefined ||
+      left.length === right.length;
+    return lengthsMatch && typesEqual(left.element, right.element);
   }
   return left === right;
+}
+
+/**
+ * Resolves a let annotation to its inferred type.
+ *
+ * @param annotation - The annotation parsed from source.
+ * @returns The {@link TuffType} the initializer must match; an array annotation carries its declared length.
+ * @purpose Gives the let check one place to turn either annotation form into a comparable type.
+ */
+function annotationToTuffType(annotation: TypeAnnotation): TuffType {
+  return typeof annotation === "string"
+    ? typeNameToTuffType[annotation]
+    : {
+        kind: "array",
+        element: typeNameToTuffType[annotation.element],
+        length: annotation.length,
+      };
 }
 
 /**
@@ -131,9 +161,10 @@ function validateStatement(
     if (!initializer.ok) {
       return initializer;
     }
-    // An annotation is a static constraint: the initializer must match it.
+    // An annotation is a static constraint: the initializer must match it, and the binding takes the annotated type so a declared length travels with the name.
+    let boundType = initializer.value;
     if (statement.annotation !== null) {
-      const expected = typeNameToTuffType[statement.annotation];
+      const expected = annotationToTuffType(statement.annotation);
       if (!typesEqual(initializer.value, expected)) {
         return typeMismatch(
           initializer.value,
@@ -142,12 +173,13 @@ function validateStatement(
           "let annotation",
         );
       }
+      boundType = expected;
     }
     bindings.set(statement.name, {
-      type: initializer.value,
+      type: boundType,
       mutable: statement.mutable,
     });
-    return { ok: true, value: initializer.value };
+    return { ok: true, value: boundType };
   }
   if (statement.kind === "block") {
     const body = validateProgram(

@@ -213,6 +213,23 @@ export function isTypeName(name: string): name is TypeName {
 }
 
 /**
+ * An array type annotation.
+ *
+ * @purpose Names the element type and declared length of an array in a let annotation (`[Int; 3]`), so the length becomes part of the binding's static type.
+ */
+export interface ArrayAnnotation {
+  element: TypeName;
+  length: number;
+}
+
+/**
+ * A type annotation on a let statement.
+ *
+ * @purpose Either a named primitive or an array shape; the initializer must match it exactly.
+ */
+export type TypeAnnotation = TypeName | ArrayAnnotation;
+
+/**
  * A type-check expression node.
  *
  * @purpose Tests whether an expression's static type is any of a list of named primitives (`expr is Int`, `expr is Bool | Int`) and yields a boolean; the check is resolved during validation into `resolved`, so evaluation only reads that flag.
@@ -268,7 +285,7 @@ export interface LetStatement {
   kind: "let";
   name: string;
   mutable: boolean;
-  annotation: TypeName | null;
+  annotation: TypeAnnotation | null;
   initializer: Expression;
   position: number;
 }

@@ -8,12 +8,13 @@ import type {
   Statement,
   WhileStatement,
 } from "../ast.ts";
-import { isTypeName, type TypeName } from "../ast.ts";
+import { isTypeName, type TypeAnnotation } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
 import {
   advance,
   compoundOp,
+  describeToken,
   peek,
   peekAt,
   tokenValue,
@@ -103,25 +104,96 @@ function parseLetStatement(
     };
   }
   advance(cursor);
-  // An optional type annotation: `name : Int` or `name : Bool`.
-  let annotation: TypeName | null = null;
+  // An optional type annotation: `name : Int`, `name : Bool`, or `name : [Element; Length]`.
+  let annotation: TypeAnnotation | null = null;
   if (peek(cursor).type === "COLON") {
     advance(cursor);
-    const typeToken = peek(cursor);
-    const typeName = typeToken.type === "IDENT" ? tokenValue(typeToken) : "";
-    if (!isTypeName(typeName)) {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: "expected a type name after ':'",
-          position: typeToken.position,
-          hint: "name the expected type: 'Int' or 'Bool'",
-        },
-      };
+    const head = peek(cursor);
+    if (head.type === "LBRACKET") {
+      advance(cursor);
+      const elementToken = peek(cursor);
+      const elementName =
+        elementToken.type === "IDENT" ? tokenValue(elementToken) : "";
+      if (!isTypeName(elementName)) {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a type name after ':'",
+            position: elementToken.position,
+            hint: "name the expected type: 'Int' or 'Bool'",
+          },
+        };
+      }
+      advance(cursor);
+      const semi = peek(cursor);
+      if (semi.type !== "SEMICOLON") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: `expected ';' after the element type, found ${describeToken(semi)}`,
+            position: semi.position,
+            hint: "separate the element type and length with ';'",
+          },
+        };
+      }
+      advance(cursor);
+      const lengthToken = peek(cursor);
+      if (lengthToken.type !== "INT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: `expected an integer length, found ${describeToken(lengthToken)}`,
+            position: lengthToken.position,
+            hint: "give the array's declared length as a non-negative integer",
+          },
+        };
+      }
+      const length = Number(tokenValue(lengthToken));
+      if (length === 0) {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "array length must be at least 1",
+            position: lengthToken.position,
+            hint: "declare a length of one or more elements",
+          },
+        };
+      }
+      advance(cursor);
+      const close = peek(cursor);
+      if (close.type !== "RBRACKET") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: `expected ']' after the array length, found ${describeToken(close)}`,
+            position: close.position,
+            hint: "close the array annotation with ']'",
+          },
+        };
+      }
+      advance(cursor);
+      annotation = { element: elementName, length };
+    } else {
+      const typeName = head.type === "IDENT" ? tokenValue(head) : "";
+      if (!isTypeName(typeName)) {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a type name after ':'",
+            position: head.position,
+            hint: "name the expected type: 'Int' or 'Bool'",
+          },
+        };
+      }
+      annotation = typeName;
+      advance(cursor);
     }
-    annotation = typeName;
-    advance(cursor);
   }
   const eq = peek(cursor);
   if (eq.type !== "EQ") {

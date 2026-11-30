@@ -1009,4 +1009,41 @@ describe("interpretTuff", () => {
       expect(validated.error.kind).toBe("validate");
     }
   });
+
+  test("sums an array declared with an [Element; Length] annotation", () => {
+    expect(
+      interpretTuff(
+        "let array : [Int; 3] = [1, 2, 3]; array[0] + array[1] + array[2]",
+      ),
+    ).toEqual({ ok: true, value: 6 });
+  });
+
+  test("rejects an array annotation whose element type mismatches the initializer", () => {
+    expect(interpretTuff("let a : [Bool; 2] = [1, 2]; a")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 0: type mismatch: got array<int>, expected array<bool, 2> (the initializer's type must match the declared type)",
+    });
+    const validated = validateSource("let a : [Bool; 2] = [1, 2]; a");
+    expect(validated.ok).toBe(false);
+    if (!validated.ok) {
+      expect(validated.error.kind).toBe("validate");
+    }
+  });
+
+  test("rejects an array annotation that names a non-type element", () => {
+    expect(interpretTuff("let a : [Foo; 2] = [1, 2]; a")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 9: expected a type name after ':' (name the expected type: 'Int' or 'Bool')",
+    });
+  });
+
+  test("rejects an array annotation missing the ';' between element and length", () => {
+    expect(interpretTuff("let a : [Int 2] = [1, 2]; a")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 13: expected ';' after the element type, found integer literal \"2\" (separate the element type and length with ';')",
+    });
+  });
 });
