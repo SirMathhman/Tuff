@@ -17,4 +17,14 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 48: type mismatch: got bool, expected int (each argument's type must satisfy its parameter's type)",
     });
   });
+
+  test("returns an eval diagnostic when a variable shadows a function name", () => {
+    expect(
+      interpretTuff("fn add(a : Int) : Int => a; let add = 5; add(1)"),
+    ).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 44: target of a call is not a function (call a name defined with 'fn', not a variable holding a number or array)",
+    });
+  });
 });

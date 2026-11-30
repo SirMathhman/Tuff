@@ -298,9 +298,21 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
         },
       };
     }
-    // Validation guarantees the callee is a function, so anything that is
-    // neither a number nor an array is one.
-    const callee = bound.value as FunctionValue;
+    // A function value is a non-array object; a number or array here means a
+    // variable shadows the function name at runtime, which validation cannot
+    // see because it tracks functions and variables in separate tables.
+    const callee = bound.value;
+    if (typeof callee !== "object" || Array.isArray(callee)) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: `target of a call is not a function`,
+          position: expr.position,
+          hint: "call a name defined with 'fn', not a variable holding a number or array",
+        },
+      };
+    }
     const args: Value[] = [];
     for (const arg of expr.args) {
       const value = evaluate(arg, env);
