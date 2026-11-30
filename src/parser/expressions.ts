@@ -1,0 +1,247 @@
+import type { Expression } from "../ast.ts";
+import type { TuffError } from "../errors.ts";
+import type { Result } from "../result.ts";
+import {
+  advance,
+  comparisonOp,
+  peek,
+  type Cursor,
+  type ExprRule,
+  type PrecedingOp,
+} from "./factor.ts";
+
+/**
+ * Parses a logical-or expression: `and ('||' and)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @param parseAnd - The tighter-level rule, used for each operand.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines logical-and expressions with `||` at the lowest precedence level.
+ */
+export function parseOr(
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+  parseAnd: ExprRule,
+): Result<Expression, TuffError> {
+  let left = parseAnd(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (peek(cursor).type === "LOGICAL_OR") {
+    const opToken = peek(cursor);
+    advance(cursor);
+    const right = parseAnd(cursor, null);
+    if (!right.ok) {
+      return right;
+    }
+    left = {
+      ok: true,
+      value: {
+        kind: "logical_or",
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return left;
+}
+
+/**
+ * Parses a logical-and expression: `relational ('&&' relational)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @param parseRelational - The tighter-level rule, used for each operand.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines relational expressions with `&&` between `||` and comparisons.
+ */
+export function parseAnd(
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+  parseRelational: ExprRule,
+): Result<Expression, TuffError> {
+  let left = parseRelational(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (peek(cursor).type === "LOGICAL_AND") {
+    const opToken = peek(cursor);
+    advance(cursor);
+    const right = parseRelational(cursor, null);
+    if (!right.ok) {
+      return right;
+    }
+    left = {
+      ok: true,
+      value: {
+        kind: "logical_and",
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return left;
+}
+
+/**
+ * Parses a relational expression: `not (('<' | '<=' | '>' | '>=' | '==' | '!=') not)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @param parseNot - The tighter-level rule, used for each operand.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines negated expressions with comparison operators between arithmetic and logical operators.
+ */
+export function parseRelational(
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+  parseNot: ExprRule,
+): Result<Expression, TuffError> {
+  let left = parseNot(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (true) {
+    const opToken = peek(cursor);
+    const op = comparisonOp(opToken);
+    if (op === null) {
+      break;
+    }
+    advance(cursor);
+    const right = parseNot(cursor, null);
+    if (!right.ok) {
+      return right;
+    }
+    left = {
+      ok: true,
+      value: {
+        kind: "comparison",
+        op,
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return left;
+}
+
+/**
+ * Parses a negated expression: `'!' not | additive`.
+ *
+ * Declared as a function declaration so it can recurse on itself for chained
+ * `!` prefixes; the additive rule is passed in as a parameter.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @param parseAdditive - The tighter-level rule, used when no `!` prefix is present.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Applies `!` between comparisons and arithmetic so it binds tighter than comparisons but looser than `+` and `*`.
+ */
+export function parseNot(
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+  parseAdditive: ExprRule,
+): Result<Expression, TuffError> {
+  if (peek(cursor).type === "NOT") {
+    const opToken = peek(cursor);
+    advance(cursor);
+    const operand = parseNot(cursor, null, parseAdditive);
+    if (!operand.ok) {
+      return operand;
+    }
+    return {
+      ok: true,
+      value: {
+        kind: "unary",
+        op: "!",
+        operand: operand.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return parseAdditive(cursor, precedingOp);
+}
+
+/**
+ * Parses an additive expression: `term (('+' | '-') term)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this expression, for error messages.
+ * @param parseTerm - The tighter-level rule, used for each operand.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines multiplicative terms with `+` and `-`.
+ */
+export function parseAdditive(
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+  parseTerm: ExprRule,
+): Result<Expression, TuffError> {
+  let left = parseTerm(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (peek(cursor).type === "PLUS" || peek(cursor).type === "MINUS") {
+    const opToken = peek(cursor);
+    const op = opToken.type === "PLUS" ? "+" : "-";
+    advance(cursor);
+    const right = parseTerm(cursor, op);
+    if (!right.ok) {
+      return right;
+    }
+    left = {
+      ok: true,
+      value: {
+        kind: "binop",
+        op,
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return left;
+}
+
+/**
+ * Parses a multiplicative term: `factor (('*' | '/') factor)*`, left-associative.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this term, for error messages.
+ * @param parseFactor - The atomic rule, used for each operand.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Combines factors with `*` and `/` at the higher precedence level.
+ */
+export function parseTerm(
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+  parseFactor: ExprRule,
+): Result<Expression, TuffError> {
+  let left = parseFactor(cursor, precedingOp);
+  if (!left.ok) {
+    return left;
+  }
+  while (peek(cursor).type === "MULTIPLY" || peek(cursor).type === "DIVIDE") {
+    const opToken = peek(cursor);
+    const op = opToken.type === "MULTIPLY" ? "*" : "/";
+    advance(cursor);
+    const right = parseFactor(cursor, op);
+    if (!right.ok) {
+      return right;
+    }
+    left = {
+      ok: true,
+      value: {
+        kind: "binop",
+        op,
+        left: left.value,
+        right: right.value,
+        position: opToken.position,
+      },
+    };
+  }
+  return left;
+}

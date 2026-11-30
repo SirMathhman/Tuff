@@ -1,0 +1,620 @@
+import type {
+  Block,
+  Expression,
+  IfExpression,
+  LetStatement,
+  MatchCase,
+  MatchPattern,
+  Statement,
+  WhileStatement,
+} from "../ast.ts";
+import type { TuffError } from "../errors.ts";
+import type { Result } from "../result.ts";
+import {
+  advance,
+  compoundOp,
+  peek,
+  peekAt,
+  tokenValue,
+  type Cursor,
+  type ExprRule,
+} from "./factor.ts";
+
+/**
+ * Parses one statement in statement position, or reports that the current
+ * token does not start a statement.
+ *
+ * This is the single statement rule shared by the program loop and the
+ * while-body parser, so the two can never drift apart. The expression rule
+ * (`parseOr`) and the block rule (`parseBlock`) are passed in as parameters
+ * rather than imported, so this file never depends on the files that depend
+ * on it.
+ *
+ * @param cursor - The shared token cursor.
+ * @param parseOr - The top-level expression rule, used for initializers, conditions, bodies, and assignment right-hand sides.
+ * @param parseBlock - The block rule, used when a statement begins with `{`.
+ * @returns The parsed statement, `null` when the current token starts no
+ *   statement (the caller decides what that means), or a parse diagnostic.
+ * @purpose Shared statement-position dispatch for programs and while bodies.
+ */
+export function parseStatement(
+  cursor: Cursor,
+  parseOr: ExprRule,
+  parseBlock: (cursor: Cursor) => Result<Block, TuffError>,
+): Result<Statement | null, TuffError> {
+  const head = peek(cursor);
+  if (head.type === "LET") {
+    return parseLetStatement(cursor, parseOr);
+  }
+  if (
+    head.type === "IDENT" &&
+    (peekAt(cursor, 1).type === "EQ" || compoundOp(peekAt(cursor, 1)) !== null)
+  ) {
+    return parseAssignStatement(cursor, parseOr);
+  }
+  if (head.type === "LBRACE" && isStatementBlock(cursor)) {
+    return parseBlock(cursor);
+  }
+  if (head.type === "IF") {
+    const statement = parseIfExpression(cursor, true, parseOr);
+    if (!statement.ok) {
+      return statement;
+    }
+    // In statement position an if is an if-statement: its branches are
+    // statements, not value-producing expressions.
+    return { ok: true, value: statement.value as IfExpression };
+  }
+  if (head.type === "WHILE") {
+    return parseWhileStatement(cursor, parseOr, parseBlock);
+  }
+  return { ok: true, value: null };
+}
+
+/**
+ * Parses a `let` statement: `'let' ['mut'] IDENT '=' expr ';'`.
+ *
+ * @param cursor - The shared token cursor.
+ * @param parseOr - The top-level expression rule, used for the initializer.
+ * @returns The parsed statement, or a parse diagnostic.
+ * @purpose Binds a name to the value of an initializer expression, optionally mutable.
+ */
+function parseLetStatement(
+  cursor: Cursor,
+  parseOr: ExprRule,
+): Result<LetStatement, TuffError> {
+  const letToken = peek(cursor);
+  advance(cursor);
+  let mutable = false;
+  if (peek(cursor).type === "MUT") {
+    mutable = true;
+    advance(cursor);
+  }
+  const name = peek(cursor);
+  if (name.type !== "IDENT") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected a variable name after 'let'",
+        position: name.position,
+        hint: "give the variable a name made of letters, digits, and underscores",
+      },
+    };
+  }
+  advance(cursor);
+  const eq = peek(cursor);
+  if (eq.type !== "EQ") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '=' after the variable name",
+        position: eq.position,
+        hint: "assign the variable with 'let name = value'",
+      },
+    };
+  }
+  advance(cursor);
+  const initializer = parseOr(cursor, null);
+  if (!initializer.ok) {
+    return initializer;
+  }
+  const semi = peek(cursor);
+  if (semi.type !== "SEMICOLON") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ';' after the initializer",
+        position: semi.position,
+        hint: "end the let statement with ';'",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "let",
+      name: tokenValue(name),
+      mutable,
+      initializer: initializer.value,
+      position: letToken.position,
+    },
+  };
+}
+
+/**
+ * Parses an assignment statement: `IDENT ('=' | '+=' | '-=' | '*=' | '/=') expr ';'`.
+ *
+ * @param cursor - The shared token cursor.
+ * @param parseOr - The top-level expression rule, used for the right-hand side.
+ * @returns The parsed statement, or a parse diagnostic.
+ * @purpose Rebinds an existing mutable variable to a new value; a compound operator desugars to `target = target op value`.
+ */
+function parseAssignStatement(
+  cursor: Cursor,
+  parseOr: ExprRule,
+): Result<Statement, TuffError> {
+  const target = peek(cursor);
+  advance(cursor);
+  const opToken = peek(cursor);
+  const compound = compoundOp(opToken);
+  advance(cursor);
+  const value = parseOr(cursor, null);
+  if (!value.ok) {
+    return value;
+  }
+  const semi = peek(cursor);
+  if (semi.type !== "SEMICOLON") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ';' after the assigned value",
+        position: semi.position,
+        hint: "end the assignment with ';'",
+      },
+    };
+  }
+  advance(cursor);
+  const ref = {
+    kind: "var" as const,
+    name: tokenValue(target),
+    position: target.position,
+  };
+  return {
+    ok: true,
+    value: {
+      kind: "assign",
+      target: ref,
+      value:
+        compound === null
+          ? value.value
+          : {
+              kind: "binop",
+              op: compound,
+              left: ref,
+              right: value.value,
+              position: opToken.position,
+            },
+      position: target.position,
+    },
+  };
+}
+
+/**
+ * Parses a `while` statement: `'while' '(' expression ')' body`.
+ *
+ * @param cursor - The shared token cursor positioned on the `while` keyword.
+ * @param parseOr - The top-level expression rule, used for the condition and the body.
+ * @param parseBlock - The block rule, forwarded to the body's statement dispatch.
+ * @returns The parsed while statement, or a parse diagnostic.
+ * @purpose Repeats its single-statement body while a parenthesized boolean condition holds.
+ */
+function parseWhileStatement(
+  cursor: Cursor,
+  parseOr: ExprRule,
+  parseBlock: (cursor: Cursor) => Result<Block, TuffError>,
+): Result<WhileStatement, TuffError> {
+  const whileToken = peek(cursor);
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '(' after 'while'",
+        position: open.position,
+        hint: "wrap the condition in parentheses: 'while (condition) body'",
+      },
+    };
+  }
+  advance(cursor);
+  const condition = parseOr(cursor, null);
+  if (!condition.ok) {
+    return condition;
+  }
+  const close = peek(cursor);
+  if (close.type !== "RPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ')' after the condition",
+        position: close.position,
+        hint: "close the condition's parentheses before the body",
+      },
+    };
+  }
+  advance(cursor);
+  const body = parseWhileBody(cursor, parseOr, parseBlock);
+  if (!body.ok) {
+    return body;
+  }
+  return {
+    ok: true,
+    value: {
+      kind: "while",
+      condition: condition.value,
+      body: body.value,
+      position: whileToken.position,
+    },
+  };
+}
+
+/**
+ * Parses a while loop's body: a `{ ... }` block, or one self-terminating statement.
+ *
+ * @param cursor - The shared token cursor positioned on the body's first token.
+ * @param parseOr - The top-level expression rule, forwarded to the statement dispatch.
+ * @param parseBlock - The block rule, forwarded to the statement dispatch.
+ * @returns The parsed body statement, or a parse diagnostic.
+ * @purpose Delegates to the shared statement rule so a while body accepts exactly the statements a program body does, but requires one of them.
+ */
+function parseWhileBody(
+  cursor: Cursor,
+  parseOr: ExprRule,
+  parseBlock: (cursor: Cursor) => Result<Block, TuffError>,
+): Result<Statement, TuffError> {
+  const statement = parseStatement(cursor, parseOr, parseBlock);
+  if (!statement.ok) {
+    return statement;
+  }
+  const body = statement.value;
+  if (body !== null) {
+    return { ok: true, value: body };
+  }
+  const head = peek(cursor);
+  return {
+    ok: false,
+    error: {
+      kind: "parse",
+      message: "expected a statement after the condition",
+      position: head.position,
+      hint: "give the loop a body: a '{ ... }' block or a single statement ending in ';'",
+    },
+  };
+}
+
+/**
+ * Parses an if-expression: `'if' '(' expression ')' expression ['else' expression]`.
+ *
+ * @param cursor - The shared token cursor.
+ * @param allowMissingElse - Whether a missing else branch is permitted; only if-statements (statement position) may omit it, and an expression then-branch must then be terminated by ';'.
+ * @param parseOr - The top-level expression rule, used for the condition and both branches.
+ * @returns The parsed if-expression, or a parse diagnostic.
+ * @purpose Selects one of two branch expressions based on a parenthesized boolean condition.
+ */
+export function parseIfExpression(
+  cursor: Cursor,
+  allowMissingElse: boolean,
+  parseOr: ExprRule,
+): Result<Expression, TuffError> {
+  const ifToken = peek(cursor);
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '(' after 'if'",
+        position: open.position,
+        hint: "wrap the condition in parentheses: 'if (condition) then else other'",
+      },
+    };
+  }
+  advance(cursor);
+  const condition = parseOr(cursor, null);
+  if (!condition.ok) {
+    return condition;
+  }
+  const close = peek(cursor);
+  if (close.type !== "RPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ')' after the condition",
+        position: close.position,
+        hint: "close the condition's parentheses before the then branch",
+      },
+    };
+  }
+  advance(cursor);
+  const thenBranch = parseOr(cursor, null);
+  if (!thenBranch.ok) {
+    return thenBranch;
+  }
+  const elseToken = peek(cursor);
+  let elseBranch: Expression | null = null;
+  if (elseToken.type === "ELSE") {
+    advance(cursor);
+    const branch = parseOr(cursor, null);
+    if (!branch.ok) {
+      return branch;
+    }
+    elseBranch = branch.value;
+  } else if (!allowMissingElse) {
+    // In expression position the else branch is always required.
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected 'else' after the then branch",
+        position: elseToken.position,
+        hint: "add an 'else' branch: 'if (condition) then else other'",
+      },
+    };
+  } else if (thenBranch.value.kind === "block") {
+    // In statement position a block then-branch delimits itself, so a missing
+    // else leaves the following tokens to the statement loop or the tail.
+  } else if (elseToken.type !== "SEMICOLON") {
+    // An expression then-branch must be terminated by ';' so the if-statement
+    // ends where the statement does.
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ';' after the then branch",
+        position: elseToken.position,
+        hint: "end the if-statement with ';', or add an 'else' branch: 'if (condition) then else other'",
+      },
+    };
+  } else {
+    advance(cursor);
+  }
+  return {
+    ok: true,
+    value: {
+      kind: "if",
+      condition: condition.value,
+      thenBranch: thenBranch.value,
+      elseBranch,
+      position: ifToken.position,
+    },
+  };
+}
+
+/**
+ * Parses a match expression: `'match' '(' expression ')' '{' case+ '}'`.
+ *
+ * Each case is `'case' pattern '=>' expression ';'`, where a pattern is an
+ * integer literal, a boolean literal, or the `_` wildcard. Every case body
+ * must be terminated by `;`.
+ *
+ * @param cursor - The shared token cursor, positioned at the `match` keyword.
+ * @param parseOr - The top-level expression rule, used for the subject and each case body.
+ * @returns The parsed match expression, or a parse diagnostic.
+ * @purpose Selects one arm's value by comparing a subject against each pattern in order.
+ */
+export function parseMatchExpression(
+  cursor: Cursor,
+  parseOr: ExprRule,
+): Result<Expression, TuffError> {
+  const matchToken = peek(cursor);
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '(' after 'match'",
+        position: open.position,
+        hint: "wrap the subject in parentheses: 'match (subject) { case ... => ...; }'",
+      },
+    };
+  }
+  advance(cursor);
+  const subject = parseOr(cursor, null);
+  if (!subject.ok) {
+    return subject;
+  }
+  const close = peek(cursor);
+  if (close.type !== "RPAREN") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ')' after the subject",
+        position: close.position,
+        hint: "close the subject's parentheses before the cases",
+      },
+    };
+  }
+  advance(cursor);
+  const brace = peek(cursor);
+  if (brace.type !== "LBRACE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '{' after the subject",
+        position: brace.position,
+        hint: "open the case list with '{': 'match (subject) { case ... => ...; }'",
+      },
+    };
+  }
+  advance(cursor);
+  const cases: MatchCase[] = [];
+  for (;;) {
+    const head = peek(cursor);
+    if (head.type === "RBRACE") {
+      break;
+    }
+    if (head.type !== "CASE") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected 'case'",
+          position: head.position,
+          hint: "each arm starts with 'case pattern => expression;'",
+        },
+      };
+    }
+    const caseToken = head;
+    advance(cursor);
+    const pattern = parseMatchPattern(cursor);
+    if (!pattern.ok) {
+      return pattern;
+    }
+    const arrow = peek(cursor);
+    if (arrow.type !== "ARROW") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected '=>' after the pattern",
+          position: arrow.position,
+          hint: "separate the pattern from its body with '=>': 'case pattern => expression;'",
+        },
+      };
+    }
+    advance(cursor);
+    const body = parseOr(cursor, null);
+    if (!body.ok) {
+      return body;
+    }
+    const semicolon = peek(cursor);
+    if (semicolon.type !== "SEMICOLON") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected ';' after the case body",
+          position: semicolon.position,
+          hint: "end every case body with ';'",
+        },
+      };
+    }
+    advance(cursor);
+    cases.push({
+      pattern: pattern.value,
+      body: body.value,
+      position: caseToken.position,
+    });
+  }
+  const end = peek(cursor);
+  if (end.type !== "RBRACE") {
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected '}'",
+        position: end.position,
+        hint: "close the case list with '}'",
+      },
+    };
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "match",
+      subject: subject.value,
+      cases,
+      position: matchToken.position,
+    },
+  };
+}
+
+/**
+ * Parses a match pattern: an integer literal, a boolean literal, or `_`.
+ *
+ * @param cursor - The shared token cursor, positioned at the pattern's first token.
+ * @returns The parsed pattern, or a parse diagnostic.
+ * @purpose Accepts the three pattern forms a match case allows.
+ */
+function parseMatchPattern(cursor: Cursor): Result<MatchPattern, TuffError> {
+  const token = peek(cursor);
+  if (token.type === "INT") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: {
+        kind: "int",
+        value: Number(tokenValue(token)),
+        position: token.position,
+      },
+    };
+  }
+  if (token.type === "TRUE" || token.type === "FALSE") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: {
+        kind: "bool",
+        value: token.type === "TRUE",
+        position: token.position,
+      },
+    };
+  }
+  if (token.type === "WILDCARD") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: { kind: "wildcard", position: token.position },
+    };
+  }
+  return {
+    ok: false,
+    error: {
+      kind: "parse",
+      message: "expected a pattern",
+      position: token.position,
+      hint: "a pattern is an integer literal, a boolean literal, or '_'",
+    },
+  };
+}
+
+/**
+ * Decide whether the `{ ... }` block at the cursor acts as a statement rather than an expression.
+ *
+ * @param cursor - The cursor positioned on the opening `{`.
+ * @returns True when there is nothing between the block's final `;` and its closing `}` — i.e., the token immediately before the matching `}` is a semicolon.
+ * @purpose A block whose body ends in `;}` is a statement; a block with a trailing expression (or no trailing semicolon) remains an expression.
+ */
+function isStatementBlock(cursor: Cursor): boolean {
+  let depth = 0;
+  let i = cursor.index;
+  while (i < cursor.tokens.length) {
+    const t = peekAt(cursor, i - cursor.index);
+    if (t.type === "LBRACE") {
+      depth++;
+    } else if (t.type === "RBRACE") {
+      depth--;
+      if (depth === 0) {
+        return (
+          i > cursor.index &&
+          peekAt(cursor, i - cursor.index - 1).type === "SEMICOLON"
+        );
+      }
+    }
+    i++;
+  }
+  return false;
+}

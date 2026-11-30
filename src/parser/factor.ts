@@ -1,0 +1,359 @@
+import type { BinOp, Block, CompOp, Expression } from "../ast.ts";
+import type { TuffError } from "../errors.ts";
+import type { Token } from "../lexer.ts";
+import type { Result } from "../result.ts";
+
+/**
+ * A cursor over the token stream.
+ *
+ * @purpose Tracks the parser's position so the grammar rules can share one stream.
+ */
+export interface Cursor {
+  tokens: Token[];
+  index: number;
+}
+
+/**
+ * An arithmetic operator that immediately precedes an expression.
+ *
+ * @purpose Carried down the precedence chain so error messages can name the operator an operand was expected after.
+ */
+export type PrecedingOp = "+" | "-" | "*" | "/" | null;
+
+/**
+ * The shared shape of every expression rule in the precedence chain.
+ *
+ * @purpose Lets each level receive the tighter-level rule as a plain parameter, breaking the mutual recursion without imports.
+ */
+export type ExprRule = (
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+) => Result<Expression, TuffError>;
+
+/**
+ * Reads the token at the cursor without advancing.
+ *
+ * @param cursor - The cursor to peek at.
+ * @returns The current token; the stream always ends in EOF, so this never fails.
+ * @purpose Lets a grammar rule inspect what comes next before committing to a branch.
+ */
+export function peek(cursor: Cursor): Token {
+  const token = cursor.tokens[cursor.index];
+  return token ?? { type: "EOF", position: cursor.tokens.length };
+}
+
+/**
+ * Advances the cursor past the current token.
+ *
+ * @param cursor - The cursor to advance.
+ * @purpose Moves the parser forward after a rule has consumed a token.
+ */
+export function advance(cursor: Cursor): void {
+  cursor.index += 1;
+}
+
+/**
+ * Reads the token `offset` positions ahead of the cursor without advancing.
+ *
+ * @param cursor - The cursor to read from.
+ * @param offset - How many tokens ahead to look.
+ * @returns The token at that distance; EOF when past the end of the stream.
+ * @purpose Lets a rule disambiguate statement kinds by looking one token ahead.
+ */
+export function peekAt(cursor: Cursor, offset: number): Token {
+  const token = cursor.tokens[cursor.index + offset];
+  return token ?? { type: "EOF", position: cursor.tokens.length };
+}
+
+/**
+ * Reads the text carried by a token.
+ *
+ * @param token - A token known to carry text, such as an integer literal or identifier.
+ * @returns The token's text; an empty string when the token carries none.
+ * @purpose Gives the grammar rules a plain string without repeating undefined checks.
+ */
+export function tokenValue(token: Token): string {
+  return token.value ?? "";
+}
+
+/**
+ * Describes a token for error messages.
+ *
+ * @param token - The token to describe.
+ * @returns A human-readable name for the token.
+ * @purpose Produces stable wording for diagnostics about unexpected tokens.
+ */
+export function describeToken(token: Token): string {
+  switch (token.type) {
+    case "INT":
+      return `integer literal ${JSON.stringify(token.value)}`;
+    case "IDENT":
+      return `variable ${JSON.stringify(token.value)}`;
+    case "LET":
+      return "'let'";
+    case "MUT":
+      return "'mut'";
+    case "IF":
+      return "'if'";
+    case "ELSE":
+      return "'else'";
+    case "WHILE":
+      return "'while'";
+    case "MATCH":
+      return "'match'";
+    case "CASE":
+      return "'case'";
+    case "WILDCARD":
+      return "'_'";
+    case "ARROW":
+      return "'=>'";
+    case "TRUE":
+      return "'true'";
+    case "FALSE":
+      return "'false'";
+    case "PLUS":
+      return "'+'";
+    case "MINUS":
+      return "'-'";
+    case "MULTIPLY":
+      return "'*'";
+    case "DIVIDE":
+      return "'/'";
+    case "PLUS_EQ":
+      return "'+='";
+    case "MINUS_EQ":
+      return "'-='";
+    case "MULTIPLY_EQ":
+      return "'*='";
+    case "DIVIDE_EQ":
+      return "'/='";
+    case "LOGICAL_OR":
+      return "'||'";
+    case "LOGICAL_AND":
+      return "'&&'";
+    case "NOT":
+      return "'!'";
+    case "LT":
+      return "'<'";
+    case "LTE":
+      return "'<='";
+    case "GT":
+      return "'>'";
+    case "GTE":
+      return "'>='";
+    case "EQEQ":
+      return "'=='";
+    case "NEQ":
+      return "'!='";
+    case "EQ":
+      return "'='";
+    case "SEMICOLON":
+      return "';'";
+    case "LPAREN":
+      return "'('";
+    case "RPAREN":
+      return "')'";
+    case "LBRACE":
+      return "'{'";
+    case "RBRACE":
+      return "'}'";
+    case "EOF":
+      return "end of input";
+  }
+}
+
+/**
+ * Maps a token to its compound-assignment operator symbol, if it is one.
+ *
+ * @param token - The token to inspect.
+ * @returns The operator symbol for `+=`, `-=`, `*=`, or `/=`, or null for any other token.
+ * @purpose Lets the statement loop and the assignment rule recognize compound operators in one place.
+ */
+export function compoundOp(token: Token): BinOp | null {
+  switch (token.type) {
+    case "PLUS_EQ":
+      return "+";
+    case "MINUS_EQ":
+      return "-";
+    case "MULTIPLY_EQ":
+      return "*";
+    case "DIVIDE_EQ":
+      return "/";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Maps a token to its comparison operator symbol, if it is one.
+ *
+ * @param token - The token to inspect.
+ * @returns The operator symbol for `<`, `<=`, `>`, `>=`, `==`, or `!=`, or null for any other token.
+ * @purpose Lets the relational loop both recognize and read its operators in one place.
+ */
+export function comparisonOp(token: Token): CompOp | null {
+  switch (token.type) {
+    case "LT":
+      return "<";
+    case "LTE":
+      return "<=";
+    case "GT":
+      return ">";
+    case "GTE":
+      return ">=";
+    case "EQEQ":
+      return "==";
+    case "NEQ":
+      return "!=";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Parses a factor: an integer literal, a variable reference, a negation, a
+ * grouped expression, an if-expression, a match expression, or a block.
+ *
+ * The rules that can appear inside a factor — the top-level expression rule
+ * (`parseOr`), the if-expression rule, the match rule, and the block rule —
+ * are passed in as parameters rather than imported, so this file never
+ * depends on the files that depend on it.
+ *
+ * @param cursor - The shared token cursor.
+ * @param precedingOp - The operator immediately before this factor, for error messages.
+ * @param parseOr - The top-level expression rule, used for grouped expressions and the right-hand side of an in-expression assignment.
+ * @param parseIfExpression - The if-expression rule, invoked when a factor begins with `if`.
+ * @param parseMatchExpression - The match rule, invoked when a factor begins with `match`.
+ * @param parseBlock - The block rule, invoked when a factor begins with `{`; a block is an expression.
+ * @returns The parsed expression, or a parse diagnostic.
+ * @purpose Handles the atomic units of the grammar: literals, names, and grouped sub-expressions.
+ */
+export function parseFactor(
+  cursor: Cursor,
+  precedingOp: PrecedingOp,
+  parseOr: ExprRule,
+  parseIfExpression: (
+    cursor: Cursor,
+    allowMissingElse: boolean,
+  ) => Result<Expression, TuffError>,
+  parseMatchExpression: (cursor: Cursor) => Result<Expression, TuffError>,
+  parseBlock: (cursor: Cursor) => Result<Block, TuffError>,
+): Result<Expression, TuffError> {
+  const token = peek(cursor);
+  if (token.type === "INT") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: { kind: "int", value: Number(tokenValue(token)) },
+    };
+  }
+  if (token.type === "TRUE" || token.type === "FALSE") {
+    advance(cursor);
+    return {
+      ok: true,
+      value: {
+        kind: "bool",
+        value: token.type === "TRUE",
+        position: token.position,
+      },
+    };
+  }
+  if (token.type === "IDENT") {
+    const identPosition = token.position;
+    advance(cursor);
+    if (peek(cursor).type === "EQ") {
+      // A simple assignment is an expression: 'name = value'. Compound
+      // assignments ('+=' and friends) remain statement-only.
+      advance(cursor);
+      const value = parseOr(cursor, null);
+      if (!value.ok) {
+        return value;
+      }
+      return {
+        ok: true,
+        value: {
+          kind: "assign",
+          target: {
+            kind: "var",
+            name: tokenValue(token),
+            position: identPosition,
+          },
+          value: value.value,
+          position: identPosition,
+        },
+      };
+    }
+    return {
+      ok: true,
+      value: { kind: "var", name: tokenValue(token), position: identPosition },
+    };
+  }
+  if (token.type === "MINUS") {
+    advance(cursor);
+    const operand = parseFactor(
+      cursor,
+      null,
+      parseOr,
+      parseIfExpression,
+      parseMatchExpression,
+      parseBlock,
+    );
+    if (!operand.ok) {
+      return operand;
+    }
+    return {
+      ok: true,
+      value: {
+        kind: "unary",
+        op: "-",
+        operand: operand.value,
+        position: token.position,
+      },
+    };
+  }
+  if (token.type === "IF") {
+    return parseIfExpression(cursor, false);
+  }
+  if (token.type === "MATCH") {
+    return parseMatchExpression(cursor);
+  }
+  if (token.type === "LPAREN") {
+    advance(cursor);
+    const inner = parseOr(cursor, null);
+    if (!inner.ok) {
+      return inner;
+    }
+    const close = peek(cursor);
+    if (close.type !== "RPAREN") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected ')'",
+          position: close.position,
+          hint: "add a matching closing delimiter after the grouped expression",
+        },
+      };
+    }
+    advance(cursor);
+    return { ok: true, value: inner.value };
+  }
+  if (token.type === "LBRACE") {
+    return parseBlock(cursor);
+  }
+  const message =
+    precedingOp !== null
+      ? `expected an expression after '${precedingOp}'`
+      : token.type === "EOF"
+        ? "expected an expression"
+        : `unexpected ${describeToken(token)}`;
+  return {
+    ok: false,
+    error: {
+      kind: "parse",
+      message,
+      position: token.position,
+      hint: "an expression is an integer, a variable, a boolean, a negation, an if-expression, or a grouped expression",
+    },
+  };
+}
