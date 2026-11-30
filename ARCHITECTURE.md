@@ -68,7 +68,7 @@ IfExpression = { kind: "if"; condition: Expression; thenBranch: Expression; else
 VarRef       = { kind: "var"; name: string; position: number }
 AssignExpression = { kind: "assign"; target: VarRef; value: Expression; position: number }
 Block        = { kind: "block"; statements: Statement[]; tail: Expression | null; position: number }
-Statement    = LetStatement | AssignExpression
+Statement    = LetStatement | AssignExpression | Block
 LetStatement = { kind: "let"; name: string; mutable: boolean; initializer: Expression; position: number }
 Program      = { statements: Statement[]; tail: Expression | null }
 ```
@@ -87,7 +87,7 @@ Program      = { statements: Statement[]; tail: Expression | null }
 
 A flat `Term[]` (a list of `{ op, value }`) is a degenerate case that only works when every operator shares one precedence level. The moment the grammar gains a second level (`*`/`/`), a flat list cannot express that `2 + 3 * 4` groups as `2 + (3 * 4)`. The tree expresses grouping structurally, so adding an operator never changes the node shape — only the parser rules and the evaluator's dispatch.
 
-**A program is a block without delimiters.** The top-level grammar (`stmt* expr?`) and the body of a `{ }` block are the same production. The parser therefore has one shared `parseProgram` rule used in both places, and the evaluator has one shared `evaluateProgram` that executes statements in order and returns the tail's value (or the last statement's value). A `Block` node is just a delimited `Program`. This keeps scoping rules in exactly one place: a block's bindings are visible to its tail and to later statements, and nothing else.
+**A program is a block without delimiters.** The top-level grammar (`stmt* expr?`) and the body of a `{ }` block are the same production. The parser therefore has one shared `parseProgram` rule used in both places, and the evaluator has one shared `evaluateProgram` that executes statements in order and returns the tail's value (or the last statement's value). A `Block` node is just a delimited `Program`. A `Block` node is just a delimited `Program`. This keeps scoping rules in exactly one place: a block's bindings are visible to its tail and to later statements, and nothing else.
 
 **Statements are disambiguated by lookahead.** `parseProgram` distinguishes the statement kinds by peeking ahead: `LET` starts a let statement; `IDENT` followed by `EQ` or a compound-assignment token (`+=`, `-=`, `*=`, `/=`) starts an assignment; `LBRACE` starts a block statement when there is nothing between the block's final `;` and its closing `}` (the token immediately before the matching `}` is a semicolon), found by scanning forward while tracking brace depth; anything else ends the statement loop and begins the trailing expression. A block whose body has a trailing expression stays an expression, so `{ 2 + 3 } * 4` still multiplies. If a future statement kind also starts with `IDENT`, the lookahead must grow or the grammar must be restructured — flag any such addition as a design decision, not a mechanical extension.
 
@@ -140,9 +140,10 @@ Evaluation lives in `evaluator.ts`, separate from the lex → parse → validate
 - **Grouping delimiters are interchangeable but unscoped.** `( { 1 } )` parses because each closer only needs to match its own opener, not the nesting order. Acceptable while grouping is the only use of the delimiters; if braces ever gain a distinct meaning beyond blocks (object literals, map literals), the parser must track a delimiter stack instead of matching openers to closers pairwise.
 - **The defined-and-mutable rule is implemented twice.** Once in `validate.ts` (statically) and once in `evaluator.ts` (at store time). The evaluator's copies are defensive: they fire only when a consumer drives `parse` + `evaluateProgram` directly, bypassing `validate`. They must stay in sync with the validator's wording and rules; consolidating them into one shared helper is the obvious cleanup if either branch ever changes.
 - **Shadowing and redefinition are silently allowed.** `let x = 1; let x = 2; x` binds twice and uses the second binding; a block can shadow an outer name. Deliberate for now (like most languages' block scoping), but worth a lint-style warning before the language grows further.
+- **Blocks do not create a scope.** A block statement's bindings leak into the enclosing body (`{ let a = 1; let b = 2; } a + b` works), because both `validateProgram` and `evaluateProgram` recurse into a block with the same binding table rather than a fresh one. This is deliberate today — it makes block statements useful as grouping without losing names — but it diverges from the block-scoping convention of most languages and from the "visible to its tail and to later statements, and nothing else" reading of the AST section. If block scoping ever becomes a language feature, both passes must switch to a fresh table (or a saved/restored snapshot) at the same time, or validation and evaluation will disagree on which names exist after a block.
+- **An empty block expression reports "empty program has no value".** `{ }` used as an expression fails validation with the top-level empty-program diagnostic at position 0, pointing at the start of the source rather than at the block. The block node carries a position; the diagnostic should use it.
 - **The empty-program diagnostic points at position 0.** `interpretTuff("")` reports "empty program has no value" at position 0, which is correct but imprecise for whitespace-only input; the validation stage is the natural home for pointing at the true end of source.
 - **Keywords collide with identifiers.** `let`, `mut`, `if`, `else`, `true`, and `false` cannot be used as variable names (`let mut = 1` is a parse error). If more keywords are added, the lexer's keyword table must stay in sync with the parser's expectations.
-- **The factor-level parse error misnames what is expected.** When an expression is missing after an operator or at the start of one (`-`, `1 + +2`, `x += ; x`), `parseFactor` reports "expected an integer literal", but the grammar accepts any factor form there: a variable reference, a boolean literal, a negation, an if-expression, a grouped expression, or a block. The message and its hint ("close the expression with an integer literal or a parenthesized group") point the user at one of six valid answers, violating the rule that a diagnostic must tell the caller how to make the error go away. The fix is to reword the message to "expected an expression" (and "expected an expression after '<op>'") with a hint naming the accepted forms.
 
 ## Security
 
@@ -155,6 +156,7 @@ Evaluation lives in `evaluator.ts`, separate from the lex → parse → validate
 
 - The interpreter is called on short strings (a few characters to a few hundred). No performance concern at this scale.
 - The lexer's single-pass scan, the parser's recursive-descent walk, and the evaluator's tree walk are all O(n) in source length. No optimization is needed until profiling shows otherwise.
+- The statement-block lookahead (`isStatementBlock`) scans forward from each `{` to its matching `}` while tracking brace depth, so a run of nested block statements is O(n²) in the number of braces. Irrelevant at Tuff's input scale; revisit only if sources grow large enough for profiling to show it.
 
 ## Future Work
 
@@ -163,3 +165,5 @@ Evaluation lives in `evaluator.ts`, separate from the lex → parse → validate
 3. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
 4. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
 5. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.
+6. **Point the empty-block diagnostic at the block.** An empty block expression (`{ }`) currently fails with the top-level "empty program has no value" diagnostic at position 0; the block node already carries a position that should be used instead.
+7. **Decide block scoping as a language feature.** Today a block shares its enclosing scope (bindings leak out). If block scoping is wanted, switch both `validateProgram` and `evaluateProgram` to a fresh binding table per block in the same change, and update the AST section's scoping sentence accordingly.
