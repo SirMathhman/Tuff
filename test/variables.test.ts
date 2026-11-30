@@ -82,11 +82,17 @@ describe("interpretTuff", () => {
     }
   });
 
-  test("rejects a 'this' write with an assignment-shaped diagnostic", () => {
-    expect(interpretTuff("let mut x = 0; this.x = 1; this.x")).toEqual({
-      ok: false,
-      error:
-        "invalid Tuff source at position 15: 'this' names the current scope: write 'x = value' to assign (assign the variable directly: 'x = value')",
+  test("assigns to a mutable variable through a 'this' reference", () => {
+    expect(interpretTuff("let mut x = 0; this.x = 1; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("applies a compound operator through a 'this' reference", () => {
+    expect(interpretTuff("let mut x = 0; this.x += 1; x")).toEqual({
+      ok: true,
+      value: 1,
     });
   });
 
