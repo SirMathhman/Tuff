@@ -574,4 +574,26 @@ describe("interpretTuff", () => {
         "invalid Tuff source at position 19: expected 'else' after the then branch (add an 'else' branch: 'if (condition) then else other')",
     });
   });
+
+  test("skips an else-less if-statement with an expression then-branch when the condition is false", () => {
+    expect(interpretTuff("let mut x = 0; if (false) x = 1; x")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("runs an else-less if-statement with an expression then-branch when the condition is true", () => {
+    expect(interpretTuff("let mut x = 0; if (true) x = 1; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("requires a terminating semicolon on an else-less expression then-branch", () => {
+    expect(interpretTuff("let mut x = 0; if (false) x = 1 x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 32: expected ';' after the then branch (end the if-statement with ';', or add an 'else' branch: 'if (condition) then else other')",
+    });
+  });
 });

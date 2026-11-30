@@ -648,10 +648,33 @@ function parseFactor(
     };
   }
   if (token.type === "IDENT") {
+    const identPosition = token.position;
     advance(cursor);
+    if (peek(cursor).type === "EQ") {
+      // A simple assignment is an expression: 'name = value'. Compound
+      // assignments ('+=' and friends) remain statement-only.
+      advance(cursor);
+      const value = parseOr(cursor, null);
+      if (!value.ok) {
+        return value;
+      }
+      return {
+        ok: true,
+        value: {
+          kind: "assign",
+          target: {
+            kind: "var",
+            name: tokenValue(token),
+            position: identPosition,
+          },
+          value: value.value,
+          position: identPosition,
+        },
+      };
+    }
     return {
       ok: true,
-      value: { kind: "var", name: tokenValue(token), position: token.position },
+      value: { kind: "var", name: tokenValue(token), position: identPosition },
     };
   }
   if (token.type === "MINUS") {
@@ -718,7 +741,7 @@ function parseFactor(
  * Parses an if-expression: `'if' '(' expression ')' expression ['else' expression]`.
  *
  * @param cursor - The shared token cursor.
- * @param allowMissingElse - Whether a missing else branch is permitted; only if-statements (block then-branch) may omit it.
+ * @param allowMissingElse - Whether a missing else branch is permitted; only if-statements (statement position) may omit it, and an expression then-branch must then be terminated by ';'.
  * @returns The parsed if-expression, or a parse diagnostic.
  * @purpose Selects one of two branch expressions based on a parenthesized boolean condition.
  */
@@ -771,10 +794,8 @@ function parseIfExpression(
       return branch;
     }
     elseBranch = branch.value;
-  } else if (!allowMissingElse || thenBranch.value.kind !== "block") {
-    // Only if-statements (block then-branch in statement position) may omit
-    // the else branch; anything that follows is the next statement or the
-    // program's tail expression.
+  } else if (!allowMissingElse) {
+    // In expression position the else branch is always required.
     return {
       ok: false,
       error: {
@@ -784,6 +805,23 @@ function parseIfExpression(
         hint: "add an 'else' branch: 'if (condition) then else other'",
       },
     };
+  } else if (thenBranch.value.kind === "block") {
+    // In statement position a block then-branch delimits itself, so a missing
+    // else leaves the following tokens to the statement loop or the tail.
+  } else if (elseToken.type !== "SEMICOLON") {
+    // An expression then-branch must be terminated by ';' so the if-statement
+    // ends where the statement does.
+    return {
+      ok: false,
+      error: {
+        kind: "parse",
+        message: "expected ';' after the then branch",
+        position: elseToken.position,
+        hint: "end the if-statement with ';', or add an 'else' branch: 'if (condition) then else other'",
+      },
+    };
+  } else {
+    advance(cursor);
   }
   return {
     ok: true,
