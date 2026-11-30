@@ -134,7 +134,7 @@ function validateStatement(
     // An annotation is a static constraint: the initializer must match it.
     if (statement.annotation !== null) {
       const expected = typeNameToTuffType[statement.annotation];
-      if (initializer.value !== expected) {
+      if (!typesEqual(initializer.value, expected)) {
         return typeMismatch(
           initializer.value,
           expected,
@@ -495,7 +495,7 @@ function validateExpression(
     if (!elseBranch.ok) {
       return elseBranch;
     }
-    if (thenBranch.value !== elseBranch.value) {
+    if (!typesEqual(thenBranch.value, elseBranch.value)) {
       return typeMismatch(
         elseBranch.value,
         thenBranch.value,
@@ -597,7 +597,7 @@ function validateExpression(
       }
       if (resultType === null) {
         resultType = body.value;
-      } else if (body.value !== resultType) {
+      } else if (!typesEqual(body.value, resultType)) {
         return typeMismatch(
           body.value,
           resultType,
@@ -664,7 +664,7 @@ function checkAssignmentTarget(
       },
     };
   }
-  if (valueType !== bound.type) {
+  if (!typesEqual(valueType, bound.type)) {
     return typeMismatch(valueType, bound.type, position);
   }
   return { ok: true, value: bound.type };
