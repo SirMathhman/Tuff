@@ -186,12 +186,12 @@ export interface MatchExpression {
 /**
  * A type-check expression node.
  *
- * @purpose Tests whether an expression's static type is a named primitive (`Int` or `Bool`) and yields a boolean; the check is resolved during validation into `resolved`, so evaluation only reads that flag.
+ * @purpose Tests whether an expression's static type is any of a list of named primitives (`expr is Int`, `expr is Bool | Int`) and yields a boolean; the check is resolved during validation into `resolved`, so evaluation only reads that flag.
  */
 export interface TypeCheck {
   kind: "type_check";
   operand: Expression;
-  typeName: "Int" | "Bool";
+  typeNames: ("Int" | "Bool")[];
   position: number;
   resolved: boolean;
 }

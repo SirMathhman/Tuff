@@ -133,6 +133,8 @@ export function describeToken(token: Token): string {
       return "'||'";
     case "LOGICAL_AND":
       return "'&&'";
+    case "PIPE":
+      return "'|'";
     case "NOT":
       return "'!'";
     case "LT":

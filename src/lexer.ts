@@ -32,6 +32,7 @@ export interface Token {
     | "DIVIDE_EQ"
     | "LOGICAL_OR"
     | "LOGICAL_AND"
+    | "PIPE"
     | "NOT"
     | "LT"
     | "LTE"
@@ -127,15 +128,10 @@ export function lex(source: string): Result<Token[], TuffError> {
         tokens.push({ type: "LOGICAL_OR", position: i });
         i += 2;
       } else {
-        return {
-          ok: false,
-          error: {
-            kind: "lex",
-            message: `unexpected character ${JSON.stringify(ch)}`,
-            position: i,
-            hint: "use '||' for logical or, not a single '|'",
-          },
-        };
+        // A lone '|' is only legal inside a type list after 'is'; the parser
+        // rejects it anywhere else, so the lexer stays context-free.
+        tokens.push({ type: "PIPE", position: i });
+        i += 1;
       }
     } else if (ch === "&") {
       if (i + 1 < source.length && source[i + 1] === "&") {

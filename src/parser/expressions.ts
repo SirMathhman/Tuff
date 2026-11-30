@@ -109,26 +109,35 @@ export function parseRelational(
     const opToken = peek(cursor);
     if (opToken.type === "IS") {
       advance(cursor);
-      const nameToken = peek(cursor);
-      const typeName = nameToken.type === "IDENT" ? tokenValue(nameToken) : "";
-      if (typeName !== "Int" && typeName !== "Bool") {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected a type name after 'is'",
-            position: nameToken.position,
-            hint: "name the type being checked: 'Int' or 'Bool'",
-          },
-        };
+      const typeNames: ("Int" | "Bool")[] = [];
+      for (;;) {
+        const nameToken = peek(cursor);
+        const typeName =
+          nameToken.type === "IDENT" ? tokenValue(nameToken) : "";
+        if (typeName !== "Int" && typeName !== "Bool") {
+          return {
+            ok: false,
+            error: {
+              kind: "parse",
+              message: "expected a type name after 'is'",
+              position: nameToken.position,
+              hint: "name the types being checked: 'Int' and/or 'Bool', separated by '|'",
+            },
+          };
+        }
+        typeNames.push(typeName);
+        advance(cursor);
+        if (peek(cursor).type !== "PIPE") {
+          break;
+        }
+        advance(cursor);
       }
-      advance(cursor);
       left = {
         ok: true,
         value: {
           kind: "type_check",
           operand: left.value,
-          typeName,
+          typeNames,
           position: opToken.position,
           resolved: false,
         },

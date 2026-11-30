@@ -318,11 +318,11 @@ function validateExpression(
     }
     // The check is resolved here, where types are known: evaluation only
     // reads this flag, so a boolean and an integer that share a numeric
-    // value can still be told apart.
-    expr.resolved =
-      expr.typeName === "Int"
-        ? operand.value === "int"
-        : operand.value === "bool";
+    // value can still be told apart. The check passes when the operand's
+    // type is any of the named types.
+    expr.resolved = expr.typeNames.some((typeName) =>
+      typeName === "Int" ? operand.value === "int" : operand.value === "bool",
+    );
     return { ok: true, value: "bool" };
   }
   if (expr.kind === "logical_or") {

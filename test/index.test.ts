@@ -836,11 +836,35 @@ describe("interpretTuff", () => {
     expect(interpretTuff("1 + 2 is Int")).toEqual({ ok: true, value: 1 });
   });
 
+  test("checks an expression against a list of types with 'is'", () => {
+    expect(interpretTuff("1 is Bool | Int")).toEqual({ ok: true, value: 1 });
+    expect(interpretTuff("true is Int | Bool")).toEqual({ ok: true, value: 1 });
+    // Matches only when the operand's type appears in the list.
+    expect(interpretTuff("1 is Bool")).toEqual({ ok: true, value: 0 });
+    expect(interpretTuff("true is Int | Int")).toEqual({ ok: true, value: 0 });
+  });
+
   test("returns an error when 'is' is followed by a non-type name", () => {
     expect(interpretTuff("true is Foo")).toEqual({
       ok: false,
       error:
-        "invalid Tuff source at position 8: expected a type name after 'is' (name the type being checked: 'Int' or 'Bool')",
+        "invalid Tuff source at position 8: expected a type name after 'is' (name the types being checked: 'Int' and/or 'Bool', separated by '|')",
+    });
+  });
+
+  test("returns an error when a type list ends without a type name", () => {
+    expect(interpretTuff("1 is Int |")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 10: expected a type name after 'is' (name the types being checked: 'Int' and/or 'Bool', separated by '|')",
+    });
+  });
+
+  test("returns an error for a stray '|' outside a type list", () => {
+    expect(interpretTuff("1 | 2")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 2: unexpected '|' (remove the extra tokens or close any open groups)",
     });
   });
 });
