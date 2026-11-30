@@ -210,12 +210,13 @@ export interface VarRef {
 /**
  * A `let` binding statement.
  *
- * @purpose Binds a name to the value of an initializer expression; `mutable` bindings may later be reassigned.
+ * @purpose Binds a name to the value of an initializer expression; `mutable` bindings may later be reassigned, and an optional `annotation` names the expected type for the initializer to match.
  */
 export interface LetStatement {
   kind: "let";
   name: string;
   mutable: boolean;
+  annotation: "Int" | "Bool" | null;
   initializer: Expression;
   position: number;
 }

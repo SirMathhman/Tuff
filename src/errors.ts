@@ -46,6 +46,9 @@ export function typeMismatchHint(expected: string, context?: string): string {
     if (context === "match case") {
       return "every case body of a match must share a type";
     }
+    if (context === "let annotation") {
+      return "the initializer's type must match the declared type";
+    }
     if (context === "!") {
       return expected === "bool"
         ? "only booleans may be negated with '!' or assigned to boolean variables"

@@ -102,6 +102,26 @@ function parseLetStatement(
     };
   }
   advance(cursor);
+  // An optional type annotation: `name : Int` or `name : Bool`.
+  let annotation: "Int" | "Bool" | null = null;
+  if (peek(cursor).type === "COLON") {
+    advance(cursor);
+    const typeToken = peek(cursor);
+    const typeName = typeToken.type === "IDENT" ? tokenValue(typeToken) : "";
+    if (typeName !== "Int" && typeName !== "Bool") {
+      return {
+        ok: false,
+        error: {
+          kind: "parse",
+          message: "expected a type name after ':'",
+          position: typeToken.position,
+          hint: "name the expected type: 'Int' or 'Bool'",
+        },
+      };
+    }
+    annotation = typeName;
+    advance(cursor);
+  }
   const eq = peek(cursor);
   if (eq.type !== "EQ") {
     return {
@@ -138,6 +158,7 @@ function parseLetStatement(
       kind: "let",
       name: tokenValue(name),
       mutable,
+      annotation,
       initializer: initializer.value,
       position: letToken.position,
     },

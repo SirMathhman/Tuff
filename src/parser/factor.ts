@@ -151,6 +151,8 @@ export function describeToken(token: Token): string {
       return "'!='";
     case "EQ":
       return "'='";
+    case "COLON":
+      return "':'";
     case "SEMICOLON":
       return "';'";
     case "LPAREN":

@@ -41,6 +41,7 @@ export interface Token {
     | "EQEQ"
     | "NEQ"
     | "EQ"
+    | "COLON"
     | "SEMICOLON"
     | "LPAREN"
     | "RPAREN"
@@ -201,6 +202,9 @@ export function lex(source: string): Result<Token[], TuffError> {
     } else if (ch === ";") {
       tokens.push({ type: "SEMICOLON", position: i });
       i += 1;
+    } else if (ch === ":") {
+      tokens.push({ type: "COLON", position: i });
+      i += 1;
     } else if (ch >= "0" && ch <= "9") {
       const start = i;
       while (
@@ -253,7 +257,7 @@ export function lex(source: string): Result<Token[], TuffError> {
           kind: "lex",
           message: `unexpected character ${JSON.stringify(ch)}`,
           position: i,
-          hint: "use only digits, letters, + - * / = ; ( ) { } and whitespace",
+          hint: "use only digits, letters, + - * / = : ; ( ) { } and whitespace",
         },
       };
     }

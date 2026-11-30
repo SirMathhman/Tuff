@@ -83,6 +83,19 @@ function validateStatement(
     if (!initializer.ok) {
       return initializer;
     }
+    // An annotation is a static constraint: the initializer must match it.
+    if (statement.annotation !== null) {
+      const expected: TuffType =
+        statement.annotation === "Int" ? "int" : "bool";
+      if (initializer.value !== expected) {
+        return typeMismatch(
+          initializer.value,
+          expected,
+          statement.position,
+          "let annotation",
+        );
+      }
+    }
     bindings.set(statement.name, {
       type: initializer.value,
       mutable: statement.mutable,
