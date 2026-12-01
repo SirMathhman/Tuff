@@ -131,7 +131,7 @@ scripts/check-file-limit.mjs <- maintenance script enforcing the file-count limi
 
 ### File layout
 
-Source modules live in `src/`, tests in `test/`, and maintenance scripts in `scripts/`. Two size limits are enforced as part of `npm run lint`: a hard limit of 10 non-hidden files per directory, checked by `scripts/check-file-limit.mjs` (adding an eleventh file to any directory fails the build until the code is reorganized), and a hard limit of 1000 content lines per file, checked by the local `max-content-lines` ESLint rule (a content line carries at least one token; blank lines and comment-only lines never count). Both limits exist so growth forces reorganization while the codebase is still small enough to reorganize cheaply. Each pipeline stage lives in its own subdirectory whose `index.ts` re-exports the stage's single entry point (`parse`, `validate`, `evaluateProgram`) — the dependency graph is unchanged from a flat layout, only the paths deepen. This keeps `src/` itself under the file limit while a new top-level module can still be added, and gives each stage room to grow into internal rule files without touching the rest of the package.
+Source modules live in `src/`, tests in `test/`, and maintenance scripts in `scripts/`. Two size limits are enforced as part of `npm run lint`: a hard limit of 10 non-hidden files per directory, checked by `scripts/check-file-limit.mjs` (adding an eleventh file to any directory fails the build until the code is reorganized), and a hard limit of 1000 content lines per file, checked by the local `max-content-lines` ESLint rule (a content line carries at least one token; blank lines and comment-only lines never count). Both limits exist so growth forces reorganization while the codebase is still small enough to reorganize cheaply. Each pipeline stage lives in its own subdirectory whose `index.ts` re-exports the stage's single entry point (`parse`, `validate`, `evaluateProgram`) — the dependency graph is unchanged from a flat layout, only the paths deepen. This keeps `src/` itself under the file limit while a new top-level module can still be added, and gives each stage room to grow into internal rule files without touching the rest of the package. The validator already did: its pure leaf helpers live in `src/validate/helpers.ts`.
 
 ### Dependency direction
 
@@ -194,7 +194,7 @@ ArrayAnnotation = { element: TypeName; length: number }
 StructAnnotation = { kind: "struct"; name: string; position: number }
 WhileStatement = { kind: "while"; condition: Expression; body: Statement; position: number }
 SelfReturnAnnotation = { kind: "self"; name: string; position: number }
-FunctionDef  = { kind: "fn"; name: string; params: FunctionParam[]; returnType: TypeName | SelfReturnAnnotation; body: Expression; position: number }
+FunctionDef  = { kind: "fn"; name: string; params: FunctionParam[]; returnType: TypeName | SelfReturnAnnotation | null; body: Expression; position: number }
 FunctionParam = { name: string; type: TypeName; position: number }
 StructDef    = { kind: "struct"; name: string; fields: StructField[]; position: number }
 StructField  = { name: string; type: TypeAnnotation; mutable: boolean; position: number }
@@ -287,7 +287,7 @@ parseBlock        -> '{' stmt* expr? '}' (a statement when its body ends in ';',
 parseIfExpression -> 'if' '(' expression ')' expression ['else' expression] (a statement when the then branch is a block and the else branch is absent or a block, or when the then branch is an expression and the else branch is absent; the else branch may be omitted only in statement position — a block then-branch needs nothing after it, an expression then-branch must end with ';')
 parseWhileStatement -> 'while' '(' expression ')' body (body is a '{ ... }' block or one self-terminating statement, parsed by the shared parseStatement rule; the loop yields no value)
 parseMatchExpression -> 'match' '(' expression ')' '{' case+ '}' (an expression; each case is 'case' (INT | TRUE | FALSE | '_') '=>' expression ';')
-parseFnStatement    -> 'fn' IDENT '(' [param (',' param)*] ')' ':' type_name '=>' expression ';' (each param is IDENT ':' type_name)
+parseFnStatement    -> 'fn' IDENT '(' [param (',' param)*] ')' [':' type_name] '=>' expression ';' (each param is IDENT ':' type_name)
 parseStructStatement -> 'struct' IDENT '{' field (',' field)* '}' (each field is ['mut'] IDENT ':' annotation; no runtime effect)
 parseFieldAssignStatement -> IDENT ('.' IDENT)+ ('=' | '+=' | '-=' | '*=' | '/=') expression ';' (statement-only; a compound operator desugars to a FieldAssign whose value is a BinaryOp over the full access)
 parseIndexAssignStatement -> postfix-index ('=' | '+=' | '-=' | '*=' | '/=') expression ';' (statement-only; the target is a postfix chain ending in '[' expr ']', peeled so `target[index]` is the full access; a compound operator desugars to an IndexAssign whose value is a BinaryOp over the full access)
