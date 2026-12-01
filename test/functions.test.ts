@@ -4,7 +4,7 @@ import { interpretTuff } from "../src/index.ts";
 describe("interpretTuff", () => {
   test("calls a function with typed parameters", () => {
     expect(
-      interpretTuff("fn add(a : I32, b : I32) : I32 => a + b; add(3, 4)"),
+      interpretTuff("fn add(a : I32, b : I32) : I32 => a + b; add(3I32, 4I32)"),
     ).toEqual({ ok: true, value: 7 });
   });
 

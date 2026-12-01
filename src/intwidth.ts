@@ -83,6 +83,7 @@ const INT_TYPES: PrimitiveTuffType[] = [
   "u64",
   "i8",
   "i16",
+  "i32",
   "int",
   "i64",
 ];

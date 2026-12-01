@@ -5,7 +5,7 @@ describe("interpretTuff", () => {
   test("reads fields of a struct literal", () => {
     expect(
       interpretTuff(
-        "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y",
+        "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3I32, y : 4I32 }; pt.x + pt.y",
       ),
     ).toEqual({ ok: true, value: 7 });
   });

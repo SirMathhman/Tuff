@@ -249,7 +249,7 @@ export const typeNameToTuffType: Record<TypeName, PrimitiveTuffType> = {
   U64: "u64",
   I8: "i8",
   I16: "i16",
-  I32: "int",
+  I32: "i32",
   I64: "i64",
 };
 

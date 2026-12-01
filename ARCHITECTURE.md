@@ -64,7 +64,7 @@ An integer may be plain (`int`) or one of the eight fixed-width types named by a
 
 ### Integer widening
 
-Arithmetic and ordering comparisons widen their operands to the narrowest integer type whose range contains both — a plain `int` adopts a suffixed operand's width, same-sign widths take the larger, and a mixed-sign pair takes the smallest signed type that holds both ranges (`u8 + i16` and `u16 + i16` both widen to `i32`, `u32 + i16` to `i64`) — and report a validation error when no such type exists (`u64` and `i64`). Equality comparisons (`==`, `!=`) accept any two integer widths against each other. All integer widths evaluate to plain numbers at runtime, so overflow wraps like any `Number` arithmetic.
+Arithmetic and ordering comparisons widen their operands to the narrowest integer type whose range contains both — a plain `int` adopts a suffixed operand's width, same-sign widths take the larger, and a mixed-sign pair takes the smallest signed type that holds both ranges (`u16 + i16` widens to `i32`, `u32 + i16` to `i64`) — and report a validation error when no such type exists (`u64` and `i64`). Equality comparisons (`==`, `!=`) accept any two integer widths against each other. All integer widths evaluate to plain numbers at runtime, so overflow wraps like any `Number` arithmetic.
 
 ### Booleans
 
@@ -160,7 +160,7 @@ The ideal AST represents an expression as a tree whose shape encodes operator pr
 
 ```
 IntWidth     = "U8" | "U16" | "U32" | "U64" | "I8" | "I16" | "I32" | "I64"
-Expression   = IntLiteral | BoolLiteral | ArrayLiteral | IndexExpression | BinaryOp | Comparison | LogicalOr | LogicalAnd | UnaryOp | IfExpression | MatchExpression | TypeCheck | VarRef | FunctionCall | StructLiteral | FieldAccess | AssignExpression | Block
+Expression   = IntLiteral | BoolLiteral | ArrayLiteral | IndexExpression | BinaryOp | Comparison | LogicalOr | LogicalAnd | UnaryOp | IfExpression | MatchExpression | TypeCheck | VarRef | ScopeExpression | FunctionCall | StructLiteral | FieldAccess | AssignExpression | Block
 IntLiteral   = { kind: "int"; value: number; width?: IntWidth; position: number }
 BoolLiteral  = { kind: "bool"; value: boolean; position: number }
 ArrayLiteral = { kind: "array_literal"; elements: Expression[]; position: number }
@@ -179,7 +179,8 @@ BoolMatchPattern   = { kind: "bool"; value: boolean; position: number }
 WildcardMatchPattern = { kind: "wildcard"; position: number }
 TypeCheck    = { kind: "type_check"; operand: Expression; typeNames: TypeNameRef[]; position: number; resolved: boolean }
 TypeNameRef  = { name: string; position: number }
-VarRef       = { kind: "var"; name: string; position: number }
+VarRef       = { kind: "var"; name: string; global?: boolean; position: number }
+ScopeExpression = { kind: "scope"; global?: boolean; fnName?: string; position: number }
 FunctionCall = { kind: "call"; name: string; args: Expression[]; position: number }
 StructLiteral = { kind: "struct_literal"; name: string; fields: StructLiteralField[]; position: number }
 StructLiteralField = { name: string; value: Expression; position: number }
@@ -192,7 +193,8 @@ TypeAnnotation = TypeName | ArrayAnnotation | StructAnnotation
 ArrayAnnotation = { element: TypeName; length: number }
 StructAnnotation = { kind: "struct"; name: string; position: number }
 WhileStatement = { kind: "while"; condition: Expression; body: Statement; position: number }
-FunctionDef  = { kind: "fn"; name: string; params: FunctionParam[]; returnType: TypeName; body: Expression; position: number }
+SelfReturnAnnotation = { kind: "self"; name: string; position: number }
+FunctionDef  = { kind: "fn"; name: string; params: FunctionParam[]; returnType: TypeName | SelfReturnAnnotation; body: Expression; position: number }
 FunctionParam = { name: string; type: TypeName; position: number }
 StructDef    = { kind: "struct"; name: string; fields: StructField[]; position: number }
 StructField  = { name: string; type: TypeAnnotation; mutable: boolean; position: number }
@@ -421,10 +423,6 @@ An inferred array literal has no length, so the let-annotation check uses `types
 
 A `ScopeType` carries the binding table its snapshot was taken from. That table is the *live* one — blocks share their enclosing scope, so a later `let` would mutate the very table a stored snapshot references — so the validator copies it (`new Map(bindings)`) when a bare `this` is validated, and the evaluator does the same via `envSnapshot`. Two scope types therefore compare by *content* (same names, each with an identical type), not by table identity: a snapshot still matches the table it was taken from even after that table grows, and two snapshots of one table compare unequal once their captured contents diverge. This keeps the validator and evaluator in agreement — `let x = 1; let s = this; let y = 2; s.y` is rejected at validation rather than crashing at evaluation. A self-typed function's return check uses the looser "contains" relation: the body's snapshot captures the parameters plus any locals it declares, so it satisfies the declared parameter table without matching it exactly — or the body may return a `NAME.this` naming itself, which the check accepts directly. The function pre-pass registers a self return type as the open-ended `fn_scope` (the body's locals are unknown at that point), so a forward call already sees the right shape before the definition's own statement is validated.
 
-### The validation context is threaded as five separate parameters
-
-Every validate call takes the local binding table, the root binding table, the function table, the struct table, and (in the leaf rule files) the expression rule itself as individual parameters — roughly forty call sites repeat the same five-argument list. Adding one more piece of shared state (a module table, a constant table) means touching every signature and call site again. The ideal shape is a single context object created once in `validate` and passed down; the evaluator already has this shape in its environment, whose `root` pointer is exactly the runtime twin of the validator's root table. Until the context lands, any new shared state should be added to both stages in the same change so the two tables never drift apart.
-
 ### The wildcard is a token, not an identifier
 
 A lone `_` (not followed by an identifier character) lexes as `WILDCARD` and is usable only as a match pattern; `_x`, `x_`, and `_` inside a longer identifier remain ordinary `IDENT`s, so `let _x = 1; _x` works while `let _ = 1` is a parse error. If `_` ever becomes a valid variable name, the lexer's lookahead split must change and every existing use of `_` as a pattern would need a different spelling.
@@ -446,15 +444,14 @@ A lone `_` (not followed by an identifier character) lexes as `WILDCARD` and is 
 
 ### Near-term cleanups
 
-1. **Fold the validator's threaded tables into one context object.** `validateProgram`, `validateStatement`, `validateBlockBody`, and `validateExpression` each take the local bindings, root bindings, functions, and structs as separate parameters (and the leaf rule files take the expression rule as a fifth); bundling them into a single `ValidateContext` created once in `validate` removes the repeated argument lists, makes adding shared state a one-signature change, and mirrors the evaluator's environment, which already carries its `root` pointer inside the `Env`.
-2. **Consolidate the defined-and-mutable rule into one shared helper.** The rule (target is declared, mutable, and of the same type as the assigned value) is implemented in `src/validate/` and re-implemented defensively in `src/evaluator/`; the two copies must stay in sync. A single helper in a leaf module (or in `errors.ts`) used by both stages removes the duplication while keeping the evaluator safe for consumers who bypass validation.
-3. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
-4. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
+1. **Consolidate the defined-and-mutable rule into one shared helper.** The rule (target is declared, mutable, and of the same type as the assigned value) is implemented in `src/validate/` and re-implemented defensively in `src/evaluator/`; the two copies must stay in sync. A single helper in a leaf module (or in `errors.ts`) used by both stages removes the duplication while keeping the evaluator safe for consumers who bypass validation.
+2. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
+3. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
 
 ### Larger design decisions
 
-5. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.
-6. **Point the empty-block diagnostic at the block.** An empty block expression (`{ }`) currently fails with the top-level "empty program has no value" diagnostic at position 0; the block node already carries a position that should be used instead.
-7. **Decide block scoping as a language feature.** Today a block shares its enclosing scope (bindings leak out). If block scoping is wanted, switch both `validateProgram` and `evaluateProgram` to a fresh binding table per block in the same change, and update the AST section's scoping sentence accordingly.
-8. **Split the remaining stage directories into internal rule files.** `src/parser/` is already split along its grammar seams (`factor.ts`, `expressions.ts`, `statements.ts`). `src/validate/` and `src/evaluator/` are still single `index.ts` files; when a stage's rules outgrow one file (a new expression family, a new check group, a new value-dependent construct), split it into internal rule files — expression checks, statement checks, assignment/comparison rules; program walk, expression walk, control flow — keeping the `index.ts` re-export as the stage's only public face.
-9. **Give structs equality.** Field mutation landed (`pt.x = 1` writes through a chain of accesses, gated on both the binding's and the field's `mut` flags); what remains is an equality operator. Two literals with the same fields are indistinguishable but cannot be compared. The evaluator's struct record (a name→value map) is the natural home for it.
+4. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.
+5. **Point the empty-block diagnostic at the block.** An empty block expression (`{ }`) currently fails with the top-level "empty program has no value" diagnostic at position 0; the block node already carries a position that should be used instead.
+6. **Decide block scoping as a language feature.** Today a block shares its enclosing scope (bindings leak out). If block scoping is wanted, switch both `validateProgram` and `evaluateProgram` to a fresh binding table per block in the same change, and update the AST section's scoping sentence accordingly.
+7. **Split the remaining stage directories into internal rule files.** `src/parser/` is already split along its grammar seams (`factor.ts`, `expressions.ts`, `statements.ts`). `src/validate/` and `src/evaluator/` are still single `index.ts` files; when a stage's rules outgrow one file (a new expression family, a new check group, a new value-dependent construct), split it into internal rule files — expression checks, statement checks, assignment/comparison rules; program walk, expression walk, control flow — keeping the `index.ts` re-export as the stage's only public face.
+8. **Give structs equality.** Field mutation landed (`pt.x = 1` writes through a chain of accesses, gated on both the binding's and the field's `mut` flags); what remains is an equality operator. Two literals with the same fields are indistinguishable but cannot be compared. The evaluator's struct record (a name→value map) is the natural home for it.
