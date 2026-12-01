@@ -28,8 +28,20 @@ export type Value =
  */
 interface FunctionValue {
   kind: "function";
+  /** The function's declared name, recorded on its running frame for `NAME.this`. */
+  name: string;
   params: string[];
   body: Expression;
+  env: Env;
+}
+
+/**
+ * A running function-call frame on the active call stack.
+ *
+ * @purpose Pairs a function's name with the environment its body executes in so `NAME.this` can locate the named function's live frame (parameters plus locals declared so far) by walking the stack.
+ */
+interface CallFrame {
+  name: string;
   env: Env;
 }
 
@@ -73,6 +85,17 @@ export interface Env {
   parent?: Env;
   /** The top-level environment, the target of `global.this` reads and writes. */
   root?: Env;
+}
+
+/**
+ * The evaluation context threaded through every rule.
+ *
+ * @purpose Bundles the current variable environment with the active call stack so a `NAME.this` expression can locate the named function's running frame; the stack grows on each call and shrinks when the call returns.
+ */
+interface EvalContext {
+  env: Env;
+  /** The active call frames, innermost last. */
+  stack: CallFrame[];
 }
 
 /**
@@ -200,9 +223,24 @@ export function evaluateProgram(
   // The first environment is the top level; nested bodies inherit the pointer
   // so 'global.this' always reaches the outermost bindings.
   env.root ??= env;
+  return evaluateProgramCtx(program, { env, stack: [] });
+}
+
+/**
+ * Evaluates a program body within an existing evaluation context.
+ *
+ * @param program - The program body to evaluate.
+ * @param ctx - The context carrying the current environment and the active call stack.
+ * @returns The program's value on success, or an eval diagnostic.
+ * @purpose Lets nested bodies (block expressions, if and while branches) keep the caller's call stack so a `NAME.this` inside them still finds the named function's running frame.
+ */
+function evaluateProgramCtx(
+  program: Program,
+  ctx: EvalContext,
+): Result<Value, TuffError> {
   let lastValue: Result<Value, TuffError> | null = null;
   for (const statement of program.statements) {
-    const outcome = evaluateStatement(statement, env);
+    const outcome = evaluateStatement(statement, ctx);
     if (!outcome.ok) {
       return outcome;
     }
@@ -214,7 +252,7 @@ export function evaluateProgram(
     }
   }
   const finalValue =
-    program.tail !== null ? evaluate(program.tail, env) : lastValue;
+    program.tail !== null ? evaluateExpr(program.tail, ctx) : lastValue;
   if (finalValue !== null) {
     return finalValue;
   }
@@ -239,10 +277,11 @@ export function evaluateProgram(
  */
 function evaluateStatement(
   statement: Statement,
-  env: Env,
+  ctx: EvalContext,
 ): Result<Value | undefined, TuffError> {
+  const env = ctx.env;
   if (statement.kind === "let") {
-    const value = evaluate(statement.initializer, env);
+    const value = evaluateExpr(statement.initializer, ctx);
     if (!value.ok) {
       return value;
     }
@@ -253,9 +292,11 @@ function evaluateStatement(
     return { ok: true, value: value.value };
   }
   if (statement.kind === "block") {
-    const body = evaluateProgram(
+    // A block body keeps the caller's context so a 'NAME.this' inside it
+    // still resolves against the active call stack.
+    const body = evaluateProgramCtx(
       { statements: statement.statements, tail: statement.tail },
-      env,
+      ctx,
     );
     if (!body.ok) {
       return body;
@@ -264,10 +305,12 @@ function evaluateStatement(
   }
   if (statement.kind === "fn") {
     // The closure captures this environment by reference, so later mutations
-    // of captured bindings are visible when the function is called.
+    // of captured bindings are visible when the function is called. The name
+    // rides along so a running frame can be located by 'NAME.this'.
     envSet(env, statement.name, {
       value: {
         kind: "function",
+        name: statement.name,
         params: statement.params.map((param) => param.name),
         body: statement.body,
         env,
@@ -282,18 +325,18 @@ function evaluateStatement(
     return { ok: true, value: undefined };
   }
   if (statement.kind === "if") {
-    return evaluateIf(statement, env);
+    return evaluateIf(statement, ctx);
   }
   if (statement.kind === "while") {
     for (;;) {
-      const condition = evaluate(statement.condition, env);
+      const condition = evaluateExpr(statement.condition, ctx);
       if (!condition.ok) {
         return condition;
       }
       if (condition.value !== 1) {
         break;
       }
-      const body = evaluateStatement(statement.body, env);
+      const body = evaluateStatement(statement.body, ctx);
       if (!body.ok) {
         return body;
       }
@@ -302,12 +345,12 @@ function evaluateStatement(
     return { ok: true, value: undefined };
   }
   if (statement.kind === "field_assign") {
-    return evaluateFieldAssign(statement, env);
+    return evaluateFieldAssign(statement, ctx);
   }
   if (statement.kind === "index_assign") {
-    return evaluateIndexAssign(statement, env);
+    return evaluateIndexAssign(statement, ctx);
   }
-  const assigned = evaluate(statement.value, env);
+  const assigned = evaluateExpr(statement.value, ctx);
   if (!assigned.ok) {
     return assigned;
   }
@@ -349,15 +392,15 @@ function evaluateStatement(
  */
 function evaluateFieldAssign(
   statement: FieldAssign,
-  env: Env,
+  ctx: EvalContext,
 ): Result<Value, TuffError> {
-  const assigned = evaluate(statement.value, env);
+  const assigned = evaluateExpr(statement.value, ctx);
   if (!assigned.ok) {
     return assigned;
   }
   // The target is the record holding the assigned field: a variable for
   // `p.x`, a nested field access for `o.inner.v`.
-  const holderResult = evaluate(statement.target, env);
+  const holderResult = evaluateExpr(statement.target, ctx);
   if (!holderResult.ok) {
     return holderResult;
   }
@@ -403,15 +446,15 @@ function evaluateFieldAssign(
  */
 function evaluateIndexAssign(
   statement: IndexAssign,
-  env: Env,
+  ctx: EvalContext,
 ): Result<Value, TuffError> {
-  const assigned = evaluate(statement.value, env);
+  const assigned = evaluateExpr(statement.value, ctx);
   if (!assigned.ok) {
     return assigned;
   }
   // The target is the array holding the assigned element: a variable for
   // `x[0]`, a nested access such as `o.arr` for `o.arr[0]`.
-  const holderResult = evaluate(statement.target, env);
+  const holderResult = evaluateExpr(statement.target, ctx);
   if (!holderResult.ok) {
     return holderResult;
   }
@@ -427,7 +470,7 @@ function evaluateIndexAssign(
       },
     };
   }
-  const index = evaluate(statement.index, env);
+  const index = evaluateExpr(statement.index, ctx);
   if (!index.ok) {
     return index;
   }
@@ -462,7 +505,11 @@ function evaluateIndexAssign(
  * @returns The numeric value on success, or an eval diagnostic for division by zero or an undefined variable.
  * @purpose Walks the AST and computes the value of an expression; type rules are enforced statically by the validation stage.
  */
-function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
+function evaluateExpr(
+  expr: Expression,
+  ctx: EvalContext,
+): Result<Value, TuffError> {
+  const env = ctx.env;
   if (expr.kind === "int") {
     return { ok: true, value: expr.value };
   }
@@ -489,6 +536,33 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
   if (expr.kind === "scope") {
     // A bare 'this' snapshots every binding visible here, nearest scope
     // first. A bare 'global.this' snapshots only the top-level bindings.
+    // A 'NAME.this' snapshots the named function's running frame: walk the
+    // active call stack to its innermost frame and flatten that environment
+    // (parameters plus locals declared so far).
+    if (expr.fnName !== undefined) {
+      let frame: CallFrame | undefined;
+      for (let i = ctx.stack.length - 1; i >= 0; i -= 1) {
+        if (ctx.stack[i]!.name === expr.fnName) {
+          frame = ctx.stack[i];
+          break;
+        }
+      }
+      if (frame === undefined) {
+        return {
+          ok: false,
+          error: {
+            kind: "eval",
+            message: `no running frame of '${expr.fnName}'`,
+            position: expr.position,
+            hint: "'NAME.this' needs the named function to be executing right now",
+          },
+        };
+      }
+      return {
+        ok: true,
+        value: { kind: "scope", fields: envSnapshot(frame.env) },
+      };
+    }
     const fields = expr.global
       ? new Map(
           [...(env.root ?? env).bindings].map(
@@ -533,7 +607,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     }
     const args: Value[] = [];
     for (const arg of expr.args) {
-      const value = evaluate(arg, env);
+      const value = evaluateExpr(arg, ctx);
       if (!value.ok) {
         return value;
       }
@@ -553,16 +627,24 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
         mutable: false,
       });
     }
-    const body = evaluate(callee.body, callEnv);
-    if (!body.ok) {
-      return body;
+    // The running frame rides the call stack while the body executes so a
+    // 'NAME.this' inside it (or in a nested call) finds this instance; the
+    // frame is removed again once the call returns or fails.
+    ctx.stack.push({ name: callee.name, env: callEnv });
+    try {
+      const body = evaluateExpr(callee.body, { env: callEnv, stack: ctx.stack });
+      if (!body.ok) {
+        return body;
+      }
+      return { ok: true, value: body.value };
+    } finally {
+      ctx.stack.pop();
     }
-    return { ok: true, value: body.value };
   }
   if (expr.kind === "array_literal") {
     const elements: number[] = [];
     for (const element of expr.elements) {
-      const value = evaluate(element, env);
+      const value = evaluateExpr(element, ctx);
       if (!value.ok) {
         return value;
       }
@@ -575,7 +657,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return { ok: true, value: elements };
   }
   if (expr.kind === "index") {
-    const target = evaluate(expr.target, env);
+    const target = evaluateExpr(expr.target, ctx);
     if (!target.ok) {
       return target;
     }
@@ -590,7 +672,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
         },
       };
     }
-    const index = evaluate(expr.index, env);
+    const index = evaluateExpr(expr.index, ctx);
     if (!index.ok) {
       return index;
     }
@@ -618,7 +700,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     // matching type; here we only build the record.
     const fields = new Map<string, Value>();
     for (const field of expr.fields) {
-      const value = evaluate(field.value, env);
+      const value = evaluateExpr(field.value, ctx);
       if (!value.ok) {
         return value;
       }
@@ -627,7 +709,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return { ok: true, value: { kind: "struct", fields } };
   }
   if (expr.kind === "field") {
-    const target = evaluate(expr.target, env);
+    const target = evaluateExpr(expr.target, ctx);
     if (!target.ok) {
       return target;
     }
@@ -662,7 +744,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return { ok: true, value: fieldValue };
   }
   if (expr.kind === "assign") {
-    const value = evaluate(expr.value, env);
+    const value = evaluateExpr(expr.value, ctx);
     if (!value.ok) {
       return value;
     }
@@ -698,13 +780,15 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return value;
   }
   if (expr.kind === "block") {
-    return evaluateProgram(
+    // A block expression keeps the caller's context so a 'NAME.this' inside
+    // it still resolves against the active call stack.
+    return evaluateProgramCtx(
       { statements: expr.statements, tail: expr.tail },
-      env,
+      ctx,
     );
   }
   if (expr.kind === "unary") {
-    const operand = evaluate(expr.operand, env);
+    const operand = evaluateExpr(expr.operand, ctx);
     if (!operand.ok) {
       return operand;
     }
@@ -721,18 +805,18 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     // The check was resolved during validation, where types are known; here
     // we only evaluate the operand so its own errors still surface, then
     // report the precomputed answer.
-    const operand = evaluate(expr.operand, env);
+    const operand = evaluateExpr(expr.operand, ctx);
     if (!operand.ok) {
       return operand;
     }
     return { ok: true, value: expr.resolved ? 1 : 0 };
   }
   if (expr.kind === "comparison") {
-    const left = evaluate(expr.left, env);
+    const left = evaluateExpr(expr.left, ctx);
     if (!left.ok) {
       return left;
     }
-    const right = evaluate(expr.right, env);
+    const right = evaluateExpr(expr.right, ctx);
     if (!right.ok) {
       return right;
     }
@@ -772,7 +856,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     }
   }
   if (expr.kind === "logical_or") {
-    const left = evaluate(expr.left, env);
+    const left = evaluateExpr(expr.left, ctx);
     if (!left.ok) {
       return left;
     }
@@ -783,10 +867,10 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     if (leftValue.value === 1) {
       return { ok: true, value: 1 };
     }
-    return evaluate(expr.right, env);
+    return evaluateExpr(expr.right, ctx);
   }
   if (expr.kind === "if") {
-    const outcome = evaluateIf(expr, env);
+    const outcome = evaluateIf(expr, ctx);
     if (!outcome.ok) {
       return outcome;
     }
@@ -806,7 +890,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     return { ok: true, value: outcome.value };
   }
   if (expr.kind === "logical_and") {
-    const left = evaluate(expr.left, env);
+    const left = evaluateExpr(expr.left, ctx);
     if (!left.ok) {
       return left;
     }
@@ -817,10 +901,10 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
     if (leftValue.value !== 1) {
       return { ok: true, value: 0 };
     }
-    return evaluate(expr.right, env);
+    return evaluateExpr(expr.right, ctx);
   }
   if (expr.kind === "match") {
-    const subject = evaluate(expr.subject, env);
+    const subject = evaluateExpr(expr.subject, ctx);
     if (!subject.ok) {
       return subject;
     }
@@ -837,7 +921,7 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
             ? subjectValue.value === pattern.value
             : subjectValue.value === (pattern.value ? 1 : 0);
       if (matches) {
-        return evaluate(matchCase.body, env);
+        return evaluateExpr(matchCase.body, ctx);
       }
     }
     // Unreachable: validation rejects non-exhaustive matches before
@@ -852,11 +936,11 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
       },
     };
   }
-  const left = evaluate(expr.left, env);
+  const left = evaluateExpr(expr.left, ctx);
   if (!left.ok) {
     return left;
   }
-  const right = evaluate(expr.right, env);
+  const right = evaluateExpr(expr.right, ctx);
   if (!right.ok) {
     return right;
   }
@@ -904,9 +988,9 @@ function evaluate(expr: Expression, env: Env): Result<Value, TuffError> {
  */
 function evaluateIf(
   expr: IfExpression,
-  env: Env,
+  ctx: EvalContext,
 ): Result<Value | undefined, TuffError> {
-  const condition = evaluate(expr.condition, env);
+  const condition = evaluateExpr(expr.condition, ctx);
   if (!condition.ok) {
     return condition;
   }
@@ -915,7 +999,7 @@ function evaluateIf(
     return conditionValue;
   }
   if (conditionValue.value === 1) {
-    const thenBranch = evaluate(expr.thenBranch, env);
+    const thenBranch = evaluateExpr(expr.thenBranch, ctx);
     if (!thenBranch.ok) {
       return thenBranch;
     }
@@ -924,7 +1008,7 @@ function evaluateIf(
   if (expr.elseBranch === null) {
     return { ok: true, value: undefined };
   }
-  const elseBranch = evaluate(expr.elseBranch, env);
+  const elseBranch = evaluateExpr(expr.elseBranch, ctx);
   if (!elseBranch.ok) {
     return elseBranch;
   }

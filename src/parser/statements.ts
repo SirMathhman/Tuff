@@ -14,7 +14,8 @@ import type {
 } from "../ast.ts";
 import { isTypeName, type TypeAnnotation } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
-import type { Result } from "../result.ts";
+import type { Token } from "../lexer.ts";
+import type { ErrResult, Result } from "../result.ts";
 import {
   isFieldAssignStart,
   parseFieldAssignStatement,
@@ -33,6 +34,45 @@ import {
   type Cursor,
   type ExprRule,
 } from "./factor.ts";
+
+/**
+ * Builds a parse diagnostic.
+ *
+ * @param message - The human-readable problem.
+ * @param position - The source position to report.
+ * @param hint - A short suggestion for how to fix the problem.
+ * @purpose Gives every parse rule one identical error shape without repeating the object literal.
+ */
+function parseError(message: string, position: number, hint: string): ErrResult<TuffError> {
+  return { ok: false, error: { kind: "parse", message, position, hint } };
+}
+
+/**
+ * Reports whether a token starts an assignment-shaped tail after a field name.
+ *
+ * @param token - The token immediately after the field name.
+ * @returns True when the chain continues into a write (`x = v`, `x += v`, `x.y`, or `x[0]`).
+ * @purpose Gives the 'this.' and 'global.this.' dispatches one shared test for what follows the field name.
+ */
+function isWriteTail(token: Token): boolean {
+  return (
+    token.type === "EQ" ||
+    compoundOp(token) !== null ||
+    token.type === "DOT" ||
+    token.type === "LBRACKET"
+  );
+}
+
+/**
+ * Builds the diagnostic for using the reserved keyword 'this' as an identifier.
+ *
+ * @param token - The offending 'this' token, for its source position.
+ * @param hint - A site-specific hint naming the kind of name expected here.
+ * @purpose Gives every declaration site (let, struct field, fn name, parameter) one identical error shape.
+ */
+function reservedThisError(token: Token, hint: string): ErrResult<TuffError> {
+  return parseError("'this' is a reserved keyword", token.position, hint);
+}
 
 /**
  * Parses one statement in statement position, or reports that the current
@@ -71,10 +111,7 @@ export function parseStatement(
     tokenValue(head) === "this" &&
     peekAt(cursor, 1).type === "DOT" &&
     peekAt(cursor, 2).type === "IDENT" &&
-    (peekAt(cursor, 3).type === "EQ" ||
-      compoundOp(peekAt(cursor, 3)) !== null ||
-      peekAt(cursor, 3).type === "DOT" ||
-      peekAt(cursor, 3).type === "LBRACKET")
+    isWriteTail(peekAt(cursor, 3))
   ) {
     // 'this' names the current scope, so a 'this.' write resolves through the
     // named variable exactly as its read does: skip the 'this .' prefix and
@@ -93,10 +130,7 @@ export function parseStatement(
     tokenValue(peekAt(cursor, 2)) === "this" &&
     peekAt(cursor, 3).type === "DOT" &&
     peekAt(cursor, 4).type === "IDENT" &&
-    (peekAt(cursor, 5).type === "EQ" ||
-      compoundOp(peekAt(cursor, 5)) !== null ||
-      peekAt(cursor, 5).type === "DOT" ||
-      peekAt(cursor, 5).type === "LBRACKET")
+    isWriteTail(peekAt(cursor, 5))
   ) {
     // 'global.this' pins the same mechanism to the top-level scope: skip the
     // 'global . this .' prefix and re-dispatch, then mark the resulting
@@ -166,81 +200,33 @@ function parseTypeAnnotation(
     const elementName =
       elementToken.type === "IDENT" ? tokenValue(elementToken) : "";
     if (!isTypeName(elementName)) {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: "expected a type name after ':'",
-          position: elementToken.position,
-          hint: "name the expected type: 'Int' or 'Bool'",
-        },
-      };
+      return parseError("expected a type name after ':'", elementToken.position, "name the expected type: 'Int' or 'Bool'");
     }
     advance(cursor);
     const semi = peek(cursor);
     if (semi.type !== "SEMICOLON") {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: `expected ';' after the element type, found ${describeToken(semi)}`,
-          position: semi.position,
-          hint: "separate the element type and length with ';'",
-        },
-      };
+      return parseError(`expected ';' after the element type, found ${describeToken(semi)}`, semi.position, "separate the element type and length with ';'");
     }
     advance(cursor);
     const lengthToken = peek(cursor);
     if (lengthToken.type !== "INT") {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: `expected an integer length, found ${describeToken(lengthToken)}`,
-          position: lengthToken.position,
-          hint: "give the array's declared length as a non-negative integer",
-        },
-      };
+      return parseError(`expected an integer length, found ${describeToken(lengthToken)}`, lengthToken.position, "give the array's declared length as a non-negative integer");
     }
     const length = Number(tokenValue(lengthToken));
     if (length === 0) {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: "array length must be at least 1",
-          position: lengthToken.position,
-          hint: "declare a length of one or more elements",
-        },
-      };
+      return parseError("array length must be at least 1", lengthToken.position, "declare a length of one or more elements");
     }
     advance(cursor);
     const close = peek(cursor);
     if (close.type !== "RBRACKET") {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: `expected ']' after the array length, found ${describeToken(close)}`,
-          position: close.position,
-          hint: "close the array annotation with ']'",
-        },
-      };
+      return parseError(`expected ']' after the array length, found ${describeToken(close)}`, close.position, "close the array annotation with ']'");
     }
     advance(cursor);
     return { ok: true, value: { element: elementName, length } };
   }
   const nameToken = head;
   if (nameToken.type !== "IDENT") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected a type name after ':'",
-        position: nameToken.position,
-        hint: "name the expected type: 'Int' or 'Bool'",
-      },
-    };
+    return parseError("expected a type name after ':'", nameToken.position, "name the expected type: 'Int' or 'Bool'");
   }
   const name = tokenValue(nameToken);
   advance(cursor);
@@ -268,28 +254,12 @@ function parseStructStatement(cursor: Cursor): Result<StructDef, TuffError> {
   advance(cursor);
   const name = peek(cursor);
   if (name.type !== "IDENT") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected a struct name after 'struct'",
-        position: name.position,
-        hint: "give the struct a name made of letters, digits, and underscores",
-      },
-    };
+    return parseError("expected a struct name after 'struct'", name.position, "give the struct a name made of letters, digits, and underscores");
   }
   advance(cursor);
   const open = peek(cursor);
   if (open.type !== "LBRACE") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '{' after the struct name",
-        position: open.position,
-        hint: "wrap the field list in braces: 'struct Point { x : Int, y : Int }'",
-      },
-    };
+    return parseError("expected '{' after the struct name", open.position, "wrap the field list in braces: 'struct Point { x : Int, y : Int }'");
   }
   advance(cursor);
   const fields: StructField[] = [];
@@ -302,28 +272,18 @@ function parseStructStatement(cursor: Cursor): Result<StructDef, TuffError> {
       }
       const fieldName = peek(cursor);
       if (fieldName.type !== "IDENT") {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected a field name",
-            position: fieldName.position,
-            hint: "name each field before its type annotation",
-          },
-        };
+        return parseError("expected a field name", fieldName.position, "name each field before its type annotation");
+      }
+      if (tokenValue(fieldName) === "this") {
+        return reservedThisError(
+          fieldName,
+          "choose another field name; 'this' names the current scope",
+        );
       }
       advance(cursor);
       const colon = peek(cursor);
       if (colon.type !== "COLON") {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected ':' after the field name",
-            position: colon.position,
-            hint: "annotate the field's type: 'x : Int'",
-          },
-        };
+        return parseError("expected ':' after the field name", colon.position, "annotate the field's type: 'x : Int'");
       }
       const annotation = parseTypeAnnotation(cursor);
       if (!annotation.ok) {
@@ -345,15 +305,7 @@ function parseStructStatement(cursor: Cursor): Result<StructDef, TuffError> {
   }
   const close = peek(cursor);
   if (close.type !== "RBRACE") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '}' after the last field",
-        position: close.position,
-        hint: "close the struct definition with '}'",
-      },
-    };
+    return parseError("expected '}' after the last field", close.position, "close the struct definition with '}'");
   }
   advance(cursor);
   return {
@@ -385,28 +337,15 @@ function parseFnStatement(
   advance(cursor);
   const name = peek(cursor);
   if (name.type !== "IDENT") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected a function name after 'fn'",
-        position: name.position,
-        hint: "give the function a name made of letters, digits, and underscores",
-      },
-    };
+    return parseError("expected a function name after 'fn'", name.position, "give the function a name made of letters, digits, and underscores");
+  }
+  if (tokenValue(name) === "this") {
+    return reservedThisError(name, "choose another name; 'this' names the current scope");
   }
   advance(cursor);
   const open = peek(cursor);
   if (open.type !== "LPAREN") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '(' after the function name",
-        position: open.position,
-        hint: "wrap the parameter list in parentheses: 'fn name(a : Int) : Int => ...'",
-      },
-    };
+    return parseError("expected '(' after the function name", open.position, "wrap the parameter list in parentheses: 'fn name(a : Int) : Int => ...'");
   }
   advance(cursor);
   const params: FunctionParam[] = [];
@@ -414,42 +353,24 @@ function parseFnStatement(
     for (;;) {
       const paramName = peek(cursor);
       if (paramName.type !== "IDENT") {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected a parameter name",
-            position: paramName.position,
-            hint: "name each parameter before its type annotation",
-          },
-        };
+        return parseError("expected a parameter name", paramName.position, "name each parameter before its type annotation");
+      }
+      if (tokenValue(paramName) === "this") {
+        return reservedThisError(
+          paramName,
+          "choose another parameter name; 'this' names the current scope",
+        );
       }
       advance(cursor);
       const colon = peek(cursor);
       if (colon.type !== "COLON") {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected ':' after the parameter name",
-            position: colon.position,
-            hint: "annotate the parameter's type: 'name : Int'",
-          },
-        };
+        return parseError("expected ':' after the parameter name", colon.position, "annotate the parameter's type: 'name : Int'");
       }
       advance(cursor);
       const typeToken = peek(cursor);
       const typeName = typeToken.type === "IDENT" ? tokenValue(typeToken) : "";
       if (!isTypeName(typeName)) {
-        return {
-          ok: false,
-          error: {
-            kind: "parse",
-            message: "expected a type name after ':'",
-            position: typeToken.position,
-            hint: "name the expected type: 'Int' or 'Bool'",
-          },
-        };
+        return parseError("expected a type name after ':'", typeToken.position, "name the expected type: 'Int' or 'Bool'");
       }
       advance(cursor);
       params.push({
@@ -467,28 +388,12 @@ function parseFnStatement(
   }
   const close = peek(cursor);
   if (close.type !== "RPAREN") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ')' after the parameter list",
-        position: close.position,
-        hint: "close the parameter list with ')'",
-      },
-    };
+    return parseError("expected ')' after the parameter list", close.position, "close the parameter list with ')'");
   }
   advance(cursor);
   const returnColon = peek(cursor);
   if (returnColon.type !== "COLON") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ':' after the parameter list",
-        position: returnColon.position,
-        hint: "annotate the return type: 'fn name(a : Int) : Int => ...'",
-      },
-    };
+    return parseError("expected ':' after the parameter list", returnColon.position, "annotate the return type: 'fn name(a : Int) : Int => ...'");
   }
   advance(cursor);
   const returnTypeToken = peek(cursor);
@@ -506,28 +411,12 @@ function parseFnStatement(
       position: returnTypeToken.position,
     };
   } else {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected a type name after ':'",
-        position: returnTypeToken.position,
-        hint: "name the expected type: 'Int' or 'Bool'",
-      },
-    };
+    return parseError("expected a type name after ':'", returnTypeToken.position, "name the expected type: 'Int' or 'Bool'");
   }
   advance(cursor);
   const arrow = peek(cursor);
   if (arrow.type !== "ARROW") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '=>' after the return type",
-        position: arrow.position,
-        hint: "separate the signature from the body with '=>'",
-      },
-    };
+    return parseError("expected '=>' after the return type", arrow.position, "separate the signature from the body with '=>'");
   }
   advance(cursor);
   const body = parseOr(cursor, null);
@@ -543,15 +432,7 @@ function parseFnStatement(
   } else {
     const semi = peek(cursor);
     if (semi.type !== "SEMICOLON") {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: "expected ';' after the function body",
-          position: semi.position,
-          hint: "end the function definition with ';'",
-        },
-      };
+      return parseError("expected ';' after the function body", semi.position, "end the function definition with ';'");
     }
     advance(cursor);
   }
@@ -589,15 +470,10 @@ function parseLetStatement(
   }
   const name = peek(cursor);
   if (name.type !== "IDENT") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected a variable name after 'let'",
-        position: name.position,
-        hint: "give the variable a name made of letters, digits, and underscores",
-      },
-    };
+    return parseError("expected a variable name after 'let'", name.position, "give the variable a name made of letters, digits, and underscores");
+  }
+  if (tokenValue(name) === "this") {
+    return reservedThisError(name, "choose another name; 'this' names the current scope");
   }
   advance(cursor);
   // An optional type annotation: `name : Int`, `name : Bool`, `name : [Element; Length]`, or `name : Point`.
@@ -611,15 +487,7 @@ function parseLetStatement(
   }
   const eq = peek(cursor);
   if (eq.type !== "EQ") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '=' after the variable name",
-        position: eq.position,
-        hint: "assign the variable with 'let name = value'",
-      },
-    };
+    return parseError("expected '=' after the variable name", eq.position, "assign the variable with 'let name = value'");
   }
   advance(cursor);
   const initializer = parseOr(cursor, null);
@@ -628,15 +496,7 @@ function parseLetStatement(
   }
   const semi = peek(cursor);
   if (semi.type !== "SEMICOLON") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ';' after the initializer",
-        position: semi.position,
-        hint: "end the let statement with ';'",
-      },
-    };
+    return parseError("expected ';' after the initializer", semi.position, "end the let statement with ';'");
   }
   advance(cursor);
   return {
@@ -675,15 +535,7 @@ function parseAssignStatement(
   }
   const semi = peek(cursor);
   if (semi.type !== "SEMICOLON") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ';' after the assigned value",
-        position: semi.position,
-        hint: "end the assignment with ';'",
-      },
-    };
+    return parseError("expected ';' after the assigned value", semi.position, "end the assignment with ';'");
   }
   advance(cursor);
   const ref = {
@@ -729,15 +581,7 @@ function parseWhileStatement(
   advance(cursor);
   const open = peek(cursor);
   if (open.type !== "LPAREN") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '(' after 'while'",
-        position: open.position,
-        hint: "wrap the condition in parentheses: 'while (condition) body'",
-      },
-    };
+    return parseError("expected '(' after 'while'", open.position, "wrap the condition in parentheses: 'while (condition) body'");
   }
   advance(cursor);
   const condition = parseOr(cursor, null);
@@ -746,15 +590,7 @@ function parseWhileStatement(
   }
   const close = peek(cursor);
   if (close.type !== "RPAREN") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ')' after the condition",
-        position: close.position,
-        hint: "close the condition's parentheses before the body",
-      },
-    };
+    return parseError("expected ')' after the condition", close.position, "close the condition's parentheses before the body");
   }
   advance(cursor);
   const body = parseWhileBody(cursor, parseOr, parseBlock);
@@ -795,15 +631,7 @@ function parseWhileBody(
     return { ok: true, value: body };
   }
   const head = peek(cursor);
-  return {
-    ok: false,
-    error: {
-      kind: "parse",
-      message: "expected a statement after the condition",
-      position: head.position,
-      hint: "give the loop a body: a '{ ... }' block or a single statement ending in ';'",
-    },
-  };
+  return parseError("expected a statement after the condition", head.position, "give the loop a body: a '{ ... }' block or a single statement ending in ';'");
 }
 
 /**
@@ -824,15 +652,7 @@ export function parseIfExpression(
   advance(cursor);
   const open = peek(cursor);
   if (open.type !== "LPAREN") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '(' after 'if'",
-        position: open.position,
-        hint: "wrap the condition in parentheses: 'if (condition) then else other'",
-      },
-    };
+    return parseError("expected '(' after 'if'", open.position, "wrap the condition in parentheses: 'if (condition) then else other'");
   }
   advance(cursor);
   const condition = parseOr(cursor, null);
@@ -841,15 +661,7 @@ export function parseIfExpression(
   }
   const close = peek(cursor);
   if (close.type !== "RPAREN") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ')' after the condition",
-        position: close.position,
-        hint: "close the condition's parentheses before the then branch",
-      },
-    };
+    return parseError("expected ')' after the condition", close.position, "close the condition's parentheses before the then branch");
   }
   advance(cursor);
   const thenBranch = parseOr(cursor, null);
@@ -867,30 +679,14 @@ export function parseIfExpression(
     elseBranch = branch.value;
   } else if (!allowMissingElse) {
     // In expression position the else branch is always required.
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected 'else' after the then branch",
-        position: elseToken.position,
-        hint: "add an 'else' branch: 'if (condition) then else other'",
-      },
-    };
+    return parseError("expected 'else' after the then branch", elseToken.position, "add an 'else' branch: 'if (condition) then else other'");
   } else if (thenBranch.value.kind === "block") {
     // In statement position a block then-branch delimits itself, so a missing
     // else leaves the following tokens to the statement loop or the tail.
   } else if (elseToken.type !== "SEMICOLON") {
     // An expression then-branch must be terminated by ';' so the if-statement
     // ends where the statement does.
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ';' after the then branch",
-        position: elseToken.position,
-        hint: "end the if-statement with ';', or add an 'else' branch: 'if (condition) then else other'",
-      },
-    };
+    return parseError("expected ';' after the then branch", elseToken.position, "end the if-statement with ';', or add an 'else' branch: 'if (condition) then else other'");
   } else {
     advance(cursor);
   }
@@ -926,15 +722,7 @@ export function parseMatchExpression(
   advance(cursor);
   const open = peek(cursor);
   if (open.type !== "LPAREN") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '(' after 'match'",
-        position: open.position,
-        hint: "wrap the subject in parentheses: 'match (subject) { case ... => ...; }'",
-      },
-    };
+    return parseError("expected '(' after 'match'", open.position, "wrap the subject in parentheses: 'match (subject) { case ... => ...; }'");
   }
   advance(cursor);
   const subject = parseOr(cursor, null);
@@ -943,28 +731,12 @@ export function parseMatchExpression(
   }
   const close = peek(cursor);
   if (close.type !== "RPAREN") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected ')' after the subject",
-        position: close.position,
-        hint: "close the subject's parentheses before the cases",
-      },
-    };
+    return parseError("expected ')' after the subject", close.position, "close the subject's parentheses before the cases");
   }
   advance(cursor);
   const brace = peek(cursor);
   if (brace.type !== "LBRACE") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '{' after the subject",
-        position: brace.position,
-        hint: "open the case list with '{': 'match (subject) { case ... => ...; }'",
-      },
-    };
+    return parseError("expected '{' after the subject", brace.position, "open the case list with '{': 'match (subject) { case ... => ...; }'");
   }
   advance(cursor);
   const cases: MatchCase[] = [];
@@ -974,15 +746,7 @@ export function parseMatchExpression(
       break;
     }
     if (head.type !== "CASE") {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: "expected 'case'",
-          position: head.position,
-          hint: "each arm starts with 'case pattern => expression;'",
-        },
-      };
+      return parseError("expected 'case'", head.position, "each arm starts with 'case pattern => expression;'");
     }
     const caseToken = head;
     advance(cursor);
@@ -992,15 +756,7 @@ export function parseMatchExpression(
     }
     const arrow = peek(cursor);
     if (arrow.type !== "ARROW") {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: "expected '=>' after the pattern",
-          position: arrow.position,
-          hint: "separate the pattern from its body with '=>': 'case pattern => expression;'",
-        },
-      };
+      return parseError("expected '=>' after the pattern", arrow.position, "separate the pattern from its body with '=>': 'case pattern => expression;'");
     }
     advance(cursor);
     const body = parseOr(cursor, null);
@@ -1009,15 +765,7 @@ export function parseMatchExpression(
     }
     const semicolon = peek(cursor);
     if (semicolon.type !== "SEMICOLON") {
-      return {
-        ok: false,
-        error: {
-          kind: "parse",
-          message: "expected ';' after the case body",
-          position: semicolon.position,
-          hint: "end every case body with ';'",
-        },
-      };
+      return parseError("expected ';' after the case body", semicolon.position, "end every case body with ';'");
     }
     advance(cursor);
     cases.push({
@@ -1028,15 +776,7 @@ export function parseMatchExpression(
   }
   const end = peek(cursor);
   if (end.type !== "RBRACE") {
-    return {
-      ok: false,
-      error: {
-        kind: "parse",
-        message: "expected '}'",
-        position: end.position,
-        hint: "close the case list with '}'",
-      },
-    };
+    return parseError("expected '}'", end.position, "close the case list with '}'");
   }
   advance(cursor);
   return {
@@ -1089,15 +829,7 @@ function parseMatchPattern(cursor: Cursor): Result<MatchPattern, TuffError> {
       value: { kind: "wildcard", position: token.position },
     };
   }
-  return {
-    ok: false,
-    error: {
-      kind: "parse",
-      message: "expected a pattern",
-      position: token.position,
-      hint: "a pattern is an integer literal, a boolean literal, or '_'",
-    },
-  };
+  return parseError("expected a pattern", token.position, "a pattern is an integer literal, a boolean literal, or '_'");
 }
 
 /**

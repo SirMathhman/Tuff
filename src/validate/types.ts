@@ -45,6 +45,17 @@ interface GlobalScopeType {
 }
 
 /**
+ * A function-scope-snapshot type: the value a `NAME.this` expression produces.
+ *
+ * @purpose Marks the open-ended snapshot of a named function's running frame (its parameters plus any locals declared so far); body locals are unknown statically, so field reads through it are accepted and resolved at runtime.
+ */
+interface FnScopeType {
+  kind: "fn_scope";
+  /** The named function whose frame the snapshot captures. */
+  fnName: string;
+}
+
+/**
  * The value types Tuff distinguishes.
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
@@ -54,7 +65,8 @@ export type TuffType =
   | ArrayType
   | StructType
   | ScopeType
-  | GlobalScopeType;
+  | GlobalScopeType
+  | FnScopeType;
 
 /**
  * Reports whether a type is an array type.
@@ -98,6 +110,17 @@ export function isScopeType(type: TuffType): type is ScopeType {
  */
 export function isGlobalScopeType(type: TuffType): type is GlobalScopeType {
   return typeof type === "object" && type.kind === "global_scope";
+}
+
+/**
+ * Reports whether a type is a function-scope-snapshot type.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is an {@link FnScopeType}.
+ * @purpose Narrows a {@link TuffType} to its function-scope form without repeating the shape test.
+ */
+export function isFnScopeType(type: TuffType): type is FnScopeType {
+  return typeof type === "object" && type.kind === "fn_scope";
 }
 
 /**
@@ -178,6 +201,9 @@ export function formatType(type: TuffType): string {
   if (isGlobalScopeType(type)) {
     return "global scope";
   }
+  if (isFnScopeType(type)) {
+    return `${type.fnName}'s scope`;
+  }
   return type;
 }
 
@@ -212,6 +238,11 @@ export function typesEqual(left: TuffType, right: TuffType): boolean {
       { kind: "scope", bindings: left.bindings },
       { kind: "scope", bindings: right.bindings },
     );
+  }
+  // Two function-scope snapshots agree when they name the same function;
+  // their contents are live frames, unknown statically.
+  if (isFnScopeType(left) && isFnScopeType(right)) {
+    return left.fnName === right.fnName;
   }
   return left === right;
 }

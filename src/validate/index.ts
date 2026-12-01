@@ -21,6 +21,7 @@ import { validateIndexAssign } from "./index-assign.ts";
 import {
   formatType,
   isArrayType,
+  isFnScopeType,
   isGlobalScopeType,
   isIntType,
   isScopeType,
@@ -59,6 +60,11 @@ function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
   // a field read through one sees exactly the names visible there.
   if (isScopeType(actual) && isScopeType(expected)) {
     return scopeTypesEqual(actual, expected);
+  }
+  // A function-scope snapshot satisfies another only when both name the same
+  // function; the frame's contents are resolved at runtime.
+  if (isFnScopeType(actual) && isFnScopeType(expected)) {
+    return actual.fnName === expected.fnName;
   }
   if (actual === expected) {
     return true;
@@ -135,21 +141,20 @@ function validateProgram(
   program: Program,
   ctx: ValidateContext,
 ): Result<TuffType | undefined, TuffError> {
-  const { bindings, functions, structs } = ctx;
+  const { functions, structs } = ctx;
   // A pre-pass registers every function signature and struct definition
   // before any statement is validated, so a body may call its own function
   // (recursion) or one defined later in the same body (forward call), and
   // use a struct defined later in the same body.
   for (const statement of program.statements) {
     if (statement.kind === "fn") {
-      // A self return type names the scope snapshot the function returns, so
-      // calls yield the open-ended scope shape rather than a primitive; the
-      // table includes the parameters so a forward call can read them off the
-      // result (fn validation re-registers with the body's locals added).
+      // A self return type names the running frame the function snapshots,
+      // so calls yield the open-ended function-scope shape; the pre-pass
+      // cannot know the body's locals, so the frame stays open-ended here.
       const returnType =
         typeof statement.returnType === "string"
           ? typeNameToTuffType[statement.returnType]
-          : ({ kind: "scope", bindings: paramTable(bindings, statement.params) } as TuffType);
+          : ({ kind: "fn_scope", fnName: statement.name } as TuffType);
       functions.set(statement.name, {
         params: statement.params.map((param) => typeNameToTuffType[param.type]),
         returnType,
@@ -203,7 +208,7 @@ function validateStatement(
   statement: Statement,
   ctx: ValidateContext,
 ): Result<TuffType | undefined, TuffError> {
-  const { bindings, functions, structs } = ctx;
+  const { bindings, structs } = ctx;
   if (statement.kind === "struct") {
     // The definition was registered by the pre-pass; declaring it here again
     // is a no-op that keeps the table consistent for nested bodies.
@@ -266,31 +271,23 @@ function validateStatement(
     // with the parameters bound, and its inferred type must satisfy the
     // declared return type.
     const paramBindings = paramTable(bindings, statement.params);
-    // A self return type names the snapshot the body's bare 'this' produces;
-    // that snapshot captures the body's own binding table, so re-register the
-    // signature with it (the pre-pass only had the enclosing table) to make
-    // calls yield a scope whose members resolve against exactly these bindings.
-    if (typeof statement.returnType !== "string") {
-      functions.set(statement.name, {
-        params: statement.params.map((param) => typeNameToTuffType[param.type]),
-        returnType: { kind: "scope", bindings: paramBindings },
-      });
-    }
     const body = validateExpression(statement.body, { ...ctx, bindings: paramBindings });
     if (!body.ok) {
       return body;
     }
-    // A self return type expects the body's bare 'this' snapshot, which
-    // captures the parameters plus any locals the body declares, so the check
-    // accepts a snapshot containing the declared parameters, not an exact match.
+    // A self return type names the running frame the function snapshots. The
+    // body may produce it two ways: a bare 'this' (a snapshot capturing at
+    // least the declared parameters) or a 'NAME.this' naming this very
+    // function. Anything else must satisfy the declared type as usual.
     const expected: TuffType =
       typeof statement.returnType === "string"
         ? typeNameToTuffType[statement.returnType]
-        : { kind: "scope", bindings: paramBindings };
+        : { kind: "fn_scope", fnName: statement.name };
     const satisfies =
-      typeof statement.returnType !== "string" &&
-      isScopeType(body.value)
-        ? scopeContains(expected, body.value)
+      typeof statement.returnType !== "string"
+        ? isScopeType(body.value)
+          ? scopeContains({ kind: "scope", bindings: paramBindings }, body.value)
+          : isFnScopeType(body.value) && body.value.fnName === statement.name
         : typesSatisfy(body.value, expected);
     if (!satisfies) {
       return typeMismatch(body.value, expected, statement.position, "return");
@@ -482,6 +479,24 @@ export function validateExpression(
     // carries a frozen copy so later declarations cannot grow the stored
     // snapshot and diverge from what the evaluator captured. A bare
     // 'global.this' snapshots only the top-level bindings.
+    if (expr.fnName !== undefined) {
+      // 'NAME.this' snapshots the running frame of the named function; its
+      // contents (parameters plus locals declared so far) are unknown
+      // statically, so the type is open-ended and field reads resolve at
+      // runtime. The name must be a known function.
+      if (!functions.has(expr.fnName)) {
+        return {
+          ok: false,
+          error: {
+            kind: "validate",
+            message: `undefined function '${expr.fnName}'`,
+            position: expr.position,
+            hint: "name a function defined with 'fn' before using 'NAME.this'",
+          },
+        };
+      }
+      return { ok: true, value: { kind: "fn_scope", fnName: expr.fnName } };
+    }
     return expr.global
       ? { ok: true, value: { kind: "global_scope", bindings: new Map(globalBindings) } }
       : { ok: true, value: { kind: "scope", bindings: new Map(bindings) } };
@@ -675,6 +690,13 @@ export function validateExpression(
     );
     if (!target.ok) {
       return target;
+    }
+    if (isFnScopeType(target.value)) {
+      // A 'NAME.this' snapshot's members are the named function's live frame
+      // (parameters plus locals declared so far), which is unknown statically;
+      // the read is accepted here and resolved against the running frame by
+      // the evaluator, which reports a missing name.
+      return { ok: true, value: "int" };
     }
     if (isScopeType(target.value) || isGlobalScopeType(target.value)) {
       // A snapshot's members are the bindings that were in scope when it was

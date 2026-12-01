@@ -355,12 +355,14 @@ export interface VarRef {
 /**
  * A bare `this` expression.
  *
- * @purpose Evaluates to a snapshot of the variable bindings in scope at that point; a snapshot is read back by name through field access (`this.x` still desugars to a plain variable reference, so only the bare form produces a snapshot). With `global` set, the snapshot captures only the top-level bindings.
+ * @purpose Evaluates to a snapshot of the variable bindings in scope at that point; a snapshot is read back by name through field access (`this.x` still desugars to a plain variable reference, so only the bare form produces a snapshot). With `global` set, the snapshot captures only the top-level bindings. With `fnName` set (`NAME.this`), the snapshot captures the currently-executing frame of the named function instead of the current scope.
  */
 export interface ScopeExpression {
   kind: "scope";
   /** True when the snapshot captures only the top-level bindings (`global.this`). */
   global?: boolean;
+  /** The named function whose running frame is snapshotted (`NAME.this`). */
+  fnName?: string;
   position: number;
 }
 

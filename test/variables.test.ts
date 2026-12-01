@@ -240,6 +240,53 @@ describe("interpretTuff", () => {
     });
   });
 
+  test("returns the named function's own frame from a 'NAME.this' reference", () => {
+    expect(
+      interpretTuff("fn Stub() : Stub => { let x = 1; Stub.this } Stub().x"),
+    ).toEqual({ ok: true, value: 1 });
+  });
+
+  test("reaches an outer function's frame from a nested function via 'NAME.this'", () => {
+    // A bare 'this' inside 'add' would be typed as 'add's own scope;
+    // 'List.this' disambiguates by naming the outer function.
+    expect(
+      interpretTuff(
+        "fn List() : Int => { fn add(a : Int) : Int => { List.this.b + a }; let b = 4; add(1) } List()",
+      ),
+    ).toEqual({ ok: true, value: 5 });
+  });
+
+  test("rejects a 'NAME.this' reference when the named function has no running frame", () => {
+    expect(interpretTuff("fn Stub() : Int => { 1 } Stub.this.x")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 25: no running frame of 'Stub' ('NAME.this' needs the named function to be executing right now)",
+    });
+  });
+
+  test("rejects 'this' as a reserved keyword in declaration positions", () => {
+    expect(interpretTuff("let this = 1; this")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 4: 'this' is a reserved keyword (choose another name; 'this' names the current scope)",
+    });
+    expect(interpretTuff("struct S { this : Int } S { this : 1 }.this")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 11: 'this' is a reserved keyword (choose another field name; 'this' names the current scope)",
+    });
+    expect(interpretTuff("fn this() : Int => { 1 } this()")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 3: 'this' is a reserved keyword (choose another name; 'this' names the current scope)",
+    });
+    expect(interpretTuff("fn f(this : Int) : Int => { 1 } f(1)")).toEqual({
+      ok: false,
+      error:
+        "invalid Tuff source at position 5: 'this' is a reserved keyword (choose another parameter name; 'this' names the current scope)",
+    });
+  });
+
   test("interprets boolean literals as 1 and 0", () => {
     expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
     expect(interpretTuff("let x = false; x")).toEqual({ ok: true, value: 0 });

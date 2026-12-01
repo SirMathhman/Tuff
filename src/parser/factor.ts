@@ -379,6 +379,27 @@ export function parseFactor(
     if (token.type === "IDENT") {
     const identPosition = token.position;
     const name = tokenValue(token);
+      if (
+        name !== "this" &&
+        peekAt(cursor, 1).type === "DOT" &&
+        peekAt(cursor, 2).type === "IDENT" &&
+        tokenValue(peekAt(cursor, 2)) === "this"
+      ) {
+        // 'NAME.this' snapshots the running frame of the named function: its
+        // parameters plus any locals declared so far. It is distinct from a
+        // field read because 'this' is a reserved keyword, never a field name.
+        advance(cursor);
+        advance(cursor);
+        advance(cursor);
+        return {
+          ok: true,
+          value: {
+            kind: "scope",
+            fnName: name,
+            position: identPosition,
+          },
+        };
+      }
       if (name === "this") {
       // 'this' names the current scope: 'this.x' reads the variable 'x' from
       // the enclosing environment, so it desugars to a plain variable
