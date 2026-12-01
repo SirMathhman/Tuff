@@ -388,6 +388,8 @@ export interface ScopeExpression {
   global?: boolean;
   /** The named function whose running frame is snapshotted (`NAME.this`). */
   fnName?: string;
+  /** The named object whose fields are snapshotted (`Name::this`); valid only inside that object's own methods. */
+  objectName?: string;
   position: number;
 }
 
@@ -495,7 +497,8 @@ export type Statement =
   | WhileStatement
   | FunctionDef
   | StructDef
-  | NamespaceDef;
+  | NamespaceDef
+  | ObjectDef;
 
 /**
  * A `{ }`-delimited block of statements.
@@ -563,6 +566,20 @@ export interface NamespaceDef {
 }
 
 /**
+ * An object definition statement.
+ *
+ * @purpose Declares a singleton with mutable state and methods: its body is a block of statements (lets, nested fns, calls) that runs once at declaration, and its `let` members become the object's shared fields while its `fn` members become callable methods reachable as `Name::member`. A method's return annotation may name the object itself, and `Name::this` inside a method snapshots the object's current fields.
+ */
+export interface ObjectDef {
+  kind: "object";
+  name: string;
+  statements: Statement[];
+  /** The body's trailing expression, run once at declaration like a block's tail. */
+  tail: Expression | null;
+  position: number;
+}
+
+/**
  * A named field of a struct literal.
  *
  * @purpose Pairs a field name with its value expression so validation can check it against the struct definition.
@@ -600,6 +617,18 @@ export interface FieldAccess {
 }
 
 /**
+ * A member-access expression on an object value.
+ *
+ * @purpose Reads one member of an object (`MySingleton::counter`, `MySingleton::addOnce`) or chains onto a returned object (`MySingleton::addOnce()::counter`); the target must evaluate to the named object, and the member is a field or method of it.
+ */
+export interface MemberAccess {
+  kind: "member";
+  target: Expression;
+  member: string;
+  position: number;
+}
+
+/**
  * An expression in Tuff source.
  *
  * @purpose The union of value-producing constructs the parser can build; every member carries its source position for diagnostics.
@@ -623,6 +652,7 @@ export type Expression =
   | FunctionCall
   | StructLiteral
   | FieldAccess
+  | MemberAccess
   | Block
   | AssignExpression;
 

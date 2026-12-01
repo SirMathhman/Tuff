@@ -56,6 +56,16 @@ interface FnScopeType {
 }
 
 /**
+ * An object type: a named singleton with shared mutable state.
+ *
+ * @purpose Carries the object's name so references, member access, and return annotations compare by identity; the members themselves live in the object table.
+ */
+interface ObjectType {
+  kind: "object";
+  name: string;
+}
+
+/**
  * The value types Tuff distinguishes.
  *
  * @purpose Lets validation infer each expression's type statically so type rules are checked before evaluation.
@@ -66,7 +76,8 @@ export type TuffType =
   | StructType
   | ScopeType
   | GlobalScopeType
-  | FnScopeType;
+  | FnScopeType
+  | ObjectType;
 
 /**
  * Reports whether a type is an array type.
@@ -121,6 +132,17 @@ export function isGlobalScopeType(type: TuffType): type is GlobalScopeType {
  */
 export function isFnScopeType(type: TuffType): type is FnScopeType {
   return typeof type === "object" && type.kind === "fn_scope";
+}
+
+/**
+ * Reports whether a type is an object type.
+ *
+ * @param type - The type to check.
+ * @returns True when `type` is an {@link ObjectType}.
+ * @purpose Narrows a {@link TuffType} to its object form without repeating the shape test.
+ */
+export function isObjectType(type: TuffType): type is ObjectType {
+  return typeof type === "object" && type.kind === "object";
 }
 
 /**
@@ -204,6 +226,9 @@ export function formatType(type: TuffType): string {
   if (isFnScopeType(type)) {
     return `${type.fnName}'s scope`;
   }
+  if (isObjectType(type)) {
+    return type.name;
+  }
   return type;
 }
 
@@ -243,6 +268,11 @@ export function typesEqual(left: TuffType, right: TuffType): boolean {
   // their contents are live frames, unknown statically.
   if (isFnScopeType(left) && isFnScopeType(right)) {
     return left.fnName === right.fnName;
+  }
+  // Objects compare by name, like structs: two singletons with identical
+  // members but different names are distinct types.
+  if (isObjectType(left) && isObjectType(right)) {
+    return left.name === right.name;
   }
   return left === right;
 }
@@ -317,6 +347,24 @@ interface NamespaceMember {
 export type NamespaceTable = Map<string, NamespaceMember>;
 
 /**
+ * An object's members as seen by member access and return annotations.
+ *
+ * @purpose Carries each field's type plus, for a method member, its parameter types so `Name::member` can yield its type and a chained call can check its arguments.
+ */
+export interface ObjectMember {
+  type: TuffType;
+  /** The method's parameter types; absent for a field member. */
+  params?: TuffType[];
+}
+
+/**
+ * The object table during validation.
+ *
+ * @purpose Maps an object's name to its members, keyed by member name (`MySingleton::counter`), so member access and self-return annotations resolve against the declared shape.
+ */
+export type ObjectTable = Map<string, Map<string, ObjectMember>>;
+
+/**
  * The shared state threaded through validation, mirroring the evaluator's `Env`.
  *
  * @purpose Bundles the tables every rule needs into one context object so adding shared state is a single-signature change rather than touching every call site; `bindings` is the current scope while `globalBindings` is the root table that `global.this` resolves against.
@@ -327,6 +375,11 @@ export interface ValidateContext {
   functions: FunctionTable;
   structs: StructTable;
   namespaces: NamespaceTable;
+  objects: ObjectTable;
+  /** The object whose body is being validated, so `Name::this` and self-return annotations resolve only inside that object's own methods. */
+  currentObject?: string;
+  /** True while validating a method's direct body (not a function nested inside it), so a bare `this` there names the object rather than snapshotting the scope. */
+  inObjectMethodBody?: boolean;
 }
 
 /**

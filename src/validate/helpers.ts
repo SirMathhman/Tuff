@@ -4,6 +4,7 @@ import {
   isArrayType,
   isFnScopeType,
   isIntType,
+  isObjectType,
   isScopeType,
   isStructType,
   scopeTypesEqual,
@@ -40,6 +41,11 @@ export function typesSatisfy(actual: TuffType, expected: TuffType): boolean {
   // function; the frame's contents are resolved at runtime.
   if (isFnScopeType(actual) && isFnScopeType(expected)) {
     return actual.fnName === expected.fnName;
+  }
+  // An object satisfies another only when both name the same singleton, so a
+  // self-returning method chains onto exactly the object it belongs to.
+  if (isObjectType(actual) && isObjectType(expected)) {
+    return actual.name === expected.name;
   }
   if (actual === expected) {
     return true;
@@ -114,6 +120,10 @@ export function syntacticScopeType(
   const tail = body.kind === "block" ? body.tail : body;
   if (tail === null || tail.kind !== "scope" || tail.global === true) {
     return undefined;
+  }
+  // A 'Name::this' tail names the singleton itself, known up front.
+  if (tail.objectName !== undefined) {
+    return { kind: "object", name: tail.objectName };
   }
   return { kind: "fn_scope", fnName: tail.fnName ?? statement.name };
 }

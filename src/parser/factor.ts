@@ -108,6 +108,8 @@ export function describeToken(token: Token): string {
       return "'struct'";
     case "NAMESPACE":
       return "'namespace'";
+    case "OBJECT":
+      return "'object'";
     case "SCOPE":
       return "'::'";
     case "IF":
@@ -417,6 +419,19 @@ export function parseFactor(
             identPosition,
             path,
           );
+        }
+        // 'Name::this' names the object itself (an instance of Name); it is
+        // valid only inside that object's own methods, which validation checks.
+        if (path.length >= 2 && path[path.length - 1] === "this") {
+          const objectName = path[0]!;
+          return {
+            ok: true,
+            value: {
+              kind: "scope",
+              objectName,
+              position: identPosition,
+            },
+          };
         }
         return {
           ok: true,

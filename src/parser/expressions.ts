@@ -311,8 +311,41 @@ export function parsePostfix(
       };
       continue;
     }
-    if (peek(cursor).type !== "DOT" && peek(cursor).type !== "LBRACKET") {
+    if (
+      peek(cursor).type !== "DOT" &&
+      peek(cursor).type !== "LBRACKET" &&
+      peek(cursor).type !== "SCOPE"
+    ) {
       break;
+    }
+    if (peek(cursor).type === "SCOPE") {
+      // 'expr::member' reads a member of an object value, so a returned
+      // object chains: 'MySingleton::addOnce()::counter'.
+      const scope = peek(cursor);
+      advance(cursor);
+      const memberToken = peek(cursor);
+      if (memberToken.type !== "IDENT") {
+        return {
+          ok: false,
+          error: {
+            kind: "parse",
+            message: "expected a member name after '::'",
+            position: memberToken.position,
+            hint: "name the object's field or method to read: 'obj::counter'",
+          },
+        };
+      }
+      advance(cursor);
+      left = {
+        ok: true,
+        value: {
+          kind: "member",
+          target: left.value,
+          member: tokenValue(memberToken),
+          position: scope.position,
+        },
+      };
+      continue;
     }
     if (peek(cursor).type === "DOT") {
       const dot = peek(cursor);

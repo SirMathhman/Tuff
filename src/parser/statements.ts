@@ -8,6 +8,7 @@ import type {
   MatchCase,
   MatchPattern,
   NamespaceDef,
+  ObjectDef,
   Statement,
   StructDef,
   StructField,
@@ -181,6 +182,9 @@ export function parseStatement(
   }
   if (head.type === "NAMESPACE") {
     return parseNamespaceStatement(cursor, parseOr);
+  }
+  if (head.type === "OBJECT") {
+    return parseObjectStatement(cursor, parseOr, parseBlock);
   }
   return { ok: true, value: null };
 }
@@ -426,6 +430,76 @@ function parseNamespaceStatement(
 }
 
 /**
+ * Parses an object definition statement:
+ * `'object' IDENT '{' statement* '}'`, where the body is a block of ordinary
+ * statements — `let` members become the object's fields, `fn` members become
+ * its methods, and any other statement runs once at declaration.
+ *
+ * @param cursor - The shared token cursor positioned on the `object` keyword.
+ * @param parseOr - The top-level expression rule, used for initializers and bodies.
+ * @param parseBlock - The block rule, forwarded to the body's statement dispatch.
+ * @returns The parsed object definition, or a parse diagnostic.
+ * @purpose Declares a singleton with shared mutable state; members are reachable from outside as `Name::member`.
+ */
+function parseObjectStatement(
+  cursor: Cursor,
+  parseOr: ExprRule,
+  parseBlock: (cursor: Cursor) => Result<Block, TuffError>,
+): Result<ObjectDef, TuffError> {
+  const objectToken = peek(cursor);
+  advance(cursor);
+  const name = peek(cursor);
+  if (name.type !== "IDENT") {
+    return parseError("expected an object name after 'object'", name.position, "give the object a name made of letters, digits, and underscores");
+  }
+  if (tokenValue(name) === "this") {
+    return reservedThisError(name, "choose another name; 'this' names the current scope");
+  }
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LBRACE") {
+    return parseError("expected '{' after the object name", open.position, "wrap the member list in braces: 'object Name { ... }'");
+  }
+  advance(cursor);
+  // The body parses exactly like a program body: statements until one does
+  // not start, then a single trailing expression, then '}'.
+  const statements: Statement[] = [];
+  for (;;) {
+    const statement = parseStatement(cursor, parseOr, parseBlock);
+    if (!statement.ok) {
+      return statement;
+    }
+    if (statement.value === null) {
+      break;
+    }
+    statements.push(statement.value);
+  }
+  let tail: Expression | null = null;
+  if (peek(cursor).type !== "RBRACE") {
+    const expression = parseOr(cursor, null);
+    if (!expression.ok) {
+      return expression;
+    }
+    tail = expression.value;
+  }
+  const close = peek(cursor);
+  if (close.type !== "RBRACE") {
+    return parseError("expected '}' after the last member", close.position, "close the object definition with '}'");
+  }
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "object",
+      name: tokenValue(name),
+      statements,
+      tail,
+      position: objectToken.position,
+    },
+  };
+}
+
+/**
  * Parses a function definition statement:
  * `'fn' IDENT '(' [param (',' param)*] ')' ':' TypeName '=>' expr ';'`,
  * where each param is `IDENT ':' TypeName`.
@@ -530,9 +604,11 @@ function parseFnStatement(
   if (!body.ok) {
     return body;
   }
-  // A block body delimits itself with '}', so its terminating ';' is optional;
-  // an expression body still needs one to end the definition.
-  if (body.value.kind === "block") {
+  // A block body delimits itself with '}', and a scope body ('this',
+  // 'Name::this') is a single keyword-like token, so both take their
+  // terminating ';' as optional; any other expression body still needs one
+  // to end the definition.
+  if (body.value.kind === "block" || body.value.kind === "scope") {
     if (peek(cursor).type === "SEMICOLON") {
       advance(cursor);
     }

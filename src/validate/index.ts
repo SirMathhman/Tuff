@@ -1,8 +1,6 @@
 import type {
-  Block,
   Expression,
   Program,
-  Statement,
 } from "../ast.ts";
 import {
   isTypeName,
@@ -14,17 +12,16 @@ import { isUnsignedInt, widenInt } from "../intwidth.ts";
 import type { Result } from "../result.ts";
 import { checkAssignmentTarget } from "./assignment.ts";
 import { checkComparison } from "./comparison.ts";
-import { validateFieldAssign } from "./field-assign.ts";
-import { validateIndexAssign } from "./index-assign.ts";
+import { makeValidatorRules } from "./statements.ts";
 import {
   formatType,
   isArrayType,
   isFnScopeType,
   isGlobalScopeType,
   isIntType,
+  isObjectType,
   isScopeType,
   isStructType,
-  scopeContains,
   structError,
   typesEqual,
   typeMismatch,
@@ -32,15 +29,16 @@ import {
   type TuffType,
   type ValidateContext,
 } from "./types.ts";
-import { typesSatisfy, annotationToTuffType, paramTable, registerStruct } from "./helpers.ts";
+import { typesSatisfy } from "./helpers.ts";
 import {
-  registerPrepass,
-  validateNamespace,
   validateQualifiedCall,
   validateQualifiedRef,
-} from "./namespaces.ts";
+} from "./qualified.ts";
 
-// The binding table a function body sees: the enclosing bindings plus its parameters.
+// The program and statement rules close over validateExpression below; the
+// mutual recursion resolves because both sides are only invoked after every
+// module has finished loading.
+const { validateProgram } = makeValidatorRules(validateExpression);
 
 /**
  * Validates a parsed program: every variable reference and assignment target must be declared beforehand and mutable when assigned, and every expression must respect the type rules.
@@ -60,312 +58,13 @@ export function validate(program: Program): Result<Program, TuffError> {
     functions: new Map(),
     structs: new Map(),
     namespaces: new Map(),
+    objects: new Map(),
   };
   const result = validateProgram(program, ctx);
   if (!result.ok) {
     return result;
   }
   return { ok: true, value: program };
-}
-
-/**
- * Validates each statement in order, then the trailing expression.
- *
- * @param program - The program body to validate.
- * @param bindings - The bindings visible at the start of the body.
- * @param functions - The signatures of functions defined in this body, collected up front so recursion and forward calls resolve.
- * @returns Ok on success, or the first validate diagnostic found.
- * @purpose Mirrors the evaluator's execution order so validation sees exactly the names evaluation would see.
- */
-function validateProgram(
-  program: Program,
-  ctx: ValidateContext,
-): Result<TuffType | undefined, TuffError> {
-  // A pre-pass registers every function signature and struct definition
-  // before any statement is validated, so a body may call its own function
-  // (recursion) or one defined later in the same body (forward call), and
-  // use a struct defined later in the same body. Members inside namespaces
-  // are registered under their qualified name ('Foo::get') so they never
-  // collide with top-level names.
-  registerPrepass(program.statements, "", ctx);
-  for (const statement of program.statements) {
-    const result = validateStatement(statement, ctx);
-    if (!result.ok) {
-      return result;
-    }
-  }
-  if (program.tail !== null) {
-    return validateExpression(program.tail, ctx);
-  }
-  return { ok: true, value: undefined };
-}
-
-/**
- * Validates a single statement, updating the binding table when the statement declares a name.
- *
- * @param statement - The statement to validate.
- * @param bindings - The bindings visible at this point; mutated by `let` declarations.
- * @param functions - The signatures of functions in scope, for call checks.
- * @purpose Shares one statement rule between program bodies and if-statement branches so both read identically.
- */
-function validateStatement(
-  statement: Statement,
-  ctx: ValidateContext,
-): Result<TuffType | undefined, TuffError> {
-  const { bindings, functions, structs } = ctx;
-  if (statement.kind === "struct") {
-    // The definition was registered by the pre-pass; declaring it here again
-    // is a no-op that keeps the table consistent for nested bodies.
-    registerStruct(statement, structs);
-    return { ok: true, value: undefined };
-  }
-  if (statement.kind === "let") {
-    const initializer = validateExpression(
-      statement.initializer,
-      ctx
-    );
-    if (!initializer.ok) {
-      return initializer;
-    }
-    // An annotation is a static constraint: the initializer must match it, and the binding takes the annotated type so a declared length travels with the name.
-    let boundType = initializer.value;
-    if (statement.annotation !== null) {
-      // A struct annotation names a user-defined struct; an unknown name is
-      // reported where the name appears, matching the primitive-name wording.
-      if (
-        typeof statement.annotation !== "string" &&
-        !("element" in statement.annotation) &&
-        !structs.has(statement.annotation.name)
-      ) {
-        return structError(
-          "expected a type name after ':'",
-          statement.annotation.position,
-          "name the expected type: 'Int' or 'Bool'",
-        );
-      }
-      const expected = annotationToTuffType(statement.annotation);
-      if (!typesSatisfy(initializer.value, expected)) {
-        return typeMismatch(
-          initializer.value,
-          expected,
-          statement.position,
-          "let annotation",
-        );
-      }
-      boundType = expected;
-    }
-    bindings.set(statement.name, {
-      type: boundType,
-      mutable: statement.mutable,
-    });
-    return { ok: true, value: boundType };
-  }
-  if (statement.kind === "block") {
-    const body = validateProgram(
-      { statements: statement.statements, tail: statement.tail },
-      ctx
-    );
-    if (!body.ok) {
-      return body;
-    }
-    return { ok: true, value: body.value };
-  }
-  if (statement.kind === "fn") {
-    // The signature was registered by the pre-pass; here the body is checked
-    // with the parameters bound, and its inferred type must satisfy the
-    // declared return type.
-    const paramBindings = paramTable(bindings, statement.params);
-    const body = validateExpression(statement.body, { ...ctx, bindings: paramBindings });
-    if (!body.ok) {
-      return body;
-    }
-    // A self return type names the running frame the function snapshots. The
-    // body may produce it two ways: a bare 'this' (a snapshot capturing at
-    // least the declared parameters) or a 'NAME.this' naming the annotated
-    // function. Anything else must satisfy the declared type as usual.
-    if (statement.returnType === null) {
-      // Inferred return type: a scope snapshot yields the function's own
-      // open-ended frame shape; anything else yields the body's type.
-      const inferred: TuffType = isScopeType(body.value)
-        ? { kind: "fn_scope", fnName: statement.name }
-        : body.value;
-      functions.set(statement.name, {
-        params: statement.params.map((param) => typeNameToTuffType[param.type]),
-        returnType: inferred,
-      });
-      return { ok: true, value: undefined };
-    }
-    let annotatedName: string | undefined;
-    if (typeof statement.returnType !== "string") {
-      annotatedName = statement.returnType.name;
-      if (!functions.has(annotatedName)) {
-        return {
-          ok: false,
-          error: {
-            kind: "validate",
-            message: `undefined function '${annotatedName}'`,
-            position: statement.returnType.position,
-            hint: "name a function defined with 'fn' before using it as a return type",
-          },
-        };
-      }
-    }
-    let expected: TuffType;
-    if (typeof statement.returnType === "string") {
-      expected = typeNameToTuffType[statement.returnType]!;
-    } else {
-      expected = { kind: "fn_scope", fnName: statement.returnType.name };
-    }
-    const satisfies =
-      annotatedName === undefined
-        ? typesSatisfy(body.value, expected)
-        : isScopeType(body.value)
-          ? scopeContains({ kind: "scope", bindings: paramBindings }, body.value)
-          : isFnScopeType(body.value) && body.value.fnName === annotatedName;
-    if (!satisfies) {
-      return typeMismatch(body.value, expected, statement.position, "return");
-    }
-    return { ok: true, value: undefined };
-  }
-  if (statement.kind === "namespace") {
-    return validateNamespace(statement, ctx, validateExpression, validateStatement);
-  }
-  if (statement.kind === "if") {
-    const elseBranch = statement.elseBranch;
-    if (
-      (statement.thenBranch.kind === "block" &&
-        (elseBranch === null || elseBranch.kind === "block")) ||
-      (statement.thenBranch.kind !== "block" && elseBranch === null)
-    ) {
-      // An if-statement: a block then-branch with an absent or block else
-      // branch, or an expression then-branch with no else. Each branch is a
-      // statement body, so neither needs to produce a value nor share a type.
-      const condition = validateExpression(
-        statement.condition,
-        ctx
-      );
-      if (!condition.ok) {
-        return condition;
-      }
-      if (condition.value !== "bool") {
-        return typeMismatch(
-          condition.value,
-          "bool",
-          statement.position,
-          "if condition",
-        );
-      }
-      const thenBranch =
-        statement.thenBranch.kind === "block"
-          ? validateBlockBody(
-              statement.thenBranch,
-              ctx
-            )
-          : validateExpression(
-              statement.thenBranch,
-              ctx
-            );
-      if (!thenBranch.ok) {
-        return thenBranch;
-      }
-      if (elseBranch !== null) {
-        const validatedElse =
-          elseBranch.kind === "block"
-            ? validateBlockBody(elseBranch, ctx)
-            : validateExpression(elseBranch, ctx);
-        if (!validatedElse.ok) {
-          return validatedElse;
-        }
-      }
-      return { ok: true, value: undefined };
-    }
-    // Expression branches: this is an if-expression, so every branch must
-    // yield a value. A block branch does so only when it ends in an
-    // expression; flag a valueless one precisely instead of falling
-    // through to the generic empty-program check.
-    const valueless =
-      statement.thenBranch.kind === "block" &&
-      statement.thenBranch.tail === null
-        ? statement.thenBranch
-        : elseBranch !== null &&
-            elseBranch.kind === "block" &&
-            elseBranch.tail === null
-          ? elseBranch
-          : null;
-    if (valueless !== null) {
-      return {
-        ok: false,
-        error: {
-          kind: "validate",
-          message: "if-expression branch has no value",
-          position: valueless.position,
-          hint: "end the block with an expression, or make both branches blocks to use an if-statement",
-        },
-      };
-    }
-    return validateExpression(statement, ctx);
-  }
-  if (statement.kind === "while") {
-    const condition = validateExpression(
-      statement.condition,
-      ctx
-    );
-    if (!condition.ok) {
-      return condition;
-    }
-    if (condition.value !== "bool") {
-      return typeMismatch(
-        condition.value,
-        "bool",
-        statement.position,
-        "while condition",
-      );
-    }
-    const body = validateStatement(
-      statement.body,
-      ctx
-    );
-    if (!body.ok) {
-      return body;
-    }
-    return { ok: true, value: undefined };
-  }
-  if (statement.kind === "field_assign") {
-    return validateFieldAssign(statement, ctx, validateExpression);
-  }
-  if (statement.kind === "index_assign") {
-    return validateIndexAssign(statement, ctx, validateExpression);
-  }
-  const value = validateExpression(statement.value, ctx);
-  if (!value.ok) {
-    return value;
-  }
-  const check = checkAssignmentTarget(
-    statement.target.name,
-    statement.position,
-    value.value,
-    bindings,
-  );
-  if (!check.ok) {
-    return check;
-  }
-  return { ok: true, value: value.value };
-}
-
-/**
- * Validates a block's body as a statement sequence.
- *
- * @param block - The block whose body to validate.
- * @param bindings - The bindings visible at this point.
- * @param functions - The signatures of functions in scope, forwarded to the body.
- * @returns Ok on success, or the first validate diagnostic found.
- * @purpose Validates an if-statement's block branch as a statement body; mirrors the block-statement rule so both read identically.
- */
-function validateBlockBody(
-  block: Block,
-  ctx: ValidateContext,
-): Result<TuffType | undefined, TuffError> {
-  return validateProgram({ statements: block.statements, tail: block.tail }, ctx);
 }
 
 /**
@@ -418,6 +117,27 @@ export function validateExpression(
     // carries a frozen copy so later declarations cannot grow the stored
     // snapshot and diverge from what the evaluator captured. A bare
     // 'global.this' snapshots only the top-level bindings.
+    if (expr.objectName !== undefined) {
+      // 'Name::this' names the object itself (an instance of Name); it is
+      // valid only inside that object's own methods.
+      if (ctx.currentObject !== expr.objectName) {
+        return {
+          ok: false,
+          error: {
+            kind: "validate",
+            message: `'${expr.objectName}::this' is only valid inside ${expr.objectName}'s own methods`,
+            position: expr.position,
+            hint: "use 'Name::this' only within a method declared in object Name",
+          },
+        };
+      }
+      return { ok: true, value: { kind: "object", name: expr.objectName } };
+    }
+    // A bare 'this' in an object's own method body names the object itself,
+    // not a scope snapshot; a nested function inside the method snapshots as usual.
+    if (ctx.inObjectMethodBody === true && ctx.currentObject !== undefined) {
+      return { ok: true, value: { kind: "object", name: ctx.currentObject } };
+    }
     if (expr.fnName !== undefined) {
       // 'NAME.this' snapshots the running frame of the named function; its
       // contents (parameters plus locals declared so far) are unknown
@@ -470,6 +190,21 @@ export function validateExpression(
         const receiver = validateExpression(expr.callee.target, ctx);
         if (receiver.ok && isFnScopeType(receiver.value)) {
           methodSignature = functions.get(methodName);
+        }
+      }
+      // A 'Name::method' callee resolves through the object table; a method
+      // member carries its parameters, so the usual argument checks apply.
+      if (expr.callee.kind === "member") {
+        methodName = expr.callee.member;
+        const receiver = validateExpression(expr.callee.target, ctx);
+        if (!receiver.ok) {
+          return receiver;
+        }
+        if (isObjectType(receiver.value)) {
+          const member = ctx.objects.get(receiver.value.name)?.get(methodName);
+          if (member?.params !== undefined) {
+            methodSignature = { params: member.params, returnType: member.type };
+          }
         }
       }
       if (methodSignature === undefined) {
@@ -695,6 +430,31 @@ export function validateExpression(
       }
     }
     return { ok: true, value: { kind: "struct", name: structKey } };
+  }
+  if (expr.kind === "member") {
+    // 'Name::member' reads a field or method off an object value; the target
+    // must be an object, and the member resolves through the object table.
+    const target = validateExpression(expr.target, ctx);
+    if (!target.ok) {
+      return target;
+    }
+    if (!isObjectType(target.value)) {
+      return structError(
+        `cannot read a member from ${formatType(target.value)}`,
+        expr.position,
+        "only object values have members",
+      );
+    }
+    const members = ctx.objects.get(target.value.name);
+    const member = members?.get(expr.member);
+    if (member === undefined) {
+      return structError(
+        `object '${target.value.name}' has no member '${expr.member}'`,
+        expr.position,
+        `name one of ${target.value.name}'s members: ${members ? [...members.keys()].join(", ") : ""}`,
+      );
+    }
+    return { ok: true, value: member.type };
   }
   if (expr.kind === "field") {
     const target = validateExpression(

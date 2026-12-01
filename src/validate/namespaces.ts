@@ -1,18 +1,14 @@
 import type {
   Expression,
   NamespaceDef,
-  QualifiedRef,
+  ObjectDef,
   Statement,
 } from "../ast.ts";
-import { joinPath, typeNameToTuffType } from "../ast.ts";
+import { typeNameToTuffType } from "../ast.ts";
 import { type TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
-import { paramTable, registerStruct, syntacticScopeType, typesSatisfy } from "./helpers.ts";
-import {
-  typeMismatch,
-  type TuffType,
-  type ValidateContext,
-} from "./types.ts";
+import { paramTable, registerStruct, syntacticScopeType } from "./helpers.ts";
+import { type ObjectMember, type TuffType, type ValidateContext } from "./types.ts";
 
 /**
  * The expression rule a rule file receives instead of importing the
@@ -33,6 +29,7 @@ export function registerPrepass(
   statements: Statement[],
   prefix: string,
   ctx: ValidateContext,
+  validateExpression: ExprRule,
 ): void {
   const { functions, structs, namespaces } = ctx;
   for (const statement of statements) {
@@ -70,9 +67,113 @@ export function registerPrepass(
         statement.statements,
         prefix === "" ? statement.name : `${prefix}::${statement.name}`,
         ctx,
+        validateExpression,
       );
     }
+    if (statement.kind === "object") {
+      registerObject(statement, ctx, validateExpression);
+    }
   }
+}
+
+/**
+ * Registers an object's members in the object table before any statement is
+ * validated: each `let` member under its initializer's type, each `fn` member
+ * under its parameter and return types. A method whose return annotation names
+ * the object itself yields the object's own type, so a call can chain onto it.
+ *
+ * @param statement - The object definition whose members to register.
+ * @param ctx - The validation context whose object table receives the registrations.
+ * @purpose Gives member access and self-return annotations one shared pre-pass, mirroring the function and struct registration; field initializers are checked here against the enclosing scope since they run at declaration.
+ */
+export function registerObject(
+  statement: ObjectDef,
+  ctx: ValidateContext,
+  validateExpression: ExprRule,
+): void {
+  const members = new Map<string, ObjectMember>();
+  for (const member of statement.statements) {
+    if (member.kind === "let") {
+      const initializer = validateExpression(member.initializer, ctx);
+      if (!initializer.ok) {
+        return;
+      }
+      members.set(member.name, { type: initializer.value });
+    }
+  }
+  for (const member of statement.statements) {
+    if (member.kind !== "fn") {
+      continue;
+    }
+    const returnType =
+      member.returnType === null
+        ? undefined
+        : typeof member.returnType === "string"
+          ? typeNameToTuffType[member.returnType]
+          : member.returnType.name === statement.name
+            ? ({ kind: "object", name: statement.name } as TuffType)
+            : undefined;
+    if (returnType !== undefined) {
+      members.set(member.name, {
+        type: returnType,
+        params: member.params.map((param) => typeNameToTuffType[param.type]),
+      });
+    }
+  }
+  ctx.objects.set(statement.name, members);
+}
+
+/**
+ * Validates an object definition: its body is checked with the object's own
+ * name as the current object (so `Name::this` and self-return annotations
+ * resolve), and each `let` member becomes a binding visible to later members.
+ *
+ * @param statement - The object definition to validate.
+ * @param ctx - The validation context whose tables receive the registrations.
+ * @param validateExpression - The expression rule used for member bodies and initializers.
+ * @param validateStatement - The statement rule used for non-member body statements.
+ * @returns Ok on success, or the first validate diagnostic found.
+ * @purpose Gives the object's body one shared scope: field initializers run at declaration against the enclosing scope, while methods see the fields declared before them and may return the singleton itself.
+ */
+export function validateObject(
+  statement: ObjectDef,
+  ctx: ValidateContext,
+  validateExpression: ExprRule,
+  validateStatement: (
+    statement: Statement,
+    ctx: ValidateContext,
+  ) => Result<TuffType | undefined, TuffError>,
+): Result<TuffType | undefined, TuffError> {
+  const bodyCtx: ValidateContext = { ...ctx, currentObject: statement.name };
+  for (const member of statement.statements) {
+    if (member.kind === "let") {
+      const initializer = validateExpression(member.initializer, bodyCtx);
+      if (!initializer.ok) {
+        return initializer;
+      }
+      bodyCtx.bindings.set(member.name, {
+        type: initializer.value,
+        mutable: member.mutable,
+      });
+      continue;
+    }
+    // A method's direct body sees a bare 'this' as the object itself; the
+    // flag is set here (not on bodyCtx) so a function nested inside the
+    // method clears it and snapshots as usual.
+    const memberCtx =
+      member.kind === "fn" ? { ...bodyCtx, inObjectMethodBody: true } : bodyCtx;
+    const result = validateStatement(member, memberCtx);
+    if (!result.ok) {
+      return result;
+    }
+  }
+  if (statement.tail !== null) {
+    const tail = validateExpression(statement.tail, bodyCtx);
+    if (!tail.ok) {
+      return tail;
+    }
+  }
+  return { ok: true, value: undefined };
 }
 
 /**
@@ -125,104 +226,4 @@ export function validateNamespace(
     }
   }
   return { ok: true, value: undefined };
-}
-
-/**
- * Validates a call whose callee is a qualified reference ('Foo::get').
- *
- * @param callee - The qualified callee naming the called member.
- * @param args - The call's argument expressions.
- * @param position - The source position of the call.
- * @param ctx - The validation context holding the namespace table.
- * @param validateExpression - The expression rule used for the arguments.
- * @returns The member's type on success, or the first validate diagnostic.
- * @purpose A qualified callee resolves through the namespace table; a function member carries its parameters, so the usual argument checks apply.
- */
-export function validateQualifiedCall(
-  callee: QualifiedRef,
-  args: Expression[],
-  position: number,
-  ctx: ValidateContext,
-  validateExpression: ExprRule,
-): Result<TuffType, TuffError> {
-  const key = joinPath(callee.path);
-  const member = ctx.namespaces.get(key);
-  if (member === undefined) {
-    return {
-      ok: false,
-      error: {
-        kind: "validate",
-        message: `undefined member '${key}'`,
-        position,
-        hint: "name a member declared inside the namespace before calling it",
-      },
-    };
-  }
-  if (member.params !== undefined) {
-    if (args.length !== member.params.length) {
-      return {
-        ok: false,
-        error: {
-          kind: "validate",
-          message: `${key} takes ${member.params.length} argument${member.params.length === 1 ? "" : "s"}, got ${args.length}`,
-          position,
-          hint: "pass one argument per parameter",
-        },
-      };
-    }
-    for (let i = 0; i < args.length; i += 1) {
-      const arg = validateExpression(args[i]!, ctx);
-      if (!arg.ok) {
-        return arg;
-      }
-      if (!typesSatisfy(arg.value, member.params[i]!)) {
-        return typeMismatch(
-          arg.value,
-          member.params[i]!,
-          args[i]!.position,
-          "function argument",
-        );
-      }
-    }
-    return { ok: true, value: member.type };
-  }
-  for (const arg of args) {
-    const argResult = validateExpression(arg, ctx);
-    if (!argResult.ok) {
-      return argResult;
-    }
-  }
-  return { ok: true, value: "int" };
-}
-
-/**
- * Resolves a qualified reference ('A::B::c') to its type.
- *
- * @param expr - The qualified reference to resolve.
- * @param ctx - The validation context holding the namespace and struct tables.
- * @returns The member's type on success, or the first validate diagnostic.
- * @purpose A function or constant member lives in the namespace table under its joined key; a struct member lives in the struct table under the same key.
- */
-export function validateQualifiedRef(
-  expr: QualifiedRef,
-  ctx: ValidateContext,
-): Result<TuffType, TuffError> {
-  const key = joinPath(expr.path);
-  const member = ctx.namespaces.get(key);
-  if (member !== undefined) {
-    return { ok: true, value: member.type };
-  }
-  // A struct member lives in the struct table under its joined key.
-  if (ctx.structs.has(key)) {
-    return { ok: true, value: { kind: "struct", name: key } };
-  }
-  return {
-    ok: false,
-    error: {
-      kind: "validate",
-      message: `undefined member '${key}'`,
-      position: expr.position,
-      hint: "name a member declared inside the namespace before using it",
-    },
-  };
 }
