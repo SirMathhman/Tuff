@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { interpretTuff, lex, parse, validate } from "../src/index.ts";
+import { interpretTuff, lex, parse, validate } from "../../src/index.ts";
 
 /**
  * Runs the pipeline up to (and including) validation, returning the raw diagnostic.

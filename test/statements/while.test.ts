@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { interpretTuff } from "../src/index.ts";
+import { interpretTuff } from "../../src/index.ts";
 describe("interpretTuff", () => {
   test("repeats a single-statement while body until the condition is false", () => {
     expect(interpretTuff("let mut x = 0; while (x < 4) x += 1; x")).toEqual({

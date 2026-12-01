@@ -13,7 +13,7 @@ import type {
   StructField,
   WhileStatement,
 } from "../ast.ts";
-import { isTypeName, type TypeAnnotation } from "../ast.ts";
+import { isTypeName, joinPath, type TypeAnnotation } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import type { Token } from "../lexer.ts";
 import type { ErrResult, Result } from "../result.ts";
@@ -232,7 +232,7 @@ function parseTypeAnnotation(
   if (nameToken.type !== "IDENT") {
     return parseError("expected a type name after ':'", nameToken.position, "name the expected type: 'Int' or 'Bool'");
   }
-  let name = tokenValue(nameToken);
+  const segments = [tokenValue(nameToken)];
   advance(cursor);
   // A qualified name ('Foo::Point') names a struct inside a namespace; the
   // segments are joined into one key so validation looks it up in the struct
@@ -244,8 +244,9 @@ function parseTypeAnnotation(
       return parseError("expected an identifier after '::'", segment.position, "name the next segment of the qualified type name");
     }
     advance(cursor);
-    name = `${name}::${tokenValue(segment)}`;
+    segments.push(tokenValue(segment));
   }
+  const name = joinPath(segments);
   // A primitive name stays a plain type name; any other name is treated as a
   // struct name, which validation resolves against the struct table.
   return {
@@ -412,7 +413,6 @@ function parseNamespaceStatement(
     }
     return parseError("only 'fn', 'struct', 'namespace', and constant 'let' are allowed in a namespace", head.position, "move this statement out of the namespace body");
   }
-  const close = peek(cursor);
   advance(cursor);
   return {
     ok: true,

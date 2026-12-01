@@ -8,11 +8,11 @@ A string of text that the interpreter accepts as input.
 
 ### Token
 
-A positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `MUT`, `FN`, `STRUCT`, `IF`, `ELSE`, `WHILE`, `MATCH`, `CASE`, `IS`, `WILDCARD`, `ARROW`, `TRUE`, `FALSE`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `PLUS_EQ`, `MINUS_EQ`, `MULTIPLY_EQ`, `DIVIDE_EQ`, `LOGICAL_OR`, `LOGICAL_AND`, `PIPE`, `NOT`, `DOT`, `LT`, `LTE`, `GT`, `GTE`, `EQEQ`, `NEQ`, `EQ`, `COLON`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `LBRACKET`, `RBRACKET`, `COMMA`, `EOF`).
+A positioned unit of source produced by the lexer (`INT`, `IDENT`, `LET`, `MUT`, `FN`, `STRUCT`, `IF`, `ELSE`, `WHILE`, `MATCH`, `CASE`, `IS`, `WILDCARD`, `ARROW`, `TRUE`, `FALSE`, `PLUS`, `MINUS`, `MULTIPLY`, `DIVIDE`, `PLUS_EQ`, `MINUS_EQ`, `MULTIPLY_EQ`, `DIVIDE_EQ`, `LOGICAL_OR`, `LOGICAL_AND`, `PIPE`, `NOT`, `DOT`, `LT`, `LTE`, `GT`, `GTE`, `EQEQ`, `NEQ`, `EQ`, `COLON`, `NAMESPACE`, `SCOPE`, `SEMICOLON`, `LPAREN`, `RPAREN`, `LBRACE`, `RBRACE`, `LBRACKET`, `RBRACKET`, `COMMA`, `EOF`).
 
 ### Multi-character operators
 
-Multi-character operators are lexed with one character of lookahead: `||`, `&&`, `<=`, `>=`, `==`, `!=`, `+=`, `-=`, `*=`, `/=`, `=>`. A lone `<`, `>`, or `&` is a lex error, while a lone `!` is the `NOT` token and a lone `|` is the `PIPE` token (the parser accepts it only inside an `is` type list and rejects it anywhere else).
+Multi-character operators are lexed with one character of lookahead: `||`, `&&`, `<=`, `>=`, `==`, `!=`, `+=`, `-=`, `*=`, `/=`, `=>`. A lone `<`, `>`, or `&` is a lex error, while a lone `!` is the `NOT` token and a lone `|` is the `PIPE` token (the parser accepts it only inside an `is` type list and rejects it anywhere else). `::` is the `SCOPE` token, used only in qualified paths.
 
 ### The wildcard token
 
@@ -24,7 +24,7 @@ A run of letters, digits, and underscores that does not start with a digit.
 
 ### Keywords
 
-The words `let`, `mut`, `fn`, `struct`, `if`, `else`, `while`, `match`, `case`, `is`, `true`, and `false` are lexed as the `LET`, `MUT`, `FN`, `STRUCT`, `IF`, `ELSE`, `WHILE`, `MATCH`, `CASE`, `IS`, `TRUE`, and `FALSE` keywords; every other identifier is an `IDENT`. `this` is lexed as an ordinary `IDENT` but is a reserved keyword, rejected in every declaration position, and `this.NAME` desugars to a current-scope variable reference, so `this` itself cannot be read as a plain variable. A bare `this` (not followed by `.`) evaluates to a snapshot of the bindings in scope, readable back by name through field access. In statement position, `this.NAME = value` (and compound forms) desugars to a plain assignment to `NAME`, and longer chains (`this.NAME.FIELD = value`, `this.NAME[0] = value`) desugar to the corresponding field or element write on `NAME`, so every write resolves through the named variable and the usual mutability rule applies (`let x = 0; this.x = 1` is rejected because `x` is not `mut`). The keyword `global` is lexed as `GLOBAL` and targets the top-level scope specifically: `global.this.NAME` reads or writes `NAME` at the top level even when an inner scope shadows it, and a bare `global.this` snapshots only the top-level bindings (unlike a bare `this`, which captures the current scope). Because it always resolves against the live top-level environment, `global.this.NAME` reflects later reassignments where a frozen `this` snapshot would not. A qualified `NAME.this` snapshots the named function's currently-executing frame — its parameters plus locals declared so far — so a nested body can reach an outer function's state by name; it errors at runtime when none is running. A call may apply to any postfix result, so `Counter().increment()` chains onto a snapshot.
+The words `let`, `mut`, `fn`, `struct`, `if`, `else`, `while`, `match`, `case`, `is`, `true`, and `false` are lexed as the `LET`, `MUT`, `FN`, `STRUCT`, `IF`, `ELSE`, `WHILE`, `MATCH`, `CASE`, `IS`, `TRUE`, `FALSE`, and `NAMESPACE` keywords; every other identifier is an `IDENT`. `this` is lexed as an ordinary `IDENT` but is a reserved keyword, rejected in every declaration position, and `this.NAME` desugars to a current-scope variable reference, so `this` itself cannot be read as a plain variable. A bare `this` (not followed by `.`) evaluates to a snapshot of the bindings in scope, readable back by name through field access. In statement position, `this.NAME = value` (and compound forms) desugars to a plain assignment to `NAME`, and longer chains (`this.NAME.FIELD = value`, `this.NAME[0] = value`) desugar to the corresponding field or element write on `NAME`, so every write resolves through the named variable and the usual mutability rule applies (`let x = 0; this.x = 1` is rejected because `x` is not `mut`). The keyword `global` is lexed as `GLOBAL` and targets the top-level scope specifically: `global.this.NAME` reads or writes `NAME` at the top level even when an inner scope shadows it, and a bare `global.this` snapshots only the top-level bindings (unlike a bare `this`, which captures the current scope). Because it always resolves against the live top-level environment, `global.this.NAME` reflects later reassignments where a frozen `this` snapshot would not. A qualified `NAME.this` snapshots the named function's currently-executing frame — its parameters plus locals declared so far — so a nested body can reach an outer function's state by name; it errors at runtime when none is running. A call may apply to any postfix result, so `Counter().increment()` chains onto a snapshot.
 
 ### Type names
 
@@ -53,6 +53,10 @@ A named value with typed parameters and an expression body (`fn name(a : Int) : 
 ### Struct
 
 A named record of typed fields (`struct Point { x : Int, y : Int }`). Field types may be primitives, arrays, or other structs, so structs nest. A struct name lives in its own namespace, separate from variables and functions, and resolves independently of statement order, so a body may use a struct defined later in the same body. A struct literal (`Point { x : 3, y : 4 }`) builds a value; every field must appear exactly once, in any order, and each value must satisfy its declared type. Field access (`pt.x`) reads one field back out and yields the field's type. A field assignment (`pt.x = 5`, statement-only) writes one field of a record reached through a chain of accesses; compound operators desugar like variable assignments.
+
+### Namespace
+
+A named group of declarations (`namespace Foo { ... }`) whose members are reachable from outside only through a qualified path (`Foo::get`). Members are function definitions, struct definitions, constant `let` bindings (literal integer or boolean initializers, never `mut`), and nested namespaces. A qualified reference `A::B::c` names the member `c` inside namespace `B` inside namespace `A`; the path is outermost-first. A namespace name registers in the enclosing scope's namespace table, not the variable table, so a namespace and a variable may share a name. Members resolve independently of statement order like functions and structs: signatures register in the validator's pre-pass under their joined key (`Foo::get`), and constants register when their literal initializer is validated. At runtime a namespace statement registers each member as an ordinary environment binding under its joined key, so a qualified reference reads it exactly like any other name. A struct declared in a namespace keeps its own identity under the joined key (`Foo::Point`), usable in literals, annotations, and `is` checks.
 
 ### Value type
 
@@ -160,7 +164,7 @@ The ideal AST represents an expression as a tree whose shape encodes operator pr
 
 ```
 IntWidth     = "U8" | "U16" | "U32" | "U64" | "I8" | "I16" | "I32" | "I64"
-Expression   = IntLiteral | BoolLiteral | ArrayLiteral | IndexExpression | BinaryOp | Comparison | LogicalOr | LogicalAnd | UnaryOp | IfExpression | MatchExpression | TypeCheck | VarRef | ScopeExpression | FunctionCall | StructLiteral | FieldAccess | AssignExpression | Block
+Expression   = IntLiteral | BoolLiteral | ArrayLiteral | IndexExpression | BinaryOp | Comparison | LogicalOr | LogicalAnd | UnaryOp | IfExpression | MatchExpression | TypeCheck | VarRef | QualifiedRef | ScopeExpression | FunctionCall | StructLiteral | FieldAccess | AssignExpression | Block
 IntLiteral   = { kind: "int"; value: number; width?: IntWidth; position: number }
 BoolLiteral  = { kind: "bool"; value: boolean; position: number }
 ArrayLiteral = { kind: "array_literal"; elements: Expression[]; position: number }
@@ -180,14 +184,15 @@ WildcardMatchPattern = { kind: "wildcard"; position: number }
 TypeCheck    = { kind: "type_check"; operand: Expression; typeNames: TypeNameRef[]; position: number; resolved: boolean }
 TypeNameRef  = { name: string; position: number }
 VarRef       = { kind: "var"; name: string; global?: boolean; position: number }
+QualifiedRef = { kind: "qualified"; path: string[]; position: number }
 ScopeExpression = { kind: "scope"; global?: boolean; fnName?: string; position: number }
-FunctionCall = { kind: "call"; name: string; args: Expression[]; position: number }
-StructLiteral = { kind: "struct_literal"; name: string; fields: StructLiteralField[]; position: number }
+FunctionCall = { kind: "call"; callee: Expression; args: Expression[]; position: number }
+StructLiteral = { kind: "struct_literal"; name: string; path?: string[]; fields: StructLiteralField[]; position: number }
 StructLiteralField = { name: string; value: Expression; position: number }
 FieldAccess  = { kind: "field"; target: Expression; field: string; position: number }
 AssignExpression = { kind: "assign"; target: VarRef; value: Expression; position: number }
 Block        = { kind: "block"; statements: Statement[]; tail: Expression | null; position: number }
-Statement    = LetStatement | AssignExpression | FieldAssign | IndexAssign | Block | IfExpression | WhileStatement | FunctionDef | StructDef
+Statement    = LetStatement | AssignExpression | FieldAssign | IndexAssign | Block | IfExpression | WhileStatement | FunctionDef | StructDef | NamespaceDef
 LetStatement = { kind: "let"; name: string; mutable: boolean; annotation: TypeAnnotation | null; initializer: Expression; position: number }
 TypeAnnotation = TypeName | ArrayAnnotation | StructAnnotation
 ArrayAnnotation = { element: TypeName; length: number }
@@ -197,6 +202,7 @@ SelfReturnAnnotation = { kind: "self"; name: string; position: number }
 FunctionDef  = { kind: "fn"; name: string; params: FunctionParam[]; returnType: TypeName | SelfReturnAnnotation | null; body: Expression; position: number }
 FunctionParam = { name: string; type: TypeName; position: number }
 StructDef    = { kind: "struct"; name: string; fields: StructField[]; position: number }
+NamespaceDef = { kind: "namespace"; name: string; statements: Statement[]; position: number }
 StructField  = { name: string; type: TypeAnnotation; mutable: boolean; position: number }
 FieldAssign  = { kind: "field_assign"; target: Expression; field: string; value: Expression; position: number }
 IndexAssign  = { kind: "index_assign"; target: Expression; index: Expression; value: Expression; position: number }
@@ -234,6 +240,10 @@ Program      = { statements: Statement[]; tail: Expression | null }
 ### Struct definitions, literals, and field access
 
 Three node kinds cover structs. `StructDef` is a statement (`struct Name { field : Type, ... }`) that declares a named struct; like a function definition it has no runtime effect and yields no value. `StructLiteral` is an expression (`Name { field : expr, ... }`) that builds a value of a named struct; its fields are checked during validation against the definition — every field must appear exactly once, in any order, and each value must satisfy its declared type. `FieldAccess` is a postfix expression (`target.field`) that reads one field back out; it sits at postfix precedence alongside indexing and calls, so `pt.x + 1` groups as `(pt.x) + 1`. A struct's static type is its name; two structs with identical fields but different names are distinct types.
+
+### Namespaces and qualified references
+
+`NamespaceDef` is a statement (`namespace Name { member* }`) whose members are function definitions, struct definitions, constant `let` bindings, and nested namespaces — the parser rejects any other statement, `mut`, and non-literal initializers at parse time. `QualifiedRef` is an expression carrying the path outermost-first (`A::B::c` carries `["A", "B", "c"]`); it sits at factor precedence, so `Foo::x + 1` groups as `(Foo::x) + 1`. A struct literal of a namespaced struct (`Foo::Point { ... }`) keeps the struct's own name in `name` and its namespace in `path`, so the literal node stays uniform with the top-level form. The ideal AST keeps the path as an array everywhere: the joined key (`Foo::get`) is a lookup spelling, not a representation, and every stage derives it from the same path through one shared helper rather than re-joining ad hoc.
 
 ### Type checks
 
@@ -319,7 +329,7 @@ The parser's rules are split across files inside the directory along the grammar
 
 ## Validation
 
-Validation lives in `src/validate/`, between parse and evaluate. It walks the AST with a validation context — an object bundling the local binding table (`Map<string, BindingInfo>` mapping names to inferred type and mutability), the root binding table that `global.this` resolves against, the function-signature and struct tables, and the expression rule — threaded through every call. It resolves every variable reference and assignment target against the in-scope bindings, infers every expression's type, and enforces type rules statically: arithmetic and unary minus take integers, the logical operators (`||`, `&&`, `!`) take booleans, comparisons follow their per-operator rule, an if-expression takes a boolean condition and two branches of one shared type (an if-statement with a block then branch and an absent or block else branch, or an expression then branch with no else, instead requires only a boolean condition), a while loop takes a boolean condition and validates its body, a match takes patterns that name values of the subject's type, is exhaustive over that type, and has arm bodies of one shared type, an `is` check resolves against the operand's inferred type (storing the answer in the node's `resolved` flag — the one place validation writes back into the AST, since the evaluator must read the statically decided result), a let annotation requires the initializer's inferred type to match the declared type, and an assignment writes a value of the same type into its target. Each diagnostic is positioned at the offending node. It never computes values: `1 / 0` passes validation and fails only when evaluated.
+Validation lives in `src/validate/`, between parse and evaluate. It walks the AST with a validation context — an object bundling the local binding table (`Map<string, BindingInfo>` mapping names to inferred type and mutability), the root binding table that `global.this` resolves against, the function-signature, struct, and namespace tables, and the expression rule — threaded through every call. It resolves every variable reference and assignment target against the in-scope bindings, infers every expression's type, and enforces type rules statically: arithmetic and unary minus take integers, the logical operators (`||`, `&&`, `!`) take booleans, comparisons follow their per-operator rule, an if-expression takes a boolean condition and two branches of one shared type (an if-statement with a block then branch and an absent or block else branch, or an expression then branch with no else, instead requires only a boolean condition), a while loop takes a boolean condition and validates its body, a match takes patterns that name values of the subject's type, is exhaustive over that type, and has arm bodies of one shared type, an `is` check resolves against the operand's inferred type (storing the answer in the node's `resolved` flag — the one place validation writes back into the AST, since the evaluator must read the statically decided result), a let annotation requires the initializer's inferred type to match the declared type, and an assignment writes a value of the same type into its target. Each diagnostic is positioned at the offending node. It never computes values: `1 / 0` passes validation and fails only when evaluated.
 
 ### Static name resolution
 
@@ -327,7 +337,7 @@ Because name resolution is static, the validator also catches forward references
 
 ### The global scope resolves against the root table
 
-A `global.this.NAME` reference carries a `global` flag from parse time and resolves against the root binding table instead of the local one, ignoring any inner binding that shadows the name; a bare `global.this` snapshots only the root table as a `global_scope` type. The root table is created once in `validate` and threaded down with the local table, mirroring the evaluator's `root` environment pointer. Because validation walks statements in order, a function body validated before a later top-level `let` cannot see that binding through `global.this` — the same forward-reference restriction as any other name, matching Tuff's model where only functions and structs are pre-registered.
+A `global.this.NAME` reference carries a `global` flag from parse time and resolves against the root binding table instead of the local one, ignoring any inner binding that shadows the name; a bare `global.this` snapshots only the root table as a `global_scope` type. The root table is created once in `validate` and threaded down with the local table, mirroring the evaluator's `root` environment pointer. Because validation walks statements in order, a function body validated before a later top-level `let` cannot see that binding through `global.this` — the same forward-reference restriction as any other name, matching Tuff's model where only functions, structs, and namespace members are pre-registered.
 
 ### Types compare structurally
 
@@ -336,6 +346,10 @@ The inferred-type vocabulary mixes five shapes: primitives are strings (`"int"`,
 ### Type identity versus satisfaction
 
 Two helpers answer two different questions: `typesEqual` asks "are these two types identical?" (strict — declared array lengths must agree exactly) and is used by every identity site (branch agreement, assignment targets, comparison operands, array-element homogeneity); `typesSatisfy` asks "does this initializer satisfy that annotation?" and is used only by the let-annotation check, where a missing length on the actual side is a wildcard that matches any declared length.
+
+### Namespace resolution
+
+A `namespace` statement validates its members in place: function bodies validate with the parameters bound and an empty local table (a member sees no enclosing locals), constant initializers validate as ordinary expressions, and nested namespaces recurse. Registration happens in two places: the pre-pass registers every namespaced function signature and struct definition under its joined key (`Foo::get`, `A::B::Point`) before any statement is validated, so recursion and forward references work inside namespaces exactly as at the top level; constants register when their literal initializer is validated. A `QualifiedRef` resolves by joining its path into one key and probing the namespace table first, then the struct table (a struct member yields the struct type under its joined key). A qualified call checks its arguments against the registered parameter list like any other call. The ideal home for this rule is its own file (`src/validate/namespaces.ts`) receiving `validateExpression` as a parameter, matching the field-assign and index-assign pattern, so the main validation file stays under the line limit.
 
 ### Short-circuiting operators
 
@@ -348,6 +362,10 @@ Evaluation lives in `src/evaluator/`, separate from the lex → parse → valida
 ### Values carry types statically
 
 Every expression has a type inferred by the validator: an integer, a boolean, an array, a struct, or a function. A suffixed literal carries its width (`3U8` is `u8`); arithmetic and ordering comparisons widen their operands to the narrowest type that holds both, erroring if none exists (`3U64 + 3I64`), while equality accepts any. Unary minus keeps a signed width but rejects an unsigned one. Booleans evaluate to 1 and 0 but are tracked as `bool`, so arithmetic, unary minus, and logical operators reject them; comparisons follow their operator rule; assignments refuse cross-type writes. An array literal must be homogeneous and its elements cannot be arrays; indexing needs an array target and an integer offset. A function definition is checked with its parameters bound, and its body's type must satisfy the declared return type (`fn f() : Bool => 1`); a call must pass an argument per parameter, each of the right type (`add(1, true)`). Signatures and struct fields are collected in a pre-pass, so recursion and forward references resolve in any order. A struct literal must name every field once (any order), each of the right type, and a field access needs a struct target and a known field. A field assignment also requires the chain's root binding to be `let mut` and the written field to be declared `mut`; an index assignment requires the root binding to be `let mut`, an integer index, and a value matching the element type. All surface as `validate` diagnostics. The public API returns a `Value` — a number, a number array, or a struct.
+
+### Namespaces register members as bindings
+
+A `namespace` statement registers each member in the environment under its joined key (`Foo::get`, `A::B::x`), recursing into nested namespaces; function members become ordinary closures capturing the current environment, constant members their literal values, and struct members nothing at runtime (their meaning lives entirely in the validator's tables). A `QualifiedRef` reads its joined key through the normal environment lookup, so a qualified reference behaves exactly like a plain variable read once registration has run. The ideal evaluator keeps this registration in its own rule file rather than inline in the statement dispatch, mirroring the validator's split.
 
 ### Structs evaluate to field records
 
@@ -423,6 +441,10 @@ An inferred array literal has no length, so the let-annotation check uses `types
 
 A `ScopeType` carries the binding table its snapshot was taken from. That table is the *live* one — blocks share their enclosing scope, so a later `let` would mutate the very table a stored snapshot references — so the validator copies it (`new Map(bindings)`) when a bare `this` is validated, and the evaluator does the same via `envSnapshot`. Two scope types therefore compare by *content* (same names, each with an identical type), not by table identity: a snapshot still matches the table it was taken from even after that table grows, and two snapshots of one table compare unequal once their captured contents diverge. This keeps the validator and evaluator in agreement — `let x = 1; let s = this; let y = 2; s.y` is rejected at validation rather than crashing at evaluation. A self-typed function's return check uses the looser "contains" relation: the body's snapshot captures the parameters plus any locals it declares, so it satisfies the declared parameter table without matching it exactly — or the body may return a `NAME.this` naming itself, which the check accepts directly. The function pre-pass registers a self return type as the open-ended `fn_scope` (the body's locals are unknown at that point), so a forward call already sees the right shape before the definition's own statement is validated.
 
+### Qualified names are spelled two ways
+
+A qualified name travels as a path array in the AST (`["Foo", "get"]`) but as a joined key (`Foo::get`) in the validator's tables and the evaluator's environment. Today the join is derived ad hoc in several places — the parser joins annotation names, the validator joins `QualifiedRef` paths and builds struct keys, and the evaluator joins again for environment lookups — so a change to the spelling (a different separator, or a deeper resolution scheme) must touch every site. The ideal design keeps the path array as the single representation and derives the joined key through one shared helper in a leaf module used by every stage; the two-table split (namespace members in the namespace table, struct members in the struct table) compounds this, because a qualified reference probes both tables under the same key, and a future member kind (type aliases, enums) would need a third probe or a merged table.
+
 ### The wildcard is a token, not an identifier
 
 A lone `_` (not followed by an identifier character) lexes as `WILDCARD` and is usable only as a match pattern; `_x`, `x_`, and `_` inside a longer identifier remain ordinary `IDENT`s, so `let _x = 1; _x` works while `let _ = 1` is a parse error. If `_` ever becomes a valid variable name, the lexer's lookahead split must change and every existing use of `_` as a pattern would need a different spelling.
@@ -447,10 +469,11 @@ A lone `_` (not followed by an identifier character) lexes as `WILDCARD` and is 
 1. **Consolidate the defined-and-mutable rule into one shared helper.** The rule (target is declared, mutable, and of the same type as the assigned value) is implemented in `src/validate/` and re-implemented defensively in `src/evaluator/`; the two copies must stay in sync. A single helper in a leaf module (or in `errors.ts`) used by both stages removes the duplication while keeping the evaluator safe for consumers who bypass validation.
 2. **Track a delimiter stack in the parser** if braces ever gain a second meaning (object/map literals), replacing pairwise opener→closer matching.
 3. **Cap source length at the `interpretTuff` boundary** for untrusted bulk input.
+4. **Derive every qualified key through one shared helper.** The joined key (`Foo::get`) is currently re-derived ad hoc in the parser (annotation names), the validator (qualified refs, calls, struct literals), and the evaluator (environment lookups). A single `joinPath`/`qualifiedKey` helper in a leaf module (or `ast.ts`, next to the other shared vocabularies) used by every stage makes the spelling one edit and keeps the path array as the sole representation.
 
 ### Larger design decisions
 
-4. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.
+5. **Consider `BigInt` at the lexer boundary** if Tuff ever needs arbitrary-precision integers; today's `Number` values are 64-bit floats.
 5. **Point the empty-block diagnostic at the block.** An empty block expression (`{ }`) currently fails with the top-level "empty program has no value" diagnostic at position 0; the block node already carries a position that should be used instead.
 6. **Decide block scoping as a language feature.** Today a block shares its enclosing scope (bindings leak out). If block scoping is wanted, switch both `validateProgram` and `evaluateProgram` to a fresh binding table per block in the same change, and update the AST section's scoping sentence accordingly.
 7. **Split the remaining stage directories into internal rule files.** `src/parser/` is already split along its grammar seams (`factor.ts`, `expressions.ts`, `statements.ts`). `src/validate/` and `src/evaluator/` are still single `index.ts` files; when a stage's rules outgrow one file (a new expression family, a new check group, a new value-dependent construct), split it into internal rule files — expression checks, statement checks, assignment/comparison rules; program walk, expression walk, control flow — keeping the `index.ts` re-export as the stage's only public face.

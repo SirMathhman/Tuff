@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { interpretTuff } from "../src/index.ts";
+import { interpretTuff } from "../../src/index.ts";
 
 describe("namespaces", () => {
   test("calls a function declared in a namespace", () => {

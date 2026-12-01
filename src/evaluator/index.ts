@@ -7,6 +7,7 @@ import type {
   Program,
   Statement,
 } from "../ast.ts";
+import { joinPath } from "../ast.ts";
 import type { TuffError } from "../errors.ts";
 import type { Result } from "../result.ts";
 
@@ -602,7 +603,7 @@ function evaluateExpr(
   if (expr.kind === "qualified") {
     // 'A::B::c' reads the binding its namespace registered under the joined
     // key; a function member yields the closure, a constant its literal.
-    const key = expr.path.join("::");
+    const key = joinPath(expr.path);
     const bound = envGet(env, key);
     if (bound === undefined) {
       return {

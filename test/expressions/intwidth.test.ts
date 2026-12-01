@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { interpretTuff } from "../src/index.ts";
+import { interpretTuff } from "../../src/index.ts";
 describe("interpretTuff", () => {
   test("interprets a fixed-width integer literal", () => {
     expect(interpretTuff("3U8")).toEqual({ ok: true, value: 3 });

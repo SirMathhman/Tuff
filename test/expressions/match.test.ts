@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { interpretTuff } from "../src/index.ts";
+import { interpretTuff } from "../../src/index.ts";
 describe("interpretTuff", () => {
   test("selects the matching arm of a boolean match", () => {
     expect(

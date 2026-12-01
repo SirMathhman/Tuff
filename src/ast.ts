@@ -265,6 +265,17 @@ export function isTypeName(name: string): name is TypeName {
 }
 
 /**
+ * Joins a qualified path into its table key.
+ *
+ * @param path - The namespace path, outermost first: `A::B::c` carries `["A", "B", "c"]`.
+ * @returns The joined key (`A::B::c`) used by the namespace, struct, and environment tables.
+ * @purpose Gives every site that derives a qualified key one spelling so lookups never drift apart.
+ */
+export function joinPath(path: string[]): string {
+  return path.join("::");
+}
+
+/**
  * An array type annotation.
  *
  * @purpose Names the element type and declared length of an array in a let annotation (`[Int; 3]`), so the length becomes part of the binding's static type.
