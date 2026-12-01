@@ -282,6 +282,8 @@ export interface ArrayAnnotation {
 export interface StructAnnotation {
   kind: "struct";
   name: string;
+  /** The struct's namespace path, outermost first; `Foo::Point` carries `["Foo"]`. */
+  path?: string[];
   position: number;
 }
 
@@ -349,6 +351,18 @@ export interface VarRef {
   name: string;
   /** True when the reference names a top-level binding via `global.this.name`, ignoring any inner shadowing. */
   global?: boolean;
+  position: number;
+}
+
+/**
+ * A qualified reference to a namespace member.
+ *
+ * @purpose Represents `A::b` (or `A::B::c`), naming a function, struct, or constant declared inside the namespace chain; the validator resolves the path against the namespace tree and the evaluator reads the member from its registered environment.
+ */
+export interface QualifiedRef {
+  kind: "qualified";
+  /** The namespace path, outermost first: `A::B::c` carries `["A", "B", "c"]`. */
+  path: string[];
   position: number;
 }
 
@@ -469,7 +483,8 @@ export type Statement =
   | IfExpression
   | WhileStatement
   | FunctionDef
-  | StructDef;
+  | StructDef
+  | NamespaceDef;
 
 /**
  * A `{ }`-delimited block of statements.
@@ -525,6 +540,18 @@ export interface StructDef {
 }
 
 /**
+ * A namespace definition statement.
+ *
+ * @purpose Groups declarations under a qualified name so their members are reachable as `Name.member`; a namespace may contain function definitions, struct definitions, and constant `let` bindings (literal initializers), and may nest further namespaces. The name is registered in the enclosing scope's namespace table, not the variable table.
+ */
+export interface NamespaceDef {
+  kind: "namespace";
+  name: string;
+  statements: Statement[];
+  position: number;
+}
+
+/**
  * A named field of a struct literal.
  *
  * @purpose Pairs a field name with its value expression so validation can check it against the struct definition.
@@ -543,6 +570,8 @@ export interface StructLiteralField {
 export interface StructLiteral {
   kind: "struct_literal";
   name: string;
+  /** The struct's namespace path, outermost first; `Foo::Point` carries `["Foo", "Point"]`. */
+  path?: string[];
   fields: StructLiteralField[];
   position: number;
 }
@@ -576,6 +605,7 @@ export type Expression =
   | MatchExpression
   | TypeCheck
   | VarRef
+  | QualifiedRef
   | ScopeExpression
   | ArrayLiteral
   | IndexExpression

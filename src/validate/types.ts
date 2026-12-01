@@ -300,15 +300,33 @@ interface StructSignature {
 export type StructTable = Map<string, StructSignature>;
 
 /**
+ * A namespace member as seen by qualified references.
+ *
+ * @purpose Carries the member's type plus, for a function member, its parameter types so a qualified call can check its arguments; `params` is absent for constants.
+ */
+interface NamespaceMember {
+  type: TuffType;
+  params?: TuffType[];
+}
+
+/**
+ * The namespace table during validation.
+ *
+ * @purpose Maps a qualified member name (`Foo::get`, `A::B::x`) to the member's type so a qualified reference can yield its type and a qualified call can check its arguments.
+ */
+export type NamespaceTable = Map<string, NamespaceMember>;
+
+/**
  * The shared state threaded through validation, mirroring the evaluator's `Env`.
  *
- * @purpose Bundles the four tables every rule needs into one context object so adding shared state is a single-signature change rather than touching every call site; `bindings` is the current scope while `globalBindings` is the root table that `global.this` resolves against.
+ * @purpose Bundles the tables every rule needs into one context object so adding shared state is a single-signature change rather than touching every call site; `bindings` is the current scope while `globalBindings` is the root table that `global.this` resolves against.
  */
 export interface ValidateContext {
   bindings: BindingTable;
   globalBindings: BindingTable;
   functions: FunctionTable;
   structs: StructTable;
+  namespaces: NamespaceTable;
 }
 
 /**

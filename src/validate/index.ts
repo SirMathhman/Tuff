@@ -1,6 +1,9 @@
 import type {
   Block,
   Expression,
+  FunctionCall,
+  FunctionDef,
+  NamespaceDef,
   Program,
   Statement,
 } from "../ast.ts";
@@ -52,6 +55,7 @@ export function validate(program: Program): Result<Program, TuffError> {
     globalBindings: root,
     functions: new Map(),
     structs: new Map(),
+    namespaces: new Map(),
   };
   const result = validateProgram(program, ctx);
   if (!result.ok) {
@@ -73,37 +77,13 @@ function validateProgram(
   program: Program,
   ctx: ValidateContext,
 ): Result<TuffType | undefined, TuffError> {
-  const { functions, structs } = ctx;
   // A pre-pass registers every function signature and struct definition
   // before any statement is validated, so a body may call its own function
   // (recursion) or one defined later in the same body (forward call), and
-  // use a struct defined later in the same body.
-  for (const statement of program.statements) {
-    if (statement.kind === "fn") {
-      // A self return type names the running frame the function snapshots,
-      // so calls yield the open-ended function-scope shape; the pre-pass
-      // cannot know the body's locals, so the frame stays open-ended here.
-      // The named function may be the function itself or another function.
-      // An omitted annotation is inferred: a body ending in a scope
-      // expression is known up front; any other type is registered when the
-      // definition itself is validated.
-      const returnType =
-        statement.returnType === null
-          ? syntacticScopeType(statement)
-          : typeof statement.returnType === "string"
-            ? typeNameToTuffType[statement.returnType]
-            : ({ kind: "fn_scope", fnName: statement.returnType.name } as TuffType);
-      if (returnType !== undefined) {
-        functions.set(statement.name, {
-          params: statement.params.map((param) => typeNameToTuffType[param.type]),
-          returnType,
-        });
-      }
-    }
-    if (statement.kind === "struct") {
-      registerStruct(statement, structs);
-    }
-  }
+  // use a struct defined later in the same body. Members inside namespaces
+  // are registered under their qualified name ('Foo::get') so they never
+  // collide with top-level names.
+  registerPrepass(program.statements, "", ctx);
   for (const statement of program.statements) {
     const result = validateStatement(statement, ctx);
     if (!result.ok) {
@@ -114,6 +94,73 @@ function validateProgram(
     return validateExpression(program.tail, ctx);
   }
   return { ok: true, value: undefined };
+}
+
+/**
+ * Joins a namespace name and a member name into the member's qualified key.
+ *
+ * @param namespace - The namespace the member is declared in.
+ * @param name - The member's own name.
+ * @returns The qualified key (`Foo::get`) used by the namespace and struct tables.
+ * @purpose Gives declarations and references one spelling of a qualified name so lookups never drift apart.
+ */
+function qualifiedName(namespace: string, name: string): string {
+  return `${namespace}::${name}`;
+}
+
+/**
+ * Registers every function signature and struct definition in a statement
+ * sequence before any statement is validated, recursing into namespaces.
+ *
+ * @param statements - The statements whose declarations to register.
+ * @param prefix - The enclosing namespace path joined with '::' (empty at the top level); a member's qualified name is `${prefix}${name}` or `${prefix}::${name}`.
+ * @param ctx - The context whose tables receive the registrations.
+ * @purpose Gives recursion, forward calls, and later-defined structs one shared pre-pass; namespaced members live under their qualified name so they never collide with top-level names.
+ */
+function registerPrepass(
+  statements: Statement[],
+  prefix: string,
+  ctx: ValidateContext,
+): void {
+  const { functions, structs, namespaces } = ctx;
+  for (const statement of statements) {
+    if (statement.kind === "fn") {
+      // A self return type names the running frame the function snapshots,
+      // so calls yield the open-ended function-scope shape; the pre-pass
+      // cannot know the body's locals, so the frame stays open-ended here.
+      // An omitted annotation is inferred: a body ending in a scope
+      // expression is known up front; any other type is registered when the
+      // definition itself is validated.
+      const returnType =
+        statement.returnType === null
+          ? syntacticScopeType(statement)
+          : typeof statement.returnType === "string"
+            ? typeNameToTuffType[statement.returnType]
+            : ({ kind: "fn_scope", fnName: statement.returnType.name } as TuffType);
+      if (returnType !== undefined) {
+        const params = statement.params.map((param) => typeNameToTuffType[param.type]);
+        if (prefix === "") {
+          functions.set(statement.name, { params, returnType });
+        } else {
+          namespaces.set(`${prefix}::${statement.name}`, {
+            type: returnType,
+            params,
+          });
+        }
+      }
+    }
+    if (statement.kind === "struct") {
+      const key = prefix === "" ? statement.name : `${prefix}::${statement.name}`;
+      registerStruct({ ...statement, name: key }, structs);
+    }
+    if (statement.kind === "namespace") {
+      registerPrepass(
+        statement.statements,
+        prefix === "" ? statement.name : `${prefix}::${statement.name}`,
+        ctx,
+      );
+    }
+  }
 }
 
 /**
@@ -240,6 +287,42 @@ function validateStatement(
           : isFnScopeType(body.value) && body.value.fnName === annotatedName;
     if (!satisfies) {
       return typeMismatch(body.value, expected, statement.position, "return");
+    }
+    return { ok: true, value: undefined };
+  }
+  if (statement.kind === "namespace") {
+    // Members live under their qualified name ('Foo::get') in the namespace
+    // table, never in the binding tables: a member is reachable only through
+    // its path, and a member's body sees no enclosing locals. Function and
+    // struct signatures were registered by the pre-pass; constants are
+    // registered here as their literal initializers are validated.
+    for (const member of statement.statements) {
+      if (member.kind === "fn") {
+        const paramBindings = paramTable(new Map(), member.params);
+        const body = validateExpression(member.body, {
+          ...ctx,
+          bindings: paramBindings,
+          globalBindings: new Map(),
+        });
+        if (!body.ok) {
+          return body;
+        }
+        continue;
+      }
+      if (member.kind === "let") {
+        const initializer = validateExpression(member.initializer, ctx);
+        if (!initializer.ok) {
+          return initializer;
+        }
+        ctx.namespaces.set(qualifiedName(statement.name, member.name), {
+          type: initializer.value,
+        });
+        continue;
+      }
+      const result = validateStatement(member, ctx);
+      if (!result.ok) {
+        return result;
+      }
     }
     return { ok: true, value: undefined };
   }
@@ -423,6 +506,28 @@ export function validateExpression(
     }
     return { ok: true, value: bound.type };
   }
+  if (expr.kind === "qualified") {
+    // 'A::B::c' resolves through the namespace table under its joined key;
+    // a struct member yields the struct type, a constant its literal type.
+    const key = expr.path.join("::");
+    const member = ctx.namespaces.get(key);
+    if (member !== undefined) {
+      return { ok: true, value: member.type };
+    }
+    // A struct member lives in the struct table under its joined key.
+    if (structs.has(key)) {
+      return { ok: true, value: { kind: "struct", name: key } };
+    }
+    return {
+      ok: false,
+      error: {
+        kind: "validate",
+        message: `undefined member '${key}'`,
+        position: expr.position,
+        hint: "name a member declared inside the namespace before using it",
+      },
+    };
+  }
   if (expr.kind === "scope") {
     // A bare 'this' snapshots the bindings in scope at this point; the type
     // carries a frozen copy so later declarations cannot grow the stored
@@ -456,6 +561,59 @@ export function validateExpression(
     // the called function's signature is known, so the usual argument and
     // return checks apply; any other callee has unknown parameters, so its
     // arguments are accepted here and checked at runtime.
+    if (expr.callee.kind === "qualified") {
+      // A qualified callee ('Foo::get') resolves through the namespace
+      // table; a function member carries its parameters, so the usual
+      // argument checks apply.
+      const key = expr.callee.path.join("::");
+      const member = ctx.namespaces.get(key);
+      if (member === undefined) {
+        return {
+          ok: false,
+          error: {
+            kind: "validate",
+            message: `undefined member '${key}'`,
+            position: expr.position,
+            hint: "name a member declared inside the namespace before calling it",
+          },
+        };
+      }
+      if (member.params !== undefined) {
+        if (expr.args.length !== member.params.length) {
+          return {
+            ok: false,
+            error: {
+              kind: "validate",
+              message: `${key} takes ${member.params.length} argument${member.params.length === 1 ? "" : "s"}, got ${expr.args.length}`,
+              position: expr.position,
+              hint: "pass one argument per parameter",
+            },
+          };
+        }
+        for (let i = 0; i < expr.args.length; i += 1) {
+          const arg = validateExpression(expr.args[i]!, ctx);
+          if (!arg.ok) {
+            return arg;
+          }
+          if (!typesSatisfy(arg.value, member.params[i]!)) {
+            return typeMismatch(
+              arg.value,
+              member.params[i]!,
+              expr.args[i]!.position,
+              "function argument",
+            );
+          }
+        }
+        return { ok: true, value: member.type };
+      }
+      for (const arg of expr.args) {
+        const argResult = validateExpression(arg, ctx);
+        if (!argResult.ok) {
+          return argResult;
+        }
+      }
+      return { ok: true, value: "int" };
+    }
     if (expr.callee.kind !== "var") {
       const calleeType = validateExpression(expr.callee, ctx);
       if (!calleeType.ok) {
@@ -639,10 +797,13 @@ export function validateExpression(
     return { ok: true, value: target.value.element };
   }
   if (expr.kind === "struct_literal") {
-    const definition = structs.get(expr.name);
+    // A namespaced literal ('Foo::Point { ... }') looks up its struct under
+    // the joined key the namespace registered it with.
+    const structKey = expr.path !== undefined ? [...expr.path, expr.name].join("::") : expr.name;
+    const definition = structs.get(structKey);
     if (definition === undefined) {
       return structError(
-        `undefined struct '${expr.name}'`,
+        `undefined struct '${structKey}'`,
         expr.position,
         "define it with 'struct Name { ... }' before using it",
       );
@@ -691,7 +852,7 @@ export function validateExpression(
         );
       }
     }
-    return { ok: true, value: { kind: "struct", name: expr.name } };
+    return { ok: true, value: { kind: "struct", name: structKey } };
   }
   if (expr.kind === "field") {
     const target = validateExpression(

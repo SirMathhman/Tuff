@@ -106,6 +106,10 @@ export function describeToken(token: Token): string {
       return "'fn'";
     case "STRUCT":
       return "'struct'";
+    case "NAMESPACE":
+      return "'namespace'";
+    case "SCOPE":
+      return "'::'";
     case "IF":
       return "'if'";
     case "ELSE":
@@ -379,6 +383,50 @@ export function parseFactor(
     if (token.type === "IDENT") {
     const identPosition = token.position;
     const name = tokenValue(token);
+      if (peekAt(cursor, 1).type === "SCOPE") {
+        // 'A::b::c' is a qualified reference into a namespace: the first
+        // segment names the namespace, each '::' descends one level, and the
+        // final segment names the member (a function, constant, or struct).
+        advance(cursor);
+        const path = [name];
+        while (peek(cursor).type === "SCOPE") {
+          advance(cursor);
+          const segment = peek(cursor);
+          if (segment.type !== "IDENT") {
+            return {
+              ok: false,
+              error: {
+                kind: "parse",
+                message: "expected an identifier after '::'",
+                position: segment.position,
+                hint: "name the next segment of the qualified path",
+              },
+            };
+          }
+          advance(cursor);
+          path.push(tokenValue(segment));
+        }
+        if (peek(cursor).type === "LBRACE") {
+          // 'Foo::Point { ... }' is a struct literal of a namespaced struct:
+          // the last segment names the struct itself, the rest its namespace.
+          const name = path.pop()!;
+          return parseStructLiteral(
+            cursor,
+            parseOr,
+            name,
+            identPosition,
+            path,
+          );
+        }
+        return {
+          ok: true,
+          value: {
+            kind: "qualified",
+            path,
+            position: identPosition,
+          },
+        };
+      }
       if (
         name !== "this" &&
         peekAt(cursor, 1).type === "DOT" &&
@@ -595,6 +643,7 @@ export function parseFactor(
  * @param parseOr - The top-level expression rule, used for each field value.
  * @param name - The struct name the literal builds a value of.
  * @param position - The source position of the struct name.
+ * @param path - The struct's namespace path, outermost first; present only for a qualified literal like `Foo::Point { ... }`.
  * @returns The parsed struct literal, or a parse diagnostic.
  * @purpose Builds the literal node; which fields exist and in what order is checked during validation against the struct definition.
  */
@@ -603,6 +652,7 @@ function parseStructLiteral(
   parseOr: ExprRule,
   name: string,
   position: number,
+  path?: string[],
 ): Result<StructLiteral, TuffError> {
   advance(cursor);
   const fields: StructLiteral["fields"] = [];
@@ -666,6 +716,12 @@ function parseStructLiteral(
   advance(cursor);
   return {
     ok: true,
-    value: { kind: "struct_literal", name, fields, position },
+    value: {
+      kind: "struct_literal",
+      name,
+      ...(path !== undefined ? { path } : {}),
+      fields,
+      position,
+    },
   };
 }

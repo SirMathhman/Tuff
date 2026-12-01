@@ -3,6 +3,7 @@ import type {
   FieldAssign,
   IfExpression,
   IndexAssign,
+  NamespaceDef,
   Program,
   Statement,
 } from "../ast.ts";
@@ -336,6 +337,9 @@ function evaluateStatement(
     // statically by validation, so evaluation simply skips it.
     return { ok: true, value: undefined };
   }
+  if (statement.kind === "namespace") {
+    return registerNamespace(statement, "", ctx);
+  }
   if (statement.kind === "if") {
     return evaluateIf(statement, ctx);
   }
@@ -391,6 +395,56 @@ function evaluateStatement(
   }
   binding.value = assigned.value;
   return { ok: true, value: assigned.value };
+}
+
+/**
+ * Registers a namespace's members as bindings under their qualified keys,
+ * recursing into nested namespaces with the accumulated prefix.
+ *
+ * @param statement - The namespace definition to register.
+ * @param prefix - The enclosing namespace path joined with '::' (empty at the top level).
+ * @param ctx - The evaluation context whose environment receives the bindings.
+ * @returns Ok on success, or the first eval diagnostic from a constant initializer.
+ * @purpose Gives every member one spelling of its qualified name ('Foo::get', 'A::B::x') so a qualified reference reads it like any other binding; struct members have no runtime effect and are skipped.
+ */
+function registerNamespace(
+  statement: NamespaceDef,
+  prefix: string,
+  ctx: EvalContext,
+): Result<Value | undefined, TuffError> {
+  const env = ctx.env;
+  const nsPrefix = prefix === "" ? statement.name : `${prefix}::${statement.name}`;
+  for (const member of statement.statements) {
+    if (member.kind === "fn") {
+      // The closure captures this environment by reference, exactly as a
+      // top-level function does; the qualified key is just the binding name.
+      envSet(env, `${nsPrefix}::${member.name}`, {
+        value: {
+          kind: "function",
+          name: member.name,
+          params: member.params.map((param) => param.name),
+          body: member.body,
+          env,
+        },
+        mutable: false,
+      });
+    } else if (member.kind === "let") {
+      const value = evaluateExpr(member.initializer, ctx);
+      if (!value.ok) {
+        return value;
+      }
+      envSet(env, `${nsPrefix}::${member.name}`, {
+        value: value.value,
+        mutable: false,
+      });
+    } else if (member.kind === "namespace") {
+      const nested = registerNamespace(member, nsPrefix, ctx);
+      if (!nested.ok) {
+        return nested;
+      }
+    }
+  }
+  return { ok: true, value: undefined };
 }
 
 /**
@@ -540,6 +594,24 @@ function evaluateExpr(
           message: `undefined variable '${expr.name}'`,
           position: expr.position,
           hint: "declare it with 'let name = value' before using it",
+        },
+      };
+    }
+    return { ok: true, value: bound.value };
+  }
+  if (expr.kind === "qualified") {
+    // 'A::B::c' reads the binding its namespace registered under the joined
+    // key; a function member yields the closure, a constant its literal.
+    const key = expr.path.join("::");
+    const bound = envGet(env, key);
+    if (bound === undefined) {
+      return {
+        ok: false,
+        error: {
+          kind: "eval",
+          message: `undefined member '${key}'`,
+          position: expr.position,
+          hint: "name a member declared inside the namespace before using it",
         },
       };
     }

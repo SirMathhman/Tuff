@@ -7,6 +7,7 @@ import type {
   LetStatement,
   MatchCase,
   MatchPattern,
+  NamespaceDef,
   Statement,
   StructDef,
   StructField,
@@ -178,6 +179,9 @@ export function parseStatement(
   if (head.type === "STRUCT") {
     return parseStructStatement(cursor);
   }
+  if (head.type === "NAMESPACE") {
+    return parseNamespaceStatement(cursor, parseOr);
+  }
   return { ok: true, value: null };
 }
 
@@ -228,8 +232,20 @@ function parseTypeAnnotation(
   if (nameToken.type !== "IDENT") {
     return parseError("expected a type name after ':'", nameToken.position, "name the expected type: 'Int' or 'Bool'");
   }
-  const name = tokenValue(nameToken);
+  let name = tokenValue(nameToken);
   advance(cursor);
+  // A qualified name ('Foo::Point') names a struct inside a namespace; the
+  // segments are joined into one key so validation looks it up in the struct
+  // table exactly as the namespace registered it.
+  while (peek(cursor).type === "SCOPE") {
+    advance(cursor);
+    const segment = peek(cursor);
+    if (segment.type !== "IDENT") {
+      return parseError("expected an identifier after '::'", segment.position, "name the next segment of the qualified type name");
+    }
+    advance(cursor);
+    name = `${name}::${tokenValue(segment)}`;
+  }
   // A primitive name stays a plain type name; any other name is treated as a
   // struct name, which validation resolves against the struct table.
   return {
@@ -315,6 +331,96 @@ function parseStructStatement(cursor: Cursor): Result<StructDef, TuffError> {
       name: tokenValue(name),
       fields,
       position: structToken.position,
+    },
+  };
+}
+
+/**
+ * Parses a namespace definition statement:
+ * `'namespace' IDENT '{' member* '}'`, where each member is a function
+ * definition, a struct definition, a nested namespace, or a constant `let`
+ * whose initializer is an integer or boolean literal.
+ *
+ * @param cursor - The shared token cursor positioned on the `namespace` keyword.
+ * @param parseOr - The top-level expression rule, used for member bodies and initializers.
+ * @returns The parsed namespace definition, or a parse diagnostic.
+ * @purpose Groups declarations under a qualified name; members are reachable from outside as `Name.member`.
+ */
+function parseNamespaceStatement(
+  cursor: Cursor,
+  parseOr: ExprRule,
+): Result<NamespaceDef, TuffError> {
+  const nsToken = peek(cursor);
+  advance(cursor);
+  const name = peek(cursor);
+  if (name.type !== "IDENT") {
+    return parseError("expected a namespace name after 'namespace'", name.position, "give the namespace a name made of letters, digits, and underscores");
+  }
+  if (tokenValue(name) === "this") {
+    return reservedThisError(name, "choose another name; 'this' names the current scope");
+  }
+  advance(cursor);
+  const open = peek(cursor);
+  if (open.type !== "LBRACE") {
+    return parseError("expected '{' after the namespace name", open.position, "wrap the member list in braces: 'namespace Foo { ... }'");
+  }
+  advance(cursor);
+  const statements: Statement[] = [];
+  while (peek(cursor).type !== "RBRACE") {
+    const head = peek(cursor);
+    if (head.type === "FN") {
+      const statement = parseFnStatement(cursor, parseOr);
+      if (!statement.ok) {
+        return statement;
+      }
+      statements.push(statement.value);
+      continue;
+    }
+    if (head.type === "STRUCT") {
+      const statement = parseStructStatement(cursor);
+      if (!statement.ok) {
+        return statement;
+      }
+      statements.push(statement.value);
+      continue;
+    }
+    if (head.type === "NAMESPACE") {
+      const statement = parseNamespaceStatement(cursor, parseOr);
+      if (!statement.ok) {
+        return statement;
+      }
+      statements.push(statement.value);
+      continue;
+    }
+    if (head.type === "LET") {
+      const statement = parseLetStatement(cursor, parseOr);
+      if (!statement.ok) {
+        return statement;
+      }
+      const letStatement = statement.value;
+      if (letStatement.mutable) {
+        return parseError("'mut' is not allowed in a namespace", letStatement.position, "namespace constants are immutable: drop 'mut'");
+      }
+      if (
+        letStatement.initializer.kind !== "int" &&
+        letStatement.initializer.kind !== "bool"
+      ) {
+        return parseError("namespace constants must be literal values", letStatement.initializer.position, "initialize with an integer or boolean literal, e.g. 'let x = 10;'");
+      }
+      statements.push(letStatement);
+      continue;
+    }
+    return parseError("only 'fn', 'struct', 'namespace', and constant 'let' are allowed in a namespace", head.position, "move this statement out of the namespace body");
+  }
+  const close = peek(cursor);
+  advance(cursor);
+  return {
+    ok: true,
+    value: {
+      kind: "namespace",
+      name: tokenValue(name),
+      statements,
+      position: nsToken.position,
     },
   };
 }

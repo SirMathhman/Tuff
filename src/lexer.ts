@@ -17,6 +17,8 @@ export interface Token {
     | "GLOBAL"
     | "FN"
     | "STRUCT"
+    | "NAMESPACE"
+    | "SCOPE"
     | "IF"
     | "ELSE"
     | "WHILE"
@@ -226,8 +228,13 @@ export function lex(source: string): Result<Token[], TuffError> {
       tokens.push({ type: "SEMICOLON", position: i });
       i += 1;
     } else if (ch === ":") {
-      tokens.push({ type: "COLON", position: i });
-      i += 1;
+      if (i + 1 < source.length && source[i + 1] === ":") {
+        tokens.push({ type: "SCOPE", position: i });
+        i += 2;
+      } else {
+        tokens.push({ type: "COLON", position: i });
+        i += 1;
+      }
     } else if (ch >= "0" && ch <= "9") {
       const start = i;
       while (
@@ -286,7 +293,9 @@ export function lex(source: string): Result<Token[], TuffError> {
               ? "FN"
               : word === "struct"
                 ? "STRUCT"
-                : word === "if"
+                : word === "namespace"
+                  ? "NAMESPACE"
+                  : word === "if"
                   ? "IF"
                   : word === "else"
                     ? "ELSE"
