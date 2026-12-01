@@ -4,6 +4,7 @@ import type {
   FunctionParam,
   Program,
   Statement,
+  FunctionDef,
   StructDef,
 } from "../ast.ts";
 import {
@@ -105,6 +106,22 @@ function paramTable(bindings: BindingTable, params: FunctionParam[]): BindingTab
 }
 
 /**
+ * Reads the scope type an un-annotated function returns when its body visibly ends in `this` or `NAME.this`.
+ *
+ * @param statement - The function definition without a return annotation.
+ * @returns The open-ended function-scope type, or undefined when the tail is not a scope expression.
+ * @purpose Lets calls resolve the function's return type before its body is validated.
+ */
+function syntacticScopeType(statement: FunctionDef): TuffType | undefined {
+  const body = statement.body;
+  const tail = body.kind === "block" ? body.tail : body;
+  if (tail === null || tail.kind !== "scope" || tail.global === true) {
+    return undefined;
+  }
+  return { kind: "fn_scope", fnName: tail.fnName ?? statement.name };
+}
+
+/**
  * Validates a parsed program: every variable reference and assignment target must be declared beforehand and mutable when assigned, and every expression must respect the type rules.
  *
  * @param program - The program to validate.
@@ -153,14 +170,21 @@ function validateProgram(
       // so calls yield the open-ended function-scope shape; the pre-pass
       // cannot know the body's locals, so the frame stays open-ended here.
       // The named function may be the function itself or another function.
+      // An omitted annotation is inferred: a body ending in a scope
+      // expression is known up front; any other type is registered when the
+      // definition itself is validated.
       const returnType =
-        typeof statement.returnType === "string"
-          ? typeNameToTuffType[statement.returnType]
-          : ({ kind: "fn_scope", fnName: statement.returnType.name } as TuffType);
-      functions.set(statement.name, {
-        params: statement.params.map((param) => typeNameToTuffType[param.type]),
-        returnType,
-      });
+        statement.returnType === null
+          ? syntacticScopeType(statement)
+          : typeof statement.returnType === "string"
+            ? typeNameToTuffType[statement.returnType]
+            : ({ kind: "fn_scope", fnName: statement.returnType.name } as TuffType);
+      if (returnType !== undefined) {
+        functions.set(statement.name, {
+          params: statement.params.map((param) => typeNameToTuffType[param.type]),
+          returnType,
+        });
+      }
     }
     if (statement.kind === "struct") {
       registerStruct(statement, structs);
@@ -281,6 +305,18 @@ function validateStatement(
     // body may produce it two ways: a bare 'this' (a snapshot capturing at
     // least the declared parameters) or a 'NAME.this' naming the annotated
     // function. Anything else must satisfy the declared type as usual.
+    if (statement.returnType === null) {
+      // Inferred return type: a scope snapshot yields the function's own
+      // open-ended frame shape; anything else yields the body's type.
+      const inferred: TuffType = isScopeType(body.value)
+        ? { kind: "fn_scope", fnName: statement.name }
+        : body.value;
+      functions.set(statement.name, {
+        params: statement.params.map((param) => typeNameToTuffType[param.type]),
+        returnType: inferred,
+      });
+      return { ok: true, value: undefined };
+    }
     let annotatedName: string | undefined;
     if (typeof statement.returnType !== "string") {
       annotatedName = statement.returnType.name;

@@ -28,3 +28,13 @@ describe("interpretTuff", () => {
     });
   });
 });
+
+describe("named-function this chaining", () => {
+  test("chains method calls on a returned scope and reads its field", () => {
+    expect(
+      interpretTuff(
+        "fn Counter() => { let mut value = 0; fn increment() => { value += 1; Counter.this } this } Counter().increment().increment().value",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+  });
+});

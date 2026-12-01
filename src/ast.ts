@@ -449,7 +449,8 @@ export interface FunctionDef {
   kind: "fn";
   name: string;
   params: FunctionParam[];
-  returnType: TypeName | SelfReturnAnnotation;
+  /** Null when the annotation is omitted and the return type is inferred from the body. */
+  returnType: TypeName | SelfReturnAnnotation | null;
   body: Expression;
   position: number;
 }

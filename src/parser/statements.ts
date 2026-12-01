@@ -391,31 +391,30 @@ function parseFnStatement(
     return parseError("expected ')' after the parameter list", close.position, "close the parameter list with ')'");
   }
   advance(cursor);
+  let returnType: FunctionDef["returnType"] = null;
   const returnColon = peek(cursor);
-  if (returnColon.type !== "COLON") {
-    return parseError("expected ':' after the parameter list", returnColon.position, "annotate the return type: 'fn name(a : Int) : Int => ...'");
+  if (returnColon.type === "COLON") {
+    advance(cursor);
+    const returnTypeToken = peek(cursor);
+    const returnTypeText =
+      returnTypeToken.type === "IDENT" ? tokenValue(returnTypeToken) : "";
+    if (isTypeName(returnTypeText)) {
+      returnType = returnTypeText;
+    } else if (returnTypeToken.type === "IDENT") {
+      // Any other identifier names a function whose scope snapshot this
+      // function returns; validation rejects unknown names.
+      returnType = {
+        kind: "self",
+        name: returnTypeText,
+        position: returnTypeToken.position,
+      };
+    } else {
+      return parseError("expected a type name after ':'", returnTypeToken.position, "name the expected type: 'Int' or 'Bool'");
+    }
+    advance(cursor);
+  } else if (returnColon.type !== "ARROW") {
+    return parseError("expected ':' after the parameter list", returnColon.position, "annotate the return type ': Int', or omit it and go straight to '=>'");
   }
-  advance(cursor);
-  const returnTypeToken = peek(cursor);
-  const returnTypeText =
-    returnTypeToken.type === "IDENT" ? tokenValue(returnTypeToken) : "";
-  let returnType: FunctionDef["returnType"];
-  if (isTypeName(returnTypeText)) {
-    returnType = returnTypeText;
-  } else if (returnTypeToken.type === "IDENT") {
-    // Any other identifier names a function whose scope snapshot this
-    // function returns — itself (the bare-'this' case) or another function
-    // (produced by 'NAME.this'); validation rejects unknown names and
-    // non-functions.
-    returnType = {
-      kind: "self",
-      name: returnTypeText,
-      position: returnTypeToken.position,
-    };
-  } else {
-    return parseError("expected a type name after ':'", returnTypeToken.position, "name the expected type: 'Int' or 'Bool'");
-  }
-  advance(cursor);
   const arrow = peek(cursor);
   if (arrow.type !== "ARROW") {
     return parseError("expected '=>' after the return type", arrow.position, "separate the signature from the body with '=>'");
