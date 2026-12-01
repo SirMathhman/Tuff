@@ -269,7 +269,7 @@ export type BindingTable = Map<string, BindingInfo>;
  *
  * @purpose Carries each parameter's type and the declared return type so call sites can be checked argument-by-argument without evaluating the body.
  */
-interface FunctionSignature {
+export interface FunctionSignature {
   params: TuffType[];
   returnType: TuffType;
 }

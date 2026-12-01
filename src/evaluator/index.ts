@@ -36,16 +36,6 @@ interface FunctionValue {
 }
 
 /**
- * A running function-call frame on the active call stack.
- *
- * @purpose Pairs a function's name with the environment its body executes in so `NAME.this` can locate the named function's live frame (parameters plus locals declared so far) by walking the stack.
- */
-interface CallFrame {
-  name: string;
-  env: Env;
-}
-
-/**
  * A struct value: a record of field values.
  *
  * @purpose Carries each field's value under its name so field access can read it; `kind` distinguishes it from a function value, which is also a non-array object.
@@ -85,17 +75,17 @@ export interface Env {
   parent?: Env;
   /** The top-level environment, the target of `global.this` reads and writes. */
   root?: Env;
+  /** The function whose running frame this environment belongs to, set on a call's fresh environment so a closure can later locate that frame via its capture chain. */
+  frameName?: string;
 }
 
 /**
  * The evaluation context threaded through every rule.
  *
- * @purpose Bundles the current variable environment with the active call stack so a `NAME.this` expression can locate the named function's running frame; the stack grows on each call and shrinks when the call returns.
+ * @purpose Carries the current variable environment; a `NAME.this` expression locates the named function's running frame by walking the environment chain, so no separate call stack is needed.
  */
 interface EvalContext {
   env: Env;
-  /** The active call frames, innermost last. */
-  stack: CallFrame[];
 }
 
 /**
@@ -161,6 +151,28 @@ function envSnapshot(env: Env): Map<string, Value> {
 }
 
 /**
+ * Finds the environment whose call frame belongs to the named function by
+ * walking the environment chain from the current scope outward. The running
+ * frame of the named function sits at the bottom of the chain (its call
+ * environment carries frameName), and a nested function reaches an enclosing
+ * function's live frame through its captured environment, so both cases
+ * resolve the same way.
+ */
+function findFrameEnv(
+  env: Env,
+  fnName: string,
+): Env | undefined {
+  let result: Env | undefined;
+  for (let scope: Env | undefined = env; scope !== undefined; scope = scope.parent) {
+    if (scope.frameName === fnName) {
+      result = scope;
+      break;
+    }
+  }
+  return result;
+}
+
+/**
  * Narrows a runtime value to the number a numeric operator expects.
  *
  * @param value - The value to read as a number.
@@ -223,16 +235,16 @@ export function evaluateProgram(
   // The first environment is the top level; nested bodies inherit the pointer
   // so 'global.this' always reaches the outermost bindings.
   env.root ??= env;
-  return evaluateProgramCtx(program, { env, stack: [] });
+  return evaluateProgramCtx(program, { env });
 }
 
 /**
  * Evaluates a program body within an existing evaluation context.
  *
  * @param program - The program body to evaluate.
- * @param ctx - The context carrying the current environment and the active call stack.
+ * @param ctx - The context carrying the current environment.
  * @returns The program's value on success, or an eval diagnostic.
- * @purpose Lets nested bodies (block expressions, if and while branches) keep the caller's call stack so a `NAME.this` inside them still finds the named function's running frame.
+ * @purpose Lets nested bodies (block expressions, if and while branches) keep the caller's environment so a `NAME.this` inside them still finds the named function's running frame.
  */
 function evaluateProgramCtx(
   program: Program,
@@ -293,7 +305,7 @@ function evaluateStatement(
   }
   if (statement.kind === "block") {
     // A block body keeps the caller's context so a 'NAME.this' inside it
-    // still resolves against the active call stack.
+    // still resolves through the environment chain.
     const body = evaluateProgramCtx(
       { statements: statement.statements, tail: statement.tail },
       ctx,
@@ -536,17 +548,11 @@ function evaluateExpr(
   if (expr.kind === "scope") {
     // A bare 'this' snapshots every binding visible here, nearest scope
     // first. A bare 'global.this' snapshots only the top-level bindings.
-    // A 'NAME.this' snapshots the named function's running frame: walk the
-    // active call stack to its innermost frame and flatten that environment
-    // (parameters plus locals declared so far).
+    // A 'NAME.this' snapshots the named function's running frame: find its
+    // environment in the chain and flatten it (parameters plus locals
+    // declared so far).
     if (expr.fnName !== undefined) {
-      let frame: CallFrame | undefined;
-      for (let i = ctx.stack.length - 1; i >= 0; i -= 1) {
-        if (ctx.stack[i]!.name === expr.fnName) {
-          frame = ctx.stack[i];
-          break;
-        }
-      }
+      const frame = findFrameEnv(env, expr.fnName);
       if (frame === undefined) {
         return {
           ok: false,
@@ -560,7 +566,7 @@ function evaluateExpr(
       }
       return {
         ok: true,
-        value: { kind: "scope", fields: envSnapshot(frame.env) },
+        value: { kind: "scope", fields: envSnapshot(frame) },
       };
     }
     const fields = expr.global
@@ -573,23 +579,36 @@ function evaluateExpr(
     return { ok: true, value: { kind: "scope", fields } };
   }
   if (expr.kind === "call") {
-    const bound = envGet(env, expr.name);
-    if (bound === undefined) {
-      return {
-        ok: false,
-        error: {
-          kind: "eval",
-          message: `undefined function '${expr.name}'`,
-          position: expr.position,
-          hint: "define it with 'fn name(...) : Type => ...' before calling it",
-        },
-      };
+    // The callee may be any postfix result (a field read, index, or prior
+    // call), so it is evaluated like any other expression; only a bare-name
+    // callee can hit the undefined-function diagnostic.
+    let calleeValue: Value;
+    if (expr.callee.kind === "var") {
+      const bound = envGet(env, expr.callee.name);
+      if (bound === undefined) {
+        return {
+          ok: false,
+          error: {
+            kind: "eval",
+            message: `undefined function '${expr.callee.name}'`,
+            position: expr.position,
+            hint: "define it with 'fn name(...) : Type => ...' before calling it",
+          },
+        };
+      }
+      calleeValue = bound.value;
+    } else {
+      const calleeExpr = evaluateExpr(expr.callee, ctx);
+      if (!calleeExpr.ok) {
+        return calleeExpr;
+      }
+      calleeValue = calleeExpr.value;
     }
     // A function value carries kind "function"; a number, array, or struct
     // here means a variable shadows the function name at runtime, which
     // validation cannot see because it tracks functions and variables in
     // separate tables.
-    const callee = bound.value;
+    const callee = calleeValue;
     if (
       typeof callee !== "object" ||
       Array.isArray(callee) ||
@@ -620,6 +639,9 @@ function evaluateExpr(
       bindings: new Map(),
       parent: callee.env,
       root: callee.env.root ?? env.root ?? env,
+      // Tagged so a closure over this frame can later find it via its
+      // capture chain when no running frame of this name exists.
+      frameName: callee.name,
     };
     for (let i = 0; i < callee.params.length; i += 1) {
       callEnv.bindings.set(callee.params[i]!, {
@@ -627,19 +649,11 @@ function evaluateExpr(
         mutable: false,
       });
     }
-    // The running frame rides the call stack while the body executes so a
-    // 'NAME.this' inside it (or in a nested call) finds this instance; the
-    // frame is removed again once the call returns or fails.
-    ctx.stack.push({ name: callee.name, env: callEnv });
-    try {
-      const body = evaluateExpr(callee.body, { env: callEnv, stack: ctx.stack });
-      if (!body.ok) {
-        return body;
-      }
-      return { ok: true, value: body.value };
-    } finally {
-      ctx.stack.pop();
+    const body = evaluateExpr(callee.body, { env: callEnv });
+    if (!body.ok) {
+      return body;
     }
+    return { ok: true, value: body.value };
   }
   if (expr.kind === "array_literal") {
     const elements: number[] = [];
@@ -781,7 +795,7 @@ function evaluateExpr(
   }
   if (expr.kind === "block") {
     // A block expression keeps the caller's context so a 'NAME.this' inside
-    // it still resolves against the active call stack.
+    // it still resolves through the environment chain.
     return evaluateProgramCtx(
       { statements: expr.statements, tail: expr.tail },
       ctx,

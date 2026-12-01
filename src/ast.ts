@@ -430,9 +430,9 @@ export interface FunctionParam {
 }
 
 /**
- * A function's own name used as its return type (`fn Stub() : Stub => ...`).
+ * A function name used as a return type (`fn Stub() : Stub => ...`, `fn increment() : Counter => ...`).
  *
- * @purpose Names the scope-snapshot value the function returns — the same value its bare `this` produces — so the return check compares against that shape instead of a primitive type name.
+ * @purpose Names the scope-snapshot value the function returns — the snapshot of the named function's frame, produced by a bare `this` when the names match or by `NAME.this` otherwise — so the return check compares against that shape instead of a primitive type name.
  */
 export interface SelfReturnAnnotation {
   kind: "self";
@@ -490,11 +490,11 @@ export interface Block {
 /**
  * A function call expression.
  *
- * @purpose Invokes a named function with one argument per parameter; the call yields the function's return type.
+ * @purpose Invokes a function with one argument per parameter; the callee may be a bare name or any postfix result (a field read, index, or prior call), so `f().g()` chains a call onto another call's value.
  */
 export interface FunctionCall {
   kind: "call";
-  name: string;
+  callee: Expression;
   args: Expression[];
   position: number;
 }

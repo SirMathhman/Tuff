@@ -402,12 +402,14 @@ function parseFnStatement(
   let returnType: FunctionDef["returnType"];
   if (isTypeName(returnTypeText)) {
     returnType = returnTypeText;
-  } else if (returnTypeText === tokenValue(name)) {
-    // A function may name itself as its return type: it then returns the
-    // scope snapshot its bare 'this' produces.
+  } else if (returnTypeToken.type === "IDENT") {
+    // Any other identifier names a function whose scope snapshot this
+    // function returns — itself (the bare-'this' case) or another function
+    // (produced by 'NAME.this'); validation rejects unknown names and
+    // non-functions.
     returnType = {
       kind: "self",
-      name: tokenValue(name),
+      name: returnTypeText,
       position: returnTypeToken.position,
     };
   } else {

@@ -32,6 +32,7 @@ import {
   typesEqual,
   typeMismatch,
   type BindingTable,
+  type FunctionSignature,
   type StructTable,
   type TuffType,
   type ValidateContext,
@@ -151,10 +152,11 @@ function validateProgram(
       // A self return type names the running frame the function snapshots,
       // so calls yield the open-ended function-scope shape; the pre-pass
       // cannot know the body's locals, so the frame stays open-ended here.
+      // The named function may be the function itself or another function.
       const returnType =
         typeof statement.returnType === "string"
           ? typeNameToTuffType[statement.returnType]
-          : ({ kind: "fn_scope", fnName: statement.name } as TuffType);
+          : ({ kind: "fn_scope", fnName: statement.returnType.name } as TuffType);
       functions.set(statement.name, {
         params: statement.params.map((param) => typeNameToTuffType[param.type]),
         returnType,
@@ -208,7 +210,7 @@ function validateStatement(
   statement: Statement,
   ctx: ValidateContext,
 ): Result<TuffType | undefined, TuffError> {
-  const { bindings, structs } = ctx;
+  const { bindings, functions, structs } = ctx;
   if (statement.kind === "struct") {
     // The definition was registered by the pre-pass; declaring it here again
     // is a no-op that keeps the table consistent for nested bodies.
@@ -277,18 +279,35 @@ function validateStatement(
     }
     // A self return type names the running frame the function snapshots. The
     // body may produce it two ways: a bare 'this' (a snapshot capturing at
-    // least the declared parameters) or a 'NAME.this' naming this very
+    // least the declared parameters) or a 'NAME.this' naming the annotated
     // function. Anything else must satisfy the declared type as usual.
-    const expected: TuffType =
-      typeof statement.returnType === "string"
-        ? typeNameToTuffType[statement.returnType]
-        : { kind: "fn_scope", fnName: statement.name };
+    let annotatedName: string | undefined;
+    if (typeof statement.returnType !== "string") {
+      annotatedName = statement.returnType.name;
+      if (!functions.has(annotatedName)) {
+        return {
+          ok: false,
+          error: {
+            kind: "validate",
+            message: `undefined function '${annotatedName}'`,
+            position: statement.returnType.position,
+            hint: "name a function defined with 'fn' before using it as a return type",
+          },
+        };
+      }
+    }
+    let expected: TuffType;
+    if (typeof statement.returnType === "string") {
+      expected = typeNameToTuffType[statement.returnType]!;
+    } else {
+      expected = { kind: "fn_scope", fnName: statement.returnType.name };
+    }
     const satisfies =
-      typeof statement.returnType !== "string"
-        ? isScopeType(body.value)
+      annotatedName === undefined
+        ? typesSatisfy(body.value, expected)
+        : isScopeType(body.value)
           ? scopeContains({ kind: "scope", bindings: paramBindings }, body.value)
-          : isFnScopeType(body.value) && body.value.fnName === statement.name
-        : typesSatisfy(body.value, expected);
+          : isFnScopeType(body.value) && body.value.fnName === annotatedName;
     if (!satisfies) {
       return typeMismatch(body.value, expected, statement.position, "return");
     }
@@ -502,13 +521,74 @@ export function validateExpression(
       : { ok: true, value: { kind: "scope", bindings: new Map(bindings) } };
   }
   if (expr.kind === "call") {
-    const signature = functions.get(expr.name);
+    // A non-bare callee (a field read, index, or prior call) is validated as
+    // an expression. When it reads a name out of a function-scope snapshot,
+    // the called function's signature is known, so the usual argument and
+    // return checks apply; any other callee has unknown parameters, so its
+    // arguments are accepted here and checked at runtime.
+    if (expr.callee.kind !== "var") {
+      const calleeType = validateExpression(expr.callee, ctx);
+      if (!calleeType.ok) {
+        return calleeType;
+      }
+      // A field read on a function-scope snapshot collapses to 'int' in the
+      // field case, so recover the receiver's type from the field's target to
+      // find the called function's signature.
+      let methodSignature: FunctionSignature | undefined;
+      let methodName = "";
+      if (expr.callee.kind === "field") {
+        methodName = expr.callee.field;
+        const receiver = validateExpression(expr.callee.target, ctx);
+        if (receiver.ok && isFnScopeType(receiver.value)) {
+          methodSignature = functions.get(methodName);
+        }
+      }
+      if (methodSignature === undefined) {
+        for (const arg of expr.args) {
+          const argResult = validateExpression(arg, ctx);
+          if (!argResult.ok) {
+            return argResult;
+          }
+        }
+        return { ok: true, value: "int" };
+      }
+      if (expr.args.length !== methodSignature.params.length) {
+        return {
+          ok: false,
+          error: {
+            kind: "validate",
+            message: `${methodName} takes ${methodSignature.params.length} argument${methodSignature.params.length === 1 ? "" : "s"}, got ${expr.args.length}`,
+            position: expr.position,
+            hint: "pass one argument per parameter",
+          },
+        };
+      }
+      for (let i = 0; i < expr.args.length; i += 1) {
+        const arg = validateExpression(
+          expr.args[i]!,
+          ctx
+        );
+        if (!arg.ok) {
+          return arg;
+        }
+        if (!typesSatisfy(arg.value, methodSignature.params[i]!)) {
+          return typeMismatch(
+            arg.value,
+            methodSignature.params[i]!,
+            expr.args[i]!.position,
+            "function argument",
+          );
+        }
+      }
+      return { ok: true, value: methodSignature.returnType };
+    }
+    const signature = functions.get(expr.callee.name);
     if (signature === undefined) {
       return {
         ok: false,
         error: {
           kind: "validate",
-          message: `undefined function '${expr.name}'`,
+          message: `undefined function '${expr.callee.name}'`,
           position: expr.position,
           hint: "define it with 'fn name(...) : Type => ...' before calling it",
         },
@@ -519,7 +599,7 @@ export function validateExpression(
         ok: false,
         error: {
           kind: "validate",
-          message: `${expr.name} takes ${signature.params.length} argument${signature.params.length === 1 ? "" : "s"}, got ${expr.args.length}`,
+          message: `${expr.callee.name} takes ${signature.params.length} argument${signature.params.length === 1 ? "" : "s"}, got ${expr.args.length}`,
           position: expr.position,
           hint: "pass one argument per parameter",
         },

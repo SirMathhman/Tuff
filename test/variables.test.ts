@@ -532,4 +532,41 @@ describe("interpretTuff", () => {
       value: 3,
     });
   });
+
+  test("chains method calls on a function-scope snapshot", () => {
+    const source = `fn Counter() : Counter => {
+  let mut value = 0;
+
+  fn increment() : Counter => {
+    value += 1;
+    Counter.this
+  }
+
+  this
+}
+
+Counter().increment().increment().value`;
+    expect(interpretTuff(source)).toEqual({ ok: true, value: 2 });
+  });
+
+  test("returns another function's scope from a nested function", () => {
+    const source = `fn Outer() : Outer => {
+  let mut count = 1;
+
+  fn Inner() : Outer => {
+    count += 4;
+    Outer.this
+  }
+
+  Inner()
+}
+
+Outer().count`;
+    expect(interpretTuff(source)).toEqual({ ok: true, value: 5 });
+  });
+
+  test("rejects a return type naming an unknown function", () => {
+    const source = "fn f() : g => { 1 }";
+    expect(interpretTuff(source).ok).toBe(false);
+  });
 });
