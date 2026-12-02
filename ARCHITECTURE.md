@@ -4,10 +4,10 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 ## Definitions
 
-- **Token**: an integer, an identifier, a keyword (`let`, `mut`) or punctuation. Only the tokenizer produces tokens.
+- **Token**: an integer, an identifier, a keyword (`let`, `mut`, `true`, `false`) or punctuation. Only the tokenizer produces tokens.
 - **Scope**: the bindings of one block plus a link to the enclosing scope. Each block opens exactly one scope.
-- **Binding**: a value plus a `mutable` flag. Only `let mut` bindings may be assigned after declaration, either by name or through a `&mut` reference. A binding keeps its kind: an integer stays an integer and a reference stays a reference.
-- **Reference**: a value that names a (scope, name) pair rather than copying a number. Reads resolve it at the moment of use, so `*y` sees the latest assignment. A `&mut` reference also permits writes through it with `*y = expr;`; a `&` reference permits reads only.
+- **Binding**: a value plus a `mutable` flag. Only `let mut` bindings may be assigned after declaration, either by name or through a `&mut` reference. A binding keeps its kind: an integer stays an integer, a boolean stays a boolean and a reference stays a reference. A boolean takes no arithmetic, and as the final result `true` is 1 and `false` is 0.
+- **Reference**: a value that names a (scope, name) pair rather than copying a number. Reads resolve it at the moment of use, so `*y` sees the latest assignment. A `&mut` reference also permits writes through it with `*y = expr;`; a `&` reference permits reads only. Today a reference may point only at an integer variable.
 - **Invariant**: every failure is returned as a `Result` error with what, where, why and how. Nothing throws.
 
 ## Structure
@@ -49,6 +49,7 @@ Controls still required:
 
 - Emit an AST from the parser and evaluate it in its own module.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
+- Decide whether references may point at booleans or at other references, both of which are rejected today.
 
 ## Performance
 
