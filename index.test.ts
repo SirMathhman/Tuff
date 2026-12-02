@@ -46,6 +46,29 @@ test("interpretTuff returns an error when a 64-bit integer is combined with a pl
   expect(result.error.what).toContain("plain integer and a 64-bit integer");
 });
 
+test("interpretTuff returns an error when a 64-bit integer is combined with the plain integer 0", () => {
+  const result = interpretTuff("9007199254740993U64 + 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("plain integer and a 64-bit integer");
+});
+
+test("interpretTuff returns a range error when a signed literal is below its suffix range", () => {
+  const result = interpretTuff("-129I8");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("range");
+  expect(result.error.what).toContain("does not fit in I8");
+});
+
+test("interpretTuff returns an error when a minus and a suffixed literal are separated by a space", () => {
+  const result = interpretTuff("- 1U8");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("does not fit in U8");
+});
+
 test('interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }") => 10', () => {
   expect(interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }")).toEqual({ ok: true, value: 10 });
 });

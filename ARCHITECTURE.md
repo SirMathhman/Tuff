@@ -13,7 +13,7 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 - **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern equals `v`. Patterns are integers, booleans or `_`; cases share one kind and must cover every value.
 - **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value. A break outside a loop is an error.
 - **Block statement**: `{ statements }` at statement start, with no value; other `{` is a block expression.
-- **Invariant**: every failure is a `Result` error with what, where, why and how; nothing throws.
+- **Invariant**: every failure is a `Result` error with a category code, what, where, why and how; nothing throws.
 
 ## Structure
 
@@ -68,7 +68,6 @@ Controls still required:
 - Decide whether suffixed integers should become their own kinds, so values carry their width, rather than only a range check on literals.
 - Move the value types in scope.ts into a values module, and the array updates in operations.ts into an arrays module.
 - Make ast.ts depend on the values module rather than on operations.
-- Replace free-text `where` and `what` fields with structured error codes, so tests and callers can match errors without parsing text.
 - Cap source length and report an excess as a ProjectError.
 - Move the modules into a src/ directory and split index.test.ts by feature, so no directory or test file grows large.
 

@@ -50,6 +50,7 @@ export function reference(e: Evaluator, node: ReferenceNode): Result<Reference, 
   if (found === undefined) return unknownVariable(node.name, "evalStatements.ts: reference");
   if (isReference(found.binding.value)) {
     return err({
+      code: "type",
       what: `cannot take a reference to ${JSON.stringify(node.name)}, which is itself a reference`,
       where: "evalStatements.ts: reference",
       why: "References point directly at integer variables, so a reference to a reference is not supported.",
@@ -58,6 +59,7 @@ export function reference(e: Evaluator, node: ReferenceNode): Result<Reference, 
   }
   if (isArrayValue(found.binding.value)) {
     return err({
+      code: "type",
       what: `cannot take a reference to ${JSON.stringify(node.name)}, which is an array`,
       where: "evalStatements.ts: reference",
       why: "References point at integer variables, and an array is not an integer.",
@@ -66,6 +68,7 @@ export function reference(e: Evaluator, node: ReferenceNode): Result<Reference, 
   }
   if (node.mutable && !found.binding.mutable) {
     return err({
+      code: "type",
       what: `cannot take a mutable reference to immutable variable ${JSON.stringify(node.name)}`,
       where: "evalStatements.ts: reference",
       why: "A '&mut' reference allows writes to the variable, so the variable must have been declared with 'let mut'.",
@@ -99,6 +102,7 @@ export function assignThrough(e: Evaluator, name: string, value: Element): Resul
   const pointer = found.binding.value;
   if (!isReference(pointer)) {
     return err({
+      code: "type",
       what: `cannot assign through '*' to ${JSON.stringify(name)}, which is not a reference`,
       where: "evalStatements.ts: assignThrough",
       why: "'*' writes through a reference, and this variable holds an integer or a boolean.",
@@ -107,6 +111,7 @@ export function assignThrough(e: Evaluator, name: string, value: Element): Resul
   }
   if (!pointer.mutable) {
     return err({
+      code: "type",
       what: `cannot assign through immutable reference ${JSON.stringify(name)}`,
       where: "evalStatements.ts: assignThrough",
       why: "A reference made with '&' allows reading only, so writing through it would change a value the reference was not granted.",
@@ -117,6 +122,7 @@ export function assignThrough(e: Evaluator, name: string, value: Element): Resul
   const plainOrWide = typeof value === "number" || typeof value === "bigint";
   if (!plainOrWide || (typeof value !== typeof target && (typeof value === "bigint" || typeof target === "bigint"))) {
     return err({
+      code: "type",
       what: `cannot assign ${kindName(value)} through reference ${JSON.stringify(name)}`,
       where: "evalStatements.ts: assignThrough",
       why: "A reference points at an integer variable, so only an integer of the same kind as that variable can be stored through it.",
@@ -131,6 +137,7 @@ export function assignVariable(e: Evaluator, name: string, indexes: readonly Ope
   const found = findBinding(e.scope, name);
   if (found === undefined) {
     return err({
+      code: "name",
       what: `unknown variable ${JSON.stringify(name)}`,
       where: "evalStatements.ts: assignment",
       why: "Only a variable that has been declared with 'let mut' can be assigned, and no such binding exists.",
@@ -139,6 +146,7 @@ export function assignVariable(e: Evaluator, name: string, indexes: readonly Ope
   }
   if (!found.binding.mutable) {
     return err({
+      code: "type",
       what: `cannot assign to immutable variable ${JSON.stringify(name)}`,
       where: "evalStatements.ts: assignment",
       why: "A variable declared with 'let' keeps its first value, so assigning to it would change a value that was fixed.",
@@ -159,6 +167,7 @@ export function ifStatement(e: Evaluator, conditionNode: Expr, thenNode: Stmt, e
   const taken = condition.value;
   if (typeof taken !== "boolean") {
     return err({
+      code: "type",
       what: `the condition of 'if' is the integer ${taken}, not a boolean`,
       where: "evalStatements.ts: ifStatement",
       why: "An if chooses a branch by a boolean condition, and an integer has no truth value here.",
@@ -190,6 +199,7 @@ export function whilePass(e: Evaluator, conditionNode: Expr, body: Stmt): Result
   const taken = condition.value;
   if (typeof taken !== "boolean") {
     return err({
+      code: "type",
       what: `the condition of 'while' is the integer ${taken}, not a boolean`,
       where: "evalStatements.ts: whilePass",
       why: "A while repeats while its condition is true, and an integer has no truth value here.",
@@ -213,6 +223,7 @@ export function breakStatement(e: Evaluator, valueNode: Expr | undefined): Resul
   const frame = e.loop;
   if (frame === undefined) {
     return err({
+      code: "syntax",
       what: "'break' outside of a loop",
       where: "evalStatements.ts: breakStatement",
       why: "'break' ends the innermost loop, so it has no meaning where no loop is running.",

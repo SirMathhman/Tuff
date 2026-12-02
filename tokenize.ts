@@ -31,6 +31,7 @@ export function tokenize(source: string): Result<string[], ProjectError> {
       if (source.slice(position).trim() === "") break;
       const character = source.slice(position).trimStart().charAt(0);
       return err({
+        code: "syntax",
         what: `unexpected character ${JSON.stringify(character)}`,
         where: "tokenize.ts: tokenize",
         why: `Only integers, variable names, the keywords ${quoted(KEYWORDS)}, the symbols ${quoted(SYMBOLS)}, parentheses and braces are part of Tuff syntax, so this character cannot be parsed.`,

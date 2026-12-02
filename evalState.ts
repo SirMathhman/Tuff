@@ -75,6 +75,7 @@ export function chainExited(frame: LoopFrame | undefined): boolean {
 export function spendStep(e: Evaluator): Result<void, ProjectError> {
   if (e.steps >= MAX_LOOP_STEPS) {
     return err({
+      code: "limit",
       what: `loop steps exceed the budget of ${MAX_LOOP_STEPS} passes for the whole program`,
       where: "evaluate.ts: spendStep",
       why: "A loop that never reaches a break would run forever, so the interpreter stops all loops together after a fixed number of passes.",
@@ -87,6 +88,7 @@ export function spendStep(e: Evaluator): Result<void, ProjectError> {
 
 export function unknownVariable(name: string, where: string): Result<never, ProjectError> {
   return err({
+    code: "name",
     what: `unknown variable ${JSON.stringify(name)}`,
     where,
     why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",

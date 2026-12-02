@@ -11,6 +11,7 @@ export const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 
 // The error for a value that is expected where the source has ended.
 export const unexpectedEnd = (): ProjectError => ({
+  code: "syntax",
   what: "unexpected end of source",
   where: "parse.ts: factor",
   why: "The expression is incomplete: a value was expected after the last operator or opening bracket.",
@@ -26,6 +27,7 @@ export function integerLiteral(token: string): Result<Operand, ProjectError> {
 export function arrayLiteral(p: Parser): Result<ArrayNode, ProjectError> {
   if (p.depth >= MAX_DEPTH) {
     return err({
+      code: "limit",
       what: `expression nests deeper than ${MAX_DEPTH} levels`,
       where: "parse.ts: arrayLiteral",
       why: "Each nested array adds one level, and past this limit parsing would exhaust the call stack.",
@@ -53,6 +55,7 @@ export function arrayElements(p: Parser): Result<ArrayNode, ProjectError> {
     if (separator === "]") return ok({ kind: "array", elements });
     if (separator !== ",") {
       return err({
+        code: "syntax",
         what: `expected ',' or ']' in an array, found ${describeToken(separator)}`,
         where: "parse.ts: arrayElements",
         why: "Elements of an array are separated by ',' and the array ends with ']', so the list is unambiguous.",
@@ -71,6 +74,7 @@ export function blockExpression(p: Parser): Result<Expr, ProjectError> {
   const closing = advance(p);
   if (closing !== "}") {
     return err({
+      code: "syntax",
       what: `missing '}' to close '{', found ${describeToken(closing)}`,
       where: "parse.ts: blockExpression",
       why: "Every '{' must be matched by a '}' so the block's scope and final expression are unambiguous.",
@@ -141,6 +145,7 @@ export function term(p: Parser): Result<Expr, ProjectError> {
 export function factor(p: Parser): Result<Expr, ProjectError> {
   if (p.depth >= MAX_DEPTH) {
     return err({
+      code: "limit",
       what: `expression nests deeper than ${MAX_DEPTH} levels`,
       where: "parse.ts: factor",
       why: "Each '(', '{' or '-' nests one level deeper, and past this limit parsing would exhaust the call stack.",
@@ -164,6 +169,7 @@ export function dereferenceOperand(p: Parser): Result<Expr, ProjectError> {
   const name = advance(p);
   if (name === undefined || !isIdentifier(name)) {
     return err({
+      code: "syntax",
       what: `expected a reference variable after '*', found ${describeToken(name)}`,
       where: "parse.ts: factor",
       why: "'*' reads the value a reference points at, so it must be followed by the name of a reference variable.",
@@ -179,6 +185,7 @@ export function groupedExpression(p: Parser): Result<Expr, ProjectError> {
   const closing = advance(p);
   if (closing !== ")") {
     return err({
+      code: "syntax",
       what: `missing ')' to close '(', found ${describeToken(closing)}`,
       where: "parse.ts: factor",
       why: "Every '(' must be matched by a ')' so the grouping of the expression is unambiguous.",
@@ -217,6 +224,7 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
   if (isIdentifier(token)) return peek(p) === "[" ? indexExpression(p, token) : ok({ kind: "variable", name: token });
   if (token === "[") {
     return err({
+      code: "syntax",
       what: "an array literal cannot be used as a value here",
       where: "parse.ts: factor",
       why: "An array is created only as the value of a 'let' binding or an assignment, and its elements are read with an index.",
@@ -224,6 +232,7 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
     });
   }
   return err({
+    code: "syntax",
     what: `unexpected token ${JSON.stringify(token)}`,
     where: "parse.ts: factor",
     why: "A value (an integer, a boolean, a variable, '-', '(' or '{') must appear here, and this token cannot start a value.",
@@ -245,6 +254,7 @@ export function ifExpression(p: Parser): Result<Expr, ProjectError> {
   const opening = advance(p);
   if (opening !== "(") {
     return err({
+      code: "syntax",
       what: `expected '(' after 'if', found ${describeToken(opening)}`,
       where: "parse.ts: ifExpression",
       why: "The condition of an if expression is written in parentheses, so where it ends is unambiguous.",
@@ -256,6 +266,7 @@ export function ifExpression(p: Parser): Result<Expr, ProjectError> {
   const closing = advance(p);
   if (closing !== ")") {
     return err({
+      code: "syntax",
       what: `missing ')' to close the condition of 'if', found ${describeToken(closing)}`,
       where: "parse.ts: ifExpression",
       why: "The condition is written in parentheses, so it must be closed before the branch begins.",
@@ -267,6 +278,7 @@ export function ifExpression(p: Parser): Result<Expr, ProjectError> {
   const elseKeyword = advance(p);
   if (elseKeyword !== "else") {
     return err({
+      code: "syntax",
       what: `expected 'else' after the branch of 'if', found ${describeToken(elseKeyword)}`,
       where: "parse.ts: ifExpression",
       why: "An if expression must produce a value whichever way the condition goes, so it needs an else branch.",
@@ -286,6 +298,7 @@ export function pattern(p: Parser): Result<Pattern, ProjectError> {
   if (token === "true" || token === "false") return ok(token === "true");
   if (token !== undefined && (/^\d+$/.test(token) || SUFFIXED_INTEGER.test(token))) return integerLiteral(token);
   return err({
+    code: "syntax",
     what: `expected a pattern after 'case', found ${describeToken(token)}`,
     where: "parse.ts: pattern",
     why: "A case compares the scrutinee with a value, so its pattern must be an integer, 'true', 'false', or '_' to match any value.",
@@ -297,6 +310,7 @@ export function matchExpression(p: Parser): Result<Expr, ProjectError> {
   const opening = advance(p);
   if (opening !== "(") {
     return err({
+      code: "syntax",
       what: `expected '(' after 'match', found ${describeToken(opening)}`,
       where: "parse.ts: matchExpression",
       why: "The value matched on is written in parentheses, so where it ends is unambiguous.",
@@ -308,6 +322,7 @@ export function matchExpression(p: Parser): Result<Expr, ProjectError> {
   const closing = advance(p);
   if (closing !== ")") {
     return err({
+      code: "syntax",
       what: `missing ')' to close the value of 'match', found ${describeToken(closing)}`,
       where: "parse.ts: matchExpression",
       why: "The value is written in parentheses, so it must be closed before the cases begin.",
@@ -317,6 +332,7 @@ export function matchExpression(p: Parser): Result<Expr, ProjectError> {
   const openingBrace = advance(p);
   if (openingBrace !== "{") {
     return err({
+      code: "syntax",
       what: `expected '{' after the value of 'match', found ${describeToken(openingBrace)}`,
       where: "parse.ts: matchExpression",
       why: "The cases of a match are a braced block, so where they begin and end is unambiguous.",
@@ -328,6 +344,7 @@ export function matchExpression(p: Parser): Result<Expr, ProjectError> {
     const caseKeyword = advance(p);
     if (caseKeyword !== "case") {
       return err({
+        code: "syntax",
         what: `expected 'case' or '}' in 'match', found ${describeToken(caseKeyword)}`,
         where: "parse.ts: matchExpression",
         why: "Each case of a match starts with the keyword 'case', and the cases end at '}'.",
@@ -339,6 +356,7 @@ export function matchExpression(p: Parser): Result<Expr, ProjectError> {
     const arrow = advance(p);
     if (arrow !== "=>") {
       return err({
+        code: "syntax",
         what: `expected '=>' after the pattern of 'case', found ${describeToken(arrow)}`,
         where: "parse.ts: matchExpression",
         why: "The pattern is separated from its value by '=>', so the value is unambiguous.",
@@ -351,6 +369,7 @@ export function matchExpression(p: Parser): Result<Expr, ProjectError> {
     const semicolon = advance(p);
     if (semicolon !== ";") {
       return err({
+        code: "syntax",
         what: `missing ';' after the value of 'case', found ${describeToken(semicolon)}`,
         where: "parse.ts: matchExpression",
         why: "Each case ends with ';' so the value of one case is separated from the next case.",
@@ -366,6 +385,7 @@ export function loopExpression(p: Parser): Result<Expr, ProjectError> {
   const opening = advance(p);
   if (opening !== "{") {
     return err({
+      code: "syntax",
       what: `expected '{' after 'loop', found ${describeToken(opening)}`,
       where: "parse.ts: loopExpression",
       why: "The body of a loop is a braced block, so where it begins and ends is unambiguous.",
@@ -432,6 +452,7 @@ export function loopBody(p: Parser): Result<LoopBody, ProjectError> {
   const closing = advance(p);
   if (closing !== "}") {
     return err({
+      code: "syntax",
       what: `missing '}' to close the body of 'loop', found ${describeToken(closing)}`,
       where: "parse.ts: loopBody",
       why: "Every '{' must be matched by a '}' so the body of the loop is unambiguous.",

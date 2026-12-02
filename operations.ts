@@ -32,6 +32,7 @@ export function suffixedInteger(digits: string, suffix: string, negative: boolea
   const value = negative ? -BigInt(digits) : BigInt(digits);
   if (range === undefined || value < range[0] || value > range[1]) {
     return err({
+      code: "range",
       what: `integer ${text} does not fit in ${suffix}`,
       where: "operations.ts: suffixedInteger",
       why: `A ${suffix} literal must be between ${range?.[0]} and ${range?.[1]}, so this value cannot be stored in ${suffix}.`,
@@ -46,6 +47,7 @@ export function suffixedInteger(digits: string, suffix: string, negative: boolea
 export function checkedBigInteger(value: bigint): Result<bigint, ProjectError> {
   if (value >= -(2n ** 63n) && value <= 2n ** 64n - 1n) return ok(value);
   return err({
+    code: "range",
     what: `integer ${value} is outside the 64-bit range`,
     where: "operations.ts: checkedBigInteger",
     why: "A 64-bit integer lies between -2^63 and 2^64-1, so a larger result would have no 64-bit value.",
@@ -57,6 +59,7 @@ export function checkedInteger(value: number): Result<number, ProjectError> {
   // Adding 0 turns a negative zero, such as the result of -0 or 0 * -1, into zero.
   if (Number.isSafeInteger(value)) return ok(value + 0);
   return err({
+    code: "range",
     what: `integer ${value} is outside the exact integer range`,
     where: "operations.ts: checkedInteger",
     why: `Integers beyond ${Number.MAX_SAFE_INTEGER} cannot be represented exactly, so this result would be silently wrong.`,
@@ -67,6 +70,7 @@ export function checkedInteger(value: number): Result<number, ProjectError> {
 export function requireInteger(value: Operand, operator: string): Result<Integer, ProjectError> {
   if (typeof value === "number" || typeof value === "bigint") return ok(value);
   return err({
+    code: "type",
     what: `cannot apply '${operator}' to the boolean ${value}`,
     where: "operations.ts: requireInteger",
     why: "Booleans take no arithmetic, so '+', '-', '*' and unary '-' need integer operands.",
@@ -85,6 +89,7 @@ export function integerOperands(
   if (!b.ok) return b;
   if (typeof a.value !== typeof b.value) {
     return err({
+      code: "type",
       what: `cannot apply '${operator}' to a plain integer and a 64-bit integer`,
       where: "operations.ts: integerOperands",
       why: "A plain integer and a 64-bit integer are different kinds, so they cannot be combined in one operation.",
@@ -100,6 +105,7 @@ export function integerOperands(
 export function requireBoolean(value: Operand, operator: string): Result<boolean, ProjectError> {
   if (typeof value === "boolean") return ok(value);
   return err({
+    code: "type",
     what: `cannot apply '${operator}' to the integer ${value}`,
     where: "operations.ts: requireBoolean",
     why: `The operator '${operator}' takes booleans only, and an integer has no truth value for it.`,
@@ -111,6 +117,7 @@ export function compare(a: Operand, b: Operand, operator: string): Result<boolea
   if (operator === "==" || operator === "!=") {
     if (typeof a !== typeof b) {
       return err({
+        code: "type",
         what: `cannot compare ${kindName(a)} with ${kindName(b)} using '${operator}'`,
         where: "operations.ts: compare",
         why: "Equality compares two values of the same kind, and an integer is never equal to a boolean.",
@@ -136,6 +143,7 @@ export function negate(value: Integer): Result<Integer, ProjectError> {
 // A plain integer and a 64-bit integer cannot be combined; the operands are checked by integerOperands first.
 function mixedKinds(operator: string): Result<never, ProjectError> {
   return err({
+    code: "type",
     what: `cannot apply '${operator}' to a plain integer and a 64-bit integer`,
     where: "operations.ts: mixedKinds",
     why: "A plain integer and a 64-bit integer are different kinds, so they cannot be combined in one operation.",
@@ -145,6 +153,7 @@ function mixedKinds(operator: string): Result<never, ProjectError> {
 
 function divisionByZero(a: Integer, operator: string): Result<never, ProjectError> {
   return err({
+    code: "division",
     what: `division by zero in '${operator}' with ${a} ${operator} 0`,
     where: "operations.ts: multiplicative",
     why: "A quotient or remainder by zero has no value, so the result would be undefined.",
@@ -178,6 +187,7 @@ export function multiplicative(a: Integer, b: Integer, operator: string): Result
 export function replaceWhole(name: string, current: Value, value: Element): Result<Value, ProjectError> {
   if (isReference(current)) {
     return err({
+      code: "type",
       what: `cannot assign ${kindName(value)} to reference ${JSON.stringify(name)}`,
       where: "operations.ts: replaceWhole",
       why: "A reference variable holds a reference, and replacing it would change its kind; only the value it points at may change.",
@@ -187,6 +197,7 @@ export function replaceWhole(name: string, current: Value, value: Element): Resu
   if (isArrayValue(current)) {
     if (!isArrayValue(value) || !sameShape(current, value)) {
       return err({
+        code: "type",
         what: isArrayValue(value)
           ? `cannot assign an array to array ${JSON.stringify(name)} of another shape`
           : `cannot assign ${kindName(value)} to array ${JSON.stringify(name)}`,
@@ -199,6 +210,7 @@ export function replaceWhole(name: string, current: Value, value: Element): Resu
   }
   if (isArrayValue(value) || typeof current !== typeof value) {
     return err({
+      code: "type",
       what: `cannot assign ${kindName(value)} to ${kindName(current)} variable ${JSON.stringify(name)}`,
       where: "operations.ts: replaceWhole",
       why: "A variable keeps the kind it was declared with, so an integer, a boolean and an array cannot replace one another.",
@@ -211,6 +223,7 @@ export function replaceWhole(name: string, current: Value, value: Element): Resu
 export function replaceElement(name: string, current: Value, indexes: readonly Operand[], value: Element): Result<Value, ProjectError> {
   if (!isArrayValue(current)) {
     return err({
+      code: "type",
       what: `cannot index ${JSON.stringify(name)}, which is ${kindName(current)}`,
       where: "operations.ts: replaceElement",
       why: "Only an array can be indexed, and this variable holds an integer, a boolean or a reference.",
@@ -235,6 +248,7 @@ export function updatePath(array: ArrayValue, path: readonly number[], value: El
   if (rest.length === 0) {
     if (isArrayValue(element) !== isArrayValue(value) || (typeof element !== "object" && typeof element !== typeof value)) {
       return err({
+        code: "type",
         what: `cannot store ${kindName(value)} in an element of ${JSON.stringify(name)}, which holds ${kindName(element)}`,
         where: "operations.ts: updatePath",
         why: "Every element of an array keeps its kind, so a value of another kind cannot replace it.",
@@ -243,6 +257,7 @@ export function updatePath(array: ArrayValue, path: readonly number[], value: El
     }
     if (isArrayValue(element) && isArrayValue(value) && !sameShape(element, value)) {
       return err({
+        code: "type",
         what: `cannot store an array of another shape in an element of ${JSON.stringify(name)}`,
         where: "operations.ts: updatePath",
         why: "A nested array keeps its size, so its replacement must have the same shape.",
@@ -253,6 +268,7 @@ export function updatePath(array: ArrayValue, path: readonly number[], value: El
   } else {
     if (!isArrayValue(element)) {
       return err({
+        code: "type",
         what: `cannot index into an element of ${JSON.stringify(name)}, which holds ${kindName(element)}`,
         where: "operations.ts: updatePath",
         why: "Only a nested array can be indexed again, and this element is an integer or a boolean.",
@@ -278,6 +294,7 @@ export function sameShape(a: Element, b: Element): boolean {
 export function requireIndex(index: Operand, name: string): Result<number, ProjectError> {
   if (typeof index !== "number") {
     return err({
+      code: "type",
       what: typeof index === "bigint"
         ? `index of ${JSON.stringify(name)} is the 64-bit integer ${index}, not a plain integer`
         : `index of ${JSON.stringify(name)} is the boolean ${index}, not an integer`,
@@ -297,6 +314,7 @@ export function requireIndex(index: Operand, name: string): Result<number, Proje
 // An index must be an integer that lies inside the array.
 export function outOfBounds(index: number, length: number, name: string, where: string): Result<never, ProjectError> {
   return err({
+    code: "index",
     what: `index ${index} is out of bounds for array ${JSON.stringify(name)} of length ${length}`,
     where,
     why: "An array has a fixed size, and an index must select one of its elements, from 0 up to its length minus one.",

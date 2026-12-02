@@ -39,6 +39,7 @@ export function binding(p: Parser): Result<Stmt, ProjectError> {
   const name = advance(p);
   if (name === undefined || !isIdentifier(name)) {
     return err({
+      code: "syntax",
       what: `expected a variable name after 'let', found ${describeToken(name)}`,
       where: "parseStatements.ts: binding",
       why: "A 'let' binding must introduce a name that is an identifier and is not a keyword.",
@@ -48,6 +49,7 @@ export function binding(p: Parser): Result<Stmt, ProjectError> {
   const equals = advance(p);
   if (equals !== "=") {
     return err({
+      code: "syntax",
       what: `expected '=' after 'let ${name}', found ${describeToken(equals)}`,
       where: "parseStatements.ts: binding",
       why: "A binding assigns its value with '=' placed directly after the name.",
@@ -61,6 +63,7 @@ export function binding(p: Parser): Result<Stmt, ProjectError> {
   if (!ended.ok) return ended;
   if (p.declared.has(name)) {
     return err({
+      code: "name",
       what: `variable ${JSON.stringify(name)} is already declared in this block`,
       where: "parseStatements.ts: binding",
       why: "Each name may be bound only once per block, so a second binding of the same name is ambiguous.",
@@ -78,6 +81,7 @@ export function reference(p: Parser): Result<ReferenceNode, ProjectError> {
   const name = advance(p);
   if (name === undefined || !isIdentifier(name)) {
     return err({
+      code: "syntax",
       what: `expected a variable name after '&', found ${describeToken(name)}`,
       where: "parseStatements.ts: reference",
       why: "A reference points at a named variable, so '&' must be followed by that variable's name.",
@@ -92,6 +96,7 @@ export function breakStatement(p: Parser): Result<Stmt, ProjectError> {
   const frame = p.loop;
   if (frame === undefined) {
     return err({
+      code: "syntax",
       what: "'break' outside of a loop",
       where: "parseStatements.ts: breakStatement",
       why: "'break' ends the innermost loop, so it has no meaning where no loop is running.",
@@ -101,6 +106,7 @@ export function breakStatement(p: Parser): Result<Stmt, ProjectError> {
   if (frame === "while") {
     if (peek(p) !== ";") {
       return err({
+        code: "syntax",
         what: "'break' has a value inside 'while'",
         where: "parseStatements.ts: breakStatement",
         why: "A while loop has no value, so a break inside it can only end the loop without one.",
@@ -113,6 +119,7 @@ export function breakStatement(p: Parser): Result<Stmt, ProjectError> {
   }
   if (peek(p) === ";") {
     return err({
+      code: "syntax",
       what: "'break' has no value",
       where: "parseStatements.ts: breakStatement",
       why: "The value of a loop is the value of its break, so a break must carry one.",
@@ -129,6 +136,7 @@ export function breakStatement(p: Parser): Result<Stmt, ProjectError> {
 export function blockStatement(p: Parser): Result<Stmt, ProjectError> {
   if (p.depth >= MAX_DEPTH) {
     return err({
+      code: "limit",
       what: `expression nests deeper than ${MAX_DEPTH} levels`,
       where: "parseStatements.ts: blockStatement",
       why: "Each nested block adds one level, and past this limit parsing would exhaust the call stack.",
@@ -145,6 +153,7 @@ export function blockStatement(p: Parser): Result<Stmt, ProjectError> {
   if (!list.ok) return list;
   if (peek(p) !== "}") {
     return err({
+      code: "syntax",
       what: `expected a statement or '}' in the block, found ${describeToken(peek(p))}`,
       where: "parseStatements.ts: blockStatement",
       why: "Inside a block statement every item is a binding, an assignment, a break or a nested block, so a bare value cannot stand there.",
@@ -161,6 +170,7 @@ export function ifStatement(p: Parser): Result<Stmt, ProjectError> {
   const opening = advance(p);
   if (opening !== "(") {
     return err({
+      code: "syntax",
       what: `expected '(' after 'if', found ${describeToken(opening)}`,
       where: "parseStatements.ts: ifStatement",
       why: "The condition of an if is written in parentheses, so where it ends is unambiguous.",
@@ -172,6 +182,7 @@ export function ifStatement(p: Parser): Result<Stmt, ProjectError> {
   const closing = advance(p);
   if (closing !== ")") {
     return err({
+      code: "syntax",
       what: `missing ')' to close the condition of 'if', found ${describeToken(closing)}`,
       where: "parseStatements.ts: ifStatement",
       why: "The condition is written in parentheses, so it must be closed before the branch begins.",
@@ -194,6 +205,7 @@ export function whileStatement(p: Parser): Result<Stmt, ProjectError> {
   const opening = advance(p);
   if (opening !== "(") {
     return err({
+      code: "syntax",
       what: `expected '(' after 'while', found ${describeToken(opening)}`,
       where: "parseStatements.ts: whileStatement",
       why: "The condition of a while is written in parentheses, so where it ends is unambiguous.",
@@ -211,6 +223,7 @@ export function whileStatement(p: Parser): Result<Stmt, ProjectError> {
   if (closing !== ")") {
     p.loop = outerLoop;
     return err({
+      code: "syntax",
       what: `missing ')' to close the condition of 'while', found ${describeToken(closing)}`,
       where: "parseStatements.ts: whileStatement",
       why: "The condition is written in parentheses, so it must be closed before the body begins.",
@@ -226,6 +239,7 @@ export function whileStatement(p: Parser): Result<Stmt, ProjectError> {
 export function branchStatement(p: Parser, owner: string): Result<Stmt, ProjectError> {
   if (!startsStatement(p)) {
     return err({
+      code: "syntax",
       what: `expected a statement in the body of '${owner}', found ${describeToken(peek(p))}`,
       where: "parseStatements.ts: branchStatement",
       why: `The body of '${owner}' is one statement: a binding, an assignment, a break, a block or another if or while.`,
@@ -264,6 +278,7 @@ export function indexOperand(p: Parser, name: string): Result<Expr, ProjectError
   const closing = advance(p);
   if (closing !== "]") {
     return err({
+      code: "index",
       what: `missing ']' to close the index of ${JSON.stringify(name)}, found ${describeToken(closing)}`,
       where: "parseStatements.ts: indexOperand",
       why: "Every '[' must be matched by a ']' so the index is unambiguous.",
@@ -291,6 +306,7 @@ export function endStatement(p: Parser, name: string): Result<void, ProjectError
   const semicolon = advance(p);
   if (semicolon !== ";") {
     return err({
+      code: "syntax",
       what: `expected ';' after the value of '${name}', found ${describeToken(semicolon)}`,
       where: "parseStatements.ts: endStatement",
       why: "Each binding must end with ';' so the next statement or the final expression is unambiguous.",

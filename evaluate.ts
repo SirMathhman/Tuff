@@ -129,6 +129,7 @@ function ifExpression(e: Evaluator, conditionNode: Expr, thenNode: Expr, elseNod
   const taken = condition.value;
   if (typeof taken !== "boolean") {
     return err({
+      code: "type",
       what: `the condition of 'if' is the integer ${taken}, not a boolean`,
       where: "evaluate.ts: ifExpression",
       why: "An if chooses a branch by a boolean condition, and an integer has no truth value here.",
@@ -141,6 +142,7 @@ function ifExpression(e: Evaluator, conditionNode: Expr, thenNode: Expr, elseNod
   if (!elseBranch.ok) return elseBranch;
   if (typeof thenBranch.value !== typeof elseBranch.value) {
     return err({
+      code: "type",
       what: `the branches of 'if' produce different kinds: ${kindName(thenBranch.value)} and ${kindName(elseBranch.value)}`,
       where: "evaluate.ts: ifExpression",
       why: "Both branches must produce the same kind, so the value of the if has one known kind.",
@@ -163,6 +165,7 @@ function matchExpression(e: Evaluator, subjectNode: Expr, cases: readonly MatchC
     const matches = label === "_" || label === subject;
     if (label !== "_" && typeof label !== typeof subject) {
       return err({
+        code: "type",
         what: `cannot match ${kindName(subject)} ${subject} against ${kindName(label)} ${label} in 'case'`,
         where: "evaluate.ts: matchExpression",
         why: "A case pattern must have the same kind as the value of the match, and an integer never equals a boolean.",
@@ -174,6 +177,7 @@ function matchExpression(e: Evaluator, subjectNode: Expr, cases: readonly MatchC
     if (!body.ok) return body;
     if (kindOfCases !== undefined && typeof body.value !== typeof kindOfCases) {
       return err({
+        code: "type",
         what: `the cases of 'match' produce different kinds: ${kindName(kindOfCases)} and ${kindName(body.value)}`,
         where: "evaluate.ts: matchExpression",
         why: "Every case must produce the same kind, so the value of the match has one known kind.",
@@ -188,6 +192,7 @@ function matchExpression(e: Evaluator, subjectNode: Expr, cases: readonly MatchC
   const exhaustive = wildcard || (typeof subject === "boolean" && covered.has(true) && covered.has(false));
   if (!exhaustive || chosen === undefined) {
     return err({
+      code: "type",
       what: "the cases of 'match' do not cover every value of the matched value",
       where: "evaluate.ts: matchExpression",
       why: "A match must have a case for every value, and an integer is covered only by '_', while a boolean is covered by 'true' and 'false' or by '_'.",
@@ -205,6 +210,7 @@ function loopExpression(e: Evaluator, body: LoopBody): Result<Operand, ProjectEr
   let result = loopPass(e, frame, body);
   if (result.ok && frame.breakValues.length === 0) {
     result = err({
+      code: "syntax",
       what: "loop has no break, so it never produces a value",
       where: "evaluate.ts: loopExpression",
       why: "A loop yields the value of its break, and a loop without one could only run until the iteration limit.",
@@ -218,10 +224,11 @@ function loopExpression(e: Evaluator, body: LoopBody): Result<Operand, ProjectEr
   if (!result.ok) return result;
   const [first] = frame.breakValues;
   if (first === undefined) {
-    return err({ what: "loop has no break", where: "evaluate.ts: loopExpression", why: "A loop yields the value of its break.", how: "Add 'break <value>;' to the body of the loop." });
+    return err({ code: "syntax", what: "loop has no break", where: "evaluate.ts: loopExpression", why: "A loop yields the value of its break.", how: "Add 'break <value>;' to the body of the loop." });
   }
   if (frame.breakValues.some((value) => typeof value !== typeof first)) {
     return err({
+      code: "type",
       what: "the breaks of 'loop' produce different kinds",
       where: "evaluate.ts: loopExpression",
       why: "A loop has one value, so every break must produce the same kind.",
@@ -256,6 +263,7 @@ function evaluateArray(e: Evaluator, node: ArrayNode): Result<ArrayValue, Projec
     const first = elements[0];
     if (first !== undefined && kindOf(first) !== kindOf(value.value)) {
       return err({
+        code: "type",
         what: `array elements have different kinds: ${kindName(first)} and ${kindName(value.value)}`,
         where: "evaluate.ts: evaluateArray",
         why: "An array holds one kind of element, so an integer, a boolean and a nested array cannot share it.",
@@ -285,6 +293,7 @@ function indexRead(e: Evaluator, name: string, indexNodes: readonly Expr[]): Res
     if (!index.ok) return index;
     if (!isArrayValue(current)) {
       return err({
+        code: "type",
         what: `cannot index ${JSON.stringify(name)}, which is ${kindName(current)}`,
         where: "evaluate.ts: indexRead",
         why: "Only an array can be indexed, and this value is an integer, a boolean or a reference.",
@@ -302,6 +311,7 @@ function indexRead(e: Evaluator, name: string, indexNodes: readonly Expr[]): Res
   }
   if (typeof current === "object") {
     return err({
+      code: "type",
       what: `${JSON.stringify(name)} indexes an array, not a value`,
       where: "evaluate.ts: indexRead",
       why: "An array can be read only one element at a time, so the index must reach an integer or a boolean.",
@@ -318,6 +328,7 @@ function dereference(e: Evaluator, name: string): Result<number | bigint, Projec
   const pointer = found.binding.value;
   if (!isReference(pointer)) {
     return err({
+      code: "type",
       what: `cannot dereference ${JSON.stringify(name)}, which is not a reference`,
       where: "evaluate.ts: dereference",
       why: "'*' only reads through a reference, and this variable holds an integer or a boolean.",
@@ -327,6 +338,7 @@ function dereference(e: Evaluator, name: string): Result<number | bigint, Projec
   const referenced = pointer.scope.bindings.get(pointer.name)?.value;
   if (typeof referenced !== "number" && typeof referenced !== "bigint") {
     return err({
+      code: "type",
       what: `cannot dereference ${JSON.stringify(name)} into a reference`,
       where: "evaluate.ts: dereference",
       why: "The value a reference points at must be an integer to be used as one.",
@@ -342,6 +354,7 @@ function lookup(e: Evaluator, name: string): Result<Operand, ProjectError> {
   const value = found.binding.value;
   if (isReference(value)) {
     return err({
+      code: "type",
       what: `reference ${JSON.stringify(name)} used as a value`,
       where: "evaluate.ts: lookup",
       why: "A reference is not an integer or a boolean, so it cannot be used in arithmetic or as the result.",
@@ -350,6 +363,7 @@ function lookup(e: Evaluator, name: string): Result<Operand, ProjectError> {
   }
   if (isArrayValue(value)) {
     return err({
+      code: "type",
       what: `array ${JSON.stringify(name)} used as a value`,
       where: "evaluate.ts: lookup",
       why: "An array is not an integer or a boolean, so it cannot be used in arithmetic or as the result.",

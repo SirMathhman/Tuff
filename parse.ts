@@ -59,6 +59,7 @@ export function parseProgram(tokens: readonly string[]): Result<ValueBlock, Proj
   const trailing = peek(parser);
   if (trailing !== undefined) {
     return err({
+      code: "syntax",
       what: `unexpected token ${JSON.stringify(trailing)} after the end of the expression`,
       where: "parse.ts: parseProgram",
       why: "The source must be one complete expression, so a token after it has no meaning.",
