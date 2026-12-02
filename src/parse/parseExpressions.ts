@@ -584,5 +584,6 @@ function thisPath(p: Parser): Result<Expr, ProjectError> {
       how: "Write the name of the binding after 'this.'.",
     });
   }
+  if (peek(p) === "(") return callExpression(p, name);
   return fieldPath(p, name);
 }

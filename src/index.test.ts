@@ -201,6 +201,14 @@ test('interpretTuff("let mut x = 1; this.x = 2; this.x") => 2', () => {
   expect(interpretTuff("let mut x = 1; this.x = 2; this.x")).toEqual({ ok: true, value: 2 });
 });
 
+test('interpretTuff("fn get() => 100; this.get()") => 100', () => {
+  expect(interpretTuff("fn get() => 100; this.get()")).toEqual({ ok: true, value: 100 });
+});
+
+test('interpretTuff("fn get() => 100; this.get") is an error', () => {
+  expect(interpretTuff("fn get() => 100; this.get").ok).toBe(false);
+});
+
 test("interpretTuff assigns a whole struct from a literal", () => {
   expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
 });
