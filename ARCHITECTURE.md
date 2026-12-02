@@ -22,7 +22,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - Every structured error has all four parts (kind, position, message, fix), and its message names the context, such as the offending token or operands.
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
-- A name is bound once per block, is never reassigned, and must be declared before it is used.
+- A name is bound once per block and must be declared before it is used. Only a `let mut` name can be assigned with `name = ...;`.
 - A block or the whole program is zero or more `let` declarations followed by a final expression. A body without a final expression is an error.
 - The core has no dependency on Bun, the filesystem, or the process environment.
 

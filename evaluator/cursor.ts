@@ -1,7 +1,15 @@
 import type { Token } from "../lexer/tokenize.ts";
 
-/** Values bound by let declarations in one block, keyed by name. */
-export type Scope = Map<string, number>;
+/** A value bound by a let declaration. */
+export interface Binding {
+  /** The current value of the name. */
+  value: number;
+  /** Whether the name may be assigned with `name = ...;`, which requires `let mut`. */
+  mutable: boolean;
+}
+
+/** Bindings declared by one block, keyed by name. */
+export type Scope = Map<string, Binding>;
 
 /** Read position over the token list. */
 export interface Cursor {
@@ -29,15 +37,15 @@ export function isCloser(token: Token | undefined, closer: ")" | "}"): boolean {
 }
 
 /**
- * Finds the value bound to a name, searching from the innermost block outward.
+ * Finds the binding for a name, searching from the innermost block outward.
  * @param scopes The enclosing blocks, outermost first.
  * @param name The name to look up.
- * @returns The bound value, or undefined if no enclosing block declares the name.
+ * @returns The binding, or undefined if no enclosing block declares the name.
  */
-export function lookup(scopes: Scope[], name: string): number | undefined {
+export function lookup(scopes: Scope[], name: string): Binding | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
-    const value = scopes[i]?.get(name);
-    if (value !== undefined) return value;
+    const binding = scopes[i]?.get(name);
+    if (binding !== undefined) return binding;
   }
   return undefined;
 }

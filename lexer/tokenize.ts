@@ -53,6 +53,13 @@ export interface LetToken {
   /** Zero-based index where the keyword starts. */
   position: number;
 }
+/** The reserved word that makes a declared name assignable. */
+export interface MutToken {
+  /** Discriminant for mut tokens. */
+  kind: "mut";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
 /** The equals sign that separates a declared name from its value. */
 export interface EqualsToken {
   /** Discriminant for equals tokens. */
@@ -75,6 +82,7 @@ export type Token =
   | BraceToken
   | IdentifierToken
   | LetToken
+  | MutToken
   | EqualsToken
   | SemicolonToken;
 
@@ -102,7 +110,9 @@ export function tokenize(source: string): Result<Token[], TuffError> {
       const start = i;
       while (i < source.length && /[A-Za-z0-9_]/.test(source[i] ?? "")) i++;
       const name = source.slice(start, i);
-      tokens.push(name === "let" ? { kind: "let", position: start } : { kind: "identifier", name, position: start });
+      if (name === "let") tokens.push({ kind: "let", position: start });
+      else if (name === "mut") tokens.push({ kind: "mut", position: start });
+      else tokens.push({ kind: "identifier", name, position: start });
     } else if (c === "+" || c === "-" || c === "*" || c === "/") {
       tokens.push({ kind: "op", op: c, position: i });
       i++;

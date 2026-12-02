@@ -38,9 +38,9 @@ function groupBody(cursor: Cursor, closer: ")" | "}"): Result<number, TuffError>
  * @returns Ok with the bound value, or Err if no enclosing block declares the name.
  */
 function identifierOperand(cursor: Cursor, token: IdentifierToken): Result<number, TuffError> {
-  const value = lookup(cursor.scopes, token.name);
+  const binding = lookup(cursor.scopes, token.name);
 
-  if (value === undefined) {
+  if (binding === undefined) {
     return invalidSource(
       token.position,
       `Name "${token.name}" is not declared.`,
@@ -48,7 +48,7 @@ function identifierOperand(cursor: Cursor, token: IdentifierToken): Result<numbe
     );
   }
   cursor.index++;
-  return { ok: true, value };
+  return { ok: true, value: binding.value };
 }
 
 /**

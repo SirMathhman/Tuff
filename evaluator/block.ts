@@ -1,7 +1,7 @@
 import { type Result } from "../core/result.ts";
 import { invalidSource, type TuffError } from "../core/tuff-error.ts";
-import type { Token } from "../lexer/tokenize.ts";
-import { isCloser, type Cursor, type Scope } from "./cursor.ts";
+import type { IdentifierToken, Token } from "../lexer/tokenize.ts";
+import { isCloser, lookup, type Cursor, type Scope } from "./cursor.ts";
 
 /** Parses one expression. Passed in so block does not import the expression parser. */
 export type ParseExpression = (cursor: Cursor) => Result<number, TuffError>;
@@ -14,13 +14,14 @@ export type ParseExpression = (cursor: Cursor) => Result<number, TuffError>;
 function describeFound(token: Token | undefined): string {
   if (token === undefined) return "the end of the source";
   if (token.kind === "let") return 'the keyword "let"';
+  if (token.kind === "mut") return 'the keyword "mut"';
   if (token.kind === "equals") return 'the "="';
   if (token.kind === "semicolon") return 'the ";"';
   return "an operator, a number, or a bracket";
 }
 
 /**
- * Parses one let declaration and binds its name in the scope.
+ * Parses one let declaration, with an optional `mut`, and binds its name in the scope.
  * @param cursor The read position, at the let keyword.
  * @param scope The scope that receives the name.
  * @param parseExpression Parses the declared value.
@@ -28,6 +29,8 @@ function describeFound(token: Token | undefined): string {
  */
 function declaration(cursor: Cursor, scope: Scope, parseExpression: ParseExpression): Result<null, TuffError> {
   cursor.index++;
+  const mutable = cursor.tokens[cursor.index]?.kind === "mut";
+  if (mutable) cursor.index++;
   const nameToken = cursor.tokens[cursor.index];
 
   if (nameToken?.kind !== "identifier") {
@@ -72,12 +75,81 @@ function declaration(cursor: Cursor, scope: Scope, parseExpression: ParseExpress
   }
 
   cursor.index++;
-  scope.set(nameToken.name, value.value);
+  scope.set(nameToken.name, { value: value.value, mutable });
   return { ok: true, value: null };
 }
 
 /**
- * Parses a body: zero or more let declarations, then a final expression that gives the body its value.
+ * Parses one assignment `name = value;` and updates the binding it names.
+ * @param cursor The read position, at the name.
+ * @param nameToken The identifier being assigned.
+ * @param parseExpression Parses the assigned value.
+ * @returns Ok when the assignment is valid, or Err describing the failure.
+ */
+function assignment(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression): Result<null, TuffError> {
+  const binding = lookup(cursor.scopes, nameToken.name);
+
+  if (binding === undefined) {
+    return invalidSource(
+      nameToken.position,
+      `Name "${nameToken.name}" is not declared.`,
+      `Declare it with "let mut ${nameToken.name} = ...;" in this block or an enclosing one before assigning to it.`,
+    );
+  }
+
+  if (!binding.mutable) {
+    return invalidSource(
+      nameToken.position,
+      `Name "${nameToken.name}" is immutable, so it cannot be assigned.`,
+      `Declare it with "let mut ${nameToken.name} = ...;" to allow assignment.`,
+    );
+  }
+
+  cursor.index += 2;
+  const value = parseExpression(cursor);
+  if (!value.ok) return value;
+
+  const semicolon = cursor.tokens[cursor.index];
+
+  if (semicolon?.kind !== "semicolon") {
+    return invalidSource(
+      semicolon?.position ?? cursor.sourceLength,
+      `Expected ";" after the value assigned to "${nameToken.name}".`,
+      `End the assignment with ";", such as ${nameToken.name} = 1;.`,
+    );
+  }
+
+  cursor.index++;
+  binding.value = value.value;
+  return { ok: true, value: null };
+}
+
+/**
+ * Reports whether the next tokens start a statement: a let declaration, or an assignment `name =`.
+ * @param cursor The read position.
+ * @returns True if the next statement is a declaration or an assignment.
+ */
+function startsStatement(cursor: Cursor): boolean {
+  const token = cursor.tokens[cursor.index];
+  if (token?.kind === "let") return true;
+  return token?.kind === "identifier" && cursor.tokens[cursor.index + 1]?.kind === "equals";
+}
+
+/**
+ * Parses one statement: a let declaration or an assignment.
+ * @param cursor The read position, at the start of the statement.
+ * @param scope The scope that receives a declared name.
+ * @param parseExpression Parses declared and assigned values.
+ * @returns Ok when the statement is valid, or Err describing the failure.
+ */
+function statement(cursor: Cursor, scope: Scope, parseExpression: ParseExpression): Result<null, TuffError> {
+  const token = cursor.tokens[cursor.index];
+  if (token?.kind === "identifier") return assignment(cursor, token, parseExpression);
+  return declaration(cursor, scope, parseExpression);
+}
+
+/**
+ * Parses a body: zero or more statements, then a final expression that gives the body its value.
  * The body runs in a new scope that is popped once its final expression has parsed.
  * @param cursor The read position, at the first item of the body.
  * @param parseExpression Parses declared values and the final expression.
@@ -92,9 +164,9 @@ function body(
   const scope: Scope = new Map();
   cursor.scopes.push(scope);
 
-  while (cursor.tokens[cursor.index]?.kind === "let") {
-    const declared = declaration(cursor, scope, parseExpression);
-    if (!declared.ok) return declared;
+  while (startsStatement(cursor)) {
+    const done = statement(cursor, scope, parseExpression);
+    if (!done.ok) return done;
   }
 
   const next = cursor.tokens[cursor.index];
@@ -116,7 +188,7 @@ function body(
   if (after?.kind === "semicolon") {
     return invalidSource(
       after.position,
-      'Only let declarations may come before the final expression, so ";" cannot follow an expression here.',
+      'Only let declarations and assignments may come before the final expression, so ";" cannot follow an expression here.',
       'Remove the expression, or declare it with "let name = ...;".',
     );
   }
@@ -124,7 +196,7 @@ function body(
 }
 
 /**
- * Parses a braced block: zero or more let declarations, then a final expression that gives the block its value.
+ * Parses a braced block: zero or more statements, then a final expression that gives the block its value.
  * @param cursor The read position, just past the opening brace.
  * @param parseExpression Parses declared values and the final expression.
  * @returns Ok with the final expression's value, or Err describing the failure.
@@ -134,7 +206,7 @@ export function block(cursor: Cursor, parseExpression: ParseExpression): Result<
 }
 
 /**
- * Parses a whole program: zero or more let declarations, then a final expression that gives the program its value.
+ * Parses a whole program: zero or more statements, then a final expression that gives the program its value.
  * @param cursor The read position, at the start of the source.
  * @param parseExpression Parses declared values and the final expression.
  * @returns Ok with the final expression's value, or Err describing the failure.
