@@ -62,6 +62,7 @@ Controls still required:
 
 - Emit an AST from the parser and evaluate it in its own module, so loops run without re-parsing.
 - Decide statement or expression from the parse itself, so no token lookahead is needed.
+- Route `if` and `match` through the parser's rule entry points, as `loop` is, so each can move out of parse.ts without a circular import.
 - Allow expression statements.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether references may point at booleans or at other references, both of which are rejected today.
