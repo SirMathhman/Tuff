@@ -22,16 +22,23 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 const MAX_DEPTH = 256;
 
 // Explicit parser state, passed to every grammar rule instead of being captured by closures.
+// The entry points that close the recursion are held here, so a rule reaches them through the state.
 type Parser = {
   readonly tokens: readonly string[];
   position: number;
   depth: number;
   scope: Scope;
+  readonly rules: {
+    readonly expr: (p: Parser) => Result<number, ProjectError>;
+    readonly block: (p: Parser) => Result<number, ProjectError>;
+    readonly statements: (p: Parser) => Result<number, ProjectError>;
+  };
 };
 
 // Parses a token list as a program: bindings and assignments, then one final expression.
 export function parseTokens(tokens: readonly string[]): Result<number, ProjectError> {
-  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined) };
+  const rules = { expr, block, statements };
+  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined), rules };
   const result = statements(parser);
   if (!result.ok) return result;
   const trailing = peek(parser);
@@ -124,7 +131,7 @@ function factorBody(p: Parser): Result<number, ProjectError> {
     return dereference(p, name);
   }
   if (token === "(") {
-    const inner = expr(p);
+    const inner = p.rules.expr(p);
     if (!inner.ok) return inner;
     const closing = advance(p);
     if (closing !== ")") {
@@ -138,7 +145,7 @@ function factorBody(p: Parser): Result<number, ProjectError> {
     return inner;
   }
   if (token === "{") {
-    return block(p);
+    return p.rules.block(p);
   }
   if (/^\d+$/.test(token)) {
     return checkedInteger(Number(token));
@@ -169,7 +176,7 @@ function statements(p: Parser): Result<number, ProjectError> {
     const result = peek(p) === "let" ? binding(p) : assignment(p);
     if (!result.ok) return result;
   }
-  return expr(p);
+  return p.rules.expr(p);
 }
 
 // True when the next tokens begin a statement: 'let', or an identifier (optionally after '*') followed by '='.
@@ -204,7 +211,7 @@ function binding(p: Parser): Result<void, ProjectError> {
       how: `Write 'let ${name} = <expression>;'.`,
     });
   }
-  const value: Result<Value, ProjectError> = peek(p) === "&" ? reference(p) : expr(p);
+  const value: Result<Value, ProjectError> = peek(p) === "&" ? reference(p) : p.rules.expr(p);
   if (!value.ok) return value;
   const ended = endStatement(p, name);
   if (!ended.ok) return ended;
@@ -263,7 +270,7 @@ function assignment(p: Parser): Result<void, ProjectError> {
   if (throughReference) advance(p);
   const name = advance(p) ?? "";
   advance(p);
-  const value = expr(p);
+  const value = p.rules.expr(p);
   if (!value.ok) return value;
   const ended = endStatement(p, name);
   if (!ended.ok) return ended;
@@ -333,7 +340,7 @@ function endStatement(p: Parser, name: string): Result<void, ProjectError> {
 }
 
 function blockBody(p: Parser): Result<number, ProjectError> {
-  const result = statements(p);
+  const result = p.rules.statements(p);
   if (!result.ok) return result;
   const closing = advance(p);
   if (closing !== "}") {

@@ -6,8 +6,8 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 - **Token**: an integer, an identifier, a keyword (`let`, `mut`) or punctuation. Only the tokenizer produces tokens.
 - **Scope**: the bindings of one block plus a link to the enclosing scope. Each block opens exactly one scope.
-- **Binding**: a value plus a `mutable` flag. Only `let mut` bindings may be assigned after declaration.
-- **Reference**: a value that names a (scope, name) pair rather than copying a number. Reads resolve it at the moment of use, so `*y` sees the latest assignment.
+- **Binding**: a value plus a `mutable` flag. Only `let mut` bindings may be assigned after declaration, either by name or through a `&mut` reference. A binding keeps its kind: an integer stays an integer and a reference stays a reference.
+- **Reference**: a value that names a (scope, name) pair rather than copying a number. Reads resolve it at the moment of use, so `*y` sees the latest assignment. A `&mut` reference also permits writes through it with `*y = expr;`; a `&` reference permits reads only.
 - **Invariant**: every failure is returned as a `Result` error with what, where, why and how. Nothing throws.
 
 ## Structure
@@ -21,7 +21,7 @@ Modules, with dependencies flowing only downward:
 - `parse.ts`: the recursive-descent grammar. Depends on tokens, scope, errors and result.
 - `index.ts`: the public `interpretTuff` entry point that composes the stages.
 
-Mutual recursion among grammar rules stays inside `parse.ts`. Each rule receives an explicit parser-state argument (tokens, position, nesting depth and current scope), not closure variables, so no module imports one that imports it back.
+Grammar rules are mutually recursive. They reach one another through entry points held in the explicit parser state (tokens, position, nesting depth, current scope and the rule entry points), not through closure variables or module imports. A rule module therefore never imports a module that imports it back, and the grammar may be split across files.
 
 The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run it. Until then the parser evaluates as it reads.
 
@@ -29,6 +29,8 @@ The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run 
 
 - **Reference lifetime**: references are safe only because a reference may target a visible name. Any feature that stores references past scope exit must re-check this.
 - **Eager evaluation**: because evaluation happens during parsing, a future construct such as a function or loop cannot be validated before it runs.
+- **Aliasing**: any number of `&mut` references may name one variable, and no exclusivity rule rejects them. Writes run sequentially, so this is safe today; a borrow rule is needed before any concurrency.
+- **Kind change**: assigning an integer to a reference variable, or a reference to an integer variable, is not yet rejected. The ideal rule forbids it (see Definitions).
 
 ## Security Concerns
 
