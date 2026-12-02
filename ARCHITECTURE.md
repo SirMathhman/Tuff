@@ -32,13 +32,13 @@ Within a stage, each statement and expression module reaches the other through e
 
 ## Potential Problems
 
-- **Reference lifetime**: references are safe only while they target a visible name. A call may not return a reference into its own scope, and a struct never holds one.
-- **Checked order**: syntax, then type, then value errors. The checker must mirror the evaluator's scopes, and its duplicate arity and name checks must agree with the evaluator's.
+- **Reference lifetime**: a reference is safe only while its target is visible. A call may not return one, and a struct never holds one.
+- **Checked order**: syntax, then type, then value errors. The checker must mirror the evaluator's scopes, and its duplicate arity and name checks must agree with the evaluator's. A self-named body is checked twice, so its first pass may leave only state the second overwrites.
 - **Shared step budget**: loops, whiles, calls and array element copies share 100,000 steps.
 - **Mixed kinds**: mixing kinds in one array, if or loop is a static error; a value of unknown kind waits for run time.
 - **Statement-only breaks**: a `break` is a statement, so it cannot be an operand.
 - **Short-circuit in evaluation**: skipped operands, branches and calls perform no writes, breaks or calls, but are still value-checked: `if (true) 1 else 1 / 0` fails.
-- **Aliasing**: many `&mut` references may name one variable, with no exclusivity rule. Writes are sequential, so this is safe today; a borrow rule is needed before concurrency.
+- **Aliasing**: many `&mut` references may name one variable, with no exclusivity rule; writes are sequential, so a borrow rule is needed before concurrency.
 - **Syntactic statement lookahead**: a token scan decides whether `if` or `{` starts a statement, so it must agree with the parser. A dangling `else` binds to the nearest `if`.
 - **Struct identity**: the checker builds each struct's declaration object and records it for the evaluator, which binds that same object, so a struct type is matched by identity in both stages.
 - **Field paths**: a field cannot follow an index, a reference to a struct cannot be read or written, and a struct cannot contain itself.

@@ -262,7 +262,7 @@ function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<v
   let body = checkBody();
   // A body that returns its own struct is checked again once its 'this' has fixed that struct, so that the recursive calls
   // in it, which were untyped the first time, have the struct as their type.
-  if (namesItself && body.ok && body.value === undefined && frame.struct !== undefined) {
+  if (namesItself && body.ok && frame.struct !== undefined) {
     sig.returnType = frame.struct;
     body = checkBody();
   }

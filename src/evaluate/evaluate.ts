@@ -185,7 +185,7 @@ function ifExpression<T extends Value>(e: Evaluator, conditionNode: Expr, thenNo
   if (!thenBranch.ok) return thenBranch;
   const elseBranch = withSkipping(e, taken, () => branch(elseNode));
   if (!elseBranch.ok) return elseBranch;
-  if (typeof thenBranch.value !== typeof elseBranch.value) {
+  if (kindName(thenBranch.value) !== kindName(elseBranch.value)) {
     return err({
       code: "type",
       what: `the branches of 'if' produce different kinds: ${kindName(thenBranch.value)} and ${kindName(elseBranch.value)}`,
@@ -434,7 +434,15 @@ function structValueOf(e: Evaluator, node: ValueNode): Result<Value, ProjectErro
   if (node.kind === "field") return readField(e, node.name, node.fields);
   if (node.kind === "structLiteral") return buildStruct(e, node.name, node.fields);
   if (node.kind === "this") return thisValue(e, node);
-  if (node.kind === "if") return ifExpression(e, node.condition, node.then, node.otherwise, (branchNode) => argumentValue(e, branchNode));
+  if (node.kind === "if") {
+    // An if is checked against its recorded type like any other arithmetic or if result, so its struct is checked too.
+    const chosen = ifExpression(e, node.condition, node.then, node.otherwise, (branchNode) => argumentValue(e, branchNode));
+    if (!chosen.ok) return chosen;
+    const type = e.types.get(node);
+    if (type === undefined) return chosen;
+    const fit = checkType(chosen.value, type, "evaluate.ts: structValueOf");
+    return fit.ok ? chosen : fit;
+  }
   if (node.kind === "call") {
     const called = e.rules.call(e, node.name, node.args);
     if (!called.ok) return called;
