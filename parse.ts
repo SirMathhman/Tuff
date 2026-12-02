@@ -1,12 +1,12 @@
-import { err, map, ok, type Result } from "./result.ts";
+import { andThen, err, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 import { describeToken, isIdentifier } from "./tokenize.ts";
 import { findBinding, newScope, type Reference, type Scope, type Value } from "./scope.ts";
 
-// Grammar (tokens: integers, identifiers, 'let', 'mut', '=', ';', '+', '-', '*', '&', '(', ')', '{', '}'):
+// Grammar (tokens: integers, identifiers, 'true', 'false', 'let', 'mut', '=', ';', '+', '-', '*', '&', '(', ')', '{', '}'):
 //   expr   := term (('+' | '-') term)*
 //   term   := factor ('*' factor)*
-//   factor := '-' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER
+//   factor := '-' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
 //   block  := '{' statements '}'
 //   statements := (binding | assignment)* expr
 //   binding    := 'let' 'mut'? IDENT '=' (reference | expr) ';'
@@ -17,9 +17,14 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 // Only a 'let mut' binding may be assigned to after its declaration.
 // A reference is live: '*y' reads the current value of the variable it points at.
 // Only a '&mut' reference may be written through, and its target must be a 'let mut' binding.
+// A boolean takes no arithmetic. As the final result, 'true' is 1 and 'false' is 0.
+// A variable keeps its kind: an integer, a boolean or a reference.
 
 // Factor nesting beyond this is reported as an error instead of exhausting the call stack.
 const MAX_DEPTH = 256;
+
+// The value of an expression: an integer or a boolean. References are never expression values.
+type Operand = number | boolean;
 
 // Explicit parser state, passed to every grammar rule instead of being captured by closures.
 // The entry points that close the recursion are held here, so a rule reaches them through the state.
@@ -29,9 +34,9 @@ type Parser = {
   depth: number;
   scope: Scope;
   readonly rules: {
-    readonly expr: (p: Parser) => Result<number, ProjectError>;
-    readonly block: (p: Parser) => Result<number, ProjectError>;
-    readonly statements: (p: Parser) => Result<number, ProjectError>;
+    readonly expr: (p: Parser) => Result<Operand, ProjectError>;
+    readonly block: (p: Parser) => Result<Operand, ProjectError>;
+    readonly statements: (p: Parser) => Result<Operand, ProjectError>;
   };
 };
 
@@ -50,7 +55,7 @@ export function parseTokens(tokens: readonly string[]): Result<number, ProjectEr
       how: "Remove the extra token or join it to the expression with an operator.",
     });
   }
-  return result;
+  return ok(Number(result.value));
 }
 
 const peek = (p: Parser): string | undefined => p.tokens[p.position];
@@ -67,30 +72,59 @@ function checkedInteger(value: number): Result<number, ProjectError> {
   });
 }
 
-function expr(p: Parser): Result<number, ProjectError> {
+// Arithmetic takes integers only; a boolean operand is an error naming the operator.
+function requireInteger(value: Operand, operator: string): Result<number, ProjectError> {
+  if (typeof value === "number") return ok(value);
+  return err({
+    what: `cannot apply '${operator}' to the boolean ${value}`,
+    where: "parse.ts: requireInteger",
+    why: "Booleans take no arithmetic, so '+', '-', '*' and unary '-' need integer operands.",
+    how: "Use integers in the arithmetic, or read the boolean directly without an operator.",
+  });
+}
+
+function integerOperands(
+  left: Operand,
+  right: Operand,
+  operator: string,
+): Result<[number, number], ProjectError> {
+  const a = requireInteger(left, operator);
+  if (!a.ok) return a;
+  const b = requireInteger(right, operator);
+  if (!b.ok) return b;
+  return ok([a.value, b.value]);
+}
+
+function expr(p: Parser): Result<Operand, ProjectError> {
   let left = term(p);
   while (left.ok && (peek(p) === "+" || peek(p) === "-")) {
-    const operator = advance(p);
+    const operator = advance(p) ?? "";
     const right = term(p);
     if (!right.ok) return right;
-    left = checkedInteger(operator === "+" ? left.value + right.value : left.value - right.value);
+    const operands = integerOperands(left.value, right.value, operator);
+    if (!operands.ok) return operands;
+    const [a, b] = operands.value;
+    left = checkedInteger(operator === "+" ? a + b : a - b);
   }
   return left;
 }
 
-function term(p: Parser): Result<number, ProjectError> {
+function term(p: Parser): Result<Operand, ProjectError> {
   let left = factor(p);
   while (left.ok && peek(p) === "*") {
     advance(p);
     const right = factor(p);
     if (!right.ok) return right;
-    left = checkedInteger(left.value * right.value);
+    const operands = integerOperands(left.value, right.value, "*");
+    if (!operands.ok) return operands;
+    const [a, b] = operands.value;
+    left = checkedInteger(a * b);
   }
   return left;
 }
 
 // Every nested factor (brackets, blocks, negations) counts toward MAX_DEPTH.
-function factor(p: Parser): Result<number, ProjectError> {
+function factor(p: Parser): Result<Operand, ProjectError> {
   if (p.depth >= MAX_DEPTH) {
     return err({
       what: `expression nests deeper than ${MAX_DEPTH} levels`,
@@ -105,7 +139,7 @@ function factor(p: Parser): Result<number, ProjectError> {
   return result;
 }
 
-function factorBody(p: Parser): Result<number, ProjectError> {
+function factorBody(p: Parser): Result<Operand, ProjectError> {
   const token = advance(p);
   if (token === undefined) {
     return err({
@@ -116,7 +150,7 @@ function factorBody(p: Parser): Result<number, ProjectError> {
     });
   }
   if (token === "-") {
-    return map(factor(p), (value) => -value);
+    return andThen(factor(p), (value) => andThen(requireInteger(value, "-"), (n) => checkedInteger(-n)));
   }
   if (token === "*") {
     const name = advance(p);
@@ -147,6 +181,9 @@ function factorBody(p: Parser): Result<number, ProjectError> {
   if (token === "{") {
     return p.rules.block(p);
   }
+  if (token === "true" || token === "false") {
+    return ok(token === "true");
+  }
   if (/^\d+$/.test(token)) {
     return checkedInteger(Number(token));
   }
@@ -156,13 +193,13 @@ function factorBody(p: Parser): Result<number, ProjectError> {
   return err({
     what: `unexpected token ${JSON.stringify(token)}`,
     where: "parse.ts: factor",
-    why: "A value (an integer, a variable, '-', '(' or '{') must appear here, and this token cannot start a value.",
-    how: "Replace the token with an integer, a declared variable, or a grouped expression.",
+    why: "A value (an integer, a boolean, a variable, '-', '(' or '{') must appear here, and this token cannot start a value.",
+    how: "Replace the token with an integer, 'true', 'false', a declared variable, or a grouped expression.",
   });
 }
 
 // Runs a block in a fresh scope; the caller has already consumed '{'.
-function block(p: Parser): Result<number, ProjectError> {
+function block(p: Parser): Result<Operand, ProjectError> {
   const outer = p.scope;
   p.scope = newScope(outer);
   const result = blockBody(p);
@@ -171,7 +208,7 @@ function block(p: Parser): Result<number, ProjectError> {
 }
 
 // Bindings and assignments followed by a final expression; shared by the program and blocks.
-function statements(p: Parser): Result<number, ProjectError> {
+function statements(p: Parser): Result<Operand, ProjectError> {
   while (startsStatement(p)) {
     const result = peek(p) === "let" ? binding(p) : assignment(p);
     if (!result.ok) return result;
@@ -245,12 +282,20 @@ function reference(p: Parser): Result<Reference, ProjectError> {
   if (found === undefined) {
     return unknownVariable(name, "parse.ts: reference");
   }
-  if (typeof found.binding.value !== "number") {
+  if (typeof found.binding.value === "object") {
     return err({
       what: `cannot take a reference to ${JSON.stringify(name)}, which is itself a reference`,
       where: "parse.ts: reference",
       why: "References point directly at integer variables, so a reference to a reference is not supported.",
       how: "Take the reference to the integer variable itself, then read it with '*' where needed.",
+    });
+  }
+  if (typeof found.binding.value === "boolean") {
+    return err({
+      what: `cannot take a reference to ${JSON.stringify(name)}, which is a boolean`,
+      where: "parse.ts: reference",
+      why: "References point at integer variables, so a reference to a boolean is not supported.",
+      how: `Read the boolean directly by its name, e.g. ${name}.`,
     });
   }
   if (mutable && !found.binding.mutable) {
@@ -277,16 +322,16 @@ function assignment(p: Parser): Result<void, ProjectError> {
   return throughReference ? assignThrough(p, name, value.value) : assignVariable(p, name, value.value);
 }
 
-// Writes through the reference NAME, which must be a '&mut' reference to a variable.
-function assignThrough(p: Parser, name: string, value: number): Result<void, ProjectError> {
+// Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
+function assignThrough(p: Parser, name: string, value: Operand): Result<void, ProjectError> {
   const found = findBinding(p.scope, name);
   if (found === undefined) return unknownVariable(name, "parse.ts: assignThrough");
   const pointer = found.binding.value;
-  if (typeof pointer === "number") {
+  if (typeof pointer !== "object") {
     return err({
       what: `cannot assign through '*' to ${JSON.stringify(name)}, which is not a reference`,
       where: "parse.ts: assignThrough",
-      why: "'*' writes through a reference, and this variable holds an integer.",
+      why: "'*' writes through a reference, and this variable holds an integer or a boolean.",
       how: `Assign to ${name} directly if it is declared with 'let mut', or declare it as 'let ${name} = &mut <variable>;'.`,
     });
   }
@@ -298,12 +343,20 @@ function assignThrough(p: Parser, name: string, value: number): Result<void, Pro
       how: `Declare the reference as 'let ${name} = &mut <variable>;' if it must write.`,
     });
   }
+  if (typeof value !== "number") {
+    return err({
+      what: `cannot assign the boolean ${value} through reference ${JSON.stringify(name)}`,
+      where: "parse.ts: assignThrough",
+      why: "A reference points at an integer variable, and a boolean cannot be stored in it.",
+      how: "Assign an integer through the reference, or assign the boolean to a boolean variable directly.",
+    });
+  }
   pointer.scope.bindings.set(pointer.name, { value, mutable: true });
   return ok(undefined);
 }
 
-// Stores the value in the nearest binding of NAME, which must be declared 'let mut'.
-function assignVariable(p: Parser, name: string, value: number): Result<void, ProjectError> {
+// Stores the value in the nearest binding of NAME, which must be declared 'let mut' and keep its kind.
+function assignVariable(p: Parser, name: string, value: Operand): Result<void, ProjectError> {
   const found = findBinding(p.scope, name);
   if (found === undefined) {
     return err({
@@ -321,17 +374,28 @@ function assignVariable(p: Parser, name: string, value: number): Result<void, Pr
       how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
     });
   }
-  if (typeof found.binding.value !== "number") {
+  const current = found.binding.value;
+  if (typeof current === "object") {
     return err({
-      what: `cannot assign an integer to reference ${JSON.stringify(name)}`,
+      what: `cannot assign ${kindName(value)} to reference ${JSON.stringify(name)}`,
       where: "parse.ts: assignVariable",
-      why: "A reference variable holds a reference, and replacing it with an integer would change its kind; only the value it points at may change.",
-      how: `Write through it with '*${name} = <expression>;' instead, or declare a new integer variable.`,
+      why: "A reference variable holds a reference, and replacing it would change its kind; only the value it points at may change.",
+      how: `Write through it with '*${name} = <expression>;' instead.`,
+    });
+  }
+  if (typeof current !== typeof value) {
+    return err({
+      what: `cannot assign ${kindName(value)} to ${kindName(current)} variable ${JSON.stringify(name)}`,
+      where: "parse.ts: assignVariable",
+      why: "A variable keeps the kind it was declared with, so an integer and a boolean cannot replace each other.",
+      how: `Assign a value of the same kind as ${name}, or declare a new variable for the other kind.`,
     });
   }
   found.scope.bindings.set(name, { value, mutable: true });
   return ok(undefined);
 }
+
+const kindName = (value: Operand): string => (typeof value === "number" ? "an integer" : "a boolean");
 
 // Consumes the ';' that ends a binding or assignment of the given name.
 function endStatement(p: Parser, name: string): Result<void, ProjectError> {
@@ -347,7 +411,7 @@ function endStatement(p: Parser, name: string): Result<void, ProjectError> {
   return ok(undefined);
 }
 
-function blockBody(p: Parser): Result<number, ProjectError> {
+function blockBody(p: Parser): Result<Operand, ProjectError> {
   const result = p.rules.statements(p);
   if (!result.ok) return result;
   const closing = advance(p);
@@ -369,11 +433,11 @@ function dereference(p: Parser, name: string): Result<number, ProjectError> {
     return unknownVariable(name, "parse.ts: dereference");
   }
   const pointer = found.binding.value;
-  if (typeof pointer === "number") {
+  if (typeof pointer !== "object") {
     return err({
       what: `cannot dereference ${JSON.stringify(name)}, which is not a reference`,
       where: "parse.ts: dereference",
-      why: "'*' only reads through a reference, and this variable holds an integer.",
+      why: "'*' only reads through a reference, and this variable holds an integer or a boolean.",
       how: `Use ${name} directly, or declare it as 'let ${name} = &<variable>;'.`,
     });
   }
@@ -389,14 +453,14 @@ function dereference(p: Parser, name: string): Result<number, ProjectError> {
   return ok(referenced);
 }
 
-function lookup(p: Parser, name: string): Result<number, ProjectError> {
+function lookup(p: Parser, name: string): Result<Operand, ProjectError> {
   const found = findBinding(p.scope, name);
   if (found === undefined) return unknownVariable(name, "parse.ts: lookup");
-  if (typeof found.binding.value !== "number") {
+  if (typeof found.binding.value === "object") {
     return err({
       what: `reference ${JSON.stringify(name)} used as a value`,
       where: "parse.ts: lookup",
-      why: "A reference is not an integer, so it cannot be used in arithmetic or as the result.",
+      why: "A reference is not an integer or a boolean, so it cannot be used in arithmetic or as the result.",
       how: `Read the variable it points at with '*${name}'.`,
     });
   }

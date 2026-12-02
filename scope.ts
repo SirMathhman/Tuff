@@ -9,7 +9,7 @@ export type Reference = {
   readonly mutable: boolean;
 };
 
-export type Value = number | Reference;
+export type Value = number | boolean | Reference;
 
 export type Binding = {
   readonly value: Value;

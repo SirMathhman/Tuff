@@ -1,8 +1,9 @@
 import { err, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 
-export const isIdentifier = (token: string): boolean =>
-  /^[A-Za-z_]\w*$/.test(token) && token !== "let" && token !== "mut";
+const KEYWORDS = new Set(["let", "mut", "true", "false"]);
+
+export const isIdentifier = (token: string): boolean => /^[A-Za-z_]\w*$/.test(token) && !KEYWORDS.has(token);
 
 // Shown in messages in place of a token that is missing from the source.
 export const describeToken = (token: string | undefined): string =>
