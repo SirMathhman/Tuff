@@ -1,19 +1,14 @@
 import type { ArrayNode, Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { additive, checkType, negate } from "../shared/operations";
-import { chainExited, inScope, spendStep, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
-import { runStatements } from "./evalStatements";
 import {
-    compare,
+    additive, checkType, compare,
     integerOperands,
     kindName,
     kindOf,
-    multiplicative,
-    outOfBounds,
+    multiplicative, negate, outOfBounds,
     requireBoolean,
     requireIndex,
-    requireInteger,
-    type Operand
+    requireInteger
 } from "../shared/operations";
 import { andThen, err, map, ok, type Result } from "../shared/result";
 import {
@@ -25,6 +20,9 @@ import {
     type Element,
     type Value
 } from "../shared/scope";
+import { type Operand } from "../shared/types";
+import { chainExited, inScope, spendStep, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
+import { runStatements } from "./evalStatements";
 
 // Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
 // Once it is spent, the next pass is reported as an error, so nested loops cannot multiply the work.

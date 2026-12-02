@@ -1,7 +1,8 @@
 import type { Expr, TypeMap } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import type { Ty, TypeName } from "../shared/operations";
+import type { } from "../shared/operations";
 import { err, type Result } from "../shared/result";
+import { type Ty, type TypeName } from "../shared/types";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 export type Typed = Ty | undefined;

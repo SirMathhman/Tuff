@@ -1,9 +1,9 @@
-import { andThen, err, ok, type Result } from "./shared/result";
-import type { ProjectError } from "./shared/errors";
-import { tokenize } from "./tokenize/tokenize";
-import { parseProgram } from "./parse/parse";
 import { checkProgram } from "./check/typecheck";
 import { evaluateProgram } from "./evaluate/evaluate";
+import { parseProgram } from "./parse/parse";
+import type { ProjectError } from "./shared/errors";
+import { andThen, err, ok, type Result } from "./shared/result";
+import { tokenize } from "./tokenize/tokenize";
 
 // The public entry point: tokenize the source, parse the tokens into a tree, check the types, then evaluate the tree.
 export function interpretTuff(tuffSource: string): Result<number | bigint, ProjectError> {

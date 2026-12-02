@@ -4,13 +4,13 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 ## Definitions
 
-- **Integer**: digits with an optional suffix (`U8` to `I64`) that range-checks the literal. Values beyond 2^53-1 are BigInts, which never mix with plain integers.
-- **Type**: a typed value comes from a suffixed literal, a `Bool`, a comparison or a typed binding. An untyped integer takes the type it meets; different types never combine.
-- **Binding**: a name, a `mutable` flag, a kind and an optional type (`let x : U8 = ...`) that every stored value must fit. An unannotated integer binding defaults to I32. Only `let mut` is assignable.
+- **Integer**: digits with an optional, range-checked suffix (`U8` to `I64`). Values beyond 2^53-1 are BigInts, which never mix with plain integers.
+- **Type**: a suffixed literal, a `Bool`, a comparison or a typed binding gives a type. An untyped integer takes the type it meets; types never mix.
+- **Binding**: a name, a `mutable` flag and a value. An annotation (`let x : U8 = ...`) is checked on every store. Unannotated integers default to I32. Only `let mut` is assignable.
 - **Array**: `[a, b]` has a static size and one element kind, and may nest; `a[i]` reads or writes a checked element.
 - **Reference**: names a variable and reads its latest value. `&x` has type `*T` and `&mut x` has type `*mut T`; `*mut` permits `*y = expr;`. Only integers are targets.
 - **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains. `true` and `false` yield 1 and 0 as results.
-- **Branches**: an `if` expression needs a boolean condition, a required `else` and one kind for both branches. `match` takes the first case whose pattern equals its subject; cases share one kind and must cover every value.
+- **Branches**: `if` needs a boolean condition, a required `else` and one kind for both branches. `match` takes the first case whose pattern equals its subject; cases share one kind and cover every value.
 - **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value.
 - **Block statement**: `{ statements }` at statement start has no value; elsewhere `{` is a block expression.
 - **Invariant**: every failure is a `Result` error with a category code, what, where, why and how; nothing throws.
@@ -59,15 +59,16 @@ Controls in place:
 Controls still required:
 
 - Treatment of interpreter output as data. Tuff must never reach a file, network or tool without an explicit capability.
+- A step budget that counts element copies as well as passes, so one long-running write cannot cost far more than the budget allows.
 
 ## Future Work
 
 - Decide statement or expression from the parse itself, so no token lookahead is needed.
 - Allow expression statements.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
-- Decide whether references may point at booleans or at other references, both of which are rejected today.
-- Finish typed values: reference types (`*U8`), array types (`[U8; 2]`) and branch types. Annotations accept only the integer and Bool names so far.
-- Move the value types in scope.ts into a values module, the array updates in operations.ts into an arrays module, and make ast.ts depend on values rather than operations.
+- Decide whether references may point at booleans, which are rejected only when read through '*', or at other references, which are rejected when taken.
+- Give every expression and annotation a static type, including array types (`[U8; 2]`) and branch types.
+- Move the value types in scope.ts and the type names in operations.ts into a values module that depends on nothing, make ast.ts depend on it rather than operations, and move the array updates into an arrays module.
 - Split index.test.ts by feature, so the test file stays small.
 
 ## Performance
@@ -76,6 +77,6 @@ Controls still required:
 - Each loop or while pass re-runs its body from the tree, so a loop costs passes times body length, and nested loops multiply.
 - Each element write copies its array, and each whole-array assignment checks shape, so one write costs time proportional to the array's length. The step budget counts passes, not this work, so a loop of writes over a large array is the first array risk.
 - Each block allocates a new Map, so deep nesting allocates one scope per level.
-- Each read of a reference walks the scope chain. This is cheap at current depths but grows with nesting.
+- Each read of a reference goes straight to its target scope, so it costs one map lookup. Finding the reference's own name still walks the scope chain.
 - Statement lookahead reads precomputed bracket pairs, so each check costs time proportional to its nesting depth, not the source length.
 - Profile before optimizing any of the above.

@@ -1,9 +1,9 @@
 import type { Expr, ValueBlock } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
+import { err, ok, type Result } from "../shared/result";
 import { arrayLiteral, expr, unexpectedEnd } from "./parseExpressions";
 import { pairBrackets, type Parser, peek } from "./parseState";
 import { statementList } from "./parseStatements";
-import { err, ok, type Result } from "../shared/result";
 
 // Grammar (tokens are those of tokenize.ts: integers, identifiers, keywords and symbols):
 //   expr        := conjunction ('||' conjunction)*

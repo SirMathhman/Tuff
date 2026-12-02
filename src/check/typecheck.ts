@@ -2,10 +2,11 @@
 // Bool, a comparison, or a variable declared with an annotation or with a typed initializer. An untyped integer takes
 // the type it meets. The checker reports two typed values of different types, and a literal that does not fit. It records
 // the nodes whose values the evaluator must check at run time: arithmetic results and assignments to typed variables.
-import type { Expr, TypeMap, ValueBlock } from "../shared/ast";
+import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { integerFits, type TypeName } from "../shared/operations";
+import { integerFits } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
+import { type TypeName } from "../shared/types";
 import { inScope, lookup, typeError, type Checker, type Typed } from "./typeState";
 import { checkExprs, checkLoopBody, checkStatements } from "./typeStatements";
 
@@ -74,79 +75,114 @@ function joinOperands(leftNode: Expr, left: Typed, rightNode: Expr, right: Typed
 // The expected type is set only for an annotated initializer, and checks an untyped literal there statically.
 function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, ProjectError> {
   switch (node.kind) {
-    case "literal": {
-      if (typeof node.value === "boolean") return ok("Bool");
-      if (expected !== undefined && node.suffix === undefined) {
-        const fits = checkLiteralFits(node, expected);
-        if (!fits.ok) return fits;
-      }
-      return ok(node.suffix);
-    }
+    case "literal":
+      return checkLiteral(node, expected);
     case "variable":
       return ok(lookup(c, node.name));
-    case "index": {
-      const indexes = checkExprs(c, node.indexes);
-      return indexes.ok ? ok(undefined) : indexes;
-    }
-    case "dereference": {
-      const pointer = lookup(c, node.name);
-      return ok(typeof pointer === "object" ? pointer.target : undefined);
-    }
-    case "unary": {
-      const operand = checkExpr(c, node.operand);
-      if (!operand.ok) return operand;
-      if (node.operator === "!") return ok("Bool");
-      if (operand.value === undefined || typeof operand.value === "object" || operand.value === "Bool") return ok(undefined);
-      c.types.set(node, operand.value);
-      return ok(operand.value);
-    }
-    case "binary": {
-      const left = checkExpr(c, node.left);
-      if (!left.ok) return left;
-      const right = checkExpr(c, node.right);
-      if (!right.ok) return right;
-      const joined = joinOperands(node.left, left.value, node.right, right.value, node.operator);
-      if (!joined.ok) return joined;
-      if (COMPARISON_OPERATORS.has(node.operator)) return ok("Bool");
-      if (joined.value === undefined || typeof joined.value === "object" || joined.value === "Bool") return ok(undefined);
-      c.types.set(node, joined.value);
-      return ok(joined.value);
-    }
-    case "logical": {
-      const left = checkExpr(c, node.left);
-      if (!left.ok) return left;
-      const right = checkExpr(c, node.right);
-      if (!right.ok) return right;
-      return ok("Bool");
-    }
+    case "index":
+      return checkIndexRead(c, node.indexes);
+    case "dereference":
+      return checkDereference(c, node.name);
+    case "unary":
+      return checkUnary(c, node, node.operator, node.operand);
+    case "binary":
+      return checkBinary(c, node, node.left, node.right, node.operator);
+    case "logical":
+      return checkLogical(c, node.left, node.right);
     case "block":
-      return inScope(c, (): Result<Typed, ProjectError> => {
-        const statements = checkStatements(c, node.block.statements);
-        if (!statements.ok) return statements;
-        return checkExpr(c, node.block.result);
-      });
-    case "if": {
-      const parts = checkExprs(c, [node.condition, node.then, node.otherwise]);
-      return parts.ok ? ok(undefined) : parts;
-    }
-    case "match": {
-      const subject = checkExpr(c, node.subject);
-      if (!subject.ok) return subject;
-      for (const branch of node.cases) {
-        if (branch.pattern !== "_" && typeof branch.pattern !== "boolean") {
-          const fits = checkValueFits(branch.pattern, typeof subject.value === "string" ? subject.value : undefined, "typecheck.ts: checkExpr");
-          if (!fits.ok) return fits;
-        }
-        const body = checkExpr(c, branch.body);
-        if (!body.ok) return body;
-      }
-      return ok(undefined);
-    }
-    case "loop": {
-      const body = checkLoopBody(c, node.body);
-      return body.ok ? ok(undefined) : body;
-    }
+      return checkBlockExpr(c, node.block);
+    case "if":
+      return checkIfExpr(c, node.condition, node.then, node.otherwise);
+    case "match":
+      return checkMatch(c, node.subject, node.cases);
+    case "loop":
+      return checkLoopExpr(c, node.body);
     case "missing":
       return ok(undefined);
   }
+}
+
+// A Bool literal is a Bool; an integer literal takes its suffix, and an untyped one is checked against an expected type.
+function checkLiteral(node: Extract<Expr, { kind: "literal" }>, expected: TypeName | undefined): Result<Typed, ProjectError> {
+  if (typeof node.value === "boolean") return ok("Bool");
+  if (expected !== undefined && node.suffix === undefined) {
+    const fits = checkLiteralFits(node, expected);
+    if (!fits.ok) return fits;
+  }
+  return ok(node.suffix);
+}
+
+function checkIndexRead(c: Checker, indexes: readonly Expr[]): Result<Typed, ProjectError> {
+  const checked = checkExprs(c, indexes);
+  return checked.ok ? ok(undefined) : checked;
+}
+
+function checkDereference(c: Checker, name: string): Result<Typed, ProjectError> {
+  const pointer = lookup(c, name);
+  return ok(typeof pointer === "object" ? pointer.target : undefined);
+}
+
+// A unary result is typed only for an integer operand, since a Bool or an untyped operand is checked at run time.
+function checkUnary(c: Checker, node: Expr, operator: "-" | "!", operandNode: Expr): Result<Typed, ProjectError> {
+  const operand = checkExpr(c, operandNode);
+  if (!operand.ok) return operand;
+  if (operator === "!") return ok("Bool");
+  if (operand.value === undefined || typeof operand.value === "object" || operand.value === "Bool") return ok(undefined);
+  c.types.set(node, operand.value);
+  return ok(operand.value);
+}
+
+// A comparison is a Bool. An arithmetic result is typed when it is an integer, and recorded for the run-time range check.
+function checkBinary(c: Checker, node: Expr, leftNode: Expr, rightNode: Expr, operator: string): Result<Typed, ProjectError> {
+  const left = checkExpr(c, leftNode);
+  if (!left.ok) return left;
+  const right = checkExpr(c, rightNode);
+  if (!right.ok) return right;
+  const joined = joinOperands(leftNode, left.value, rightNode, right.value, operator);
+  if (!joined.ok) return joined;
+  if (COMPARISON_OPERATORS.has(operator)) return ok("Bool");
+  if (joined.value === undefined || typeof joined.value === "object" || joined.value === "Bool") return ok(undefined);
+  c.types.set(node, joined.value);
+  return ok(joined.value);
+}
+
+function checkLogical(c: Checker, leftNode: Expr, rightNode: Expr): Result<Typed, ProjectError> {
+  const left = checkExpr(c, leftNode);
+  if (!left.ok) return left;
+  const right = checkExpr(c, rightNode);
+  if (!right.ok) return right;
+  return ok("Bool");
+}
+
+function checkBlockExpr(c: Checker, block: ValueBlock): Result<Typed, ProjectError> {
+  return inScope(c, (): Result<Typed, ProjectError> => {
+    const statements = checkStatements(c, block.statements);
+    if (!statements.ok) return statements;
+    return checkExpr(c, block.result);
+  });
+}
+
+function checkIfExpr(c: Checker, condition: Expr, thenNode: Expr, otherwise: Expr): Result<Typed, ProjectError> {
+  const parts = checkExprs(c, [condition, thenNode, otherwise]);
+  return parts.ok ? ok(undefined) : parts;
+}
+
+// A case pattern must fit the subject's type when that type is known; each case body is checked.
+function checkMatch(c: Checker, subjectNode: Expr, cases: readonly MatchCase[]): Result<Typed, ProjectError> {
+  const subject = checkExpr(c, subjectNode);
+  if (!subject.ok) return subject;
+  for (const branch of cases) {
+    if (branch.pattern !== "_" && typeof branch.pattern !== "boolean") {
+      const fits = checkValueFits(branch.pattern, typeof subject.value === "string" ? subject.value : undefined, "typecheck.ts: checkExpr");
+      if (!fits.ok) return fits;
+    }
+    const body = checkExpr(c, branch.body);
+    if (!body.ok) return body;
+  }
+  return ok(undefined);
+}
+
+function checkLoopExpr(c: Checker, body: LoopBody): Result<Typed, ProjectError> {
+  const checked = checkLoopBody(c, body);
+  return checked.ok ? ok(undefined) : checked;
 }

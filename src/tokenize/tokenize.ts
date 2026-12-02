@@ -1,5 +1,5 @@
-import { err, ok, type Result } from "../shared/result";
 import type { ProjectError } from "../shared/errors";
+import { err, ok, type Result } from "../shared/result";
 
 const KEYWORDS = ["let", "mut", "true", "false", "if", "else", "loop", "break", "while", "match", "case"];
 

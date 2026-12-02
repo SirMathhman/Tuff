@@ -1,8 +1,9 @@
-import type { ProjectError } from "../shared/errors";
 import type { ArrayNode, Expr, TypeMap } from "../shared/ast";
-import type { Operand } from "../shared/operations";
+import type { ProjectError } from "../shared/errors";
+import type { } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
 import { newScope, type ArrayValue, type Scope } from "../shared/scope";
+import { type Operand } from "../shared/types";
 
 // Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
 // Once it is spent, the next pass is reported as an error, so nested loops cannot multiply the work.

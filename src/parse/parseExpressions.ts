@@ -1,10 +1,11 @@
 import type { ArrayNode, Expr, LoopBody, MatchCase } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { checkedInteger, SUFFIXED_INTEGER, suffixedInteger, type Operand, isTypeName, type TypeName } from "../shared/operations";
+import { checkedInteger, SUFFIXED_INTEGER, suffixedInteger } from "../shared/operations";
+import { err, ok, type Result } from "../shared/result";
+import { isTypeName, type Operand, type TypeName } from "../shared/types";
+import { describeToken, isIdentifier } from "../tokenize/tokenize";
 import { advance, MAX_DEPTH, peek, type Parser } from "./parseState";
 import { indexOperand, statementList, valueBody } from "./parseStatements";
-import { err, ok, type Result } from "../shared/result";
-import { describeToken, isIdentifier } from "../tokenize/tokenize";
 
 // Comparison operators, one of which may follow a sum.
 export const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
