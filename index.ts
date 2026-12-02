@@ -5,7 +5,9 @@ import type { ProjectError } from "./errors.ts";
 //   expr   := term (('+' | '-') term)*
 //   term   := factor ('*' factor)*
 //   factor := '-' factor | '(' expr ')' | block | IDENT | INTEGER
-//   block  := '{' ('let' IDENT '=' expr ';')* expr '}'
+//   block  := '{' statements '}'
+//   statements := ('let' IDENT '=' expr ';')* expr
+//   program := statements
 // A block opens a new scope; its bindings are visible only inside it.
 export function interpretTuff(tuffSource: string): Result<number, ProjectError> {
   const result = andThen(tokenize(tuffSource), (tokens) => parseTokens(tokens));
@@ -132,7 +134,8 @@ function parseTokens(tokens: string[]): Result<number, ProjectError> {
     return result;
   }
 
-  function blockBody(): Result<number, ProjectError> {
+  // Bindings followed by a final expression; shared by the program and blocks.
+  function statements(): Result<number, ProjectError> {
     while (peek() === "let") {
       advance();
       const name = advance();
@@ -174,7 +177,11 @@ function parseTokens(tokens: string[]): Result<number, ProjectError> {
       }
       scope.bindings.set(name, value.value);
     }
-    const result = expr();
+    return expr();
+  }
+
+  function blockBody(): Result<number, ProjectError> {
+    const result = statements();
     if (!result.ok) return result;
     const closing = advance();
     if (closing !== "}") {
@@ -203,7 +210,7 @@ function parseTokens(tokens: string[]): Result<number, ProjectError> {
     });
   }
 
-  const result = expr();
+  const result = statements();
   if (!result.ok) return result;
   const trailing = peek();
   if (trailing !== undefined) {
