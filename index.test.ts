@@ -9,6 +9,10 @@ test('interpretTuff("1 + 2") => 3', () => {
   expect(interpretTuff("1 + 2")).toEqual({ ok: true, value: 3 });
 });
 
+test('interpretTuff("2 + 3 - 4") => 1', () => {
+  expect(interpretTuff("2 + 3 - 4")).toEqual({ ok: true, value: 1 });
+});
+
 test("interpretTuff returns an error with what, where, why and how for unsupported source", () => {
   const result = interpretTuff("abc");
   expect(result.ok).toBe(false);

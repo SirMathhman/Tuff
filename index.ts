@@ -2,18 +2,15 @@ import { err, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 
 export function interpretTuff(tuffSource: string): Result<number, ProjectError> {
-  const values: number[] = [];
-  for (const term of tuffSource.split("+")) {
-    const trimmed = term.trim();
-    if (!/^-?\d+$/.test(trimmed)) {
-      return err({
-        what: `Unsupported Tuff source: ${JSON.stringify(tuffSource)}`,
-        where: "index.ts: interpretTuff",
-        why: "Tuff source must be integer literals separated by '+', such as 1 or 1 + 2, with optional whitespace.",
-        how: 'Pass a string of optionally negative integers joined by "+", e.g. interpretTuff("1 + 2").',
-      });
-    }
-    values.push(Number(trimmed));
+  if (!/^\s*-?\d+(?:\s*[+-]\s*\d+)*\s*$/.test(tuffSource)) {
+    return err({
+      what: `Unsupported Tuff source: ${JSON.stringify(tuffSource)}`,
+      where: "index.ts: interpretTuff",
+      why: "Tuff source must be integer literals joined by '+' or '-', such as 1, 1 + 2 or 2 + 3 - 4, with optional whitespace.",
+      how: 'Pass a string of integers joined by "+" or "-", e.g. interpretTuff("2 + 3 - 4").',
+    });
   }
-  return ok(values.reduce((sum, value) => sum + value, 0));
+  // Each term is an optional sign followed by digits; the sign applies to its own term.
+  const terms = tuffSource.match(/[+-]?\s*\d+/g) ?? [];
+  return ok(terms.reduce((sum, term) => sum + Number(term.replace(/\s/g, "")), 0));
 }
