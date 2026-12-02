@@ -52,12 +52,29 @@ test("interpretTuff returns an error when assigning to a variable declared witho
   expect(result.error.what).toContain('immutable variable "x"');
 });
 
+test('interpretTuff("99999999999999999999 + 1") returns an error for integer overflow', () => {
+  expect(interpretTuff("99999999999999999999 + 1").ok).toBe(false);
+});
+
+test("interpretTuff returns an error when repeated squaring leaves the safe integer range", () => {
+  const squaring = "let mut x = 2; x = x * x; x = x * x; x = x * x; x = x * x; x = x * x; x = x * x; x";
+  expect(interpretTuff(squaring).ok).toBe(false);
+});
+
+test("interpretTuff returns an error instead of throwing for deeply nested brackets", () => {
+  const nested = "(".repeat(20000) + "1" + ")".repeat(20000);
+  const result = interpretTuff(nested);
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("nests deeper than");
+});
+
 test("interpretTuff returns an error with what, where, why and how for unsupported source", () => {
   const result = interpretTuff("abc");
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.error.what).toContain('"abc"');
-  expect(result.error.where).toMatch(/^index\.ts: /);
+  expect(result.error.where).toMatch(/^\w+\.ts: /);
   expect(result.error.why.length).toBeGreaterThan(0);
   expect(result.error.how.length).toBeGreaterThan(0);
 });

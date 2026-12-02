@@ -1,0 +1,354 @@
+import { err, map, ok, type Result } from "./result.ts";
+import type { ProjectError } from "./errors.ts";
+import { describeToken, isIdentifier } from "./tokenize.ts";
+import { findBinding, newScope, type Reference, type Scope, type Value } from "./scope.ts";
+
+// Grammar (tokens: integers, identifiers, 'let', 'mut', '=', ';', '+', '-', '*', '&', '(', ')', '{', '}'):
+//   expr   := term (('+' | '-') term)*
+//   term   := factor ('*' factor)*
+//   factor := '-' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER
+//   block  := '{' statements '}'
+//   statements := (binding | assignment)* expr
+//   binding    := 'let' 'mut'? IDENT '=' (reference | expr) ';'
+//   reference  := '&' IDENT
+//   assignment := IDENT '=' expr ';'
+//   program := statements
+// A block opens a new scope; its bindings are visible only inside it.
+// Only a 'let mut' binding may be assigned to after its declaration.
+// A reference is live: '*y' reads the current value of the variable it points at.
+
+// Factor nesting beyond this is reported as an error instead of exhausting the call stack.
+const MAX_DEPTH = 256;
+
+// Explicit parser state, passed to every grammar rule instead of being captured by closures.
+type Parser = {
+  readonly tokens: readonly string[];
+  position: number;
+  depth: number;
+  scope: Scope;
+};
+
+// Parses a token list as a program: bindings and assignments, then one final expression.
+export function parseTokens(tokens: readonly string[]): Result<number, ProjectError> {
+  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined) };
+  const result = statements(parser);
+  if (!result.ok) return result;
+  const trailing = peek(parser);
+  if (trailing !== undefined) {
+    return err({
+      what: `unexpected token ${JSON.stringify(trailing)} after the end of the expression`,
+      where: "parse.ts: parseTokens",
+      why: "The source must be one complete expression, so a token after it has no meaning.",
+      how: "Remove the extra token or join it to the expression with an operator.",
+    });
+  }
+  return result;
+}
+
+const peek = (p: Parser): string | undefined => p.tokens[p.position];
+const advance = (p: Parser): string | undefined => p.tokens[p.position++];
+
+// Integers outside the safe range would lose precision or become Infinity, so they are errors.
+function checkedInteger(value: number): Result<number, ProjectError> {
+  if (Number.isSafeInteger(value)) return ok(value);
+  return err({
+    what: `integer ${value} is outside the exact integer range`,
+    where: "parse.ts: checkedInteger",
+    why: `Integers beyond ${Number.MAX_SAFE_INTEGER} cannot be represented exactly, so this result would be silently wrong.`,
+    how: "Use smaller integers or fewer multiplications so every intermediate result stays in range.",
+  });
+}
+
+function expr(p: Parser): Result<number, ProjectError> {
+  let left = term(p);
+  while (left.ok && (peek(p) === "+" || peek(p) === "-")) {
+    const operator = advance(p);
+    const right = term(p);
+    if (!right.ok) return right;
+    left = checkedInteger(operator === "+" ? left.value + right.value : left.value - right.value);
+  }
+  return left;
+}
+
+function term(p: Parser): Result<number, ProjectError> {
+  let left = factor(p);
+  while (left.ok && peek(p) === "*") {
+    advance(p);
+    const right = factor(p);
+    if (!right.ok) return right;
+    left = checkedInteger(left.value * right.value);
+  }
+  return left;
+}
+
+// Every nested factor (brackets, blocks, negations) counts toward MAX_DEPTH.
+function factor(p: Parser): Result<number, ProjectError> {
+  if (p.depth >= MAX_DEPTH) {
+    return err({
+      what: `expression nests deeper than ${MAX_DEPTH} levels`,
+      where: "parse.ts: factor",
+      why: "Each '(', '{' or '-' nests one level deeper, and past this limit parsing would exhaust the call stack.",
+      how: "Reduce the nesting of brackets, blocks and negations.",
+    });
+  }
+  p.depth++;
+  const result = factorBody(p);
+  p.depth--;
+  return result;
+}
+
+function factorBody(p: Parser): Result<number, ProjectError> {
+  const token = advance(p);
+  if (token === undefined) {
+    return err({
+      what: "unexpected end of source",
+      where: "parse.ts: factor",
+      why: "The expression is incomplete: a value was expected after the last operator or opening bracket.",
+      how: "Add an integer, a variable, '(' or '{' where the expression stops, or remove the trailing operator.",
+    });
+  }
+  if (token === "-") {
+    return map(factor(p), (value) => -value);
+  }
+  if (token === "*") {
+    const name = advance(p);
+    if (name === undefined || !isIdentifier(name)) {
+      return err({
+        what: `expected a reference variable after '*', found ${describeToken(name)}`,
+        where: "parse.ts: factor",
+        why: "'*' reads the value a reference points at, so it must be followed by the name of a reference variable.",
+        how: "Write '*' directly before a reference variable, e.g. *y.",
+      });
+    }
+    return dereference(p, name);
+  }
+  if (token === "(") {
+    const inner = expr(p);
+    if (!inner.ok) return inner;
+    const closing = advance(p);
+    if (closing !== ")") {
+      return err({
+        what: `missing ')' to close '(', found ${describeToken(closing)}`,
+        where: "parse.ts: factor",
+        why: "Every '(' must be matched by a ')' so the grouping of the expression is unambiguous.",
+        how: "Add ')' after the expression inside the parentheses.",
+      });
+    }
+    return inner;
+  }
+  if (token === "{") {
+    return block(p);
+  }
+  if (/^\d+$/.test(token)) {
+    return checkedInteger(Number(token));
+  }
+  if (isIdentifier(token)) {
+    return lookup(p, token);
+  }
+  return err({
+    what: `unexpected token ${JSON.stringify(token)}`,
+    where: "parse.ts: factor",
+    why: "A value (an integer, a variable, '-', '(' or '{') must appear here, and this token cannot start a value.",
+    how: "Replace the token with an integer, a declared variable, or a grouped expression.",
+  });
+}
+
+// Runs a block in a fresh scope; the caller has already consumed '{'.
+function block(p: Parser): Result<number, ProjectError> {
+  const outer = p.scope;
+  p.scope = newScope(outer);
+  const result = blockBody(p);
+  p.scope = outer;
+  return result;
+}
+
+// Bindings and assignments followed by a final expression; shared by the program and blocks.
+function statements(p: Parser): Result<number, ProjectError> {
+  while (startsStatement(p)) {
+    const result = peek(p) === "let" ? binding(p) : assignment(p);
+    if (!result.ok) return result;
+  }
+  return expr(p);
+}
+
+// True when the next tokens begin a statement: 'let', or an identifier followed by '='.
+// An expression never contains '=', so this lookahead is unambiguous.
+function startsStatement(p: Parser): boolean {
+  const token = peek(p);
+  if (token === "let") return true;
+  return token !== undefined && isIdentifier(token) && p.tokens[p.position + 1] === "=";
+}
+
+// Parses 'let [mut] NAME = (reference | expr);' and adds the binding to the current block.
+function binding(p: Parser): Result<void, ProjectError> {
+  advance(p);
+  const mutable = peek(p) === "mut";
+  if (mutable) advance(p);
+  const name = advance(p);
+  if (name === undefined || !isIdentifier(name)) {
+    return err({
+      what: `expected a variable name after 'let', found ${describeToken(name)}`,
+      where: "parse.ts: binding",
+      why: "A 'let' binding must introduce a name that is an identifier and is not a keyword.",
+      how: "Write 'let' followed by a name such as x, e.g. let x = 2;.",
+    });
+  }
+  const equals = advance(p);
+  if (equals !== "=") {
+    return err({
+      what: `expected '=' after 'let ${name}', found ${describeToken(equals)}`,
+      where: "parse.ts: binding",
+      why: "A binding assigns its value with '=' placed directly after the name.",
+      how: `Write 'let ${name} = <expression>;'.`,
+    });
+  }
+  const value: Result<Value, ProjectError> = peek(p) === "&" ? reference(p) : expr(p);
+  if (!value.ok) return value;
+  const ended = endStatement(p, name);
+  if (!ended.ok) return ended;
+  if (p.scope.bindings.has(name)) {
+    return err({
+      what: `variable ${JSON.stringify(name)} is already declared in this block`,
+      where: "parse.ts: binding",
+      why: "Each name may be bound only once per block, so a second binding of the same name is ambiguous.",
+      how: "Rename one of the bindings or remove the duplicate; an inner block may shadow the name instead.",
+    });
+  }
+  p.scope.bindings.set(name, { value: value.value, mutable });
+  return ok(undefined);
+}
+
+// Parses '&NAME', which must be the whole value of a let binding.
+function reference(p: Parser): Result<Reference, ProjectError> {
+  advance(p);
+  const name = advance(p);
+  if (name === undefined || !isIdentifier(name)) {
+    return err({
+      what: `expected a variable name after '&', found ${describeToken(name)}`,
+      where: "parse.ts: reference",
+      why: "A reference points at a named variable, so '&' must be followed by that variable's name.",
+      how: "Write '&' directly before a variable, e.g. let y = &x;.",
+    });
+  }
+  const found = findBinding(p.scope, name);
+  if (found === undefined) {
+    return unknownVariable(name, "parse.ts: reference");
+  }
+  if (typeof found.binding.value !== "number") {
+    return err({
+      what: `cannot take a reference to ${JSON.stringify(name)}, which is itself a reference`,
+      where: "parse.ts: reference",
+      why: "References point directly at integer variables, so a reference to a reference is not supported.",
+      how: "Take the reference to the integer variable itself, then read it with '*' where needed.",
+    });
+  }
+  return ok({ scope: found.scope, name });
+}
+
+// Parses 'NAME = expr;' and stores the value in the nearest binding of NAME.
+function assignment(p: Parser): Result<void, ProjectError> {
+  const name = advance(p) ?? "";
+  advance(p);
+  const value = expr(p);
+  if (!value.ok) return value;
+  const ended = endStatement(p, name);
+  if (!ended.ok) return ended;
+  const found = findBinding(p.scope, name);
+  if (found === undefined) {
+    return err({
+      what: `unknown variable ${JSON.stringify(name)}`,
+      where: "parse.ts: assignment",
+      why: "Only a variable that has been declared with 'let mut' can be assigned, and no such binding exists.",
+      how: `Declare it first with 'let mut ${name} = <expression>;' in this block or an enclosing one.`,
+    });
+  }
+  if (!found.binding.mutable) {
+    return err({
+      what: `cannot assign to immutable variable ${JSON.stringify(name)}`,
+      where: "parse.ts: assignment",
+      why: "A variable declared with 'let' keeps its first value, so assigning to it would change a value that was fixed.",
+      how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
+    });
+  }
+  found.scope.bindings.set(name, { value: value.value, mutable: true });
+  return ok(undefined);
+}
+
+// Consumes the ';' that ends a binding or assignment of the given name.
+function endStatement(p: Parser, name: string): Result<void, ProjectError> {
+  const semicolon = advance(p);
+  if (semicolon !== ";") {
+    return err({
+      what: `expected ';' after the value of '${name}', found ${describeToken(semicolon)}`,
+      where: "parse.ts: endStatement",
+      why: "Each binding must end with ';' so the next statement or the final expression is unambiguous.",
+      how: "Add ';' after the value expression.",
+    });
+  }
+  return ok(undefined);
+}
+
+function blockBody(p: Parser): Result<number, ProjectError> {
+  const result = statements(p);
+  if (!result.ok) return result;
+  const closing = advance(p);
+  if (closing !== "}") {
+    return err({
+      what: `missing '}' to close '{', found ${describeToken(closing)}`,
+      where: "parse.ts: blockBody",
+      why: "Every '{' must be matched by a '}' so the block's scope and final expression are unambiguous.",
+      how: "Add '}' after the block's final expression.",
+    });
+  }
+  return result;
+}
+
+// Reads the integer that the reference variable NAME points at, at the time of reading.
+function dereference(p: Parser, name: string): Result<number, ProjectError> {
+  const found = findBinding(p.scope, name);
+  if (found === undefined) {
+    return unknownVariable(name, "parse.ts: dereference");
+  }
+  const pointer = found.binding.value;
+  if (typeof pointer === "number") {
+    return err({
+      what: `cannot dereference ${JSON.stringify(name)}, which is not a reference`,
+      where: "parse.ts: dereference",
+      why: "'*' only reads through a reference, and this variable holds an integer.",
+      how: `Use ${name} directly, or declare it as 'let ${name} = &<variable>;'.`,
+    });
+  }
+  const referenced = pointer.scope.bindings.get(pointer.name)?.value;
+  if (typeof referenced !== "number") {
+    return err({
+      what: `cannot dereference ${JSON.stringify(name)} into a reference`,
+      where: "parse.ts: dereference",
+      why: "The value a reference points at must be an integer to be used as one.",
+      how: "Point the reference at an integer variable.",
+    });
+  }
+  return ok(referenced);
+}
+
+function lookup(p: Parser, name: string): Result<number, ProjectError> {
+  const found = findBinding(p.scope, name);
+  if (found === undefined) return unknownVariable(name, "parse.ts: lookup");
+  if (typeof found.binding.value !== "number") {
+    return err({
+      what: `reference ${JSON.stringify(name)} used as a value`,
+      where: "parse.ts: lookup",
+      why: "A reference is not an integer, so it cannot be used in arithmetic or as the result.",
+      how: `Read the variable it points at with '*${name}'.`,
+    });
+  }
+  return ok(found.binding.value);
+}
+
+function unknownVariable(name: string, where: string): Result<never, ProjectError> {
+  return err({
+    what: `unknown variable ${JSON.stringify(name)}`,
+    where,
+    why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
+    how: `Declare it first with 'let ${name} = <expression>;' in this block or an enclosing one.`,
+  });
+}

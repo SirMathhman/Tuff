@@ -1,0 +1,36 @@
+// Name resolution. A Scope holds the bindings of one block and links to the
+// enclosing scope, so a name resolves to the innermost binding that declares it.
+
+// A reference names the scope and variable it points at, so reads see its current value.
+export type Reference = {
+  readonly scope: Scope;
+  readonly name: string;
+};
+
+export type Value = number | Reference;
+
+export type Binding = {
+  readonly value: Value;
+  readonly mutable: boolean;
+};
+
+export type Scope = {
+  readonly bindings: Map<string, Binding>;
+  readonly parent: Scope | undefined;
+};
+
+export const newScope = (parent: Scope | undefined): Scope => ({ bindings: new Map(), parent });
+
+// Finds the innermost scope, starting at the given one, that binds the name.
+export function findBinding(
+  scope: Scope,
+  name: string,
+): { scope: Scope; binding: Binding } | undefined {
+  let current: Scope | undefined = scope;
+  while (current !== undefined) {
+    const binding = current.bindings.get(name);
+    if (binding !== undefined) return { scope: current, binding };
+    current = current.parent;
+  }
+  return undefined;
+}
