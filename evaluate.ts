@@ -1,63 +1,48 @@
-import type { ArrayNode, Expr, LoopBody, MatchCase, ReferenceNode, Stmt, ValueBlock } from "./ast.ts";
+import type { ArrayNode, Expr, LoopBody, MatchCase, ValueBlock } from "./ast.ts";
 import type { ProjectError } from "./errors.ts";
+import { chainExited, inScope, spendStep, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState.ts";
+import { runStatements } from "./evalStatements.ts";
 import {
-  checkedInteger,
-  compare,
-  integerOperands,
-  kindName,
-  kindOf,
-  multiplicative,
-  outOfBounds,
-  replaceElement,
-  replaceWhole,
-  requireBoolean,
-  requireIndex,
-  requireInteger,
-  type Operand,
+    checkedInteger,
+    compare,
+    integerOperands,
+    kindName,
+    kindOf,
+    multiplicative,
+    outOfBounds,
+    requireBoolean,
+    requireIndex,
+    requireInteger,
+    type Operand
 } from "./operations.ts";
 import { andThen, err, map, ok, type Result } from "./result.ts";
 import {
-  findBinding,
-  isArrayValue,
-  isReference,
-  newScope,
-  type ArrayValue,
-  type Element,
-  type Reference,
-  type Scope,
-  type Value,
+    findBinding,
+    isArrayValue,
+    isReference,
+    newScope,
+    type ArrayValue,
+    type Element,
+    type Value
 } from "./scope.ts";
 
 // Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
 // Once it is spent, the next pass is reported as an error, so nested loops cannot multiply the work.
-const MAX_LOOP_STEPS = 100000;
-
 const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 
 // A loop or while that is running. Each pass through a loop body fills breakValues, and a 'break' that
 // actually runs sets exited, which ends the loop once the pass finishes. A loop yields the value of its
 // break (exit); a while has no value and its breaks carry none.
-type LoopFrame = {
-  breakValues: Operand[];
-  exited: boolean;
-  exit: Operand | undefined;
-  readonly outer: LoopFrame | undefined;
-};
-
 // The state of one evaluation, passed to every rule.
-type Evaluator = {
-  scope: Scope;
-  // True while evaluating an operand whose effects are not performed: its writes and breaks are checked but skipped.
-  skipping: boolean;
-  // The innermost running loop, or undefined outside every loop.
-  loop: LoopFrame | undefined;
-  // Loop passes performed so far, counted against MAX_LOOP_STEPS.
-  steps: number;
-};
-
 // Runs a program: its statements, then its final expression. A boolean result is 1 for true and 0 for false.
 export function evaluateProgram(program: ValueBlock): Result<number, ProjectError> {
-  const e: Evaluator = { scope: newScope(undefined), skipping: false, loop: undefined, steps: 0 };
+  const e: Evaluator = {
+    scope: newScope(undefined),
+    skipping: false,
+    loop: undefined,
+    steps: 0,
+    rules: { expr: evaluateExpr, array: evaluateArray },
+  };
   const list = runStatements(e, program.statements);
   if (!list.ok) return list;
   const result = evaluateExpr(e, program.result);
@@ -66,22 +51,7 @@ export function evaluateProgram(program: ValueBlock): Result<number, ProjectErro
 }
 
 // Runs an operand with the skipping flag set when its effects must not be performed; the flag is restored afterwards.
-function withSkipping<T>(e: Evaluator, skip: boolean, run: () => Result<T, ProjectError>): Result<T, ProjectError> {
-  const previous = e.skipping;
-  e.skipping = previous || skip;
-  const result = run();
-  e.skipping = previous;
-  return result;
-}
-
 // Runs a body in a fresh scope, so its bindings are visible only inside it.
-function inScope<T>(e: Evaluator, run: () => Result<T, ProjectError>): Result<T, ProjectError> {
-  const outer = e.scope;
-  e.scope = newScope(outer);
-  const result = run();
-  e.scope = outer;
-  return result;
-}
 
 function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
   switch (node.kind) {
@@ -228,17 +198,6 @@ function matchExpression(e: Evaluator, subjectNode: Expr, cases: readonly MatchC
 }
 
 // Writes are not performed while skipping, or after a 'break' in the current or an enclosing loop has run.
-function suppressed(e: Evaluator): boolean {
-  return e.skipping || chainExited(e.loop);
-}
-
-function chainExited(frame: LoopFrame | undefined): boolean {
-  for (let current = frame; current !== undefined; current = current.outer) {
-    if (current.exited) return true;
-  }
-  return false;
-}
-
 // Runs the loop body once per pass. A loop that is skipped, or that is nested in a broken loop, runs once.
 function loopExpression(e: Evaluator, body: LoopBody): Result<Operand, ProjectError> {
   const frame: LoopFrame = { breakValues: [], exited: false, exit: undefined, outer: e.loop };
@@ -273,19 +232,6 @@ function loopExpression(e: Evaluator, body: LoopBody): Result<Operand, ProjectEr
 }
 
 // Counts one loop pass against the shared budget, which every loop and while statement draws on.
-function spendStep(e: Evaluator): Result<void, ProjectError> {
-  if (e.steps >= MAX_LOOP_STEPS) {
-    return err({
-      what: `loop steps exceed the budget of ${MAX_LOOP_STEPS} passes for the whole program`,
-      where: "evaluate.ts: spendStep",
-      why: "A loop that never reaches a break would run forever, so the interpreter stops all loops together after a fixed number of passes.",
-      how: "Make the loops reach a break sooner, or reduce how many times they run.",
-    });
-  }
-  e.steps++;
-  return ok(undefined);
-}
-
 // One pass through the loop body, in a fresh scope. The value of a trailing expression is discarded.
 function loopPass(e: Evaluator, frame: LoopFrame, body: LoopBody): Result<void, ProjectError> {
   const step = spendStep(e);
@@ -299,76 +245,8 @@ function loopPass(e: Evaluator, frame: LoopFrame, body: LoopBody): Result<void, 
   });
 }
 
-function runStatements(e: Evaluator, statements: readonly Stmt[]): Result<void, ProjectError> {
-  for (const statement of statements) {
-    const result = runStatement(e, statement);
-    if (!result.ok) return result;
-  }
-  return ok(undefined);
-}
-
-function runStatement(e: Evaluator, statement: Stmt): Result<void, ProjectError> {
-  switch (statement.kind) {
-    case "let":
-      return binding(e, statement.name, statement.mutable, statement.init);
-    case "assign":
-      return assignment(e, statement.name, statement.throughReference, statement.indexes, statement.value);
-    case "break":
-      return breakStatement(e, statement.value);
-    case "block":
-      return inScope(e, () => runStatements(e, statement.statements));
-    case "if":
-      return ifStatement(e, statement.condition, statement.then, statement.otherwise);
-    case "while":
-      return whileStatement(e, statement.condition, statement.body);
-  }
-}
-
 // Declares the name in the current scope with the value of its initializer.
-function binding(e: Evaluator, name: string, mutable: boolean, init: ArrayNode | ReferenceNode | Expr): Result<void, ProjectError> {
-  const value = initialValue(e, init);
-  if (!value.ok) return value;
-  e.scope.bindings.set(name, { value: value.value, mutable });
-  return ok(undefined);
-}
-
-function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Expr): Result<Value, ProjectError> {
-  if (init.kind === "reference") return reference(e, init);
-  if (init.kind === "array") return evaluateArray(e, init);
-  return evaluateExpr(e, init);
-}
-
 // Points at the variable NAME, which must be an integer or boolean, and may be written through only with '&mut'.
-function reference(e: Evaluator, node: ReferenceNode): Result<Reference, ProjectError> {
-  const found = findBinding(e.scope, node.name);
-  if (found === undefined) return unknownVariable(node.name, "evaluate.ts: reference");
-  if (isReference(found.binding.value)) {
-    return err({
-      what: `cannot take a reference to ${JSON.stringify(node.name)}, which is itself a reference`,
-      where: "evaluate.ts: reference",
-      why: "References point directly at integer variables, so a reference to a reference is not supported.",
-      how: "Take the reference to the integer variable itself, then read it with '*' where needed.",
-    });
-  }
-  if (isArrayValue(found.binding.value)) {
-    return err({
-      what: `cannot take a reference to ${JSON.stringify(node.name)}, which is an array`,
-      where: "evaluate.ts: reference",
-      why: "References point at integer variables, and an array is not an integer.",
-      how: `Read an element with an index, e.g. ${node.name}[0].`,
-    });
-  }
-  if (node.mutable && !found.binding.mutable) {
-    return err({
-      what: `cannot take a mutable reference to immutable variable ${JSON.stringify(node.name)}`,
-      where: "evaluate.ts: reference",
-      why: "A '&mut' reference allows writes to the variable, so the variable must have been declared with 'let mut'.",
-      how: `Declare it with 'let mut ${node.name} = ...;' before taking '&mut ${node.name}', or use '&${node.name}' to read it only.`,
-    });
-  }
-  return ok({ scope: found.scope, name: node.name, mutable: node.mutable });
-}
-
 // Evaluates the elements in order; all elements must share one kind.
 function evaluateArray(e: Evaluator, node: ArrayNode): Result<ArrayValue, ProjectError> {
   const elements: Element[] = [];
@@ -390,161 +268,13 @@ function evaluateArray(e: Evaluator, node: ArrayNode): Result<ArrayValue, Projec
 }
 
 // Evaluates the indexes, then the value, and stores it: through a reference, or into a variable or element.
-function assignment(
-  e: Evaluator,
-  name: string,
-  throughReference: boolean,
-  indexNodes: readonly Expr[],
-  valueNode: ArrayNode | Expr,
-): Result<void, ProjectError> {
-  const indexes: Operand[] = [];
-  for (const indexNode of indexNodes) {
-    const index = evaluateExpr(e, indexNode);
-    if (!index.ok) return index;
-    indexes.push(index.value);
-  }
-  const value: Result<Element, ProjectError> = valueNode.kind === "array" ? evaluateArray(e, valueNode) : evaluateExpr(e, valueNode);
-  if (!value.ok) return value;
-  return throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value);
-}
-
 // Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
-function assignThrough(e: Evaluator, name: string, value: Element): Result<void, ProjectError> {
-  const found = findBinding(e.scope, name);
-  if (found === undefined) return unknownVariable(name, "evaluate.ts: assignThrough");
-  const pointer = found.binding.value;
-  if (!isReference(pointer)) {
-    return err({
-      what: `cannot assign through '*' to ${JSON.stringify(name)}, which is not a reference`,
-      where: "evaluate.ts: assignThrough",
-      why: "'*' writes through a reference, and this variable holds an integer or a boolean.",
-      how: `Assign to ${name} directly if it is declared with 'let mut', or declare it as 'let ${name} = &mut <variable>;'.`,
-    });
-  }
-  if (!pointer.mutable) {
-    return err({
-      what: `cannot assign through immutable reference ${JSON.stringify(name)}`,
-      where: "evaluate.ts: assignThrough",
-      why: "A reference made with '&' allows reading only, so writing through it would change a value the reference was not granted.",
-      how: `Declare the reference as 'let ${name} = &mut <variable>;' if it must write.`,
-    });
-  }
-  if (typeof value !== "number") {
-    return err({
-      what: `cannot assign ${kindName(value)} through reference ${JSON.stringify(name)}`,
-      where: "evaluate.ts: assignThrough",
-      why: "A reference points at an integer variable, so only an integer can be stored through it.",
-      how: "Assign an integer through the reference, or assign the value to a variable of its own kind directly.",
-    });
-  }
-  if (!suppressed(e)) pointer.scope.bindings.set(pointer.name, { value, mutable: true });
-  return ok(undefined);
-}
-
 // Stores the value in the nearest binding of NAME, which must be declared 'let mut' and keep its kind.
 // With indexes, it stores into one element of the array instead.
-function assignVariable(e: Evaluator, name: string, indexes: readonly Operand[], value: Element): Result<void, ProjectError> {
-  const found = findBinding(e.scope, name);
-  if (found === undefined) {
-    return err({
-      what: `unknown variable ${JSON.stringify(name)}`,
-      where: "evaluate.ts: assignment",
-      why: "Only a variable that has been declared with 'let mut' can be assigned, and no such binding exists.",
-      how: `Declare it first with 'let mut ${name} = <expression>;' in this block or an enclosing one.`,
-    });
-  }
-  if (!found.binding.mutable) {
-    return err({
-      what: `cannot assign to immutable variable ${JSON.stringify(name)}`,
-      where: "evaluate.ts: assignment",
-      why: "A variable declared with 'let' keeps its first value, so assigning to it would change a value that was fixed.",
-      how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
-    });
-  }
-  const updated = indexes.length === 0
-    ? replaceWhole(name, found.binding.value, value)
-    : replaceElement(name, found.binding.value, indexes, value);
-  if (!updated.ok) return updated;
-  if (!suppressed(e)) found.scope.bindings.set(name, { value: updated.value, mutable: true });
-  return ok(undefined);
-}
-
 // Runs the taken branch and checks the other with its effects skipped. An else is optional.
-function ifStatement(e: Evaluator, conditionNode: Expr, thenNode: Stmt, elseNode: Stmt | undefined): Result<void, ProjectError> {
-  const condition = evaluateExpr(e, conditionNode);
-  if (!condition.ok) return condition;
-  const taken = condition.value;
-  if (typeof taken !== "boolean") {
-    return err({
-      what: `the condition of 'if' is the integer ${taken}, not a boolean`,
-      where: "evaluate.ts: ifStatement",
-      why: "An if chooses a branch by a boolean condition, and an integer has no truth value here.",
-      how: "Use a boolean condition, such as a comparison or a boolean variable.",
-    });
-  }
-  const thenResult = withSkipping(e, !taken, () => inScope(e, () => runStatement(e, thenNode)));
-  if (!thenResult.ok) return thenResult;
-  if (elseNode === undefined) return ok(undefined);
-  return withSkipping(e, taken, () => inScope(e, () => runStatement(e, elseNode)));
-}
-
 // Repeats the body while the condition holds, checking the condition before every pass. A 'break;' ends it.
-function whileStatement(e: Evaluator, conditionNode: Expr, body: Stmt): Result<void, ProjectError> {
-  const frame: LoopFrame = { breakValues: [], exited: false, exit: undefined, outer: e.loop };
-  e.loop = frame;
-  let result = whilePass(e, conditionNode, body);
-  while (result.ok && result.value && !e.skipping && !chainExited(frame)) {
-    result = whilePass(e, conditionNode, body);
-  }
-  e.loop = frame.outer;
-  return result.ok ? ok(undefined) : result;
-}
-
 // One pass of a while: its condition, then its body, which is skipped when the condition fails. Returns the condition.
-function whilePass(e: Evaluator, conditionNode: Expr, body: Stmt): Result<boolean, ProjectError> {
-  const step = spendStep(e);
-  if (!step.ok) return step;
-  const condition = evaluateExpr(e, conditionNode);
-  if (!condition.ok) return condition;
-  const taken = condition.value;
-  if (typeof taken !== "boolean") {
-    return err({
-      what: `the condition of 'while' is the integer ${taken}, not a boolean`,
-      where: "evaluate.ts: whilePass",
-      why: "A while repeats while its condition is true, and an integer has no truth value here.",
-      how: "Use a boolean condition, such as a comparison or a boolean variable.",
-    });
-  }
-  const bodyResult = withSkipping(e, !taken, () => inScope(e, () => runStatement(e, body)));
-  if (!bodyResult.ok) return bodyResult;
-  return ok(taken);
-}
-
 // 'break value;' in a loop, or 'break;' in a while. The loop ends after this pass when the break actually runs.
-function breakStatement(e: Evaluator, valueNode: Expr | undefined): Result<void, ProjectError> {
-  const frame = e.loop;
-  if (frame === undefined) {
-    return err({
-      what: "'break' outside of a loop",
-      where: "evaluate.ts: breakStatement",
-      why: "'break' ends the innermost loop, so it has no meaning where no loop is running.",
-      how: "Move the 'break' into the body of a 'loop' or 'while', or remove it.",
-    });
-  }
-  if (valueNode === undefined) {
-    if (!suppressed(e)) frame.exited = true;
-    return ok(undefined);
-  }
-  const value = evaluateExpr(e, valueNode);
-  if (!value.ok) return value;
-  frame.breakValues.push(value.value);
-  if (!suppressed(e)) {
-    frame.exited = true;
-    frame.exit = value.value;
-  }
-  return ok(undefined);
-}
-
 // Reads an element, following one index after another, e.g. m[1][0].
 function indexRead(e: Evaluator, name: string, indexNodes: readonly Expr[]): Result<Operand, ProjectError> {
   const found = findBinding(e.scope, name);
@@ -627,13 +357,4 @@ function lookup(e: Evaluator, name: string): Result<Operand, ProjectError> {
     });
   }
   return ok(value);
-}
-
-function unknownVariable(name: string, where: string): Result<never, ProjectError> {
-  return err({
-    what: `unknown variable ${JSON.stringify(name)}`,
-    where,
-    why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
-    how: `Declare it first with 'let ${name} = <expression>;' in this block or an enclosing one.`,
-  });
 }

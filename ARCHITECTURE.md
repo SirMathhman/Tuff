@@ -5,14 +5,14 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 ## Definitions
 
 - **Integer**: digits, optionally followed by `U8` with no space. The suffix limits the value to 0..255 and adds no kind; `case` patterns reject it.
-- **Binding**: a name with a value, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` bindings are assignable. `true` and `false` are 1 and 0 as results.
+- **Binding**: a name, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` bindings are assignable. `true` and `false` are 1 and 0 as results.
 - **Array**: `[a, b]` has a static size, one element kind and may nest; only literals create one; `a[i]` reads or writes a checked element.
 - **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
 - **Operators**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit. `<`, `<=`, `>`, `>=` take integers, `==`, `!=` take one kind, and no chaining.
 - **If**: an expression needs a boolean `c`, a required `else` and one kind for both branches; a statement has an optional `else`.
-- **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern (integer, `true`, `false` or `_`) equals `v`; cases must share one kind and cover every value, or evaluation fails.
-- **Loops**: `loop { body }` yields its `break value;`, and breaks share a kind. `while (c) statement` repeats while `c` holds, with no value; `break;` ends either. A bare or outside break is an error.
-- **Block statement**: `{ statements }` at statement start, ending in `;` or a nested block; no value. Other `{` is a block expression.
+- **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern equals `v`. Patterns are integers, `true`, `false` or `_`; cases share one kind and must cover every value.
+- **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` repeats while `c` holds and yields no value. `break;` ends either; a break outside a loop is an error.
+- **Block statement**: `{ statements }` at statement start, with no value; other `{` is a block expression.
 - **Invariant**: every failure is a `Result` error with what, where, why and how; nothing throws.
 
 ## Structure
@@ -25,11 +25,11 @@ Modules, with dependencies flowing only downward:
 - `scope.ts`: Scope, Binding, Reference and name resolution. Depends on nothing.
 - `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result and scope modules.
 - `ast.ts`: the syntax tree types. Depends on the error and operations modules.
-- `parse.ts`: tokens to the tree, with syntax errors and checks that need no values. Depends on tokens, ast, operations, errors and result.
-- `evaluate.ts`: runs the tree and makes every value check. Depends on ast, operations, scope, errors and result.
+- `parseState.ts`, `parseStatements.ts`, `parse.ts`: parser state and tokens, statement rules, and expression rules with the program entry. Syntax errors and checks that need no values. Depends on tokens, ast, errors and result.
+- `evalState.ts`, `evalStatements.ts`, `evaluate.ts`: evaluator state, statement rules, and expression rules with the program entry. Makes every value check. Depends on ast, operations, scope, errors and result.
 - `index.ts`: the public `interpretTuff` entry point that composes the stages.
 
-The grammar rules in parse.ts are mutually recursive and call one another directly, since they share a module. Parsing never runs a value, so a loop or while runs its body from the same tree on each pass, and the body is parsed once.
+Each rule module calls the expression rules through entry points held in its state, so no module imports one that imports it back. Parsing never runs a value, so a loop or while runs its body from the same tree on each pass, and the body is parsed once.
 
 ## Potential Problems
 
@@ -39,13 +39,13 @@ The grammar rules in parse.ts are mutually recursive and call one another direct
 - **Nested loop cost**: the step budget is shared by all loops and whiles, so nesting cannot multiply the work beyond 100,000 passes in total.
 - **Statement-only breaks**: a `break` is a statement, so it cannot be an operand; it sits in a block, loop, while body, if branch or block expression.
 - **Short-circuit in evaluation**: skipping is a run-time flag in `evaluate.ts`, so skipped operands and branches perform no writes or breaks while they are still checked.
-- **Checked skipped code**: a skipped branch is still type-checked, so `if (true) 1 else 1 / 0` is an error.
+- **Checked skipped code**: a skipped branch is still value-checked, so `if (true) 1 else 1 / 0` fails with division by zero.
 - **Aliasing**: many `&mut` references may name one variable; no exclusivity rule rejects them. Writes are sequential, so this is safe today; a borrow rule is needed before concurrency.
 - **Syntactic statement lookahead**: a token scan decides whether `if` or `{` starts a statement, so it must agree with the parser. Bracket pairs are computed once per parse. A dangling `else` binds to the nearest `if`.
 
 ## Security Concerns
 
-Source text is untrusted input from any caller. Today the only risk is resource use, since there is no I/O and no user-defined function. Loops and whiles are the first source of unbounded work.
+Source text is untrusted input from any caller, including text a model generated. Today the only risk is resource use, since there is no I/O and no user-defined function. Loops and whiles are the first source of unbounded work. A prompt-injected program can at most waste steps or return a wrong number.
 
 Controls in place:
 
@@ -56,6 +56,7 @@ Controls in place:
 
 Controls still required:
 
+- A cap on source length. None exists, so a very long source costs tokenizer and parser time before any limit applies.
 - Treatment of interpreter output as data. Tuff must never reach a file, network or tool without an explicit capability.
 
 ## Future Work
@@ -65,6 +66,10 @@ Controls still required:
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether references may point at booleans or at other references, both of which are rejected today.
 - Decide whether `U8` should become its own kind, so values carry their width, rather than only a range check on literals.
+- Move the value types in scope.ts into a values module, and the array updates in operations.ts into an arrays module.
+- Make ast.ts depend on the values module rather than on operations.
+- Replace free-text `where` and `what` fields with structured error codes, so tests and callers can match errors without parsing text.
+- Cap source length and report an excess as a ProjectError.
 
 ## Performance
 
