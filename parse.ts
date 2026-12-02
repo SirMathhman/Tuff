@@ -13,7 +13,8 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 //           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody
 //   block  := '{' statements '}'
 //   loopBody   := '{' (binding | assignment | break | blockStatement | ifStatement)* expr? '}'
-//   statements := (binding | assignment | break | blockStatement | ifStatement)* expr
+//   statements := (binding | assignment | break | blockStatement | ifStatement | whileStatement)* expr
+//   whileStatement := 'while' '(' expr ')' statement   (a statement, with no value)
 //   blockStatement := '{' statements '}' ';'?   (only when the body ends in ';' or a nested block statement)
 //   ifStatement    := 'if' '(' expr ')' statement ('else' statement)?   (only when the then-branch is a statement)
 //   break      := 'break' expr ';'
@@ -36,10 +37,13 @@ const MAX_DEPTH = 256;
 // The value of an expression: an integer or a boolean. References are never expression values.
 type Operand = number | boolean;
 
-// The body of a loop that is running or being checked. Each pass through the body fills breakValues,
-// and a 'break' that actually runs sets exit, which ends the loop once the pass finishes.
+// A loop or while statement that is running or being checked. Each pass through a loop body fills
+// breakValues, and a 'break' that actually runs sets exited, which ends the loop once the pass finishes.
+// A loop yields the value of its break (exit); a while has no value.
 type LoopFrame = {
+  readonly kind: "loop" | "while";
   breakValues: Operand[];
+  exited: boolean;
   exit: Operand | undefined;
   readonly outer: LoopFrame | undefined;
 };
@@ -402,7 +406,7 @@ function suppressed(p: Parser): boolean {
 
 function chainExited(frame: LoopFrame | undefined): boolean {
   for (let current = frame; current !== undefined; current = current.outer) {
-    if (current.exit !== undefined) return true;
+    if (current.exited) return true;
   }
   return false;
 }
@@ -420,7 +424,7 @@ function loopExpression(p: Parser): Result<Operand, ProjectError> {
     });
   }
   const bodyStart = p.position;
-  const frame: LoopFrame = { breakValues: [], exit: undefined, outer: p.loop };
+  const frame: LoopFrame = { kind: "loop", breakValues: [], exited: false, exit: undefined, outer: p.loop };
   p.loop = frame;
   let result = loopPass(p, frame);
   if (result.ok && frame.breakValues.length === 0) {
@@ -450,17 +454,24 @@ function loopExpression(p: Parser): Result<Operand, ProjectError> {
   return ok(frame.exit ?? first);
 }
 
-// One pass through the loop body, starting from the position the caller has set.
-function loopPass(p: Parser, frame: LoopFrame): Result<void, ProjectError> {
+// Counts one loop pass against the shared budget, which every loop and while statement draws on.
+function spendStep(p: Parser): Result<void, ProjectError> {
   if (p.steps >= MAX_LOOP_STEPS) {
     return err({
       what: `loop steps exceed the budget of ${MAX_LOOP_STEPS} passes for the whole program`,
-      where: "parse.ts: loopPass",
+      where: "parse.ts: spendStep",
       why: "A loop that never reaches a break would run forever, so the interpreter stops all loops together after a fixed number of passes.",
       how: "Make the loops reach a break sooner, or reduce how many times they run.",
     });
   }
   p.steps++;
+  return ok(undefined);
+}
+
+// One pass through the loop body, starting from the position the caller has set.
+function loopPass(p: Parser, frame: LoopFrame): Result<void, ProjectError> {
+  const step = spendStep(p);
+  if (!step.ok) return step;
   frame.breakValues.length = 0;
   const outer = p.scope;
   p.scope = newScope(outer);
@@ -499,8 +510,22 @@ function breakStatement(p: Parser): Result<void, ProjectError> {
       what: "'break' outside of a loop",
       where: "parse.ts: breakStatement",
       why: "'break' ends the innermost loop, so it has no meaning where no loop is running.",
-      how: "Move the 'break' into the body of a 'loop', or remove it.",
+      how: "Move the 'break' into the body of a 'loop' or 'while', or remove it.",
     });
+  }
+  if (frame.kind === "while") {
+    if (peek(p) !== ";") {
+      return err({
+        what: "'break' has a value inside 'while'",
+        where: "parse.ts: breakStatement",
+        why: "A while loop has no value, so a break inside it can only end the loop without one.",
+        how: "Write 'break;' to end the while, or move the value into a 'loop'.",
+      });
+    }
+    const ended = endStatement(p, "break");
+    if (!ended.ok) return ended;
+    if (!suppressed(p)) frame.exited = true;
+    return ok(undefined);
   }
   if (peek(p) === ";") {
     return err({
@@ -515,7 +540,10 @@ function breakStatement(p: Parser): Result<void, ProjectError> {
   const ended = endStatement(p, "break");
   if (!ended.ok) return ended;
   frame.breakValues.push(value.value);
-  if (!suppressed(p)) frame.exit = value.value;
+  if (!suppressed(p)) {
+    frame.exited = true;
+    frame.exit = value.value;
+  }
   return ok(undefined);
 }
 
@@ -551,6 +579,7 @@ function statement(p: Parser): Result<void, ProjectError> {
   if (next === "break") return breakStatement(p);
   if (next === "{") return blockStatement(p);
   if (next === "if") return ifStatement(p);
+  if (next === "while") return whileStatement(p);
   return assignment(p);
 }
 
@@ -587,21 +616,76 @@ function ifStatement(p: Parser): Result<void, ProjectError> {
       how: "Use a boolean condition, such as a comparison or a boolean variable.",
     });
   }
-  const thenBranch = withSkipping(p, !taken, branchStatement);
+  const thenBranch = withSkipping(p, !taken, (q) => branchStatement(q, "if"));
   if (!thenBranch.ok) return thenBranch;
   if (peek(p) !== "else") return ok(undefined);
   advance(p);
-  return withSkipping(p, taken, branchStatement);
+  return withSkipping(p, taken, (q) => branchStatement(q, "if"));
 }
 
-// One statement as the branch of an if, in its own scope.
-function branchStatement(p: Parser): Result<void, ProjectError> {
+// Parses 'while (condition) statement'. The condition is checked before every pass, and the body is one
+// statement, performed only while the condition holds. The loop ends when the condition is false or a
+// 'break;' runs. A while has no value.
+function whileStatement(p: Parser): Result<void, ProjectError> {
+  advance(p);
+  const start = p.position;
+  const frame: LoopFrame = { kind: "while", breakValues: [], exited: false, exit: undefined, outer: p.loop };
+  p.loop = frame;
+  let result = whilePass(p);
+  while (result.ok && result.value && !p.skipping && !chainExited(frame)) {
+    p.position = start;
+    result = whilePass(p);
+  }
+  p.loop = frame.outer;
+  return result.ok ? ok(undefined) : result;
+}
+
+// One pass of a while: its condition, then its body if the condition holds. Returns the condition.
+function whilePass(p: Parser): Result<boolean, ProjectError> {
+  const step = spendStep(p);
+  if (!step.ok) return step;
+  const opening = advance(p);
+  if (opening !== "(") {
+    return err({
+      what: `expected '(' after 'while', found ${describeToken(opening)}`,
+      where: "parse.ts: whilePass",
+      why: "The condition of a while is written in parentheses, so where it ends is unambiguous.",
+      how: "Write 'while (' followed by a boolean condition and ')'.",
+    });
+  }
+  const condition = p.rules.expr(p);
+  if (!condition.ok) return condition;
+  const closing = advance(p);
+  if (closing !== ")") {
+    return err({
+      what: `missing ')' to close the condition of 'while', found ${describeToken(closing)}`,
+      where: "parse.ts: whilePass",
+      why: "The condition is written in parentheses, so it must be closed before the body begins.",
+      how: "Add ')' after the condition.",
+    });
+  }
+  const taken = condition.value;
+  if (typeof taken !== "boolean") {
+    return err({
+      what: `the condition of 'while' is the integer ${taken}, not a boolean`,
+      where: "parse.ts: whilePass",
+      why: "A while repeats while its condition is true, and an integer has no truth value here.",
+      how: "Use a boolean condition, such as a comparison or a boolean variable.",
+    });
+  }
+  const body = withSkipping(p, !taken, (q) => branchStatement(q, "while"));
+  if (!body.ok) return body;
+  return ok(taken);
+}
+
+// One statement as the body of an if or while, in its own scope.
+function branchStatement(p: Parser, owner: string): Result<void, ProjectError> {
   if (!startsStatement(p)) {
     return err({
-      what: `expected a statement in a branch of 'if', found ${describeToken(peek(p))}`,
+      what: `expected a statement in the body of '${owner}', found ${describeToken(peek(p))}`,
       where: "parse.ts: branchStatement",
-      why: "A branch of an if statement is one statement: a binding, an assignment, a break, a block or another if.",
-      how: "Write one statement in the branch, or wrap several in braces.",
+      why: `The body of '${owner}' is one statement: a binding, an assignment, a break, a block or another if or while.`,
+      how: "Write one statement as the body, or wrap several in braces.",
     });
   }
   const outer = p.scope;
@@ -713,7 +797,7 @@ function startsStatement(p: Parser): boolean {
 // An expression never contains '=', so the identifier case is unambiguous. 'nesting' bounds the if lookahead.
 function startsStatementAt(p: Parser, index: number, nesting: number): boolean {
   const token = p.tokens[index];
-  if (token === "let" || token === "break") return true;
+  if (token === "let" || token === "break" || token === "while") return true;
   if (token === "{") return endsInStatement(p, index);
   if (token === "if") return nesting < MAX_DEPTH && isIfStatementAt(p, index, nesting);
   const offset = token === "*" ? 1 : 0;

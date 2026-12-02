@@ -4,14 +4,15 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 ## Definitions
 
-- **Token**: integer, identifier, keyword (`let`, `mut`, `true`, `false`, `if`, `else`, `loop`, `break`), or punctuation.
+- **Token**: integer, identifier, keyword (`let`, `mut`, `true`, `false`, `if`, `else`, `loop`, `break`, `while`), or punctuation.
 - **Scope**: one block's bindings and a link to the enclosing scope.
 - **Binding**: value, `mutable` flag and fixed kind (integer, boolean or reference); only `let mut` bindings are assignable. As the result, `true` is 1 and `false` is 0.
-- **Reference**: names a (scope, name) pair, so reads see the latest value. `&mut` permits `*y = expr;`, `&` reads only, and only integer variables are targets.
+- **Reference**: names a variable, so reads see its latest value. `&mut` permits `*y = expr;`, `&` reads only; only integer variables are targets.
 - **Logical operator**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit without assigning a skipped operand.
 - **Comparison**: `<`, `<=`, `>`, `>=` take integers; `==`, `!=` take one kind. Results do not chain.
-- **If**: as an expression, `if (c) a else b` needs a boolean `c`, a required `else`, one kind for both branches, and skips the other branch. As a statement (then-branch a statement), `else` is optional and each branch is one statement.
-- **Loop**: `loop { body }` repeats until a `break value;` runs for the innermost loop, whose value it yields; the rest of the body is skipped. Breaks share a kind; a break outside a loop or without a value is an error.
+- **If**: as an expression, `if (c) a else b` needs a boolean `c`, a required `else`, one kind for both branches, and skips the other branch. As a statement, `else` is optional and each branch is one statement.
+- **Loop**: `loop { body }` repeats until `break value;` runs, giving the loop its value. Breaks share a kind; a break outside a loop or without a value is an error.
+- **While**: `while (c) statement` repeats while boolean `c` holds, with a one-statement body. It has no value; `break;` ends it.
 - **Block statement**: `{ statements }` at statement start whose body ends in `;` or a nested block statement: fresh scope, no value, optional `;`. Other `{` is a block expression, as in `{ 2 + 3 } * 4`.
 - **Invariant**: every failure is a `Result` error with what, where, why and how; nothing throws.
 
@@ -49,7 +50,7 @@ Controls in place:
 
 - A nesting depth limit of 256 factors, blocks and if-statement chains, reported as a ProjectError.
 - Checked integer arithmetic: any result outside the safe integer range is a ProjectError.
-- A step budget of 100,000 loop passes shared by every loop in the program, nested or sequential, reported as a ProjectError.
+- A step budget of 100,000 passes shared by every loop and while in the program, nested or sequential, reported as a ProjectError.
 
 Controls still required:
 

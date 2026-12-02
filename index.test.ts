@@ -374,6 +374,38 @@ test("interpretTuff returns an error when if statements nest deeper than the lim
   expect(result.error.what).toContain("nests deeper than 256 levels");
 });
 
+test('interpretTuff("let mut i = 0; while (i < 3) i = i + 1; i") => 3', () => {
+  expect(interpretTuff("let mut i = 0; while (i < 3) i = i + 1; i")).toEqual({ ok: true, value: 3 });
+});
+
+test('interpretTuff("let mut i = 0; while (i < 5) { i = i + 1; if (i == 2) break; } i") => 2', () => {
+  expect(interpretTuff("let mut i = 0; while (i < 5) { i = i + 1; if (i == 2) break; } i")).toEqual({
+    ok: true,
+    value: 2,
+  });
+});
+
+test("interpretTuff returns an error when a while condition is an integer", () => {
+  const result = interpretTuff("let mut i = 0; while (1) i = 1; i");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("not a boolean");
+});
+
+test("interpretTuff returns an error when a break inside while has a value", () => {
+  const result = interpretTuff("let mut i = 0; while (true) break 1; i");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("has a value inside 'while'");
+});
+
+test("interpretTuff returns an error when a while never ends within the step budget", () => {
+  const result = interpretTuff("let mut i = 0; while (true) i = 1; i");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("exceed the budget");
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);
