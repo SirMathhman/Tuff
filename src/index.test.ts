@@ -174,6 +174,25 @@ test('interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { 
   expect(interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y")).toEqual({ ok: true, value: 7 });
 });
 
+test("interpretTuff assigns a whole struct from a literal", () => {
+  expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
+});
+
+test("interpretTuff returns a type error when a struct is read through a reference", () => {
+  const result = interpretTuff("struct P { x : I32 } let p : P = P { x : 1 }; let r = &p; r.x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
+test("interpretTuff builds and passes out a struct declared in a loop body", () => {
+  expect(interpretTuff("let r = loop { struct P { x : I32 } let p : P = P { x : 5 }; break p.x; }; r")).toEqual({ ok: true, value: 5 });
+});
+
+test("interpretTuff copies a struct so that writing the copy leaves the original unchanged", () => {
+  expect(interpretTuff("struct P { mut x : I32 } let p : P = P { x : 1 }; let mut r : P = p; r.x = 9; p.x")).toEqual({ ok: true, value: 1 });
+});
+
 test("interpretTuff returns a type error when a field is written without being declared mut", () => {
   const result = interpretTuff("struct Point { x : I32, y : I32 } let mut pt : Point = Point { x : 3, y : 4 }; pt.x = 9; pt.x");
   expect(result.ok).toBe(false);
