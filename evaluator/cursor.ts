@@ -1,33 +1,48 @@
 import { type Result } from "../core/result.ts";
 import { type TuffError } from "../core/tuff-error.ts";
 import type { Token } from "../lexer/tokenize.ts";
+import type { Expr } from "./ast.ts";
 
-/** A plain value: an integer or a boolean. */
-export type Scalar = number | boolean;
+/** The type of a scalar: a number or a boolean. */
+export type ValueType = "number" | "boolean";
 
-/** A reference to another binding, created by `&name` or `&mut name`. */
-export interface Reference {
-  /** The binding the reference points at. Reading through it sees later assignments. */
-  target: Binding;
-  /** Whether the reference was created with `&mut` and may be assigned through with `*name = ...;`. */
+/** A name bound to a scalar of a fixed type. */
+export interface ScalarBinding {
+  /** Discriminant for scalar names. */
+  kind: "scalar";
+  /** Whether the name may be assigned, which requires let mut. */
   mutable: boolean;
+  /** The type fixed by the declaration. */
+  type: ValueType;
 }
 
-/** What a binding holds: a scalar, or a reference to another binding. */
-export type Value = Scalar | Reference;
-
-/** A value bound by a let declaration. */
-export interface Binding {
-  /** The current value of the name. */
-  value: Value;
-  /** Whether the name may be assigned with `name = ...;`, which requires `let mut`. */
+/** A name bound to a reference to another name. */
+export interface ReferenceBinding {
+  /** Discriminant for reference names. */
+  kind: "reference";
+  /** Whether the name was declared with let mut. */
   mutable: boolean;
+  /** Whether the reference was created with &mut. */
+  refMutable: boolean;
+  /** The name the reference points at. */
+  target: StaticBinding;
 }
 
-/** Bindings declared by one block, keyed by name. */
-export type Scope = Map<string, Binding>;
+/** A name as the parser sees it: a scalar of a fixed type, or a reference to another name. */
+export type StaticBinding = ScalarBinding | ReferenceBinding;
 
-/** Read position over the token list. */
+/** Names declared by one block, keyed by name. */
+export type StaticScope = Map<string, StaticBinding>;
+
+/** A parsed expression with its checked type. */
+export interface Typed {
+  /** The expression. */
+  expr: Expr;
+  /** The type the expression produces. */
+  type: ValueType;
+}
+
+/** Read position over the token list, with the names declared so far. */
 export interface Cursor {
   /** The tokens being parsed. */
   tokens: Token[];
@@ -35,11 +50,14 @@ export interface Cursor {
   index: number;
   /** Length of the original source, used to position end-of-input errors. */
   sourceLength: number;
-  /** Current group nesting depth. */
+  /** Current nesting depth of groups and conditionals. */
   depth: number;
   /** Blocks currently being parsed, outermost first. */
-  scopes: Scope[];
+  scopes: StaticScope[];
 }
+
+/** Parses one expression. Passed in so block and statement do not import the expression parser. */
+export type ParseExpression = (cursor: Cursor) => Result<Typed, TuffError>;
 
 /**
  * Reports whether a token is the given closing character.
@@ -53,21 +71,12 @@ export function isCloser(token: Token | undefined, closer: ")" | "}"): boolean {
 }
 
 /**
- * Reports whether a held value is a reference rather than a scalar.
- * @param value The value to check.
- * @returns True if the value is a reference.
- */
-export function isReference(value: Value): value is Reference {
-  return typeof value === "object";
-}
-
-/**
- * Finds the binding for a name, searching from the innermost block outward.
+ * Finds the static binding for a name, searching from the innermost block outward.
  * @param scopes The enclosing blocks, outermost first.
  * @param name The name to look up.
  * @returns The binding, or undefined if no enclosing block declares the name.
  */
-export function lookup(scopes: Scope[], name: string): Binding | undefined {
+export function lookupStatic(scopes: StaticScope[], name: string): StaticBinding | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const binding = scopes[i]?.get(name);
     if (binding !== undefined) return binding;
@@ -99,6 +108,10 @@ export function describeFound(token: Token | undefined): string {
       return 'the keyword "let"';
     case "mut":
       return 'the keyword "mut"';
+    case "if":
+      return 'the keyword "if"';
+    case "else":
+      return 'the keyword "else"';
     case "bool":
       return `the keyword "${token.value}"`;
     case "equals":
@@ -111,7 +124,3 @@ export function describeFound(token: Token | undefined): string {
       return 'the "!"';
   }
 }
-
-/** Parses one expression. Passed in so block does not import the expression parser. */
-export type ParseExpression = (cursor: Cursor) => Result<Scalar, TuffError>;
-

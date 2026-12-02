@@ -211,3 +211,15 @@ test("interpretTuff reports an error on either side of && and ||", () => {
   expect(interpretTuff("true || 1").ok).toBe(false);
   expect(interpretTuff("1 < 2 < 3").ok).toBe(false);
 });
+
+test("interpretTuff selects a conditional branch and evaluates only that branch", () => {
+  expect(interpretTuff("let x = if (true) 2 else 3; x")).toEqual({ ok: true, value: 2 });
+  expect(interpretTuff("if (false) 1 / 0 else 3")).toEqual({ ok: true, value: 3 });
+  expect(interpretTuff("let mut x = 0; let y = if (true) 1 else { x = 1; 0 }; x")).toEqual({ ok: true, value: 0 });
+});
+
+test("interpretTuff rejects a conditional with a non-boolean condition, mismatched branches, or no else", () => {
+  expect(interpretTuff("if (1) 2 else 3").ok).toBe(false);
+  expect(interpretTuff("if (true) 1 else true").ok).toBe(false);
+  expect(interpretTuff("if (true) 1").ok).toBe(false);
+});

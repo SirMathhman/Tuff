@@ -1,8 +1,17 @@
 import { type Result } from "../core/result.ts";
 import { invalidSource, type TuffError } from "../core/tuff-error.ts";
 import type { Token } from "../lexer/tokenize.ts";
-import { isCloser, type Cursor, type ParseExpression, type Scalar, type Scope } from "./cursor.ts";
+import type { Body, Statement } from "./ast.ts";
+import { isCloser, type Cursor, type ParseExpression, type StaticScope, type ValueType } from "./cursor.ts";
 import { startsStatement, statement } from "./statement.ts";
+
+/** A parsed body and the type of its final expression. */
+export interface ParsedBody {
+  /** The statements and final expression. */
+  body: Body;
+  /** The type the body produces. */
+  type: ValueType;
+}
 
 /**
  * Parses a body: zero or more statements, then a final expression that gives the body its value.
@@ -10,19 +19,22 @@ import { startsStatement, statement } from "./statement.ts";
  * @param cursor The read position, at the first item of the body.
  * @param parseExpression Parses declared values and the final expression.
  * @param atEnd Reports whether a token ends the body: the closing brace of a block, or the end of the source.
- * @returns Ok with the final expression's value, or Err describing the failure.
+ * @returns Ok with the parsed body, or Err describing the failure.
  */
 function body(
   cursor: Cursor,
   parseExpression: ParseExpression,
   atEnd: (token: Token | undefined) => boolean,
-): Result<Scalar, TuffError> {
-  const scope: Scope = new Map();
+): Result<ParsedBody, TuffError> {
+  const scope: StaticScope = new Map();
   cursor.scopes.push(scope);
+
+  const statements: Statement[] = [];
 
   while (startsStatement(cursor)) {
     const done = statement(cursor, scope, parseExpression);
     if (!done.ok) return done;
+    statements.push(done.value);
   }
 
   const next = cursor.tokens[cursor.index];
@@ -48,16 +60,19 @@ function body(
       'Remove the expression, or declare it with "let name = ...;".',
     );
   }
-  return result;
+  return {
+    ok: true,
+    value: { body: { statements, result: result.value.expr }, type: result.value.type },
+  };
 }
 
 /**
  * Parses a braced block: zero or more statements, then a final expression that gives the block its value.
  * @param cursor The read position, just past the opening brace.
  * @param parseExpression Parses declared values and the final expression.
- * @returns Ok with the final expression's value, or Err describing the failure.
+ * @returns Ok with the parsed block, or Err describing the failure.
  */
-export function block(cursor: Cursor, parseExpression: ParseExpression): Result<Scalar, TuffError> {
+export function block(cursor: Cursor, parseExpression: ParseExpression): Result<ParsedBody, TuffError> {
   return body(cursor, parseExpression, (token) => isCloser(token, "}"));
 }
 
@@ -65,8 +80,8 @@ export function block(cursor: Cursor, parseExpression: ParseExpression): Result<
  * Parses a whole program: zero or more statements, then a final expression that gives the program its value.
  * @param cursor The read position, at the start of the source.
  * @param parseExpression Parses declared values and the final expression.
- * @returns Ok with the final expression's value, or Err describing the failure.
+ * @returns Ok with the parsed program, or Err describing the failure.
  */
-export function program(cursor: Cursor, parseExpression: ParseExpression): Result<Scalar, TuffError> {
+export function program(cursor: Cursor, parseExpression: ParseExpression): Result<ParsedBody, TuffError> {
   return body(cursor, parseExpression, (token) => token === undefined);
 }

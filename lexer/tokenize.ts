@@ -117,6 +117,20 @@ export interface NotToken {
   /** Zero-based index of the exclamation mark. */
   position: number;
 }
+/** The keyword that starts a conditional expression. */
+export interface IfToken {
+  /** Discriminant for if tokens. */
+  kind: "if";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+/** The keyword that introduces the branch a conditional takes when its condition is false. */
+export interface ElseToken {
+  /** Discriminant for else tokens. */
+  kind: "else";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
 /** A lexical token. */
 export type Token =
   | NumberToken
@@ -132,7 +146,9 @@ export type Token =
   | BoolToken
   | CompareToken
   | LogicToken
-  | NotToken;
+  | NotToken
+  | IfToken
+  | ElseToken;
 
 /**
  * Splits Tuff source into tokens, skipping whitespace.
@@ -160,6 +176,8 @@ export function tokenize(source: string): Result<Token[], TuffError> {
       const name = source.slice(start, i);
       if (name === "let") tokens.push({ kind: "let", position: start });
       else if (name === "mut") tokens.push({ kind: "mut", position: start });
+      else if (name === "if") tokens.push({ kind: "if", position: start });
+      else if (name === "else") tokens.push({ kind: "else", position: start });
       else if (name === "true" || name === "false") tokens.push({ kind: "bool", value: name === "true", position: start });
       else tokens.push({ kind: "identifier", name, position: start });
     } else if (c === "+" || c === "-" || c === "*" || c === "/") {

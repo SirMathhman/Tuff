@@ -1,0 +1,171 @@
+import type { CompareOp } from "../lexer/tokenize.ts";
+
+/** A plain value: an integer or a boolean. */
+export type Scalar = number | boolean;
+
+/** The operator joining one link of a chain. */
+export type LinkOp = "+" | "-" | "*" | "/" | "&&" | "||";
+
+/** One operator and the operand that follows it in a chain. */
+export interface Link {
+  /** The operator. */
+  op: LinkOp;
+  /** Zero-based source index of the operator. */
+  position: number;
+  /** The operand to the right of the operator. */
+  operand: Expr;
+}
+
+/** A number or boolean literal. */
+export interface LiteralExpr {
+  /** Discriminant for literals. */
+  kind: "literal";
+  /** The literal's value. */
+  value: Scalar;
+}
+
+/** A read of a name bound to a scalar. */
+export interface NameExpr {
+  /** Discriminant for name reads. */
+  kind: "name";
+  /** The name read. */
+  name: string;
+  /** Zero-based source index of the name. */
+  position: number;
+}
+
+/** A read of the scalar that a reference points at, `*name`. */
+export interface DerefExpr {
+  /** Discriminant for dereferences. */
+  kind: "deref";
+  /** The name holding the reference. */
+  name: string;
+  /** Zero-based source index of the name. */
+  position: number;
+}
+
+/** A logical negation, `!operand`. */
+export interface NotExpr {
+  /** Discriminant for negations. */
+  kind: "not";
+  /** The negated operand. */
+  operand: Expr;
+  /** Zero-based source index of the exclamation mark. */
+  position: number;
+}
+
+/** Operands joined by operators of one precedence level, folded left to right. */
+export interface ChainExpr {
+  /** Discriminant for chains. */
+  kind: "chain";
+  /** The first operand. */
+  first: Expr;
+  /** The operators and operands that follow the first. */
+  links: Link[];
+}
+
+/** A comparison of two operands. */
+export interface CompareExpr {
+  /** Discriminant for comparisons. */
+  kind: "compare";
+  /** The left operand. */
+  left: Expr;
+  /** The comparison operator. */
+  op: CompareOp;
+  /** The right operand. */
+  right: Expr;
+  /** Zero-based source index of the operator. */
+  position: number;
+}
+
+/** A braced block used as an expression. */
+export interface BlockExpr {
+  /** Discriminant for blocks. */
+  kind: "block";
+  /** The block's statements and final expression. */
+  body: Body;
+}
+
+/** A conditional, `if (condition) then else otherwise`. */
+export interface IfExpr {
+  /** Discriminant for conditionals. */
+  kind: "if";
+  /** The boolean condition. */
+  condition: Expr;
+  /** The branch taken when the condition is true. */
+  then: Expr;
+  /** The branch taken when the condition is false. */
+  otherwise: Expr;
+  /** Zero-based source index of the `if` keyword. */
+  position: number;
+}
+
+/** A parsed expression. The parser has checked its types, so evaluation only computes values. */
+export type Expr =
+  | LiteralExpr
+  | NameExpr
+  | DerefExpr
+  | NotExpr
+  | ChainExpr
+  | CompareExpr
+  | BlockExpr
+  | IfExpr;
+
+/** A `&name` or `&mut name` value in a let declaration. */
+export interface RefExpr {
+  /** Discriminant for reference values. */
+  kind: "ref";
+  /** The name the reference points at. */
+  name: string;
+  /** Whether the reference was created with `&mut`. */
+  mutable: boolean;
+  /** Zero-based source index of the ampersand. */
+  position: number;
+}
+
+/** A let declaration binding a name to a value or a reference. */
+export interface LetStatement {
+  /** Discriminant for declarations. */
+  kind: "let";
+  /** The declared name. */
+  name: string;
+  /** The value, an expression or a reference. */
+  value: Expr | RefExpr;
+  /** Zero-based source index of the let keyword. */
+  position: number;
+}
+
+/** An assignment to a let mut name. */
+export interface AssignStatement {
+  /** Discriminant for assignments. */
+  kind: "assign";
+  /** The assigned name. */
+  name: string;
+  /** The assigned value. */
+  value: Expr;
+  /** Zero-based source index of the name. */
+  position: number;
+}
+
+/** An assignment through a mutable reference, `*name = value;`. */
+export interface AssignThroughStatement {
+  /** Discriminant for assignments through references. */
+  kind: "assignThrough";
+  /** The name holding the reference. */
+  name: string;
+  /** The assigned value. */
+  value: Expr;
+  /** Zero-based source index of the name. */
+  position: number;
+}
+
+/** One statement of a body. */
+export type Statement = LetStatement | AssignStatement | AssignThroughStatement;
+
+/** Statements followed by the final expression that gives the body its value. */
+export interface Body {
+  /** The statements, in source order. */
+  statements: Statement[];
+  /** The final expression. */
+  result: Expr;
+}

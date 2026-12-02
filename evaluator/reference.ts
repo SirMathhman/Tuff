@@ -1,14 +1,30 @@
 import { type Result } from "../core/result.ts";
 import { invalidSource, type TuffError } from "../core/tuff-error.ts";
 import type { IdentifierToken } from "../lexer/tokenize.ts";
-import { describeFound, isReference, lookup, type Cursor, type Reference, type Scalar } from "./cursor.ts";
+import type { RefExpr } from "./ast.ts";
+import {
+  describeFound,
+  lookupStatic,
+  type Cursor,
+  type ReferenceBinding,
+  type StaticBinding,
+  type Typed,
+} from "./cursor.ts";
+
+/** A parsed `&name` or `&mut name` value and the binding it points at. */
+export interface ParsedReference {
+  /** The reference as it appears in the AST. */
+  expr: RefExpr;
+  /** The static binding of the name the reference points at. */
+  target: StaticBinding;
+}
 
 /** A name that holds a reference, checked for the use it is about to get. */
 export interface ResolvedReference {
   /** The name token, which the caller consumes. */
   token: IdentifierToken;
-  /** The reference the name holds. */
-  reference: Reference;
+  /** The reference binding the name holds. */
+  binding: ReferenceBinding;
 }
 
 /**
@@ -16,7 +32,8 @@ export interface ResolvedReference {
  * @param cursor The read position, at the ampersand.
  * @returns Ok with the reference, or Err describing the failure.
  */
-export function reference(cursor: Cursor): Result<Reference, TuffError> {
+export function reference(cursor: Cursor): Result<ParsedReference, TuffError> {
+  const ampersand = cursor.tokens[cursor.index];
   cursor.index++;
   const mutable = cursor.tokens[cursor.index]?.kind === "mut";
   if (mutable) cursor.index++;
@@ -29,7 +46,7 @@ export function reference(cursor: Cursor): Result<Reference, TuffError> {
       'Write "&" or "&mut" followed by a declared name, such as &x.',
     );
   }
-  const binding = lookup(cursor.scopes, nameToken.name);
+  const binding = lookupStatic(cursor.scopes, nameToken.name);
 
   if (binding === undefined) {
     return invalidSource(
@@ -48,7 +65,13 @@ export function reference(cursor: Cursor): Result<Reference, TuffError> {
   }
 
   cursor.index++;
-  return { ok: true, value: { target: binding, mutable } };
+  return {
+    ok: true,
+    value: {
+      expr: { kind: "ref", name: nameToken.name, mutable, position: ampersand?.position ?? nameToken.position },
+      target: binding,
+    },
+  };
 }
 
 /**
@@ -56,7 +79,7 @@ export function reference(cursor: Cursor): Result<Reference, TuffError> {
  * Does not move the cursor.
  * @param cursor The read position, at the name after the star.
  * @param purpose "read" for `*name`, or "write" for `*name = ...;`.
- * @returns Ok with the name and its reference, or Err describing why it cannot be used that way.
+ * @returns Ok with the name and its reference binding, or Err describing why it cannot be used that way.
  */
 export function resolveReference(cursor: Cursor, purpose: "read" | "write"): Result<ResolvedReference, TuffError> {
   const nameToken = cursor.tokens[cursor.index];
@@ -71,7 +94,7 @@ export function resolveReference(cursor: Cursor, purpose: "read" | "write"): Res
         : 'Write "*" followed by a name bound to a &mut reference, such as *r = 1;.',
     );
   }
-  const binding = lookup(cursor.scopes, nameToken.name);
+  const binding = lookupStatic(cursor.scopes, nameToken.name);
 
   if (binding === undefined) {
     return invalidSource(
@@ -80,21 +103,20 @@ export function resolveReference(cursor: Cursor, purpose: "read" | "write"): Res
       "Declare a reference first, such as let r = &x;, before dereferencing it.",
     );
   }
-  const held = binding.value;
 
-  if (!isReference(held)) {
+  if (binding.kind === "scalar") {
     return invalidSource(
       nameToken.position,
       reading
-        ? `Name "${nameToken.name}" holds a ${typeof held}, not a reference, so "*" has nothing to read.`
-        : `Name "${nameToken.name}" holds a ${typeof held}, not a reference, so "*" has nothing to assign through.`,
+        ? `Name "${nameToken.name}" holds a ${binding.type}, not a reference, so "*" has nothing to read.`
+        : `Name "${nameToken.name}" holds a ${binding.type}, not a reference, so "*" has nothing to assign through.`,
       reading
         ? `Remove the "*", or bind a reference to it with let r = &${nameToken.name};.`
         : `Assign to "${nameToken.name}" directly, such as ${nameToken.name} = 1;, or bind a reference with let r = &mut ${nameToken.name};.`,
     );
   }
 
-  if (!reading && !held.mutable) {
+  if (!reading && !binding.refMutable) {
     return invalidSource(
       nameToken.position,
       `Reference "${nameToken.name}" is shared (&), so it cannot be assigned through.`,
@@ -102,23 +124,23 @@ export function resolveReference(cursor: Cursor, purpose: "read" | "write"): Res
     );
   }
 
-  return { ok: true, value: { token: nameToken, reference: held } };
+  return { ok: true, value: { token: nameToken, binding } };
 }
 
 /**
- * Reads the value that a reference points at, for `*name`.
- * @param cursor The read position, at the `*`.
- * @returns Ok with the referenced value, or Err if the name is not a reference to a value.
+ * Parses `*name`, which reads the scalar that a reference points at.
+ * @param cursor The read position, at the star.
+ * @returns Ok with the typed read, or Err if the name is not a reference to a scalar.
  */
-export function dereference(cursor: Cursor): Result<Scalar, TuffError> {
+export function dereference(cursor: Cursor): Result<Typed, TuffError> {
   cursor.index++;
   const resolved = resolveReference(cursor, "read");
   if (!resolved.ok) return resolved;
 
-  const { token, reference: held } = resolved.value;
-  const target = held.target.value;
+  const { token, binding } = resolved.value;
+  const target = binding.target;
 
-  if (isReference(target)) {
+  if (target.kind === "reference") {
     return invalidSource(
       token.position,
       `Name "${token.name}" refers to a reference, and only a value can be read here.`,
@@ -126,5 +148,8 @@ export function dereference(cursor: Cursor): Result<Scalar, TuffError> {
     );
   }
   cursor.index++;
-  return { ok: true, value: target };
+  return {
+    ok: true,
+    value: { expr: { kind: "deref", name: token.name, position: token.position }, type: target.type },
+  };
 }
