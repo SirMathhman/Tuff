@@ -432,6 +432,7 @@ function lookup(e: Evaluator, name: string): Result<Operand, ProjectError> {
 
 // A struct literal, or a field read. Both yield a value of any kind, so a struct can be bound, passed and returned.
 function structValueOf(e: Evaluator, node: ValueNode): Result<Value, ProjectError> {
+  if (node.kind === "variable") return readField(e, node.name, []);
   if (node.kind === "field") return readField(e, node.name, node.fields);
   if (node.kind === "structLiteral") return buildStruct(e, node.name, node.fields);
   if (node.kind === "this") return thisValue(e, node);

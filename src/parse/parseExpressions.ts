@@ -520,6 +520,13 @@ function argumentList(p: Parser, name: string): Result<ValueNode[], ProjectError
 function fieldPath(p: Parser, name: string): Result<Expr, ProjectError> {
   const fields = fieldNames(p);
   if (!fields.ok) return fields;
+  const method = fields.value.at(-1);
+  if (method !== undefined && peek(p) === "(") {
+    const methodArgs = argumentList(p, method);
+    if (!methodArgs.ok) return methodArgs;
+    const receiver: Expr = fields.value.length === 1 ? { kind: "variable", name } : { kind: "field", name, fields: fields.value.slice(0, -1) };
+    return ok({ kind: "methodCall", receiver, name: method, args: methodArgs.value });
+  }
   return ok(fields.value.length === 0 ? { kind: "variable", name } : { kind: "field", name, fields: fields.value });
 }
 

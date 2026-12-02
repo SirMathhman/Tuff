@@ -5,7 +5,7 @@
 import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
-import { holdsReference, isArrayType, isRefType, sameTy, type FnSig, type StructField, type StructType, type TypeName } from "../shared/types";
+import { holdsReference, isArrayType, isRefType, sameTy, type FnSig, type StructField, type StructMember, type StructType, type TypeName } from "../shared/types";
 import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type Typed } from "./typeState";
 import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkMethodCall, checkStatements, checkStructLiteral, walkFieldTypes } from "./typeStatements";
 
@@ -148,15 +148,34 @@ function checkThis(c: Checker, node: Expr): Result<Typed, ProjectError> {
   // A function that returns its own name has one struct, so each 'this' in its body must have the first one's fields.
   if (frame.struct === undefined) {
     frame.struct = { struct: frame.name, fields, members };
-  } else if (!sameFields(frame.struct.fields, fields)) {
+  } else if (!sameFields(frame.struct.fields, fields) || !sameMembers(frame.struct.members, members)) {
     return typeError(
-      `'this' in ${JSON.stringify(frame.name)} has different fields from an earlier 'this' in the same function`,
-      "A function that returns its own name returns one struct, so every 'this' in its body builds the same fields.",
-      "Give each 'this' in the body the same bindings in its block.",
+      `'this' in ${JSON.stringify(frame.name)} has different fields or functions from an earlier 'this' in the same function`,
+      "A function that returns its own name returns one struct, so every 'this' in its body builds the same fields and functions.",
+      "Give each 'this' in the body the same bindings and functions in its block.",
     );
   }
   c.types.set(node, frame.struct);
   return ok(frame.struct);
+}
+
+// Whether two lists of members have the same names and signatures, in the same order.
+function sameMembers(a: readonly StructMember[], b: readonly StructMember[]): boolean {
+  return a.length === b.length && a.every((member, index) => {
+    const other = b[index];
+    return other !== undefined && member.name === other.name && sameSig(member.sig, other.sig);
+  });
+}
+
+// Whether two signatures have the same parameter types and the same return type, where both may be undefined.
+function sameSig(a: FnSig, b: FnSig): boolean {
+  const sameParams = a.params.length === b.params.length && a.params.every((ty, index) => {
+    const other = b.params[index];
+    return other !== undefined && sameTy(ty, other);
+  });
+  if (!sameParams) return false;
+  if (a.returnType === undefined || b.returnType === undefined) return a.returnType === b.returnType;
+  return sameTy(a.returnType, b.returnType);
 }
 
 // Whether two lists of struct fields have the same names and types, in the same order.

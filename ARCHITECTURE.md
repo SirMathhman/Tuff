@@ -6,16 +6,16 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 Errors are `Result` values: a code, what, where, why and how.
 
-- **Integer and type**: digits with an optional range-checked suffix (`U8` to `I64`). Suffixed literals, `Bool`s, comparisons and typed bindings are typed; an untyped integer takes the type it meets. Values beyond 2^53-1 are BigInts.
+- **Integer and type**: digits with an optional range-checked suffix (`U8` to `I64`). Typed: suffixed literals, `Bool`s, comparisons and typed bindings; an untyped integer takes the type it meets. Values beyond 2^53-1 are BigInts.
 - **Binding**: a name, value and `mutable` flag. Annotations are checked; unannotated integers are I32.
 - **Array**: `[a, b]` has type `[T; n]`; elements share one type.
 - **Reference**: `&x` is `*T`, `&mut x` is `*mut T`; only `*mut` permits `*y = expr;`.
-- **Operators and branches**: `!`, `&&`, `||` take booleans and short-circuit; comparisons take integers. `if` needs a boolean condition and a matching required `else`. `match` takes the first matching case and covers every value.
-- **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, and sees enclosing bindings at call time. Return type NAME is the struct its body's `this` builds.
-- **Loops**: `loop { body }` ends with `break value;`; breaks share a kind. `while` yields no value.
-- **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs hold values, never references.
-- **This**: a bare `this` is a struct of its block's bindings, named after its function; the block's functions are its members, called as `value.NAME(args)`. `this.NAME` is a plain `NAME`.
-- **Block statement**: `{ statements }` has no value at statement start, and is an expression elsewhere.
+- **Operators and branches**: `!`, `&&`, `||` take booleans and short-circuit; comparisons take integers. `if` needs a boolean condition and a matching `else`. `match` takes the first matching case and is exhaustive.
+- **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, and sees enclosing bindings at call time. Return type NAME is the struct the body's `this` builds.
+- **Loops**: `loop` ends with `break value;`; breaks share a kind. `while` yields no value.
+- **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs hold values, never references; a bare-`this` struct also keeps its live block.
+- **This**: a bare `this` is a struct of its block's bindings, named after its function; the block's functions are members, called as `value.NAME(ARGS)`. `this.NAME` is a plain `NAME`.
+- **Block statement**: `{ statements }` is a statement at statement start, and an expression elsewhere.
 
 ## Structure
 
@@ -33,14 +33,14 @@ Within a stage, each statement and expression module reaches the other through e
 ## Potential Problems
 
 - **Reference lifetime**: a reference is safe only while its target is visible. A call may not return one, and a struct never holds one.
-- **Checked order**: syntax, then type, then value errors. The checker must mirror the evaluator's scopes, and its duplicate arity and name checks must agree with the evaluator's. A self-named body is checked twice, so its first pass may leave only state the second overwrites.
+- **Checked order**: syntax, then type, then value errors. The checker must mirror the evaluator's scopes and checks. A self-named body is checked twice, so its first pass may leave only state the second overwrites.
 - **Shared step budget**: loops, whiles, calls and array element copies share 100,000 steps.
-- **Mixed kinds**: mixing kinds in one array, if or loop is a static error; a value of unknown kind waits for run time.
-- **Statement-only breaks**: a `break` is a statement, so it cannot be an operand.
+- **Mixed kinds**: mixing kinds in one array, if or loop is a static error; an unknown kind waits for run time.
+- **Statement-only breaks**: a `break` is a statement, so it is never an operand.
 - **Short-circuit in evaluation**: skipped operands, branches and calls perform no writes, breaks or calls, but are still value-checked: `if (true) 1 else 1 / 0` fails.
 - **Aliasing**: many `&mut` references may name one variable, with no exclusivity rule; writes are sequential, so a borrow rule is needed before concurrency.
 - **Syntactic statement lookahead**: a token scan decides whether `if` or `{` starts a statement, so it must agree with the parser. A dangling `else` binds to the nearest `if`.
-- **Struct identity**: the checker builds each struct's declaration object and records it for the evaluator, which binds that same object, so a struct type is matched by identity in both stages.
+- **Struct identity and members**: the checker's declaration object is the one the evaluator binds, so struct types match by identity. A self-named body takes its members from its first `this`, so a later `this` may lack one and fail at run time.
 - **Field paths**: a field cannot follow an index, a reference to a struct cannot be read or written, and a struct cannot contain itself.
 
 ## Security Concerns
@@ -71,6 +71,7 @@ Controls still required:
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether a Bool reference should be rejected when taken, and whether references may point at other references.
 - Range-check the untyped integers of a bare 'this' statically, as a typed binding is checked, rather than at run time.
+- Let any struct value take a method call, and make members functions of its fields, so no struct keeps a live block.
 
 ## Performance
 
