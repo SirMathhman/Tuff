@@ -194,6 +194,19 @@ test("interpretTuff allows 256 nested calls and reports a limit error for the 25
   expect(result.error.code).toBe("limit");
 });
 
+test("interpretTuff allows the deepest permitted calls with the deepest argument nesting", () => {
+  const nested = "(".repeat(200) + "255" + ")".repeat(200);
+  expect(interpretTuff(`fn d(n : I32) : I32 => if (n == 0) 0 else d(n - 1); d(${nested})`)).toEqual({ ok: true, value: 0 });
+});
+
+test("interpretTuff returns a name error when a function calls a function declared after it", () => {
+  const result = interpretTuff("fn a() : I32 => b(); fn b() : I32 => 1; a()");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("name");
+  expect(result.error.what).toContain("unknown function");
+});
+
 test("interpretTuff returns a name error for an unknown variable in a function body", () => {
   const result = interpretTuff("fn f() : I32 => zzz; 1");
   expect(result.ok).toBe(false);
