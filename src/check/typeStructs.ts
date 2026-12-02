@@ -13,6 +13,9 @@ export function checkStructDecl(c: Checker, statement: Extract<Stmt, { kind: "st
     if (!type.ok) return type;
     fields.push({ name: field.name, type: type.value, mutable: field.mutable });
   }
-  bindStruct(c, statement.name, { struct: statement.name, fields });
+  const declared = { struct: statement.name, fields };
+  bindStruct(c, statement.name, declared);
+  // The evaluator adopts this declaration object, so both stages compare struct types by the same identity.
+  c.types.set(statement, declared);
   return ok(undefined);
 }

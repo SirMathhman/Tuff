@@ -4,7 +4,7 @@ import { checkDefault, checkType, copyCost, kindName, replaceElement, replaceFie
 import { resolveNames } from "../shared/resolve";
 import { err, ok, type Result } from "../shared/result";
 import { findBinding, findStruct, isArrayValue, isReference, isStructValue, type Element, type Reference, type Scope, type Value } from "../shared/scope";
-import { type Operand, type StructField, type Ty } from "../shared/types";
+import { isStructType, type Operand, type Ty } from "../shared/types";
 import { chainExited, inScope, spendStep, spendSteps, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 
 export function runStatements(e: Evaluator, statements: readonly Stmt[]): Result<void, ProjectError> {
@@ -339,13 +339,18 @@ export function resolveType(scope: Scope, ty: Ty): Result<Ty, ProjectError> {
 
 // A struct declaration: its field types are resolved in the scope, and the struct is bound there.
 export function declareStruct(e: Evaluator, statement: Extract<Stmt, { kind: "struct" }>): Result<void, ProjectError> {
-  const fields: StructField[] = [];
-  for (const field of statement.fields) {
-    const type = resolveType(e.scope, field.type);
-    if (!type.ok) return type;
-    fields.push({ name: field.name, type: type.value, mutable: field.mutable });
+  // The checker has built the declaration and recorded it for this statement; the evaluator binds that same object.
+  const declared = e.types.get(statement);
+  if (declared === undefined || !isStructType(declared)) {
+    return err({
+      code: "type",
+      what: `struct ${JSON.stringify(statement.name)} was not checked before it ran`,
+      where: "evalStatements.ts: declareStruct",
+      why: "Every struct declaration is checked before the program runs, which records its declaration for the evaluator.",
+      how: "Run the program through interpretTuff, which checks it first.",
+    });
   }
-  e.scope.structs.set(statement.name, { struct: statement.name, fields });
+  e.scope.structs.set(statement.name, declared);
   return ok(undefined);
 }
 
