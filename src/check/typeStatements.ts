@@ -1,8 +1,8 @@
-import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt } from "../shared/ast";
+import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { ok, type Result } from "../shared/result";
+import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isRefType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
-import { bindName, inScope, joinBranches, lookup, lookupBinding, typeError, type Branch, type Checker, type Typed } from "./typeState";
+import { bindFn, bindName, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type FnSig, type Typed } from "./typeState";
 
 // The type of '&x' or '&mut x': a reference to a variable of scalar type. A reference to anything else is untyped here.
 function referenceType(c: Checker, node: ReferenceNode): Typed {
@@ -64,6 +64,8 @@ export function checkStatement(c: Checker, statement: Stmt): Result<void, Projec
       return checkIfStatement(c, statement.condition, statement.then, statement.otherwise);
     case "while":
       return checkWhile(c, statement.condition, statement.body);
+    case "fn":
+      return checkFn(c, statement);
   }
 }
 
@@ -190,4 +192,69 @@ function checkWhile(c: Checker, conditionNode: Expr, body: Stmt): Result<void, P
   const checked = inScope(c, () => checkStatement(c, body));
   c.loops.pop();
   return checked;
+}
+
+// A value passed to a call or returned by a function: an array, a reference, or an expression.
+export function checkArgument(c: Checker, node: ValueNode): Result<Typed, ProjectError> {
+  if (node.kind === "array") return checkArray(c, node);
+  if (node.kind === "reference") return ok(referenceType(c, node));
+  return c.rules.expr(c, node);
+}
+
+// A function's body is checked with its parameters in scope. A written return type must match the body; without one,
+// the body's type is the return type.
+function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<void, ProjectError> {
+  const sig: FnSig = { params: statement.params.map((param) => param.type), returnType: statement.returnType };
+  bindFn(c, statement.name, sig);
+  const body = inScope(c, (): Result<Typed, ProjectError> => {
+    for (const param of statement.params) bindName(c, param.name, param.type);
+    return checkArgument(c, statement.body);
+  });
+  if (!body.ok) return body;
+  const annotation = statement.returnType;
+  if (annotation !== undefined && body.value !== undefined && !sameTy(annotation, body.value)) {
+    return typeError(
+      `the body of ${JSON.stringify(statement.name)} has type ${tyText(body.value)}, but its return type is ${tyText(annotation)}`,
+      "A function returns the type it declares, so its body must have that type.",
+      `Make the body return ${tyText(annotation)}, or change the return type to ${tyText(body.value)}.`,
+    );
+  }
+  if (annotation === undefined) sig.returnType = body.value;
+  return ok(undefined);
+}
+
+// A call has the return type of the function it names, once its arguments match the parameter types.
+export function checkCall(c: Checker, name: string, args: readonly ValueNode[]): Result<Typed, ProjectError> {
+  const sig = lookupFn(c, name);
+  if (sig === undefined) {
+    return err({
+      code: "name",
+      what: `unknown function ${JSON.stringify(name)}`,
+      where: "typeStatements.ts: checkCall",
+      why: "A call may refer only to a function declared earlier in the same scope or an enclosing one, and no such function exists.",
+      how: `Declare the function with 'fn' before calling it.`,
+    });
+  }
+  if (args.length !== sig.params.length) {
+    return typeError(
+      `the call to ${JSON.stringify(name)} gives ${args.length} arguments, but it takes ${sig.params.length}`,
+      "A call passes exactly one argument for each parameter of the function.",
+      `Pass ${sig.params.length} arguments.`,
+    );
+  }
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    const paramType = sig.params[index];
+    if (arg === undefined || paramType === undefined) continue;
+    const argType = arg.kind === "array" || arg.kind === "reference" ? checkArgument(c, arg) : c.rules.expr(c, arg, typeof paramType === "string" ? paramType : undefined);
+    if (!argType.ok) return argType;
+    if (argType.value !== undefined && !sameTy(paramType, argType.value)) {
+      return typeError(
+        `argument ${index + 1} of ${JSON.stringify(name)} has type ${tyText(argType.value)}, but the parameter has type ${tyText(paramType)}`,
+        "An argument must have the type of the parameter it is passed to.",
+        `Pass a value of type ${tyText(paramType)}.`,
+      );
+    }
+  }
+  return ok(sig.returnType);
 }

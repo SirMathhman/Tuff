@@ -1,11 +1,11 @@
-import type { ArrayNode, Expr, LoopBody, MatchCase } from "../shared/ast";
+import type { ArrayNode, Expr, LoopBody, MatchCase, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { checkedInteger, SUFFIXED_INTEGER, suffixedInteger } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
 import { isTypeName, type Operand, type TypeName } from "../shared/types";
 import { describeToken, isIdentifier } from "../tokenize/tokenize";
 import { advance, MAX_DEPTH, peek, type Parser } from "./parseState";
-import { indexOperand, statementList, valueBody } from "./parseStatements";
+import { indexOperand, statementList, valueArgument, valueBody } from "./parseStatements";
 
 // Comparison operators, one of which may follow a sum.
 export const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
@@ -222,7 +222,11 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
     if (!literal.ok) return literal;
     return ok({ kind: "literal", value: literal.value, suffix: literalSuffix(token) });
   }
-  if (isIdentifier(token)) return peek(p) === "[" ? indexExpression(p, token) : ok({ kind: "variable", name: token });
+  if (isIdentifier(token)) {
+    if (peek(p) === "[") return indexExpression(p, token);
+    if (peek(p) === "(") return callExpression(p, token);
+    return ok({ kind: "variable", name: token });
+  }
   if (token === "[") {
     return err({
       code: "syntax",
@@ -467,4 +471,28 @@ export function loopBody(p: Parser): Result<LoopBody, ProjectError> {
 export function literalSuffix(token: string): TypeName | undefined {
   const suffix = SUFFIXED_INTEGER.exec(token)?.[2];
   return suffix !== undefined && isTypeName(suffix) ? suffix : undefined;
+}
+
+// A call: 'NAME(ARG, ...)', where each argument is a reference, an array literal or an expression.
+function callExpression(p: Parser, name: string): Result<Expr, ProjectError> {
+  advance(p);
+  const args: ValueNode[] = [];
+  while (peek(p) !== ")") {
+    const arg = valueArgument(p);
+    if (!arg.ok) return arg;
+    args.push(arg.value);
+    if (peek(p) === ",") {
+      advance(p);
+    } else if (peek(p) !== ")") {
+      return err({
+        code: "syntax",
+        what: `expected ',' or ')' in the call to ${JSON.stringify(name)}, found ${describeToken(peek(p))}`,
+        where: "parseExpressions.ts: callExpression",
+        why: "Arguments are separated by commas and the call ends with ')'.",
+        how: "Add ',' between arguments or ')' after the last one.",
+      });
+    }
+  }
+  advance(p);
+  return ok({ kind: "call", name, args });
 }

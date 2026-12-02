@@ -1,4 +1,4 @@
-import type { ArrayNode, Expr, ReferenceNode, Stmt } from "../shared/ast";
+import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { checkDefault, checkType, copyCost, kindName, replaceElement, replaceWhole } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
@@ -28,6 +28,8 @@ export function runStatement(e: Evaluator, statement: Stmt): Result<void, Projec
       return ifStatement(e, statement.condition, statement.then, statement.otherwise);
     case "while":
       return whileStatement(e, statement.condition, statement.body);
+    case "fn":
+      return declareFn(e, statement);
   }
 }
 
@@ -57,7 +59,42 @@ export function binding(
 export function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Expr): Result<Value, ProjectError> {
   if (init.kind === "reference") return reference(e, init);
   if (init.kind === "array") return e.rules.array(e, init);
+  if (init.kind === "call") return e.rules.call(e, init.name, init.args);
   return e.rules.expr(e, init);
+}
+
+// The value of an argument or a function body. A variable is read as it is, so a reference variable passes on its reference.
+export function argumentValue(e: Evaluator, node: ValueNode): Result<Value, ProjectError> {
+  if (node.kind === "array") return e.rules.array(e, node);
+  if (node.kind === "reference") return reference(e, node);
+  if (node.kind === "call") return e.rules.call(e, node.name, node.args);
+  if (node.kind === "variable") {
+    const found = findBinding(e.scope, node.name);
+    if (found === undefined) return unknownVariable(node.name, "evalStatements.ts: argumentValue");
+    return ok(found.binding.value);
+  }
+  return e.rules.expr(e, node);
+}
+
+// A function declaration binds its name in the current scope, with the scope it is declared in as its closure.
+export function declareFn(e: Evaluator, statement: Extract<Stmt, { kind: "fn" }>): Result<void, ProjectError> {
+  e.scope.functions.set(statement.name, { params: statement.params, returnType: statement.returnType, body: statement.body, scope: e.scope });
+  return ok(undefined);
+}
+
+// A call's value, as a value to store: a reference cannot be stored in a variable this way.
+export function storableValue(value: Result<Value, ProjectError>): Result<Element, ProjectError> {
+  if (!value.ok) return value;
+  if (isReference(value.value)) {
+    return err({
+      code: "type",
+      what: "a call that yields a reference cannot be assigned to a variable",
+      where: "evalStatements.ts: storableValue",
+      why: "A reference is stored by a let binding, not by an assignment, so it cannot replace a variable's value.",
+      how: "Bind the call's result with let instead.",
+    });
+  }
+  return ok(value.value);
 }
 
 // Declares the name in the current scope with the value of its initializer.
@@ -109,7 +146,11 @@ export function assignment(
     if (!index.ok) return index;
     indexes.push(index.value);
   }
-  const value: Result<Element, ProjectError> = valueNode.kind === "array" ? e.rules.array(e, valueNode) : e.rules.expr(e, valueNode);
+  const value: Result<Element, ProjectError> = valueNode.kind === "array"
+    ? e.rules.array(e, valueNode)
+    : valueNode.kind === "call"
+      ? storableValue(e.rules.call(e, valueNode.name, valueNode.args))
+      : e.rules.expr(e, valueNode);
   if (!value.ok) return value;
   // The store reports a kind mismatch first, then the checked type is applied to the stored value.
   const stored = throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value);

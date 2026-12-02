@@ -14,8 +14,14 @@ export type Typed = Ty | undefined;
 // A name in a scope: its type, and whether that type is the I32 default of an unannotated binding.
 export type Binding = { readonly type: Typed; readonly defaulted: boolean };
 
+// A function as the checker sees it: its parameter types, and its return type, which is inferred from the body when the
+// declaration does not write one. The return type is undefined when it cannot be known statically.
+export type FnSig = { readonly params: readonly Ty[]; returnType: Typed };
+
 export type Checker = {
   readonly scopes: Map<string, Binding>[];
+  // The functions declared in each scope, in step with scopes.
+  readonly fnScopes: Map<string, FnSig>[];
   readonly types: TypeMap;
   // The values that flow out of each enclosing loop or while, so a loop's type is the join of its breaks.
   readonly loops: Branch[][];
@@ -24,9 +30,24 @@ export type Checker = {
 
 export function inScope<T>(c: Checker, run: () => Result<T, ProjectError>): Result<T, ProjectError> {
   c.scopes.push(new Map());
+  c.fnScopes.push(new Map());
   const result = run();
   c.scopes.pop();
+  c.fnScopes.pop();
   return result;
+}
+
+// Declares a function in the innermost scope. Its signature is set before its body is checked, so it can call itself.
+export function bindFn(c: Checker, name: string, sig: FnSig): void {
+  c.fnScopes[c.fnScopes.length - 1]?.set(name, sig);
+}
+
+export function lookupFn(c: Checker, name: string): FnSig | undefined {
+  for (let index = c.fnScopes.length - 1; index >= 0; index--) {
+    const sig = c.fnScopes[index]?.get(name);
+    if (sig !== undefined) return sig;
+  }
+  return undefined;
 }
 
 export function lookupBinding(c: Checker, name: string): Binding | undefined {

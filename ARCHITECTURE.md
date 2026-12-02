@@ -5,15 +5,16 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 ## Definitions
 
 - **Integer**: digits with an optional, range-checked suffix (`U8` to `I64`). Values beyond 2^53-1 are BigInts, which never mix with plain integers.
-- **Type**: a suffixed literal, a `Bool`, a comparison or a typed binding gives a type. An untyped integer takes the type it meets; types never mix.
+- **Type**: a suffixed literal, `Bool`, comparison or typed binding has a type; an untyped integer takes the type it meets.
 - **Binding**: a name, a `mutable` flag and a value. An annotation is checked on every store; unannotated integers default to I32. Only `let mut` assigns.
-- **Array**: `[a, b]` has type `[T; n]`, with the length in the type; all elements share one type `T`, which an annotation may write (unannotated arrays take I32). `a[i]` reads or writes a checked element.
-- **Reference**: names a variable and reads its latest value: `&x` has type `*T`, `&mut x` has type `*mut T`, and only `*mut` permits `*y = expr;`. A Bool target may be taken and read through '*'.
-- **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains. `true` and `false` yield 1 and 0.
-- **Branches**: `if` needs a boolean condition, a required `else` and one kind for both branches. `match` takes the first case whose pattern equals its subject; cases share one kind and cover every value.
+- **Array**: `[a, b]` has type `[T; n]`, the length included; elements share one type `T` (unannotated arrays take I32). `a[i]` reads or writes a checked element.
+- **Reference**: `&x` has type `*T` and `&mut x` has type `*mut T`; only `*mut` permits `*y = expr;`. Targets may be Bool.
+- **Operators**: `!`, `&&`, `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` one kind, and nothing chains.
+- **Branches**: `if` needs a boolean condition and a required `else`, both one kind. `match` takes the first matching case; cases share one kind and cover every value.
+- **Function**: `fn NAME(p : T, ...) [: T] => value;` is visible after it in its block and may call itself. A body sees its parameters and outer bindings as they are when called. An untaken call yields a zero of its return type.
 - **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value.
 - **Block statement**: `{ statements }` at statement start has no value; elsewhere `{` is a block expression.
-- **Invariant**: every failure is a `Result` error with a category code, what, where, why and how; nothing throws.
+- **Invariant**: every failure is a `Result` error with a code, what, where, why and how; nothing throws.
 
 ## Structure
 
@@ -46,7 +47,7 @@ Each rule module reaches expression rules through entry points in its state, so 
 
 ## Security Concerns
 
-Source text is untrusted input from any caller, including text a model generated. The main risk is resource use, since there is no I/O and no user-defined function yet. Loops and whiles are the current source of unbounded work; recursion will be the next. A prompt-injected program can at most waste steps or return a wrong number.
+Source text is untrusted input from any caller, including text a model generated. The main risk is resource use, since there is no I/O. Loops, whiles and calls are the sources of unbounded work; calls are bounded by depth and steps. A prompt-injected program can at most waste steps or return a wrong number.
 
 Controls in place:
 
@@ -59,7 +60,7 @@ Controls in place:
 Controls still required:
 
 - Treatment of interpreter output as data. Tuff must never reach a file, network or tool without an explicit capability.
-- A call-depth limit of 256 and a step charged per call, once functions exist.
+- A call-depth limit of 256 and a step charged per call; a call in an untaken branch is not run, so it cannot recurse without end.
 
 ## Future Work
 
@@ -68,7 +69,6 @@ Controls still required:
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether a Bool reference should be rejected when taken, rather than when read through '*', and whether references may point at other references.
 - Move the value types in scope.ts into a values module that depends on nothing, and move the array updates into an arrays module.
-- Add functions: declarations and calls, a call-depth limit of 256, outer-variable capture rules, and reference returns checked for lifetime.
 - Enforce the layering and the no-cycle rule with lint, so these dependency directions are checked automatically.
 - Split index.test.ts by feature, so the test file stays small.
 

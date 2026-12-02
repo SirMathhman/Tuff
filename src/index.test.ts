@@ -170,6 +170,35 @@ test("interpretTuff returns a type error when if branches have different integer
   expect(result.error.code).toBe("type");
 });
 
+test('interpretTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7', () => {
+  expect(interpretTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)")).toEqual({ ok: true, value: 7 });
+});
+
+test('interpretTuff("fn fact(n : I32) : I32 => if (n == 0) 1 else n * fact(n - 1); fact(5)") => 120', () => {
+  expect(interpretTuff("fn fact(n : I32) : I32 => if (n == 0) 1 else n * fact(n - 1); fact(5)")).toEqual({ ok: true, value: 120 });
+});
+
+test("interpretTuff returns a limit error when recursion is deeper than the call limit", () => {
+  const result = interpretTuff("fn down(n : I32) : I32 => if (n == 0) 0 else down(n - 1); down(300)");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("limit");
+});
+
+test("interpretTuff returns a name error when a function is called before its declaration", () => {
+  const result = interpretTuff("let a : I32 = one(); fn one() : I32 => 1; a");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("name");
+});
+
+test("interpretTuff returns a type error when an argument does not match its parameter", () => {
+  const result = interpretTuff("fn f(x : I32) : I32 => x; f(true)");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
 test('interpretTuff("let b = true; let r = &b; *r") => 1', () => {
   expect(interpretTuff("let b = true; let r = &b; *r")).toEqual({ ok: true, value: 1 });
 });

@@ -1,8 +1,8 @@
-import type { ArrayNode, Expr, TypeMap } from "../shared/ast";
+import type { ArrayNode, Expr, TypeMap, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import type { } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
-import { newScope, type ArrayValue, type Scope } from "../shared/scope";
+import { newScope, type ArrayValue, type Scope, type Value } from "../shared/scope";
 import { type Operand } from "../shared/types";
 
 // Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
@@ -31,6 +31,8 @@ export type Evaluator = {
   loop: LoopFrame | undefined;
   // Loop passes performed so far, counted against MAX_LOOP_STEPS.
   steps: number;
+  // Calls in progress, counted against MAX_CALL_DEPTH.
+  depth: number;
   // The static types the checker found for nodes that need a run-time range check.
   readonly types: TypeMap;
   // Entry points into the expression rules, which live in evaluate.ts. Statement rules reach expressions
@@ -38,6 +40,7 @@ export type Evaluator = {
   readonly rules: {
     readonly expr: (e: Evaluator, node: Expr) => Result<Operand, ProjectError>;
     readonly array: (e: Evaluator, node: ArrayNode) => Result<ArrayValue, ProjectError>;
+    readonly call: (e: Evaluator, name: string, args: readonly ValueNode[]) => Result<Value, ProjectError>;
   };
 };
 
@@ -75,6 +78,9 @@ export function chainExited(frame: LoopFrame | undefined): boolean {
 }
 
 // Counts one loop pass against the shared budget, which every loop and while statement draws on.
+// Calls nest at most this deep, so recursion is reported as a limit error before the call stack is exhausted.
+export const MAX_CALL_DEPTH = 256;
+
 // Counts one loop pass against the budget.
 export function spendStep(e: Evaluator): Result<void, ProjectError> {
   return spendSteps(e, 1);

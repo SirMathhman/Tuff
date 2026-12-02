@@ -1,4 +1,4 @@
-import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueBlock } from "../shared/ast";
+import type { ArrayNode, Expr, FnParam, ReferenceNode, Stmt, ValueBlock, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
@@ -31,6 +31,7 @@ export function statement(p: Parser): Result<Stmt, ProjectError> {
   if (next === "{") return blockStatement(p);
   if (next === "if") return ifStatement(p);
   if (next === "while") return whileStatement(p);
+  if (next === "fn") return fnStatement(p);
   return assignment(p);
 }
 
@@ -355,7 +356,7 @@ export function startsStatement(p: Parser): boolean {
 // 'nesting' bounds the if lookahead.
 export function startsStatementAt(p: Parser, index: number, nesting: number): boolean {
   const token = p.tokens[index];
-  if (token === "let" || token === "break" || token === "while") return true;
+  if (token === "let" || token === "break" || token === "while" || token === "fn") return true;
   if (token === "{") return endsInStatement(p, index);
   // An 'if' at statement start is an if statement when its then-branch begins a statement. Otherwise it
   // is an if expression, as in 'if (true) 1 else 2'.
@@ -380,7 +381,7 @@ export function startsStatementAt(p: Parser, index: number, nesting: number): bo
 }
 
 // Parses the type after ':': a type name, a reference '*T' or '*mut T', or an array '[T; n]' of a type.
-function typeAnnotation(p: Parser, name: string, depth = 0): Result<Ty, ProjectError> {
+export function typeAnnotation(p: Parser, name: string, depth = 0): Result<Ty, ProjectError> {
   if (depth >= MAX_DEPTH) {
     return err({
       code: "limit",
@@ -423,4 +424,120 @@ function typeAnnotation(p: Parser, name: string, depth = 0): Result<Ty, ProjectE
     });
   }
   return ok(reference ? { target: typeName, mutable } : typeName);
+}
+
+// A function declaration: 'fn NAME(PARAM : TYPE, ...) [: TYPE] => VALUE;'. The name joins the block's names, and the
+// body is checked with the parameters in scope. A break inside the body cannot reach a loop around the declaration.
+export function fnStatement(p: Parser): Result<Stmt, ProjectError> {
+  advance(p);
+  const name = advance(p);
+  if (name === undefined || !isIdentifier(name)) {
+    return err({
+      code: "syntax",
+      what: `expected a function name after 'fn', found ${describeToken(name)}`,
+      where: "parseStatements.ts: fnStatement",
+      why: "A function declaration gives its name after 'fn', and the name must be an identifier that is not a keyword.",
+      how: "Write 'fn' followed by a name, e.g. fn add(a : I32, b : I32) : I32 => a + b;.",
+    });
+  }
+  const opening = advance(p);
+  if (opening !== "(") {
+    return err({
+      code: "syntax",
+      what: `expected '(' after the function name, found ${describeToken(opening)}`,
+      where: "parseStatements.ts: fnStatement",
+      why: "The parameters of a function are written in parentheses after its name.",
+      how: `Write '(' after the name, e.g. fn ${name}() => 1;.`,
+    });
+  }
+  const params: FnParam[] = [];
+  while (peek(p) !== ")") {
+    const paramName = advance(p);
+    if (paramName === undefined || !isIdentifier(paramName)) {
+      return err({
+        code: "syntax",
+        what: `expected a parameter name in ${JSON.stringify(name)}, found ${describeToken(paramName)}`,
+        where: "parseStatements.ts: fnStatement",
+        why: "Each parameter is a name followed by its type, and the name must be an identifier that is not a keyword.",
+        how: "Write each parameter as NAME : TYPE, separated by commas.",
+      });
+    }
+    if (advance(p) !== ":") {
+      return err({
+        code: "syntax",
+        what: `expected ':' after the parameter ${JSON.stringify(paramName)}`,
+        where: "parseStatements.ts: fnStatement",
+        why: "A parameter's type is written after a colon, so the name and type are unambiguous.",
+        how: "Write NAME : TYPE for the parameter.",
+      });
+    }
+    const type = typeAnnotation(p, paramName);
+    if (!type.ok) return type;
+    if (params.some((param) => param.name === paramName)) {
+      return err({
+        code: "name",
+        what: `parameter ${JSON.stringify(paramName)} is declared twice in ${JSON.stringify(name)}`,
+        where: "parseStatements.ts: fnStatement",
+        why: "Each parameter of a function has its own name, so a second parameter of the same name is ambiguous.",
+        how: "Rename one of the parameters.",
+      });
+    }
+    params.push({ name: paramName, type: type.value });
+    if (peek(p) === ",") {
+      advance(p);
+    } else if (peek(p) !== ")") {
+      return err({
+        code: "syntax",
+        what: `expected ',' or ')' after a parameter of ${JSON.stringify(name)}, found ${describeToken(peek(p))}`,
+        where: "parseStatements.ts: fnStatement",
+        why: "Parameters are separated by commas and the list ends with ')'.",
+        how: "Add ',' between parameters or ')' after the last one.",
+      });
+    }
+  }
+  advance(p);
+  let returnType: Ty | undefined;
+  if (peek(p) === ":") {
+    advance(p);
+    const parsed = typeAnnotation(p, name);
+    if (!parsed.ok) return parsed;
+    returnType = parsed.value;
+  }
+  if (advance(p) !== "=>") {
+    return err({
+      code: "syntax",
+      what: `expected '=>' before the body of ${JSON.stringify(name)}`,
+      where: "parseStatements.ts: fnStatement",
+      why: "The body of a function follows '=>', so where the signature ends is unambiguous.",
+      how: `Write '=>' and then the body, e.g. fn ${name}() => 1;.`,
+    });
+  }
+  const outerDeclared = p.declared;
+  const outerLoop = p.loop;
+  p.declared = new Set(params.map((param) => param.name));
+  p.loop = undefined;
+  const body = valueArgument(p);
+  p.declared = outerDeclared;
+  p.loop = outerLoop;
+  if (!body.ok) return body;
+  const ended = endStatement(p, name);
+  if (!ended.ok) return ended;
+  if (p.declared.has(name)) {
+    return err({
+      code: "name",
+      what: `variable ${JSON.stringify(name)} is already declared in this block`,
+      where: "parseStatements.ts: fnStatement",
+      why: "Each name may be bound only once per block, so a function cannot share its name with a variable or another function there.",
+      how: "Rename the function or the other binding.",
+    });
+  }
+  p.declared.add(name);
+  return ok({ kind: "fn", name, params, returnType, body: body.value });
+}
+
+// A value passed to a call or returned by a function: a reference, an array literal, or an expression.
+export function valueArgument(p: Parser): Result<ValueNode, ProjectError> {
+  if (peek(p) === "&") return reference(p);
+  if (peek(p) === "[") return p.rules.arrayLiteral(p);
+  return p.rules.expr(p);
 }

@@ -9,6 +9,13 @@ export type ArrayNode = { readonly kind: "array"; readonly elements: readonly (A
 // A '&' or '&mut' reference to the named variable.
 export type ReferenceNode = { readonly kind: "reference"; readonly name: string; readonly mutable: boolean };
 
+// A value written where a value is passed or returned: an array literal, a reference, or an expression. A call may
+// yield any of these, and a variable there is read as it is, so a reference variable passes its reference on.
+export type ValueNode = ArrayNode | ReferenceNode | Expr;
+
+// A parameter of a function: its name and its type.
+export type FnParam = { readonly name: string; readonly type: Ty };
+
 // One case of a match: an integer or boolean pattern, or '_' for any value, and the expression it yields.
 export type MatchCase = { readonly pattern: Operand | "_"; readonly body: Expr };
 
@@ -27,6 +34,7 @@ export type Expr =
   | { readonly kind: "if"; readonly condition: Expr; readonly then: Expr; readonly otherwise: Expr }
   | { readonly kind: "match"; readonly subject: Expr; readonly cases: readonly MatchCase[] }
   | { readonly kind: "loop"; readonly body: LoopBody }
+  | { readonly kind: "call"; readonly name: string; readonly args: readonly ValueNode[] }
   // A program that ends without its final expression. It fails when evaluated, after its statements run.
   | { readonly kind: "missing"; readonly error: ProjectError };
 
@@ -42,4 +50,5 @@ export type Stmt =
   | { readonly kind: "break"; readonly value: Expr | undefined }
   | { readonly kind: "block"; readonly statements: readonly Stmt[] }
   | { readonly kind: "if"; readonly condition: Expr; readonly then: Stmt; readonly otherwise: Stmt | undefined }
-  | { readonly kind: "while"; readonly condition: Expr; readonly body: Stmt };
+  | { readonly kind: "while"; readonly condition: Expr; readonly body: Stmt }
+  | { readonly kind: "fn"; readonly name: string; readonly params: readonly FnParam[]; readonly returnType: Ty | undefined; readonly body: ValueNode };
