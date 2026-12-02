@@ -332,7 +332,7 @@ function indexRead(e: Evaluator, name: string, indexNodes: readonly Expr[]): Res
 }
 
 // Reads the integer that the reference variable NAME points at, at the time of reading.
-function dereference(e: Evaluator, name: string): Result<number | bigint, ProjectError> {
+function dereference(e: Evaluator, name: string): Result<Operand, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) return unknownVariable(name, "evaluate.ts: dereference");
   const pointer = found.binding.value;
@@ -346,13 +346,13 @@ function dereference(e: Evaluator, name: string): Result<number | bigint, Projec
     });
   }
   const referenced = pointer.scope.bindings.get(pointer.name)?.value;
-  if (typeof referenced !== "number" && typeof referenced !== "bigint") {
+  if (referenced === undefined || typeof referenced === "object") {
     return err({
       code: "type",
       what: `cannot dereference ${JSON.stringify(name)} into a reference`,
       where: "evaluate.ts: dereference",
-      why: "The value a reference points at must be an integer to be used as one.",
-      how: "Point the reference at an integer variable.",
+      why: "The value a reference points at must be an integer or a boolean to be read through '*'.",
+      how: "Point the reference at an integer or boolean variable.",
     });
   }
   return ok(referenced);

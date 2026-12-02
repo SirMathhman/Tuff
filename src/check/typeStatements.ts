@@ -7,7 +7,7 @@ import { bindName, inScope, joinBranches, lookup, lookupBinding, typeError, type
 // The type of '&x' or '&mut x': a reference to a variable of scalar type. A reference to anything else is untyped here.
 function referenceType(c: Checker, node: ReferenceNode): Typed {
   const target = lookup(c, node.name);
-  return typeof target === "string" && target !== "Bool" ? { target, mutable: node.mutable } : undefined;
+  return typeof target === "string" ? { target, mutable: node.mutable } : undefined;
 }
 
 export function checkExprs(c: Checker, nodes: readonly Expr[]): Result<void, ProjectError> {

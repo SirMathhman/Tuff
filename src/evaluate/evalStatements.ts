@@ -144,13 +144,14 @@ export function assignThrough(e: Evaluator, name: string, value: Element): Resul
     });
   }
   const target = pointer.scope.bindings.get(pointer.name)?.value;
-  const plainOrWide = typeof value === "number" || typeof value === "bigint";
-  if (!plainOrWide || (typeof value !== typeof target && (typeof value === "bigint" || typeof target === "bigint"))) {
+  // A value is stored only through a reference of its own kind: an integer for an integer target, a boolean for a Bool.
+  const scalar = typeof value === "number" || typeof value === "bigint" || typeof value === "boolean";
+  if (!scalar || typeof value !== typeof target) {
     return err({
       code: "type",
       what: `cannot assign ${kindName(value)} through reference ${JSON.stringify(name)}`,
       where: "evalStatements.ts: assignThrough",
-      why: "A reference points at an integer variable, so only an integer of the same kind as that variable can be stored through it.",
+      why: "A reference points at an integer or boolean variable, so only a value of the same kind as that variable can be stored through it.",
       how: "Assign an integer through the reference, or assign the value to a variable of its own kind directly.",
     });
   }

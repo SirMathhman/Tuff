@@ -8,7 +8,7 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 - **Type**: a suffixed literal, a `Bool`, a comparison or a typed binding gives a type. An untyped integer takes the type it meets; types never mix.
 - **Binding**: a name, a `mutable` flag and a value. An annotation is checked on every store; unannotated integers default to I32. Only `let mut` assigns.
 - **Array**: `[a, b]` has type `[T; n]`, with the length in the type; all elements share one type `T`, which an annotation may write (unannotated arrays take I32). `a[i]` reads or writes a checked element.
-- **Reference**: names a variable and reads its latest value: `&x` has type `*T`, `&mut x` has type `*mut T`, and only `*mut` permits `*y = expr;`. Bool targets may be taken, not read.
+- **Reference**: names a variable and reads its latest value: `&x` has type `*T`, `&mut x` has type `*mut T`, and only `*mut` permits `*y = expr;`. A Bool target may be taken and read through '*'.
 - **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains. `true` and `false` yield 1 and 0.
 - **Branches**: `if` needs a boolean condition, a required `else` and one kind for both branches. `match` takes the first case whose pattern equals its subject; cases share one kind and cover every value.
 - **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value.

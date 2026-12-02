@@ -170,6 +170,18 @@ test("interpretTuff returns a type error when if branches have different integer
   expect(result.error.code).toBe("type");
 });
 
+test('interpretTuff("let b = true; let r = &b; *r") => 1', () => {
+  expect(interpretTuff("let b = true; let r = &b; *r")).toEqual({ ok: true, value: 1 });
+});
+
+test("interpretTuff returns a type error when an array mixes a boolean and an integer", () => {
+  const result = interpretTuff("let a = [true, 1]; 1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("different kinds");
+});
+
 test('interpretTuff("let mut x : U8 = 5U8; let y : *mut U8 = &mut x; *y = 7U8; x") => 7', () => {
   expect(interpretTuff("let mut x : U8 = 5U8; let y : *mut U8 = &mut x; *y = 7U8; x")).toEqual({ ok: true, value: 7 });
 });
