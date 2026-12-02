@@ -1,40 +1,100 @@
-import { err, ok, type Result } from "./result.ts";
+import { andThen, err, map, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 
+// Grammar (tokens are integers, '+', '-', '*', '(' and ')'):
+//   expr   := term (('+' | '-') term)*
+//   term   := factor ('*' factor)*
+//   factor := '-' factor | '(' expr ')' | INTEGER
 export function interpretTuff(tuffSource: string): Result<number, ProjectError> {
-  if (!/^\s*-?\d+(?:\s*[+*-]\s*\d+)*\s*$/.test(tuffSource)) {
+  const result = andThen(tokenize(tuffSource), (tokens) => parseTokens(tokens));
+  if (!result.ok) {
     return err({
       what: `Unsupported Tuff source: ${JSON.stringify(tuffSource)}`,
       where: "index.ts: interpretTuff",
-      why: "Tuff source must be integer literals joined by '+', '-' or '*', such as 1, 1 + 2 or 2 * 3 - 4, with optional whitespace.",
-      how: 'Pass a string of integers joined by "+", "-" or "*", e.g. interpretTuff("2 * 3 - 4").',
+      why: `${result.error}. Tuff source must be integers combined with '+', '-', '*' and parentheses, such as 2 + 3 or (2 + 3) * 4.`,
+      how: 'Fix the reported problem so the source uses only integers, "+", "-", "*" and balanced parentheses, e.g. interpretTuff("(2 + 3) * 4").',
     });
   }
-  return ok(evaluate(tuffSource.match(/\d+|[+*-]/g) ?? []));
+  return ok(result.value);
 }
 
-// Evaluates validated tokens with '*' binding tighter than '+' and '-'.
-// A leading '-' is a sign on the first term; every other '-' is subtraction.
-function evaluate(tokens: string[]): number {
-  let total = 0;
-  let sign = 1;
-  let i = 0;
-  if (tokens[0] === "-") {
-    sign = -1;
-    i = 1;
-  }
-  while (i < tokens.length) {
-    let product = Number(tokens[i]);
-    i++;
-    while (tokens[i] === "*") {
-      product *= Number(tokens[i + 1]);
-      i += 2;
+type Failure = string;
+
+// Splits the source into tokens; any other character is a failure.
+function tokenize(source: string): Result<string[], Failure> {
+  const tokenPattern = /\s*(\d+|[()+*-])/y;
+  const tokens: string[] = [];
+  let position = 0;
+  while (position < source.length) {
+    tokenPattern.lastIndex = position;
+    const match = tokenPattern.exec(source);
+    const token = match?.[1];
+    if (match === null || token === undefined) {
+      if (source.slice(position).trim() === "") break;
+      return err(`unexpected character ${JSON.stringify(source.slice(position).trimStart().charAt(0))}`);
     }
-    total += sign * product;
-    if (i < tokens.length) {
-      sign = tokens[i] === "+" ? 1 : -1;
-      i++;
-    }
+    tokens.push(token);
+    position = tokenPattern.lastIndex;
   }
-  return total;
+  return ok(tokens);
+}
+
+// Recursive-descent parser over validated tokens. Each rule returns a Result,
+// so a failure stops the parse and is reported to the caller.
+function parseTokens(tokens: string[]): Result<number, Failure> {
+  let position = 0;
+  const peek = (): string | undefined => tokens[position];
+  const advance = (): string | undefined => tokens[position++];
+
+  function expr(): Result<number, Failure> {
+    let left = term();
+    while (left.ok && (peek() === "+" || peek() === "-")) {
+      const operator = advance();
+      const right = term();
+      if (!right.ok) return right;
+      left = ok(operator === "+" ? left.value + right.value : left.value - right.value);
+    }
+    return left;
+  }
+
+  function term(): Result<number, Failure> {
+    let left = factor();
+    while (left.ok && peek() === "*") {
+      advance();
+      const right = factor();
+      if (!right.ok) return right;
+      left = ok(left.value * right.value);
+    }
+    return left;
+  }
+
+  function factor(): Result<number, Failure> {
+    const token = advance();
+    if (token === undefined) {
+      return err("unexpected end of source, expected an integer, '-' or '('");
+    }
+    if (token === "-") {
+      return map(factor(), (value) => -value);
+    }
+    if (token === "(") {
+      const inner = expr();
+      if (!inner.ok) return inner;
+      if (advance() !== ")") {
+        return err("missing ')' to close '('");
+      }
+      return inner;
+    }
+    if (/^\d+$/.test(token)) {
+      return ok(Number(token));
+    }
+    return err(`unexpected token ${JSON.stringify(token)}, expected an integer, '-' or '('`);
+  }
+
+  const result = expr();
+  if (!result.ok) return result;
+  const trailing = peek();
+  if (trailing !== undefined) {
+    return err(`unexpected token ${JSON.stringify(trailing)} after the end of the expression`);
+  }
+  return result;
 }

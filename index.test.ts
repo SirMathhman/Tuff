@@ -21,6 +21,10 @@ test('interpretTuff("2 + 3 * 4") => 14', () => {
   expect(interpretTuff("2 + 3 * 4")).toEqual({ ok: true, value: 14 });
 });
 
+test('interpretTuff("(2 + 3) * 4") => 20', () => {
+  expect(interpretTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
+});
+
 test("interpretTuff returns an error with what, where, why and how for unsupported source", () => {
   const result = interpretTuff("abc");
   expect(result.ok).toBe(false);
