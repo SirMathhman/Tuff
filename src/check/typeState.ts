@@ -2,7 +2,7 @@ import type { ArrayNode, Expr, TypeMap } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { integerFits } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
-import { sameTy, tyText, type Ty, type TypeName } from "../shared/types";
+import { isArrayType, sameTy, tyText, type Ty, type TypeName } from "../shared/types";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 export type Typed = Ty | undefined;
@@ -71,10 +71,37 @@ export function checkLiteralFits(node: Expr | ArrayNode, type: TypeName): Result
 }
 
 
+// The kind of a value the checker can name: a boolean, an integer, an array or a reference. An untyped integer literal
+// is an integer; any other untyped value has no known kind.
+function knownKind(branch: Branch): string | undefined {
+  if (branch.type === undefined) {
+    return branch.node.kind === "literal" && typeof branch.node.value !== "boolean" ? "an integer" : undefined;
+  }
+  const ty = branch.type;
+  if (typeof ty === "string") return ty === "Bool" ? "a boolean" : "an integer";
+  return isArrayType(ty) ? "an array" : "a reference";
+}
+
 // Joins values that all flow into one result, such as the branches of an if or the breaks of a loop. Two different
 // scalar types are an error. A Bool, an array or a reference mixed with another type is left to the run time, and
 // an untyped branch adopts the common type once its literal (if any) is checked against it.
 export function joinBranches(branches: readonly Branch[], what: string): Result<Typed, ProjectError> {
+  let firstKind: string | undefined;
+  for (const branch of branches) {
+    const kind = knownKind(branch);
+    if (kind === undefined) continue;
+    if (firstKind === undefined) {
+      firstKind = kind;
+    } else if (kind !== firstKind) {
+      return err({
+        code: "type",
+        what: `the ${what} have different kinds: ${firstKind} and ${kind}`,
+        where: "typeState.ts: joinBranches",
+        why: "A boolean, an integer, an array and a reference are different kinds, so they cannot share one result.",
+        how: "Make every value the same kind.",
+      });
+    }
+  }
   let common: Ty | undefined;
   for (const branch of branches) {
     if (branch.type === undefined) continue;
