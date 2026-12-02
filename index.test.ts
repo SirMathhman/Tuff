@@ -111,3 +111,10 @@ test("interpretTuff rejects invalid let declarations and undeclared names", () =
   expect(interpretTuff("{ let x 1; x }").ok).toBe(false);
   expect(interpretTuff("{ let x = 1 x }").ok).toBe(false);
 });
+
+test("interpretTuff names the undeclared identifier and rejects reassignment", () => {
+  const undeclared = interpretTuff("{ y }");
+  expect(undeclared.ok).toBe(false);
+  if (!undeclared.ok) expect(undeclared.error.message).toContain('"y"');
+  expect(interpretTuff("{ let x = 1; x = 2; x }").ok).toBe(false);
+});

@@ -4,24 +4,34 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 ## Definitions
 
+### Terms
+
 - **Source**: Tuff program text, always an untrusted string.
-- **Group**: a parenthesized `( ... )` or braced `{ ... }` sub-expression. Each opener closes only with its matching closer, and a mismatched closer is an error.
+- **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block.
+- **Block**: a braced group holding zero or more `let` declarations followed by one final expression, which gives the block its value.
+- **Scope**: the names declared by one block. A nested block sees the names of enclosing blocks and may shadow them.
 - **Interpreter**: the pure function from source to an outcome. It performs no I/O.
 - **Outcome**: a `Result` whose success value is an exit code and whose failure value is a structured error.
 - **Exit code**: a safe integer (`Number.isSafeInteger`) result of a program. Negative values are allowed. Mapping to the operating system's status range is the CLI's job, not the interpreter's.
 - **Structured error**: a discriminated union with a `kind` tag, a source `position`, a `message` that says what failed and why, and a `fix` that says how the source can be changed to resolve it.
-- **Invariant**: the interpreter never throws. Every failure is a returned `Err`.
-- **Invariant**: every structured error has all four parts (kind, position, message, fix), and its message names the context, such as the offending token or operands.
-- **Invariant**: an exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
-- **Invariant**: the core has no dependency on Bun, the filesystem, or the process environment.
+
+### Invariants
+
+- The interpreter never throws. Every failure is a returned `Err`.
+- Every structured error has all four parts (kind, position, message, fix), and its message names the context, such as the offending token or operands.
+- An exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
+- Each group opener closes only with its matching closer. A mismatched closer is an error.
+- A name is bound once per block, is never reassigned, and must be declared before it is used.
+- `let` appears only inside a block. A block must end with an expression, so a block without a value is an error.
+- The core has no dependency on Bun, the filesystem, or the process environment.
 
 ## Structure
 
 The layers form a strict, acyclic dependency direction:
 
 - `core/`: types (`Result`, error union) and the pure constructors that build them. Imports nothing from the project.
-- `lexer/`: turns source text into tokens. Depends on `core/`. A parser that builds an AST is not written yet.
-- `evaluator/`: evaluates tokens to an exit code. Depends on `core/` and the lexer's token types.
+- `lexer/`: turns source text into tokens, including names, `let`, `=` and `;`. Depends on `core/`. A parser that builds an AST is not written yet.
+- `evaluator/`: evaluates tokens to an exit code in a single pass, tracking a stack of block scopes as it goes. `evaluate.ts` parses expressions, `block.ts` parses blocks and `let` declarations, and `cursor.ts` holds the shared read position and scopes. `block.ts` receives the expression parser as a parameter, so the files stay acyclic. Depends on `core/` and the lexer's token types. There is no AST.
 - `interpreter.ts`: composes lexer and evaluator into `interpretTuff(source: string): Result<number, TuffError>`, where the success value is an exit code.
 - `index.ts`: package entry point that re-exports the interpreter. No CLI exists yet; a future `cli/` would map results to process exit codes and stderr output.
 
@@ -31,13 +41,15 @@ Tests live beside the module they cover, for example `interpreter.test.ts`. Each
 
 - Integer literals and arithmetic outside the safe integer range return `overflow`, but the evaluator still uses JavaScript numbers, so the result is exact only within 2^53.
 - No architecture-level tests exist for the dependency direction. Circular imports can appear unnoticed as the project grows.
-- The evaluator's `term` and `expression` call each other recursively, and `operand` receives the expression parser as a parameter. Group nesting, counting parentheses and braces together, is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
+- Expression parsing in `evaluator/evaluate.ts` and block parsing in `evaluator/block.ts` call each other recursively. Group nesting, counting parentheses and braces together, is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
+- Names have no length limit, and error messages echo them, so one long name can produce a long message.
+- A block's scope is not popped when its parse fails. The failure ends the whole parse, so this is harmless today, but it must be fixed before any error recovery is added.
 
 ## Security Concerns
 
 - **Untrusted input**: source text may come from a file, a command argument, or later from a network client or model. Treat all of it as hostile.
-- **Resource exhaustion**: a future evaluator must bound loop iterations, recursion depth, and memory. Missing: none are implemented yet.
-- **Data exposure**: error messages must not echo unbounded source or environment values. Missing: message length is not capped.
+- **Resource exhaustion**: a future evaluator must bound loop iterations, recursion depth, and memory. Missing: no loop exists yet, and declarations are bounded only by source length.
+- **Data exposure**: error messages must not echo unbounded source or environment values. Missing: message length is not capped, and echoed names are not truncated.
 - **State changes**: the interpreter must not perform I/O. Any future effect (file write, network call) must go through an explicit capability passed in by the CLI, never a global. Missing: no capability model exists.
 - **Prompt injection**: if a model generates Tuff source, the source is data to be parsed, never instructions to the CLI. Missing: no such path exists yet, and the boundary must be documented when it does.
 

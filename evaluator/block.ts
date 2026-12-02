@@ -1,0 +1,104 @@
+import { type Result } from "../core/result.ts";
+import { invalidSource, type TuffError } from "../core/tuff-error.ts";
+import { isCloser, type Cursor, type Scope } from "./cursor.ts";
+
+/** Parses one expression. Passed in so block does not import the expression parser. */
+export type ParseExpression = (cursor: Cursor) => Result<number, TuffError>;
+
+/**
+ * Parses one let declaration and binds its name in the block's scope.
+ * @param cursor The read position, at the let keyword.
+ * @param scope The block's scope, which receives the name.
+ * @param parseExpression Parses the declared value.
+ * @returns Ok when the declaration is valid, or Err describing the failure.
+ */
+function declaration(cursor: Cursor, scope: Scope, parseExpression: ParseExpression): Result<null, TuffError> {
+  cursor.index++;
+  const nameToken = cursor.tokens[cursor.index];
+
+  if (nameToken?.kind !== "identifier") {
+    return invalidSource(
+      nameToken?.position ?? cursor.sourceLength,
+      'Expected a name after "let", but found an operator, a number, a bracket, or the end of the source.',
+      'Write a name made of letters, digits and underscores, not starting with a digit, between "let" and "=".',
+    );
+  }
+
+  if (scope.has(nameToken.name)) {
+    return invalidSource(
+      nameToken.position,
+      `Name "${nameToken.name}" is already declared in this block.`,
+      "Rename one of the declarations, or remove the duplicate.",
+    );
+  }
+
+  cursor.index++;
+  const equals = cursor.tokens[cursor.index];
+
+  if (equals?.kind !== "equals") {
+    return invalidSource(
+      equals?.position ?? cursor.sourceLength,
+      `Expected "=" after the name "${nameToken.name}".`,
+      `Write "=" and a value after the name, such as let ${nameToken.name} = 1;.`,
+    );
+  }
+
+  cursor.index++;
+  const value = parseExpression(cursor);
+  if (!value.ok) return value;
+
+  const semicolon = cursor.tokens[cursor.index];
+
+  if (semicolon?.kind !== "semicolon") {
+    return invalidSource(
+      semicolon?.position ?? cursor.sourceLength,
+      `Expected ";" after the value of "${nameToken.name}".`,
+      `End the declaration with ";", such as let ${nameToken.name} = 1;.`,
+    );
+  }
+
+  cursor.index++;
+  scope.set(nameToken.name, value.value);
+  return { ok: true, value: null };
+}
+
+/**
+ * Parses a braced block: zero or more let declarations, then a final expression that gives the block its value.
+ * @param cursor The read position, just past the opening brace.
+ * @param parseExpression Parses declared values and the final expression.
+ * @returns Ok with the final expression's value, or Err describing the failure.
+ */
+export function block(cursor: Cursor, parseExpression: ParseExpression): Result<number, TuffError> {
+  const scope: Scope = new Map();
+  cursor.scopes.push(scope);
+
+  while (cursor.tokens[cursor.index]?.kind === "let") {
+    const declared = declaration(cursor, scope, parseExpression);
+    if (!declared.ok) return declared;
+  }
+
+  const next = cursor.tokens[cursor.index];
+
+  if (isCloser(next, "}")) {
+    return invalidSource(
+      next?.position ?? cursor.sourceLength,
+      "This block ends without a final expression, so it has no value.",
+      "Add an expression as the block's last item, such as a number or a name declared with let.",
+    );
+  }
+
+  const result = parseExpression(cursor);
+  if (!result.ok) return result;
+  cursor.scopes.pop();
+
+  const after = cursor.tokens[cursor.index];
+
+  if (after?.kind === "semicolon") {
+    return invalidSource(
+      after.position,
+      'A block allows only let declarations before its final expression, so ";" cannot follow an expression here.',
+      'Remove the expression, or declare it with "let name = ...;".',
+    );
+  }
+  return result;
+}
