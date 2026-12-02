@@ -1,6 +1,6 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueBlock } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { isTypeName, type TypeName } from "../shared/operations";
+import { isTypeName, type Ty } from "../shared/operations";
 import { advance, MAX_DEPTH, peek, type Parser } from "./parseState";
 import { err, ok, type Result } from "../shared/result";
 import { describeToken, isIdentifier } from "../tokenize/tokenize";
@@ -47,20 +47,12 @@ export function binding(p: Parser): Result<Stmt, ProjectError> {
       how: "Write 'let' followed by a name such as x, e.g. let x = 2;.",
     });
   }
-  let annotation: TypeName | undefined;
+  let annotation: Ty | undefined;
   if (peek(p) === ":") {
     advance(p);
-    const typeName = advance(p);
-    if (typeName === undefined || !isTypeName(typeName)) {
-      return err({
-        code: "syntax",
-        what: `expected a type after ':', found ${describeToken(typeName)}`,
-        where: "parseStatements.ts: binding",
-        why: "A type annotation names one of U8, U16, U32, U64, I8, I16, I32, I64 or Bool.",
-        how: `Write one of those names after ':', e.g. let ${name} : U8 = 1;.`,
-      });
-    }
-    annotation = typeName;
+    const parsed = typeAnnotation(p, name);
+    if (!parsed.ok) return parsed;
+    annotation = parsed.value;
   }
   const equals = advance(p);
   if (equals !== "=") {
@@ -384,4 +376,23 @@ export function startsStatementAt(p: Parser, index: number, nesting: number): bo
     next = close + 1;
   }
   return p.tokens[next] === "=";
+}
+
+// Parses the type after ':': a type name, or '*' or '*mut' before a type name for a reference.
+function typeAnnotation(p: Parser, name: string): Result<Ty, ProjectError> {
+  const reference = peek(p) === "*";
+  if (reference) advance(p);
+  const mutable = reference && peek(p) === "mut";
+  if (mutable) advance(p);
+  const typeName = advance(p);
+  if (typeName === undefined || !isTypeName(typeName)) {
+    return err({
+      code: "syntax",
+      what: `expected a type after ':', found ${describeToken(typeName)}`,
+      where: "parseStatements.ts: binding",
+      why: "A type annotation names one of U8, U16, U32, U64, I8, I16, I32, I64 or Bool, or a reference to one of them written *T or *mut T.",
+      how: `Write one of those names after ':', e.g. let ${name} : *mut U8 = &mut x;.`,
+    });
+  }
+  return ok(reference ? { target: typeName, mutable } : typeName);
 }

@@ -128,6 +128,26 @@ test("interpretTuff returns a limit error when the source is longer than the cap
   expect(result.error.code).toBe("limit");
 });
 
+test('interpretTuff("let mut x : U8 = 5U8; let y : *mut U8 = &mut x; *y = 7U8; x") => 7', () => {
+  expect(interpretTuff("let mut x : U8 = 5U8; let y : *mut U8 = &mut x; *y = 7U8; x")).toEqual({ ok: true, value: 7 });
+});
+
+test("interpretTuff returns a type error when writing through a shared reference", () => {
+  const result = interpretTuff("let x : U8 = 1U8; let y : *U8 = &x; *y = 2U8; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("cannot assign through immutable reference");
+});
+
+test("interpretTuff returns a range error when an unannotated integer does not fit I32", () => {
+  const result = interpretTuff("let x = 3000000000; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("range");
+  expect(result.error.what).toContain("does not fit in I32");
+});
+
 test('interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }") => 10', () => {
   expect(interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }")).toEqual({ ok: true, value: 10 });
 });

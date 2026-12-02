@@ -1,7 +1,7 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { chainExited, inScope, spendStep, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
-import { checkType, kindName, replaceElement, replaceWhole, type Operand, type TypeName } from "../shared/operations";
+import { checkType, kindName, replaceElement, replaceWhole, type Operand, type Ty, type TypeName } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
 import { findBinding, isArrayValue, isReference, type Element, type Reference, type Value } from "../shared/scope";
 
@@ -16,7 +16,7 @@ export function runStatements(e: Evaluator, statements: readonly Stmt[]): Result
 export function runStatement(e: Evaluator, statement: Stmt): Result<void, ProjectError> {
   switch (statement.kind) {
     case "let":
-      return binding(e, statement.name, statement.mutable, statement.annotation, statement.init);
+      return binding(e, statement.name, statement.mutable, statement.annotation, statement.init, e.types.get(statement));
     case "assign":
       return assignment(e, statement.name, statement.throughReference, statement.indexes, statement.value, e.types.get(statement));
     case "break":
@@ -34,13 +34,20 @@ export function binding(
   e: Evaluator,
   name: string,
   mutable: boolean,
-  annotation: TypeName | undefined,
+  annotation: Ty | undefined,
   init: ArrayNode | ReferenceNode | Expr,
+  defaulted: TypeName | undefined,
 ): Result<void, ProjectError> {
   const value = initialValue(e, init);
   if (!value.ok) return value;
   if (annotation !== undefined) {
     const fit = checkType(value.value, annotation, "evalStatements.ts: binding");
+    if (!fit.ok) return fit;
+  }
+  // An unannotated binding defaults to I32 only when it holds an integer; a boolean from an untyped expression passes.
+  const integer = typeof value.value === "number" || typeof value.value === "bigint";
+  if (annotation === undefined && defaulted !== undefined && integer) {
+    const fit = checkType(value.value, defaulted, "evalStatements.ts: binding");
     if (!fit.ok) return fit;
   }
   e.scope.bindings.set(name, { value: value.value, mutable });
@@ -104,11 +111,14 @@ export function assignment(
   }
   const value: Result<Element, ProjectError> = valueNode.kind === "array" ? e.rules.array(e, valueNode) : e.rules.expr(e, valueNode);
   if (!value.ok) return value;
+  // The store reports a kind mismatch first, then the checked type is applied to the stored value.
+  const stored = throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value);
+  if (!stored.ok) return stored;
   if (target !== undefined) {
     const fit = checkType(value.value, target, "evalStatements.ts: assignment");
     if (!fit.ok) return fit;
   }
-  return throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value);
+  return ok(undefined);
 }
 
 export function assignThrough(e: Evaluator, name: string, value: Element): Result<void, ProjectError> {

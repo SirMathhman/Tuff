@@ -12,6 +12,18 @@ export const TYPE_NAMES = ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64",
 export type TypeName = (typeof TYPE_NAMES)[number];
 export const isTypeName = (text: string): text is TypeName => (TYPE_NAMES as readonly string[]).includes(text);
 
+// A reference type: '*T' for a shared reference, '*mut T' for a mutable one. Its target is a scalar type.
+export type RefType = { readonly target: TypeName; readonly mutable: boolean };
+// Any static type: a scalar name, or a reference type.
+export type Ty = TypeName | RefType;
+
+export const tyText = (ty: Ty): string => (typeof ty === "string" ? ty : `*${ty.mutable ? "mut " : ""}${ty.target}`);
+
+export const sameTy = (a: Ty, b: Ty): boolean => {
+  if (typeof a === "string" || typeof b === "string") return a === b;
+  return a.target === b.target && a.mutable === b.mutable;
+};
+
 // The literal suffixes and the range each one allows. Unsigned suffixes start at 0.
 const SUFFIX_RANGES: Readonly<Record<string, readonly [bigint, bigint]>> = {
   U8: [0n, 2n ** 8n - 1n],
@@ -346,7 +358,17 @@ export function integerFits(value: Integer, suffix: string): boolean {
 }
 
 // A value stored in a variable of the given type: a Bool takes a boolean, and an integer type takes an integer in its range.
-export function checkType(value: Value, type: TypeName, where: string): Result<void, ProjectError> {
+export function checkType(value: Value, type: Ty, where: string): Result<void, ProjectError> {
+  if (typeof type !== "string") {
+    if (isReference(value) && value.mutable === type.mutable) return ok(undefined);
+    return err({
+      code: "type",
+      what: `cannot store ${kindName(value)} in a ${tyText(type)}`,
+      where,
+      why: "A reference variable holds a reference of its declared mutability, so a value of another kind or mutability cannot be stored in it.",
+      how: "Store a reference with the same type, '&' for '*T' and '&mut' for '*mut T'.",
+    });
+  }
   if (type === "Bool") {
     if (typeof value === "boolean") return ok(undefined);
     return err({

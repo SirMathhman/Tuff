@@ -1,7 +1,7 @@
 // The syntax tree that parse.ts builds and evaluate.ts runs. Nodes hold no values: whether a name is
 // bound, or which kind a value has, is decided when the tree is evaluated.
 import type { ProjectError } from "./errors";
-import type { Operand, TypeName } from "./operations";
+import type { Operand, Ty, TypeName } from "./operations";
 
 // An array literal. Each element is an expression or a nested array literal.
 export type ArrayNode = { readonly kind: "array"; readonly elements: readonly (ArrayNode | Expr)[] };
@@ -37,7 +37,7 @@ export type ValueBlock = { readonly statements: readonly Stmt[]; readonly result
 export type LoopBody = { readonly statements: readonly Stmt[]; readonly trailing: Expr | undefined };
 
 export type Stmt =
-  | { readonly kind: "let"; readonly name: string; readonly mutable: boolean; readonly annotation: TypeName | undefined; readonly init: ArrayNode | ReferenceNode | Expr }
+  | { readonly kind: "let"; readonly name: string; readonly mutable: boolean; readonly annotation: Ty | undefined; readonly init: ArrayNode | ReferenceNode | Expr }
   | { readonly kind: "assign"; readonly name: string; readonly throughReference: boolean; readonly indexes: readonly Expr[]; readonly value: ArrayNode | Expr }
   | { readonly kind: "break"; readonly value: Expr | undefined }
   | { readonly kind: "block"; readonly statements: readonly Stmt[] }

@@ -6,9 +6,9 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 - **Integer**: digits with an optional suffix (`U8` to `I64`) that range-checks the literal. Values beyond 2^53-1 are BigInts, which never mix with plain integers.
 - **Type**: a typed value comes from a suffixed literal, a `Bool`, a comparison or a typed binding. An untyped integer takes the type it meets; different types never combine.
-- **Binding**: a name, a `mutable` flag, a kind and an optional type (`let x : U8 = ...`) that every stored value must fit. Only `let mut` is assignable.
+- **Binding**: a name, a `mutable` flag, a kind and an optional type (`let x : U8 = ...`) that every stored value must fit. An unannotated integer binding defaults to I32. Only `let mut` is assignable.
 - **Array**: `[a, b]` has a static size and one element kind, and may nest; `a[i]` reads or writes a checked element.
-- **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
+- **Reference**: names a variable and reads its latest value. `&x` has type `*T` and `&mut x` has type `*mut T`; `*mut` permits `*y = expr;`. Only integers are targets.
 - **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains. `true` and `false` yield 1 and 0 as results.
 - **Branches**: an `if` expression needs a boolean condition, a required `else` and one kind for both branches. `match` takes the first case whose pattern equals its subject; cases share one kind and must cover every value.
 - **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value.

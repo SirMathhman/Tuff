@@ -44,6 +44,8 @@ function checkLiteralFits(node: Expr, type: TypeName): Result<void, ProjectError
 // Joins the types of the two operands of an operator. Two different types are an error, and an untyped operand
 // adopts the type of the other one, after its literal (if any) is checked against that type.
 function joinOperands(leftNode: Expr, left: Typed, rightNode: Expr, right: Typed, operator: string): Result<Typed, ProjectError> {
+  // A reference takes no arithmetic or comparison; the evaluator reports that when it runs.
+  if (typeof left === "object" || typeof right === "object") return ok(undefined);
   // A Bool meets no integer here; the evaluator reports that kind mismatch when it runs the operation.
   if (left === "Bool" || right === "Bool") return ok(undefined);
   if (left !== undefined && right !== undefined) {
@@ -86,13 +88,15 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
       const indexes = checkExprs(c, node.indexes);
       return indexes.ok ? ok(undefined) : indexes;
     }
-    case "dereference":
-      return ok(undefined);
+    case "dereference": {
+      const pointer = lookup(c, node.name);
+      return ok(typeof pointer === "object" ? pointer.target : undefined);
+    }
     case "unary": {
       const operand = checkExpr(c, node.operand);
       if (!operand.ok) return operand;
       if (node.operator === "!") return ok("Bool");
-      if (operand.value === undefined || operand.value === "Bool") return ok(undefined);
+      if (operand.value === undefined || typeof operand.value === "object" || operand.value === "Bool") return ok(undefined);
       c.types.set(node, operand.value);
       return ok(operand.value);
     }
@@ -104,7 +108,7 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
       const joined = joinOperands(node.left, left.value, node.right, right.value, node.operator);
       if (!joined.ok) return joined;
       if (COMPARISON_OPERATORS.has(node.operator)) return ok("Bool");
-      if (joined.value === undefined || joined.value === "Bool") return ok(undefined);
+      if (joined.value === undefined || typeof joined.value === "object" || joined.value === "Bool") return ok(undefined);
       c.types.set(node, joined.value);
       return ok(joined.value);
     }
@@ -130,7 +134,7 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
       if (!subject.ok) return subject;
       for (const branch of node.cases) {
         if (branch.pattern !== "_" && typeof branch.pattern !== "boolean") {
-          const fits = checkValueFits(branch.pattern, subject.value, "typecheck.ts: checkExpr");
+          const fits = checkValueFits(branch.pattern, typeof subject.value === "string" ? subject.value : undefined, "typecheck.ts: checkExpr");
           if (!fits.ok) return fits;
         }
         const body = checkExpr(c, branch.body);
