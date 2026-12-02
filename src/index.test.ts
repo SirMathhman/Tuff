@@ -205,8 +205,35 @@ test('interpretTuff("fn get() => 100; this.get()") => 100', () => {
   expect(interpretTuff("fn get() => 100; this.get()")).toEqual({ ok: true, value: 100 });
 });
 
-test('interpretTuff("fn get() => 100; this.get") is an error', () => {
-  expect(interpretTuff("fn get() => 100; this.get").ok).toBe(false);
+test('interpretTuff("fn get() => 100; this.get") is a name error that tells the user to call the function', () => {
+  const result = interpretTuff("fn get() => 100; this.get");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("name");
+  expect(result.error.how).not.toContain("let");
+});
+
+test('interpretTuff("fn get() => 100; get") is a name error for a function read as a variable', () => {
+  const result = interpretTuff("fn get() => 100; get");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("name");
+  expect(result.error.what).toContain("is a function");
+});
+
+test('interpretTuff("fn f(a : I32) => a; this.f") is a name error', () => {
+  const result = interpretTuff("fn f(a : I32) => a; this.f");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("name");
+});
+
+test('interpretTuff("let x = 1; this.x()") is a name error that reports an unknown function', () => {
+  const result = interpretTuff("let x = 1; this.x()");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("name");
+  expect(result.error.what).toContain("unknown function");
 });
 
 test("interpretTuff assigns a whole struct from a literal", () => {
