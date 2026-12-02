@@ -1051,7 +1051,7 @@ function replaceWhole(name: string, current: Value, value: Element): Result<Valu
     if (!isArrayValue(value) || !sameShape(current, value)) {
       return err({
         what: isArrayValue(value)
-          ? `cannot assign an array of another shape to array ${JSON.stringify(name)}`
+          ? `cannot assign an array to array ${JSON.stringify(name)} of another shape`
           : `cannot assign ${kindName(value)} to array ${JSON.stringify(name)}`,
         where: "parse.ts: assignVariable",
         why: "An array keeps its size and element kinds, so it can be replaced only by an array with the same shape.",
