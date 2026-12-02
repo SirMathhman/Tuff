@@ -303,6 +303,14 @@ test("interpretTuff rejects a member that writes a binding outside itself", () =
   expect(result.error.code).toBe("type");
 });
 
+test('interpretTuff("fn Outer() : Outer => { let x = 1; Outer.this } Outer().x") => 1', () => {
+  expect(interpretTuff("fn Outer() : Outer => { let x = 1; Outer.this } Outer().x")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("fn Outer() : Outer => { let x = 3; fn Inner() => Outer.this; this } Outer().x") => 3', () => {
+  expect(interpretTuff("fn Outer() : Outer => { let x = 3; fn Inner() => Outer.this; this } Outer().x")).toEqual({ ok: true, value: 3 });
+});
+
 test("interpretTuff assigns a whole struct from a literal", () => {
   expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
 });

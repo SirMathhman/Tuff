@@ -14,7 +14,7 @@ Errors are `Result` values: a code, what, where, why and how.
 - **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, and sees enclosing bindings at call time. Return type NAME is the struct the body's `this` builds.
 - **Loops**: `loop` ends with `break value;`; breaks share a kind. `while` yields no value.
 - **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs hold values, never references.
-- **This**: a bare `this` is a struct of its block's bindings, named after its function; the block's functions are members that may read the block but not write it, called as `value.NAME(ARGS)`. `this.NAME` is a plain `NAME`.
+- **This**: a bare `this` is a struct of its block's bindings, named after its function, with the block's functions as members called as `value.NAME(ARGS)`. `NAME.this` is NAME's body struct, inside NAME's body. `this.NAME` is a plain `NAME`.
 - **Block statement**: `{ statements }` is a statement at statement start, and an expression elsewhere.
 
 ## Structure

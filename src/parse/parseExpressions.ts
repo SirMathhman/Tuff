@@ -224,6 +224,11 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
   }
   if (token === "this") return thisPath(p);
   if (isIdentifier(token)) {
+    if (peek(p) === "." && p.tokens[p.position + 1] === "this") {
+      advance(p);
+      advance(p);
+      return ok({ kind: "outerThis", name: token });
+    }
     if (peek(p) === "[") return indexExpression(p, token);
     if (peek(p) === "(") return callExpression(p, token);
     if (peek(p) === "{") return structLiteral(p, token);

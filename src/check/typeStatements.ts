@@ -255,7 +255,8 @@ function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<v
   }
   const sig: FnSig = { params, returnType: annotation };
   bindFn(c, statement.name, sig);
-  const frame: FnFrame = { name: statement.name, namesItself, struct: undefined, depth: c.scopes.length, sig };
+  const depth = c.scopes.length;
+  const frame: FnFrame = { name: statement.name, namesItself, struct: undefined, depth, bodyScope: depth + (statement.body.kind === "block" ? 1 : 0), sig };
   const checkBody = (): Result<Typed, ProjectError> => {
     c.fnFrames.push(frame);
     const result = inScope(c, (): Result<Typed, ProjectError> => {

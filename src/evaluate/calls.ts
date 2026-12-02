@@ -111,6 +111,7 @@ function callValues(e: Evaluator, name: string, fn: FunctionDef, values: Value[]
   const step = spendStep(e);
   if (!step.ok) return step;
   const callScope = newScope(fn.scope);
+  callScope.owner = { name, block: fn.body.kind === "block" };
   for (let index = 0; index < values.length; index++) {
     const param = fn.params[index];
     const value = values[index];

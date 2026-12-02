@@ -22,7 +22,8 @@ export type { FnSig } from "../shared/types";
 // A function whose body is being checked. When its return type names it, the struct is the one its first 'this' builds,
 // and every later 'this' in the body must have the same fields.
 // 'depth' is the number of scopes that enclose the body, so a scope below it is outside the function.
-export type FnFrame = { readonly name: string; readonly namesItself: boolean; struct: StructType | undefined; readonly depth: number; readonly sig: FnSig };
+// 'bodyScope' is the scope of the body's block, or of the parameters when the body is not a block, which 'NAME.this' names.
+export type FnFrame = { readonly name: string; readonly namesItself: boolean; struct: StructType | undefined; readonly depth: number; readonly bodyScope: number; readonly sig: FnSig };
 
 // Records that the innermost function writes the scope at 'index', when that scope is outside the function's body.
 export function noteOuterWrite(c: Checker, index: number): void {

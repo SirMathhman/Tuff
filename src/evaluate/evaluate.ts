@@ -19,6 +19,7 @@ import {
     newScope,
     type ArrayValue,
     type Element,
+    type Scope,
     type Value
 } from "../shared/scope";
 import { walkFields } from "../shared/fields";
@@ -113,7 +114,8 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
     }
     case "field":
     case "structLiteral":
-    case "this": {
+    case "this":
+    case "outerThis": {
       const value = e.rules.struct(e, node);
       if (!value.ok) return value;
       if (typeof value.value === "object") {
@@ -435,7 +437,8 @@ function structValueOf(e: Evaluator, node: ValueNode): Result<Value, ProjectErro
   if (node.kind === "variable") return readField(e, node.name, []);
   if (node.kind === "field") return readField(e, node.name, node.fields);
   if (node.kind === "structLiteral") return buildStruct(e, node.name, node.fields);
-  if (node.kind === "this") return thisValue(e, node);
+  if (node.kind === "this") return thisValue(e, node, e.scope);
+  if (node.kind === "outerThis") return outerThisValue(e, node, node.name);
   if (node.kind === "methodCall") return methodCallValue(e, node);
   if (node.kind === "if") {
     // An if is checked against its recorded type like any other arithmetic or if result, so its struct is checked too.
@@ -495,7 +498,7 @@ function walkValueFields(start: Value, fields: readonly string[]): Result<Value,
 
 // A bare 'this': a struct of the bindings of the current block, typed as the checker recorded. Each binding must hold the
 // type recorded for it, which the checker has already established, so a mismatch is reported here as a type error.
-function thisValue(e: Evaluator, node: Expr): Result<Value, ProjectError> {
+function thisValue(e: Evaluator, node: Expr, block: Scope): Result<Value, ProjectError> {
   const type = e.types.get(node);
   if (type === undefined || !isStructType(type)) {
     return err({
@@ -508,11 +511,11 @@ function thisValue(e: Evaluator, node: Expr): Result<Value, ProjectError> {
   }
   const values: Record<string, Value> = {};
   for (const field of type.fields) {
-    const binding = e.scope.bindings.get(field.name);
+    const binding = block.bindings.get(field.name);
     if (binding === undefined) {
       return err({
         code: "name",
-        what: `the binding ${JSON.stringify(field.name)} of 'this' is not in the current block`,
+        what: `the binding ${JSON.stringify(field.name)} of 'this' is not in the block`,
         where: "evaluate.ts: thisValue",
         why: "A bare 'this' holds the bindings declared in its block before it, so each one must be in scope.",
         how: "Check the program before evaluating it.",
@@ -522,7 +525,26 @@ function thisValue(e: Evaluator, node: Expr): Result<Value, ProjectError> {
     if (!fit.ok) return fit;
     values[field.name] = binding.value;
   }
-  return ok({ type, values, block: e.scope });
+  return ok({ type, values, block });
+}
+
+// 'NAME.this': the struct of the body of the function NAME, found as the scope of the innermost call of NAME that encloses
+// this point. A block body is the scope directly inside the call's parameter scope; otherwise the body is that scope.
+function outerThisValue(e: Evaluator, node: Expr, name: string): Result<Value, ProjectError> {
+  let previous: Scope | undefined;
+  for (let scope: Scope | undefined = e.scope; scope !== undefined; scope = scope.parent) {
+    if (scope.owner?.name === name) {
+      return thisValue(e, node, scope.owner.block ? (previous ?? scope) : scope);
+    }
+    previous = scope;
+  }
+  return err({
+    code: "name",
+    what: `'${name}.this' is used outside the body of ${name}`,
+    where: "evaluate.ts: outerThisValue",
+    why: "'NAME.this' names the struct of the body of the function NAME, so it is valid only inside that body.",
+    how: "Use 'NAME.this' inside the body of the function NAME.",
+  });
 }
 
 // A method call: the receiver yields a struct, and the member of that name runs in the block the struct came from.

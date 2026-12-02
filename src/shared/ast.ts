@@ -36,6 +36,8 @@ export type Expr =
   | { readonly kind: "loop"; readonly body: LoopBody }
   | { readonly kind: "call"; readonly name: string; readonly args: readonly ValueNode[]; readonly fields: readonly string[] }
   | { readonly kind: "this" }
+  // 'NAME.this': the struct of the body of the function NAME, from inside that body.
+  | { readonly kind: "outerThis"; readonly name: string }
   // 'RECEIVER.NAME(ARGS)': calls the function NAME that is a member of the struct the receiver yields.
   | { readonly kind: "methodCall"; readonly receiver: Expr; readonly name: string; readonly args: readonly ValueNode[] }
   // A field read: a variable's field, then the fields inside it, e.g. pt.inner.x.

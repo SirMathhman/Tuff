@@ -51,6 +51,9 @@ export type Scope = {
   readonly functions: Map<string, FunctionDef>;
   readonly structs: Map<string, StructType>;
   readonly parent: Scope | undefined;
+  // Set on the scope of a call's parameters: the function's name, and whether its body is a block, which is the scope
+  // directly inside this one. 'Outer.this' finds the body through it.
+  owner?: { readonly name: string; readonly block: boolean };
 };
 
 export const newScope = (parent: Scope | undefined): Scope => ({

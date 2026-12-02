@@ -6,7 +6,7 @@ import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/a
 import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
 import { holdsReference, isArrayType, isRefType, sameTy, type FnSig, type StructField, type StructMember, type StructType, type TypeName } from "../shared/types";
-import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type Typed } from "./typeState";
+import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type FnFrame, type Typed } from "./typeState";
 import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkMethodCall, checkStatements, checkStructLiteral, walkFieldTypes } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
@@ -85,6 +85,8 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
     }
     case "this":
       return checkThis(c, node);
+    case "outerThis":
+      return checkOuterThis(c, node, node.name);
     case "methodCall":
       return checkMethodCall(c, node.receiver, node.name, node.args);
     case "field":
@@ -131,15 +133,39 @@ function checkThis(c: Checker, node: Expr): Result<Typed, ProjectError> {
       how: "Use 'this' inside a function body, or read a binding with this.NAME.",
     });
   }
+  return blockStruct(c, frame, c.scopes.length - 1, node);
+}
+
+// 'NAME.this' is the struct of the body of the function NAME, which must enclose this point.
+function checkOuterThis(c: Checker, node: Expr, name: string): Result<Typed, ProjectError> {
+  let frame: FnFrame | undefined;
+  for (const candidate of c.fnFrames) {
+    if (candidate.name === name) frame = candidate;
+  }
+  if (frame === undefined) {
+    return err({
+      code: "name",
+      what: `'${name}.this' is used outside the body of ${name}`,
+      where: "typecheck.ts: checkOuterThis",
+      why: "'NAME.this' names the struct of the body of the function NAME, so it is valid only inside that body.",
+      how: "Use 'NAME.this' inside the body of the function NAME.",
+    });
+  }
+  return blockStruct(c, frame, frame.bodyScope, node);
+}
+
+// The struct of the bindings of one scope, which 'this' and 'NAME.this' name: the fields are the bindings, and the members are
+// the functions declared there. In a function that returns its own name, every such struct is the one the function has.
+function blockStruct(c: Checker, frame: FnFrame, index: number, node: Expr): Result<Typed, ProjectError> {
   const fields: StructField[] = [];
-  for (const [name, binding] of c.scopes[c.scopes.length - 1] ?? []) {
+  for (const [name, binding] of c.scopes[index] ?? []) {
     if (binding.type !== undefined && holdsReference(binding.type)) {
       return typeError(`binding ${JSON.stringify(name)} is a reference, which 'this' cannot hold`, "A struct field cannot hold a reference, since the struct could outlive the reference's target.", "Remove the reference binding from the block, or read it with this.NAME.");
     }
     fields.push({ name, type: binding.type ?? "I32", mutable: false });
   }
   // The functions declared in the block are the struct's members, so 'value.NAME(args)' can call them.
-  const members = [...(c.fnScopes[c.fnScopes.length - 1] ?? new Map<string, FnSig>()).entries()].map(([name, sig]) => ({ name, sig }));
+  const members = [...(c.fnScopes[index] ?? new Map<string, FnSig>()).entries()].map(([name, sig]) => ({ name, sig }));
   // A struct keeps copies of its block's values, so a member may read the block but not write outside itself.
   const writer = members.find((member) => member.sig.writesOuter !== undefined);
   if (writer !== undefined) {
@@ -176,14 +202,15 @@ function sameMembers(a: readonly StructMember[], b: readonly StructMember[]): bo
   });
 }
 
-// Whether two signatures have the same parameter types and the same return type, where both may be undefined.
+// Whether two signatures have the same parameter types and, where both are known, the same return type. A return type that
+// is not yet known, because the body is still being checked, agrees with any.
 function sameSig(a: FnSig, b: FnSig): boolean {
   const sameParams = a.params.length === b.params.length && a.params.every((ty, index) => {
     const other = b.params[index];
     return other !== undefined && sameTy(ty, other);
   });
   if (!sameParams) return false;
-  if (a.returnType === undefined || b.returnType === undefined) return a.returnType === b.returnType;
+  if (a.returnType === undefined || b.returnType === undefined) return true;
   return sameTy(a.returnType, b.returnType);
 }
 
