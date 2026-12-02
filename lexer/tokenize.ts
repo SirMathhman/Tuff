@@ -68,7 +68,11 @@ export function tokenize(source: string): Result<Token[], TuffError> {
       tokens.push({ kind: "brace", brace: c, position: i });
       i++;
     } else {
-      return invalidSource(i, `Unexpected character "${c}".`);
+      return invalidSource(
+        i,
+        `Unexpected character "${c}". Only digits, + - * /, parentheses and braces are allowed.`,
+        "Remove the character, or replace it with a permitted one.",
+      );
     }
   }
   return { ok: true, value: tokens };

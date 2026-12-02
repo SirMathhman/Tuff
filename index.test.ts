@@ -35,7 +35,12 @@ test("interpretTuff groups with braces", () => {
 test("interpretTuff points a mismatched closer back to its opener", () => {
   expect(interpretTuff("{ 1 )")).toEqual({
     ok: false,
-    error: { kind: "invalid-source", position: 4, message: "Expected '}' to close the group opened at position 0." },
+    error: {
+      kind: "invalid-source",
+      position: 4,
+      message: "Expected '}' to close the group opened at position 0, but found a different token.",
+      fix: "Add '}' where the group should end, or remove the unmatched opener.",
+    },
   });
 });
 

@@ -43,7 +43,11 @@ function operand(cursor: Cursor, parseExpression: Parse): Result<number, TuffErr
   const closer = closerFor(token);
   if (token && closer) {
     if (cursor.depth >= MAX_NESTING) {
-      return invalidSource(token.position, "Groups are nested too deeply.");
+      return invalidSource(
+        token.position,
+        "Groups are nested more than 1,000 levels deep, so the parser stops here to avoid exhausting the stack.",
+        "Reduce the nesting to 1,000 levels or fewer.",
+      );
     }
     cursor.index++;
     cursor.depth++;
@@ -54,14 +58,19 @@ function operand(cursor: Cursor, parseExpression: Parse): Result<number, TuffErr
     if (!isCloser(close, closer)) {
       return invalidSource(
         close?.position ?? cursor.sourceLength,
-        `Expected '${closer}' to close the group opened at position ${token.position}.`,
+        `Expected '${closer}' to close the group opened at position ${token.position}, but found a different token.`,
+        `Add '${closer}' where the group should end, or remove the unmatched opener.`,
       );
     }
     cursor.index++;
     return inner;
   }
   if (token?.kind !== "number") {
-    return invalidSource(token?.position ?? cursor.sourceLength, "Expected a number.");
+    return invalidSource(
+      token?.position ?? cursor.sourceLength,
+      "Expected a number or a group here, but found an operator, a closing bracket, or the end of the source.",
+      "Insert a number, or a parenthesized or braced expression, at this position.",
+    );
   }
   cursor.index++;
   return { ok: true, value: token.value };
@@ -80,7 +89,12 @@ function term(cursor: Cursor, parseExpression: Parse): Result<number, TuffError>
     const right = operand(cursor, parseExpression);
     if (!right.ok) return right;
     if (token.op === "/" && right.value === 0) {
-      return fail({ kind: "division-by-zero", position: token.position, message: "Division by zero." });
+      return fail({
+        kind: "division-by-zero",
+        position: token.position,
+        message: "The divisor is zero, and division by zero is undefined.",
+        fix: "Change the divisor to a non-zero number.",
+      });
     }
     const next = token.op === "*" ? value * right.value : Math.trunc(value / right.value);
     if (!Number.isSafeInteger(next)) return overflow(token.position);
@@ -118,6 +132,10 @@ export function evaluate(tokens: Token[], sourceLength: number): Result<number, 
   const result = expression(cursor);
   if (!result.ok) return result;
   const leftover = tokens[cursor.index];
-  if (leftover) return invalidSource(leftover.position, "Unexpected token.");
+  if (leftover) return invalidSource(
+      leftover.position,
+      "This token follows a complete expression, so the source has no operator or group to combine it with.",
+      "Remove the token, or add the operator or group that should combine with it.",
+    );
   return result;
 }

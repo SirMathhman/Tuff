@@ -1,11 +1,13 @@
 import type { Err } from "./result.ts";
 
-/** A position in the source with a message. */
+/** A position in the source with a message and a fix. */
 export interface SourceError {
   /** Zero-based index of the offending character in the source. */
   position: number;
-  /** Human-readable description of the failure. */
+  /** What failed and why, in one or two sentences. */
   message: string;
+  /** How to fix the source, as one imperative sentence. */
+  fix: string;
 }
 /** Source text that is not a valid Tuff expression. */
 export interface InvalidSourceError extends SourceError {
@@ -37,11 +39,12 @@ export function fail(error: TuffError): Err<TuffError> {
 /**
  * Builds an invalid-source failure.
  * @param position Zero-based source index of the problem.
- * @param message Description of the problem.
+ * @param message What failed and why.
+ * @param fix How to fix the source.
  * @returns A failed Result describing the invalid source.
  */
-export function invalidSource(position: number, message: string): Err<TuffError> {
-  return fail({ kind: "invalid-source", position, message });
+export function invalidSource(position: number, message: string, fix: string): Err<TuffError> {
+  return fail({ kind: "invalid-source", position, message, fix });
 }
 
 /**
@@ -50,5 +53,10 @@ export function invalidSource(position: number, message: string): Err<TuffError>
  * @returns A failed Result describing the overflow.
  */
 export function overflow(position: number): Err<TuffError> {
-  return fail({ kind: "overflow", position, message: "Result is outside the safe integer range." });
+  return fail({
+    kind: "overflow",
+    position,
+    message: "Value is outside the safe integer range (-(2^53 - 1) to 2^53 - 1).",
+    fix: "Use smaller numbers, or split the calculation so every intermediate result stays in that range.",
+  });
 }

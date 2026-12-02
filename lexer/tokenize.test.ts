@@ -4,7 +4,12 @@ import { tokenize } from "./tokenize.ts";
 test("tokenize reports the position of an unexpected character", () => {
   expect(tokenize("1 $")).toEqual({
     ok: false,
-    error: { kind: "invalid-source", position: 2, message: 'Unexpected character "$".' },
+    error: {
+      kind: "invalid-source",
+      position: 2,
+      message: 'Unexpected character "$". Only digits, + - * /, parentheses and braces are allowed.',
+      fix: "Remove the character, or replace it with a permitted one.",
+    },
   });
 });
 
