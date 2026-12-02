@@ -385,6 +385,24 @@ test('interpretTuff("let mut i = 0; while (i < 5) { i = i + 1; if (i == 2) break
   });
 });
 
+test('interpretTuff("let mut x = 0; while (true) { x = x + 1; if (x == 2) break; } x") => 2', () => {
+  expect(interpretTuff("let mut x = 0; while (true) { x = x + 1; if (x == 2) break; } x")).toEqual({
+    ok: true,
+    value: 2,
+  });
+});
+
+test('interpretTuff("loop { while (true) { break; } break 3; }") => 3', () => {
+  expect(interpretTuff("loop { while (true) { break; } break 3; }")).toEqual({ ok: true, value: 3 });
+});
+
+test("interpretTuff returns an error when a while break has a value", () => {
+  const result = interpretTuff("while (true) break 5;");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("'break' has a value inside 'while'");
+});
+
 test("interpretTuff returns an error when a while condition is an integer", () => {
   const result = interpretTuff("let mut i = 0; while (1) i = 1; i");
   expect(result.ok).toBe(false);
