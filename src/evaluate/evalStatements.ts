@@ -160,7 +160,9 @@ export function assignment(
     ? e.rules.array(e, valueNode)
     : valueNode.kind === "call"
       ? storableValue(e.rules.call(e, valueNode.name, valueNode.args))
-      : struct !== undefined
+      : valueNode.kind === "structLiteral" || valueNode.kind === "field"
+        ? storableValue(e.rules.struct(e, valueNode))
+        : struct !== undefined
         ? storableValue(struct)
         : e.rules.expr(e, valueNode);
   if (!value.ok) return value;

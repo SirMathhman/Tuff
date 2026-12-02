@@ -392,7 +392,7 @@ export function checkDefault(value: Value, type: Ty, where: string): Result<void
 export function checkType(value: Value, type: Ty, where: string): Result<void, ProjectError> {
   if (isArrayType(type)) return checkArrayType(value, type, where);
   if (isStructType(type)) {
-    if (isStructValue(value) && value.type === type) return ok(undefined);
+    if (isStructValue(value) && value.type.struct === type.struct) return ok(undefined);
     return err({
       code: "type",
       what: `cannot store ${kindName(value)} in a ${tyText(type)}`,
