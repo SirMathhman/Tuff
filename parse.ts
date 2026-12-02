@@ -12,8 +12,10 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 //   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
 //           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody
 //   block  := '{' statements '}'
-//   loopBody   := '{' (binding | assignment | break)* expr? '}'
-//   statements := (binding | assignment | break)* expr
+//   loopBody   := '{' (binding | assignment | break | blockStatement | ifStatement)* expr? '}'
+//   statements := (binding | assignment | break | blockStatement | ifStatement)* expr
+//   blockStatement := '{' statements '}' ';'?   (only when the body ends in ';' or a nested block statement)
+//   ifStatement    := 'if' '(' expr ')' statement ('else' statement)?   (only when the then-branch is a statement)
 //   break      := 'break' expr ';'
 //   binding    := 'let' 'mut'? IDENT '=' (reference | expr) ';'
 //   reference  := '&' 'mut'? IDENT
@@ -50,6 +52,7 @@ const MAX_LOOP_STEPS = 100000;
 // The entry points that close the recursion are held here, so a rule reaches them through the state.
 type Parser = {
   readonly tokens: readonly string[];
+  readonly brackets: BracketPairs;
   position: number;
   depth: number;
   scope: Scope;
@@ -69,7 +72,7 @@ type Parser = {
 // Parses a token list as a program: bindings and assignments, then one final expression.
 export function parseTokens(tokens: readonly string[]): Result<number, ProjectError> {
   const rules = { expr, block, statements };
-  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined), skipping: false, loop: undefined, steps: 0, rules };
+  const parser: Parser = { tokens, brackets: pairBrackets(tokens), position: 0, depth: 0, scope: newScope(undefined), skipping: false, loop: undefined, steps: 0, rules };
   const result = statements(parser);
   if (!result.ok) return result;
   const trailing = peek(parser);
@@ -608,70 +611,64 @@ function branchStatement(p: Parser): Result<void, ProjectError> {
   return result;
 }
 
-// Index of the ')' that closes the '(' at 'open', or undefined when it is never closed.
-function matchingParen(tokens: readonly string[], open: number): number | undefined {
-  let depth = 0;
-  for (let i = open; i < tokens.length; i++) {
-    if (tokens[i] === "(") depth++;
-    if (tokens[i] === ")") {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return undefined;
-}
-
 // An 'if' at statement start is an if statement when its then-branch begins a statement. Otherwise it
 // is an if expression, as in 'if (true) 1 else 2'.
-function isIfStatementAt(tokens: readonly string[], index: number, nesting: number): boolean {
+function isIfStatementAt(p: Parser, index: number, nesting: number): boolean {
   const opening = index + 1;
-  if (tokens[opening] !== "(") return false;
-  const closing = matchingParen(tokens, opening);
+  if (p.tokens[opening] !== "(") return false;
+  const closing = p.brackets.parenClose.get(opening);
   if (closing === undefined) return false;
-  return startsStatementAt(tokens, closing + 1, nesting + 1);
+  return startsStatementAt(p, closing + 1, nesting + 1);
 }
 
 // True when the body of the block opened at 'open' ends in ';', or ends in a nested block statement.
 // The nested case is followed iteratively, and stops after MAX_DEPTH levels.
-function endsInStatement(tokens: readonly string[], open: number): boolean {
+function endsInStatement(p: Parser, open: number): boolean {
   let start = open;
   for (let level = 0; level < MAX_DEPTH; level++) {
-    const close = matchingClose(tokens, start);
+    const close = p.brackets.braceClose.get(start);
     if (close === undefined) return false;
-    const last = tokens[close - 1];
+    const last = p.tokens[close - 1];
     if (last === ";") return true;
     if (last !== "}") return false;
-    const inner = matchingOpen(tokens, close - 1);
+    const inner = p.brackets.braceOpen.get(close - 1);
     if (inner === undefined) return false;
     start = inner;
   }
   return false;
 }
 
-// Index of the '}' that closes the '{' at 'open', or undefined when it is never closed.
-function matchingClose(tokens: readonly string[], open: number): number | undefined {
-  let depth = 0;
-  for (let i = open; i < tokens.length; i++) {
-    if (tokens[i] === "{") depth++;
-    if (tokens[i] === "}") {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return undefined;
-}
+// Where each bracket opens and closes, computed once per parse so lookahead never rescans the source.
+// A bracket with no partner is absent from the maps.
+type BracketPairs = {
+  readonly braceClose: ReadonlyMap<number, number>;
+  readonly braceOpen: ReadonlyMap<number, number>;
+  readonly parenClose: ReadonlyMap<number, number>;
+};
 
-// Index of the '{' that opens the '}' at 'close', or undefined when it has no opener.
-function matchingOpen(tokens: readonly string[], close: number): number | undefined {
-  let depth = 0;
-  for (let i = close; i >= 0; i--) {
-    if (tokens[i] === "}") depth++;
-    if (tokens[i] === "{") {
-      depth--;
-      if (depth === 0) return i;
+function pairBrackets(tokens: readonly string[]): BracketPairs {
+  const braceClose = new Map<number, number>();
+  const braceOpen = new Map<number, number>();
+  const parenClose = new Map<number, number>();
+  const braces: number[] = [];
+  const parens: number[] = [];
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token === "{") braces.push(index);
+    if (token === "}") {
+      const open = braces.pop();
+      if (open !== undefined) {
+        braceClose.set(open, index);
+        braceOpen.set(index, open);
+      }
+    }
+    if (token === "(") parens.push(index);
+    if (token === ")") {
+      const open = parens.pop();
+      if (open !== undefined) parenClose.set(open, index);
     }
   }
-  return undefined;
+  return { braceClose, braceOpen, parenClose };
 }
 
 // Parses '{ statements }' in a fresh scope, with an optional ';' after it. The block has no value.
@@ -708,20 +705,20 @@ function blockStatement(p: Parser): Result<void, ProjectError> {
 
 // True when the next tokens begin a statement.
 function startsStatement(p: Parser): boolean {
-  return startsStatementAt(p.tokens, p.position, 0);
+  return startsStatementAt(p, p.position, 0);
 }
 
 // True when a statement begins at 'index': 'let' or 'break', a block whose body ends in a statement, an
 // if whose then-branch is a statement, or an identifier (optionally after '*') followed by '='.
 // An expression never contains '=', so the identifier case is unambiguous. 'nesting' bounds the if lookahead.
-function startsStatementAt(tokens: readonly string[], index: number, nesting: number): boolean {
-  const token = tokens[index];
+function startsStatementAt(p: Parser, index: number, nesting: number): boolean {
+  const token = p.tokens[index];
   if (token === "let" || token === "break") return true;
-  if (token === "{") return endsInStatement(tokens, index);
-  if (token === "if") return nesting < MAX_DEPTH && isIfStatementAt(tokens, index, nesting);
+  if (token === "{") return endsInStatement(p, index);
+  if (token === "if") return nesting < MAX_DEPTH && isIfStatementAt(p, index, nesting);
   const offset = token === "*" ? 1 : 0;
-  const name = tokens[index + offset];
-  return name !== undefined && isIdentifier(name) && tokens[index + offset + 1] === "=";
+  const name = p.tokens[index + offset];
+  return name !== undefined && isIdentifier(name) && p.tokens[index + offset + 1] === "=";
 }
 
 // Parses 'let [mut] NAME = (reference | expr);' and adds the binding to the current block.

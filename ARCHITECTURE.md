@@ -39,6 +39,7 @@ The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run 
 - **Short-circuit in the parser**: skipping is a parse-time flag, so the evaluation rules for `&&`, `||` and `if` live in `parse.ts`. They must move to `evaluate.ts` with the AST.
 - **Checked skipped code**: a skipped branch is still type-checked, so `if (true) 1 else 1 / 0` is an error. Skipping is not the same as not parsing.
 - **Aliasing**: any number of `&mut` references may name one variable, and no exclusivity rule rejects them. Writes run sequentially, so this is safe today; a borrow rule is needed before any concurrency.
+- **Syntactic statement lookahead**: whether an `if` or `{` starts a statement is decided by scanning tokens, not by parsing, so the scan and the parser must agree. Bracket pairs are computed once per parse. A dangling `else` binds to the nearest `if`.
 
 ## Security Concerns
 
@@ -46,7 +47,7 @@ Source text is untrusted input from any caller. Today the only risk is resource 
 
 Controls in place:
 
-- A nesting depth limit of 256 factors and blocks, reported as a ProjectError.
+- A nesting depth limit of 256 factors, blocks and if-statement chains, reported as a ProjectError.
 - Checked integer arithmetic: any result outside the safe integer range is a ProjectError.
 - A step budget of 100,000 loop passes shared by every loop in the program, nested or sequential, reported as a ProjectError.
 
@@ -57,6 +58,7 @@ Controls still required:
 ## Future Work
 
 - Emit an AST from the parser and evaluate it in its own module, so loops run without re-parsing.
+- Decide statement or expression from the parse itself, so no token lookahead is needed.
 - Allow expression statements.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether references may point at booleans or at other references, both of which are rejected today.
@@ -67,4 +69,5 @@ Controls still required:
 - Each loop pass re-parses the body, so a loop costs passes times body length, and nested loops multiply.
 - Each block allocates a new Map, so deep nesting allocates one scope per level.
 - Each read of a reference walks the scope chain. This is cheap at current depths but grows with nesting.
+- Statement lookahead reads precomputed bracket pairs, so each check costs time proportional to its nesting depth, not the source length.
 - Profile before optimizing any of the above.
