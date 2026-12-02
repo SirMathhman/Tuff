@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { interpretTuff } from "./index.ts";
+import { MAX_SOURCE_LENGTH } from "./tokenize.ts";
 
 test("interpretTuff interprets an integer literal", () => {
   expect(interpretTuff("1")).toEqual({ ok: true, value: 1 });
@@ -94,6 +95,13 @@ test("interpretTuff returns a range error when a typed sum leaves its type", () 
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.error.code).toBe("range");
+});
+
+test("interpretTuff returns a limit error when the source is longer than the cap", () => {
+  const result = interpretTuff("1" + " ".repeat(MAX_SOURCE_LENGTH));
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("limit");
 });
 
 test('interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }") => 10', () => {

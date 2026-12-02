@@ -20,7 +20,19 @@ export const describeToken = (token: string | undefined): string =>
 const quoted = (tokens: readonly string[]): string => tokens.map((token) => `'${token}'`).join(", ");
 
 // Splits the source into tokens; any other character is a failure.
+// The longest source accepted, so that tokenizing and parsing cost stays bounded.
+export const MAX_SOURCE_LENGTH = 100000;
+
 export function tokenize(source: string): Result<string[], ProjectError> {
+  if (source.length > MAX_SOURCE_LENGTH) {
+    return err({
+      code: "limit",
+      what: `source has ${source.length} characters, more than the limit of ${MAX_SOURCE_LENGTH}`,
+      where: "tokenize.ts: tokenize",
+      why: "Every stage works through the whole source, so an unbounded source would cost unbounded time before any other limit applies.",
+      how: `Shorten the source to ${MAX_SOURCE_LENGTH} characters or fewer.`,
+    });
+  }
   const tokens: string[] = [];
   let position = 0;
   while (position < source.length) {

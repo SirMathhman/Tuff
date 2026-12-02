@@ -4,15 +4,15 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 ## Definitions
 
-- **Integer**: digits, optionally followed with no space by `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. A suffix range-checks the literal, including a leading minus. Values beyond 2^53-1 are BigInts, which never mix with plain integers.
-- **Binding**: a name, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` is assignable. `let x : U8 = ...` fixes a type that every stored value must fit. `true` and `false` are 1 and 0 as results.
+- **Integer**: digits with an optional suffix (`U8` to `I64`) that range-checks the literal. Values beyond 2^53-1 are BigInts, which never mix with plain integers.
+- **Type**: a typed value comes from a suffixed literal, a `Bool`, a comparison or a typed binding. An untyped integer takes the type it meets; different types never combine.
+- **Binding**: a name, a `mutable` flag, a kind and an optional type (`let x : U8 = ...`) that every stored value must fit. Only `let mut` is assignable.
 - **Array**: `[a, b]` has a static size and one element kind, and may nest; `a[i]` reads or writes a checked element.
 - **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
-- **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains.
-- **If**: an expression needs a boolean condition, a required `else` and one kind for both branches; a statement's `else` is optional.
-- **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern equals `v`. Patterns are integers, booleans or `_`; cases share one kind and must cover every value.
-- **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value. A break outside a loop is an error.
-- **Block statement**: `{ statements }` at statement start, with no value; other `{` is a block expression.
+- **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains. `true` and `false` yield 1 and 0 as results.
+- **Branches**: an `if` expression needs a boolean condition, a required `else` and one kind for both branches. `match` takes the first case whose pattern equals its subject; cases share one kind and must cover every value.
+- **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value.
+- **Block statement**: `{ statements }` at statement start has no value; elsewhere `{` is a block expression.
 - **Invariant**: every failure is a `Result` error with a category code, what, where, why and how; nothing throws.
 
 ## Structure
@@ -25,10 +25,10 @@ Modules, with dependencies flowing only downward:
 - `scope.ts`: Scope, Binding, Reference and name resolution. Depends on nothing.
 - `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result and scope modules.
 - `ast.ts`: the syntax tree types. Depends on the error and operations modules.
-- `typecheck.ts`: static type checks between parse and evaluation, recording nodes that need a run-time range check. Depends on ast, operations, errors and result.
+- `typeState.ts`, `typeStatements.ts`, `typecheck.ts`: checker state, statement rules, and expression rules with the program check. It returns a TypeMap of the nodes that need a run-time range check. Depends on ast, operations, errors and result.
 - `parseState.ts`, `parseStatements.ts`, `parseExpressions.ts`, `parse.ts`: parser state, statement rules, expression rules, and the program entry. Syntax errors and checks that need no values. Depends on tokenize, operations, ast, errors and result.
 - `evalState.ts`, `evalStatements.ts`, `evaluate.ts`: evaluator state, statement rules, and expression rules with the program entry. Makes every value check. Depends on ast, operations, scope, errors and result.
-- `index.ts`: the public `interpretTuff` entry point that composes the stages.
+- `index.ts`: the public `interpretTuff` entry point. It runs tokenize, parseProgram, checkProgram and evaluateProgram in that order, stopping at the first error.
 
 Each rule module calls the expression rules through entry points held in its state, so no module imports one that imports it back. Parsing never runs a value, so a loop or while runs its body from the same tree on each pass, and the body is parsed once.
 
@@ -36,7 +36,7 @@ Each rule module calls the expression rules through entry points held in its sta
 
 - **Reference lifetime**: references are safe only while they target a visible name; any feature storing a reference past scope exit must re-check this.
 - **Arrays are not values**: they cannot be copied, passed or returned, so they are never aliased. A skipped out-of-bounds index is still reported.
-- **Deferred value checks**: a syntax error anywhere is reported before any value error. A program that ends without its final expression reports that error after its statements run.
+- **Checked order**: syntax errors come first, then type errors, then value errors. A type error in a branch that never runs is still reported. The checker must mirror the evaluator's scopes, or names get the wrong types.
 - **Shared step budget**: all loops and whiles share 100,000 passes, so nesting cannot multiply the work beyond that total.
 - **Statement-only breaks**: a `break` is a statement, so it cannot be an operand; it sits in a block, loop, while body, if branch or block expression.
 - **Short-circuit in evaluation**: skipping is a run-time flag in `evaluate.ts`, so skipped operands and branches perform no writes or breaks but are still checked.
@@ -54,10 +54,10 @@ Controls in place:
 - Checked integer arithmetic: a plain result outside the safe integer range, or a BigInt result outside the 64-bit range, is a ProjectError.
 - Array indexes checked against the static length, reported as a ProjectError.
 - A step budget of 100,000 passes shared by every loop and while in the program, nested or sequential, reported as a ProjectError.
+- A cap of 100,000 characters on source length, reported as a ProjectError before tokenizing.
 
 Controls still required:
 
-- A cap on source length. None exists, so a very long source costs tokenizer and parser time before any limit applies.
 - Treatment of interpreter output as data. Tuff must never reach a file, network or tool without an explicit capability.
 
 ## Future Work
@@ -67,9 +67,7 @@ Controls still required:
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether references may point at booleans or at other references, both of which are rejected today.
 - Finish typed values: reference types (`*U8`), array types (`[U8; 2]`) and branch types. Annotations accept only the integer and Bool names so far.
-- Move the value types in scope.ts into a values module, and the array updates in operations.ts into an arrays module.
-- Make ast.ts depend on the values module rather than on operations.
-- Cap source length and report an excess as a ProjectError.
+- Move the value types in scope.ts into a values module, the array updates in operations.ts into an arrays module, and make ast.ts depend on values rather than operations.
 - Move the modules into a src/ directory and split index.test.ts by feature, so no directory or test file grows large.
 
 ## Performance
