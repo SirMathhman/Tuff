@@ -424,6 +424,46 @@ test("interpretTuff returns an error when a while never ends within the step bud
   expect(result.error.what).toContain("exceed the budget");
 });
 
+test('interpretTuff("let a = [1, 2, 3]; a[1]") => 2', () => {
+  expect(interpretTuff("let a = [1, 2, 3]; a[1]")).toEqual({ ok: true, value: 2 });
+});
+
+test('interpretTuff("let mut a = [1, 2]; a[0] = 5; a[0] + a[1]") => 7', () => {
+  expect(interpretTuff("let mut a = [1, 2]; a[0] = 5; a[0] + a[1]")).toEqual({ ok: true, value: 7 });
+});
+
+test('interpretTuff("let m = [[1, 2], [3, 4]]; m[1][0]") => 3', () => {
+  expect(interpretTuff("let m = [[1, 2], [3, 4]]; m[1][0]")).toEqual({ ok: true, value: 3 });
+});
+
+test("interpretTuff returns an error when an array index is out of bounds", () => {
+  const result = interpretTuff("let a = [1, 2]; a[2]");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("out of bounds");
+});
+
+test("interpretTuff returns an error when array elements have different kinds", () => {
+  const result = interpretTuff("let a = [1, true];");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("different kinds");
+});
+
+test("interpretTuff returns an error when an array is used as a value", () => {
+  const result = interpretTuff("let a = [1]; a + 1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("used as a value");
+});
+
+test("interpretTuff returns an error when an array is reassigned with another size", () => {
+  const result = interpretTuff("let mut a = [1, 2]; a = [3]; a[0]");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot assign an array to array");
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);

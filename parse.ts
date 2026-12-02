@@ -1,7 +1,17 @@
 import { andThen, err, map, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 import { describeToken, isIdentifier } from "./tokenize.ts";
-import { findBinding, newScope, type Reference, type Scope, type Value } from "./scope.ts";
+import {
+  findBinding,
+  isArrayValue,
+  isReference,
+  newScope,
+  type ArrayValue,
+  type Element,
+  type Reference,
+  type Scope,
+  type Value,
+} from "./scope.ts";
 
 // Grammar (tokens are those of tokenize.ts: integers, identifiers, keywords and symbols):
 //   expr        := conjunction ('||' conjunction)*
@@ -18,9 +28,11 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 //   blockStatement := '{' statements '}' ';'?   (only when the body ends in ';' or a nested block statement)
 //   ifStatement    := 'if' '(' expr ')' statement ('else' statement)?   (only when the then-branch is a statement)
 //   break      := 'break' expr ';'
-//   binding    := 'let' 'mut'? IDENT '=' (reference | expr) ';'
+//   binding    := 'let' 'mut'? IDENT '=' (reference | arrayLiteral | expr) ';'
 //   reference  := '&' 'mut'? IDENT
-//   assignment := '*'? IDENT '=' expr ';'
+//   assignment := '*'? IDENT ('[' expr ']')* '=' (arrayLiteral | expr) ';'   ('*' takes no indexes)
+//   arrayLiteral := '[' (element (',' element)*)? ']'   element := arrayLiteral | expr
+//   index read  := IDENT ('[' expr ']')+   (the result must be an integer or boolean)
 //   program := statements
 // A block opens a new scope; its bindings are visible only inside it.
 // Only a 'let mut' binding may be assigned to after its declaration.
@@ -333,7 +345,15 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
     return checkedInteger(Number(token));
   }
   if (isIdentifier(token)) {
-    return lookup(p, token);
+    return peek(p) === "[" ? indexRead(p, token) : lookup(p, token);
+  }
+  if (token === "[") {
+    return err({
+      what: "an array literal cannot be used as a value here",
+      where: "parse.ts: factorBody",
+      why: "An array is created only as the value of a 'let' binding or an assignment, and its elements are read with an index.",
+      how: "Bind the array with let, e.g. let a = [1, 2];, and read an element with a[0].",
+    });
   }
   return err({
     what: `unexpected token ${JSON.stringify(token)}`,
@@ -728,14 +748,17 @@ type BracketPairs = {
   readonly braceClose: ReadonlyMap<number, number>;
   readonly braceOpen: ReadonlyMap<number, number>;
   readonly parenClose: ReadonlyMap<number, number>;
+  readonly squareClose: ReadonlyMap<number, number>;
 };
 
 function pairBrackets(tokens: readonly string[]): BracketPairs {
   const braceClose = new Map<number, number>();
   const braceOpen = new Map<number, number>();
   const parenClose = new Map<number, number>();
+  const squareClose = new Map<number, number>();
   const braces: number[] = [];
   const parens: number[] = [];
+  const squares: number[] = [];
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
     if (token === "{") braces.push(index);
@@ -751,8 +774,13 @@ function pairBrackets(tokens: readonly string[]): BracketPairs {
       const open = parens.pop();
       if (open !== undefined) parenClose.set(open, index);
     }
+    if (token === "[") squares.push(index);
+    if (token === "]") {
+      const open = squares.pop();
+      if (open !== undefined) squareClose.set(open, index);
+    }
   }
-  return { braceClose, braceOpen, parenClose };
+  return { braceClose, braceOpen, parenClose, squareClose };
 }
 
 // Parses '{ statements }' in a fresh scope, with an optional ';' after it. The block has no value.
@@ -792,17 +820,27 @@ function startsStatement(p: Parser): boolean {
   return startsStatementAt(p, p.position, 0);
 }
 
-// True when a statement begins at 'index': 'let' or 'break', a block whose body ends in a statement, an
-// if whose then-branch is a statement, or an identifier (optionally after '*') followed by '='.
-// An expression never contains '=', so the identifier case is unambiguous. 'nesting' bounds the if lookahead.
+// True when a statement begins at 'index': 'let', 'break' or 'while', a block whose body ends in a statement,
+// an if whose then-branch is a statement, or an assignment target: an identifier (optionally after '*'),
+// followed by any indexes and then '='. An expression never contains '=', so this lookahead is unambiguous.
+// 'nesting' bounds the if lookahead.
 function startsStatementAt(p: Parser, index: number, nesting: number): boolean {
   const token = p.tokens[index];
   if (token === "let" || token === "break" || token === "while") return true;
   if (token === "{") return endsInStatement(p, index);
   if (token === "if") return nesting < MAX_DEPTH && isIfStatementAt(p, index, nesting);
-  const offset = token === "*" ? 1 : 0;
-  const name = p.tokens[index + offset];
-  return name !== undefined && isIdentifier(name) && p.tokens[index + offset + 1] === "=";
+  if (token === "*") {
+    const name = p.tokens[index + 1];
+    return name !== undefined && isIdentifier(name) && p.tokens[index + 2] === "=";
+  }
+  if (token === undefined || !isIdentifier(token)) return false;
+  let next = index + 1;
+  while (p.tokens[next] === "[") {
+    const close = p.brackets.squareClose.get(next);
+    if (close === undefined) return false;
+    next = close + 1;
+  }
+  return p.tokens[next] === "=";
 }
 
 // Parses 'let [mut] NAME = (reference | expr);' and adds the binding to the current block.
@@ -828,7 +866,8 @@ function binding(p: Parser): Result<void, ProjectError> {
       how: `Write 'let ${name} = <expression>;'.`,
     });
   }
-  const value: Result<Value, ProjectError> = peek(p) === "&" ? reference(p) : p.rules.expr(p);
+  const value: Result<Value, ProjectError> =
+    peek(p) === "&" ? reference(p) : peek(p) === "[" ? arrayLiteral(p) : p.rules.expr(p);
   if (!value.ok) return value;
   const ended = endStatement(p, name);
   if (!ended.ok) return ended;
@@ -862,12 +901,20 @@ function reference(p: Parser): Result<Reference, ProjectError> {
   if (found === undefined) {
     return unknownVariable(name, "parse.ts: reference");
   }
-  if (typeof found.binding.value === "object") {
+  if (isReference(found.binding.value)) {
     return err({
       what: `cannot take a reference to ${JSON.stringify(name)}, which is itself a reference`,
       where: "parse.ts: reference",
       why: "References point directly at integer variables, so a reference to a reference is not supported.",
       how: "Take the reference to the integer variable itself, then read it with '*' where needed.",
+    });
+  }
+  if (isArrayValue(found.binding.value)) {
+    return err({
+      what: `cannot take a reference to ${JSON.stringify(name)}, which is an array`,
+      where: "parse.ts: reference",
+      why: "References point at integer variables, and an array is not an integer.",
+      how: `Read an element with an index, e.g. ${name}[0].`,
     });
   }
   if (typeof found.binding.value === "boolean") {
@@ -889,25 +936,50 @@ function reference(p: Parser): Result<Reference, ProjectError> {
   return ok({ scope: found.scope, name, mutable });
 }
 
-// Parses 'NAME = expr;' or '*NAME = expr;' and stores the value in the variable it names.
+// Parses 'NAME indexes? = value;' or '*NAME = expr;'. The value is an expression, or an array literal.
 function assignment(p: Parser): Result<void, ProjectError> {
   const throughReference = peek(p) === "*";
   if (throughReference) advance(p);
   const name = advance(p) ?? "";
+  const indexes: Operand[] = [];
+  while (!throughReference && peek(p) === "[") {
+    const index = indexOperand(p, name);
+    if (!index.ok) return index;
+    indexes.push(index.value);
+  }
   advance(p);
-  const value = p.rules.expr(p);
+  const value: Result<Element, ProjectError> = peek(p) === "[" ? arrayLiteral(p) : p.rules.expr(p);
   if (!value.ok) return value;
   const ended = endStatement(p, name);
   if (!ended.ok) return ended;
-  return throughReference ? assignThrough(p, name, value.value) : assignVariable(p, name, value.value);
+  return throughReference
+    ? assignThrough(p, name, value.value)
+    : assignVariable(p, name, indexes, value.value);
+}
+
+// Parses '[expr]' after the name of an assignment target, returning the index.
+function indexOperand(p: Parser, name: string): Result<Operand, ProjectError> {
+  advance(p);
+  const index = p.rules.expr(p);
+  if (!index.ok) return index;
+  const closing = advance(p);
+  if (closing !== "]") {
+    return err({
+      what: `missing ']' to close the index of ${JSON.stringify(name)}, found ${describeToken(closing)}`,
+      where: "parse.ts: indexOperand",
+      why: "Every '[' must be matched by a ']' so the index is unambiguous.",
+      how: "Add ']' after the index expression.",
+    });
+  }
+  return index;
 }
 
 // Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
-function assignThrough(p: Parser, name: string, value: Operand): Result<void, ProjectError> {
+function assignThrough(p: Parser, name: string, value: Element): Result<void, ProjectError> {
   const found = findBinding(p.scope, name);
   if (found === undefined) return unknownVariable(name, "parse.ts: assignThrough");
   const pointer = found.binding.value;
-  if (typeof pointer !== "object") {
+  if (!isReference(pointer)) {
     return err({
       what: `cannot assign through '*' to ${JSON.stringify(name)}, which is not a reference`,
       where: "parse.ts: assignThrough",
@@ -925,10 +997,10 @@ function assignThrough(p: Parser, name: string, value: Operand): Result<void, Pr
   }
   if (typeof value !== "number") {
     return err({
-      what: `cannot assign the boolean ${value} through reference ${JSON.stringify(name)}`,
+      what: `cannot assign ${kindName(value)} through reference ${JSON.stringify(name)}`,
       where: "parse.ts: assignThrough",
-      why: "A reference points at an integer variable, and a boolean cannot be stored in it.",
-      how: "Assign an integer through the reference, or assign the boolean to a boolean variable directly.",
+      why: "A reference points at an integer variable, so only an integer can be stored through it.",
+      how: "Assign an integer through the reference, or assign the value to a variable of its own kind directly.",
     });
   }
   if (!suppressed(p)) pointer.scope.bindings.set(pointer.name, { value, mutable: true });
@@ -936,7 +1008,8 @@ function assignThrough(p: Parser, name: string, value: Operand): Result<void, Pr
 }
 
 // Stores the value in the nearest binding of NAME, which must be declared 'let mut' and keep its kind.
-function assignVariable(p: Parser, name: string, value: Operand): Result<void, ProjectError> {
+// With indexes, it stores into one element of the array instead.
+function assignVariable(p: Parser, name: string, indexes: readonly Operand[], value: Element): Result<void, ProjectError> {
   const found = findBinding(p.scope, name);
   if (found === undefined) {
     return err({
@@ -954,8 +1027,17 @@ function assignVariable(p: Parser, name: string, value: Operand): Result<void, P
       how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
     });
   }
-  const current = found.binding.value;
-  if (typeof current === "object") {
+  const updated = indexes.length === 0
+    ? replaceWhole(name, found.binding.value, value)
+    : replaceElement(name, found.binding.value, indexes, value);
+  if (!updated.ok) return updated;
+  if (!suppressed(p)) found.scope.bindings.set(name, { value: updated.value, mutable: true });
+  return ok(undefined);
+}
+
+// Assigns a whole variable. An array may be replaced only by an array of the same shape.
+function replaceWhole(name: string, current: Value, value: Element): Result<Value, ProjectError> {
+  if (isReference(current)) {
     return err({
       what: `cannot assign ${kindName(value)} to reference ${JSON.stringify(name)}`,
       where: "parse.ts: assignVariable",
@@ -963,19 +1045,215 @@ function assignVariable(p: Parser, name: string, value: Operand): Result<void, P
       how: `Write through it with '*${name} = <expression>;' instead.`,
     });
   }
-  if (typeof current !== typeof value) {
+  if (isArrayValue(current)) {
+    if (!isArrayValue(value) || !sameShape(current, value)) {
+      return err({
+        what: `cannot assign ${kindName(value)} to array ${JSON.stringify(name)}`,
+        where: "parse.ts: assignVariable",
+        why: "An array keeps its size and element kinds, so it can be replaced only by an array with the same shape.",
+        how: `Assign an array literal with the same number of elements, or write single elements with ${name}[i] = value;.`,
+      });
+    }
+    return ok(value);
+  }
+  if (isArrayValue(value) || typeof current !== typeof value) {
     return err({
       what: `cannot assign ${kindName(value)} to ${kindName(current)} variable ${JSON.stringify(name)}`,
       where: "parse.ts: assignVariable",
-      why: "A variable keeps the kind it was declared with, so an integer and a boolean cannot replace each other.",
+      why: "A variable keeps the kind it was declared with, so an integer, a boolean and an array cannot replace one another.",
       how: `Assign a value of the same kind as ${name}, or declare a new variable for the other kind.`,
     });
   }
-  if (!suppressed(p)) found.scope.bindings.set(name, { value, mutable: true });
-  return ok(undefined);
+  return ok(value);
 }
 
-const kindName = (value: Operand): string => (typeof value === "number" ? "an integer" : "a boolean");
+// Assigns one element of the array held by NAME, found by following the indexes.
+function replaceElement(name: string, current: Value, indexes: readonly Operand[], value: Element): Result<Value, ProjectError> {
+  if (!isArrayValue(current)) {
+    return err({
+      what: `cannot index ${JSON.stringify(name)}, which is ${kindName(current)}`,
+      where: "parse.ts: assignVariable",
+      why: "Only an array can be indexed, and this variable holds an integer, a boolean or a reference.",
+      how: `Index an array variable, or assign the whole value to ${name} directly.`,
+    });
+  }
+  const path: number[] = [];
+  for (const index of indexes) {
+    const position = requireIndex(index, name);
+    if (!position.ok) return position;
+    path.push(position.value);
+  }
+  return updatePath(current, path, value, name);
+}
+
+// Returns the array with the element at 'path' replaced by 'value'. The element must keep its kind and shape.
+function updatePath(array: ArrayValue, path: readonly number[], value: Element, name: string): Result<ArrayValue, ProjectError> {
+  const [first, ...rest] = path;
+  if (first === undefined) return ok(array);
+  const element = array[first];
+  if (first < 0 || element === undefined) return outOfBounds(first, array.length, name, "parse.ts: updatePath");
+  let replacement: Element;
+  if (rest.length === 0) {
+    if (isArrayValue(element) !== isArrayValue(value) || (typeof element !== "object" && typeof element !== typeof value)) {
+      return err({
+        what: `cannot store ${kindName(value)} in an element of ${JSON.stringify(name)}, which holds ${kindName(element)}`,
+        where: "parse.ts: updatePath",
+        why: "Every element of an array keeps its kind, so a value of another kind cannot replace it.",
+        how: "Store a value of the same kind as the element already there.",
+      });
+    }
+    if (isArrayValue(element) && isArrayValue(value) && !sameShape(element, value)) {
+      return err({
+        what: `cannot store an array of another shape in an element of ${JSON.stringify(name)}`,
+        where: "parse.ts: updatePath",
+        why: "A nested array keeps its size, so its replacement must have the same shape.",
+        how: "Store an array literal with the same number of elements.",
+      });
+    }
+    replacement = value;
+  } else {
+    if (!isArrayValue(element)) {
+      return err({
+        what: `cannot index into an element of ${JSON.stringify(name)}, which holds ${kindName(element)}`,
+        where: "parse.ts: updatePath",
+        why: "Only a nested array can be indexed again, and this element is an integer or a boolean.",
+        how: "Use fewer indexes, so the last one reaches the element.",
+      });
+    }
+    const inner = updatePath(element, rest, value, name);
+    if (!inner.ok) return inner;
+    replacement = inner.value;
+  }
+  return ok([...array.slice(0, first), replacement, ...array.slice(first + 1)]);
+}
+
+// Two elements have the same shape when they are both integers, both booleans, or arrays of equal length
+// whose elements also have the same shape.
+function sameShape(a: Element, b: Element): boolean {
+  if (!isArrayValue(a) || !isArrayValue(b)) return !isArrayValue(a) && !isArrayValue(b) && typeof a === typeof b;
+  if (a.length !== b.length) return false;
+  return a.every((element, i) => {
+    const other = b[i];
+    return other !== undefined && sameShape(element, other);
+  });
+}
+
+// An index must be an integer that lies inside the array.
+function requireIndex(index: Operand, name: string): Result<number, ProjectError> {
+  if (typeof index !== "number") {
+    return err({
+      what: `index of ${JSON.stringify(name)} is the boolean ${index}, not an integer`,
+      where: "parse.ts: requireIndex",
+      why: "An array is indexed by integers, and a boolean cannot select an element.",
+      how: "Use an integer index, such as a[0].",
+    });
+  }
+  return ok(index);
+}
+
+function outOfBounds(index: number, length: number, name: string, where: string): Result<never, ProjectError> {
+  return err({
+    what: `index ${index} is out of bounds for array ${JSON.stringify(name)} of length ${length}`,
+    where,
+    why: "An array has a fixed size, and an index must select one of its elements, from 0 up to its length minus one.",
+    how: `Use an index from 0 to ${length - 1}.`,
+  });
+}
+
+// Parses '[element, ...]'. An element is an expression or a nested array literal, and all elements share one kind.
+// Nested arrays count toward MAX_DEPTH, as factors do.
+function arrayLiteral(p: Parser): Result<ArrayValue, ProjectError> {
+  if (p.depth >= MAX_DEPTH) {
+    return err({
+      what: `expression nests deeper than ${MAX_DEPTH} levels`,
+      where: "parse.ts: arrayLiteral",
+      why: "Each nested array adds one level, and past this limit parsing would exhaust the call stack.",
+      how: "Reduce the nesting of arrays, brackets and blocks.",
+    });
+  }
+  advance(p);
+  p.depth++;
+  const elements = arrayElements(p);
+  p.depth--;
+  return elements;
+}
+
+function arrayElements(p: Parser): Result<ArrayValue, ProjectError> {
+  const elements: Element[] = [];
+  if (peek(p) === "]") {
+    advance(p);
+    return ok(elements);
+  }
+  while (true) {
+    const element: Result<Element, ProjectError> = peek(p) === "[" ? arrayLiteral(p) : p.rules.expr(p);
+    if (!element.ok) return element;
+    const first = elements[0];
+    if (first !== undefined && kindOf(first) !== kindOf(element.value)) {
+      return err({
+        what: `array elements have different kinds: ${kindName(first)} and ${kindName(element.value)}`,
+        where: "parse.ts: arrayElements",
+        why: "An array holds one kind of element, so an integer, a boolean and a nested array cannot share it.",
+        how: "Make every element the same kind.",
+      });
+    }
+    elements.push(element.value);
+    const separator = advance(p);
+    if (separator === "]") return ok(elements);
+    if (separator !== ",") {
+      return err({
+        what: `expected ',' or ']' in an array, found ${describeToken(separator)}`,
+        where: "parse.ts: arrayElements",
+        why: "Elements of an array are separated by ',' and the array ends with ']', so the list is unambiguous.",
+        how: "Add ',' between elements or ']' after the last one.",
+      });
+    }
+  }
+}
+
+const kindOf = (element: Element): string => (isArrayValue(element) ? "array" : typeof element);
+
+// Reads an element, following one index after another, e.g. m[1][0].
+function indexRead(p: Parser, name: string): Result<Operand, ProjectError> {
+  const found = findBinding(p.scope, name);
+  if (found === undefined) return unknownVariable(name, "parse.ts: indexRead");
+  let current: Value = found.binding.value;
+  while (peek(p) === "[") {
+    const index = indexOperand(p, name);
+    if (!index.ok) return index;
+    if (!isArrayValue(current)) {
+      return err({
+        what: `cannot index ${JSON.stringify(name)}, which is ${kindName(current)}`,
+        where: "parse.ts: indexRead",
+        why: "Only an array can be indexed, and this value is an integer, a boolean or a reference.",
+        how: `Index an array variable, or use ${name} directly.`,
+      });
+    }
+    const position = requireIndex(index.value, name);
+    if (!position.ok) return position;
+    if (position.value < 0 || position.value >= current.length) {
+      return outOfBounds(position.value, current.length, name, "parse.ts: indexRead");
+    }
+    const element = current[position.value];
+    if (element === undefined) return outOfBounds(position.value, current.length, name, "parse.ts: indexRead");
+    current = element;
+  }
+  if (typeof current === "object") {
+    return err({
+      what: `${JSON.stringify(name)} indexes an array, not a value`,
+      where: "parse.ts: indexRead",
+      why: "An array can be read only one element at a time, so the index must reach an integer or a boolean.",
+      how: `Add another index to reach an element, e.g. ${name}[0][0].`,
+    });
+  }
+  return ok(current);
+}
+
+// The kind of an element or value, as it appears in messages.
+const kindName = (value: Value | Element): string => {
+  if (isArrayValue(value)) return "an array";
+  if (isReference(value)) return "a reference";
+  return typeof value === "number" ? "an integer" : "a boolean";
+};
 
 // Consumes the ';' that ends a binding or assignment of the given name.
 function endStatement(p: Parser, name: string): Result<void, ProjectError> {
@@ -1013,7 +1291,7 @@ function dereference(p: Parser, name: string): Result<number, ProjectError> {
     return unknownVariable(name, "parse.ts: dereference");
   }
   const pointer = found.binding.value;
-  if (typeof pointer !== "object") {
+  if (!isReference(pointer)) {
     return err({
       what: `cannot dereference ${JSON.stringify(name)}, which is not a reference`,
       where: "parse.ts: dereference",
@@ -1036,7 +1314,8 @@ function dereference(p: Parser, name: string): Result<number, ProjectError> {
 function lookup(p: Parser, name: string): Result<Operand, ProjectError> {
   const found = findBinding(p.scope, name);
   if (found === undefined) return unknownVariable(name, "parse.ts: lookup");
-  if (typeof found.binding.value === "object") {
+  const value = found.binding.value;
+  if (isReference(value)) {
     return err({
       what: `reference ${JSON.stringify(name)} used as a value`,
       where: "parse.ts: lookup",
@@ -1044,7 +1323,15 @@ function lookup(p: Parser, name: string): Result<Operand, ProjectError> {
       how: `Read the variable it points at with '*${name}'.`,
     });
   }
-  return ok(found.binding.value);
+  if (isArrayValue(value)) {
+    return err({
+      what: `array ${JSON.stringify(name)} used as a value`,
+      where: "parse.ts: lookup",
+      why: "An array is not an integer or a boolean, so it cannot be used in arithmetic or as the result.",
+      how: `Read an element with an index, e.g. ${name}[0].`,
+    });
+  }
+  return ok(value);
 }
 
 function unknownVariable(name: string, where: string): Result<never, ProjectError> {
