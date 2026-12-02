@@ -267,7 +267,11 @@ export function branchStatement(p: Parser, owner: string): Result<Stmt, ProjectE
 export function assignment(p: Parser): Result<Stmt, ProjectError> {
   const throughReference = peek(p) === "*";
   if (throughReference) advance(p);
-  const name = advance(p) ?? "";
+  let name = advance(p) ?? "";
+  if (!throughReference && name === "this" && peek(p) === ".") {
+    advance(p);
+    name = advance(p) ?? "";
+  }
   const indexes: Expr[] = [];
   while (!throughReference && peek(p) === "[") {
     const index = indexOperand(p, name);
@@ -397,6 +401,7 @@ export function startsStatementAt(p: Parser, index: number, nesting: number): bo
     const name = p.tokens[index + 1];
     return name !== undefined && isIdentifier(name) && p.tokens[index + 2] === "=";
   }
+  if (token === "this" && p.tokens[index + 1] === ".") return startsStatementAt(p, index + 2, nesting);
   if (token === undefined || !isIdentifier(token)) return false;
   let next = index + 1;
   while (p.tokens[next] === "[") {

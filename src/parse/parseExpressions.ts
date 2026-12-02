@@ -222,6 +222,7 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
     if (!literal.ok) return literal;
     return ok({ kind: "literal", value: literal.value, suffix: literalSuffix(token) });
   }
+  if (token === "this") return thisPath(p);
   if (isIdentifier(token)) {
     if (peek(p) === "[") return indexExpression(p, token);
     if (peek(p) === "(") return callExpression(p, token);
@@ -559,4 +560,29 @@ function structLiteral(p: Parser, name: string): Result<Expr, ProjectError> {
   }
   advance(p);
   return ok({ kind: "structLiteral", name, fields });
+}
+
+// 'this.NAME' names the binding NAME in the current scope, read through the enclosing scopes as a plain name is.
+function thisPath(p: Parser): Result<Expr, ProjectError> {
+  if (peek(p) !== ".") {
+    return err({
+      code: "syntax",
+      what: `expected '.' after 'this', found ${describeToken(peek(p))}`,
+      where: "parseExpressions.ts: thisPath",
+      why: "'this' names a binding of the current scope as 'this.NAME', so the name must follow a dot.",
+      how: "Write 'this.' followed by the name, e.g. this.x.",
+    });
+  }
+  advance(p);
+  const name = advance(p);
+  if (name === undefined || !isIdentifier(name)) {
+    return err({
+      code: "syntax",
+      what: `expected a name after 'this.', found ${describeToken(name)}`,
+      where: "parseExpressions.ts: thisPath",
+      why: "'this.' is followed by the name of a binding, which must be an identifier that is not a keyword.",
+      how: "Write the name of the binding after 'this.'.",
+    });
+  }
+  return fieldPath(p, name);
 }

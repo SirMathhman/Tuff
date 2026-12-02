@@ -16,6 +16,7 @@ Failures are `Result` errors with a code, what, where, why and how; nothing thro
 - **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, so mutual recursion is impossible. A body sees enclosing bindings as they are at call time.
 - **Loops**: `loop { body }` ends with `break value;`; breaks share a kind. `while` yields no value.
 - **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one in any order; `s.f` reads it; `s.f = v` writes it only when `f` and `s` are both `mut`. Structs copy on bind.
+- **This**: `this.x` names the binding `x` as a plain `x` does, read through enclosing scopes and written when `x` is `mut`.
 - **Block statement**: `{ statements }` at statement start has no value; elsewhere it is an expression.
 
 ## Structure

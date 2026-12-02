@@ -174,6 +174,18 @@ test('interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { 
   expect(interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y")).toEqual({ ok: true, value: 7 });
 });
 
+test('interpretTuff("let x = 1; this.x") => 1', () => {
+  expect(interpretTuff("let x = 1; this.x")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("let x = 1; { this.x }") => 1', () => {
+  expect(interpretTuff("let x = 1; { this.x }")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("let mut x = 1; this.x = 2; this.x") => 2', () => {
+  expect(interpretTuff("let mut x = 1; this.x = 2; this.x")).toEqual({ ok: true, value: 2 });
+});
+
 test("interpretTuff assigns a whole struct from a literal", () => {
   expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
 });
