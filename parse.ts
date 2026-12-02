@@ -5,7 +5,8 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 
 // Grammar (tokens: integers, identifiers, 'true', 'false', 'let', 'mut', '=', ';', '+', '-', '*', '&', '!', '&&', '||', '(', ')', '{', '}'):
 //   expr        := conjunction ('||' conjunction)*
-//   conjunction := sum ('&&' sum)*
+//   conjunction := comparison ('&&' comparison)*
+//   comparison  := sum (('<' | '<=' | '>' | '>=' | '==' | '!=') sum)?
 //   sum         := term (('+' | '-') term)*
 //   term        := factor (('*' | '/' | '%') factor)*
 //   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
@@ -137,13 +138,48 @@ function expr(p: Parser): Result<Operand, ProjectError> {
   return left;
 }
 
+const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
+
+// Equality takes two integers or two booleans of the same kind; ordering takes integers only.
+// Comparisons do not chain: 'a < b < c' is a syntax error, because the second '<' is not expected.
+function comparison(p: Parser): Result<Operand, ProjectError> {
+  const left = sum(p);
+  const operator = peek(p);
+  if (!left.ok || operator === undefined || !COMPARISON_OPERATORS.has(operator)) return left;
+  advance(p);
+  const right = sum(p);
+  if (!right.ok) return right;
+  return compare(left.value, right.value, operator);
+}
+
+function compare(a: Operand, b: Operand, operator: string): Result<boolean, ProjectError> {
+  if (operator === "==" || operator === "!=") {
+    if (typeof a !== typeof b) {
+      return err({
+        what: `cannot compare ${kindName(a)} with ${kindName(b)} using '${operator}'`,
+        where: "parse.ts: compare",
+        why: "Equality compares two values of the same kind, and an integer is never equal to a boolean.",
+        how: "Compare two integers or two booleans.",
+      });
+    }
+    return ok(operator === "==" ? a === b : a !== b);
+  }
+  const operands = integerOperands(a, b, operator);
+  if (!operands.ok) return operands;
+  const [x, y] = operands.value;
+  if (operator === "<") return ok(x < y);
+  if (operator === "<=") return ok(x <= y);
+  if (operator === ">") return ok(x > y);
+  return ok(x >= y);
+}
+
 function conjunction(p: Parser): Result<Operand, ProjectError> {
-  let left = sum(p);
+  let left = comparison(p);
   while (left.ok && peek(p) === "&&") {
     advance(p);
     const leftBool = requireBoolean(left.value, "&&");
     if (!leftBool.ok) return leftBool;
-    const right = withSkipping(p, !leftBool.value, sum);
+    const right = withSkipping(p, !leftBool.value, comparison);
     if (!right.ok) return right;
     const rightBool = requireBoolean(right.value, "&&");
     if (!rightBool.ok) return rightBool;

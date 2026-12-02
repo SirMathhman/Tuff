@@ -119,6 +119,29 @@ test("interpretTuff returns an error when dividing by zero", () => {
   expect(result.error.what).toContain("division by zero");
 });
 
+test('interpretTuff("1 < 2") => 1', () => {
+  expect(interpretTuff("1 < 2")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("2 >= 3") => 0', () => {
+  expect(interpretTuff("2 >= 3")).toEqual({ ok: true, value: 0 });
+});
+
+test('interpretTuff("true == true") => 1', () => {
+  expect(interpretTuff("true == true")).toEqual({ ok: true, value: 1 });
+});
+
+test("interpretTuff returns an error when comparing an integer with a boolean", () => {
+  const result = interpretTuff("1 == true");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot compare an integer with a boolean");
+});
+
+test("interpretTuff returns an error for chained comparisons", () => {
+  expect(interpretTuff("1 < 2 < 3").ok).toBe(false);
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);
