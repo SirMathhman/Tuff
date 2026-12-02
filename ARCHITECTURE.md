@@ -4,8 +4,8 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 ## Definitions
 
-- **Integer**: digits, optionally followed with no space by `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. A suffix range-checks the literal, including a leading minus, and adds no kind. Values beyond 2^53-1 are BigInts, which never mix with plain integers.
-- **Binding**: a name, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` is assignable. `true` and `false` are 1 and 0 as results.
+- **Integer**: digits, optionally followed with no space by `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. A suffix range-checks the literal, including a leading minus. Values beyond 2^53-1 are BigInts, which never mix with plain integers.
+- **Binding**: a name, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` is assignable. `let x : U8 = ...` fixes a type that every stored value must fit. `true` and `false` are 1 and 0 as results.
 - **Array**: `[a, b]` has a static size and one element kind, and may nest; `a[i]` reads or writes a checked element.
 - **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
 - **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains.
@@ -25,6 +25,7 @@ Modules, with dependencies flowing only downward:
 - `scope.ts`: Scope, Binding, Reference and name resolution. Depends on nothing.
 - `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result and scope modules.
 - `ast.ts`: the syntax tree types. Depends on the error and operations modules.
+- `typecheck.ts`: static type checks between parse and evaluation, recording nodes that need a run-time range check. Depends on ast, operations, errors and result.
 - `parseState.ts`, `parseStatements.ts`, `parseExpressions.ts`, `parse.ts`: parser state, statement rules, expression rules, and the program entry. Syntax errors and checks that need no values. Depends on tokenize, operations, ast, errors and result.
 - `evalState.ts`, `evalStatements.ts`, `evaluate.ts`: evaluator state, statement rules, and expression rules with the program entry. Makes every value check. Depends on ast, operations, scope, errors and result.
 - `index.ts`: the public `interpretTuff` entry point that composes the stages.
@@ -65,7 +66,7 @@ Controls still required:
 - Allow expression statements.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether references may point at booleans or at other references, both of which are rejected today.
-- Decide whether suffixed integers should become their own kinds, so values carry their width, rather than only a range check on literals.
+- Finish typed values: reference types (`*U8`), array types (`[U8; 2]`) and branch types. Annotations accept only the integer and Bool names so far.
 - Move the value types in scope.ts into a values module, and the array updates in operations.ts into an arrays module.
 - Make ast.ts depend on the values module rather than on operations.
 - Cap source length and report an excess as a ProjectError.

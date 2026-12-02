@@ -7,6 +7,11 @@ import { isArrayValue, isReference, type ArrayValue, type Element, type Value } 
 export type Operand = number | bigint | boolean;
 export type Integer = number | bigint;
 
+// The names a type annotation or a literal suffix may use. The integer names are the suffixes.
+export const TYPE_NAMES = ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "Bool"] as const;
+export type TypeName = (typeof TYPE_NAMES)[number];
+export const isTypeName = (text: string): text is TypeName => (TYPE_NAMES as readonly string[]).includes(text);
+
 // The literal suffixes and the range each one allows. Unsigned suffixes start at 0.
 const SUFFIX_RANGES: Readonly<Record<string, readonly [bigint, bigint]>> = {
   U8: [0n, 2n ** 8n - 1n],
@@ -331,3 +336,42 @@ export const kindName = (value: Value | Element): string => {
   if (typeof value === "bigint") return "a 64-bit integer";
   return typeof value === "number" ? "an integer" : "a boolean";
 };
+
+// Whether an integer lies in the range of an integer type name, such as U8 or I64.
+export function integerFits(value: Integer, suffix: string): boolean {
+  const range = SUFFIX_RANGES[suffix];
+  if (range === undefined) return false;
+  const exact = BigInt(value);
+  return exact >= range[0] && exact <= range[1];
+}
+
+// A value stored in a variable of the given type: a Bool takes a boolean, and an integer type takes an integer in its range.
+export function checkType(value: Value, type: TypeName, where: string): Result<void, ProjectError> {
+  if (type === "Bool") {
+    if (typeof value === "boolean") return ok(undefined);
+    return err({
+      code: "type",
+      what: `cannot store ${kindName(value)} in a Bool`,
+      where,
+      why: "A Bool variable holds only true or false, so an integer or an array cannot be stored in it.",
+      how: "Store a boolean, such as true, false or a comparison.",
+    });
+  }
+  if (typeof value !== "number" && typeof value !== "bigint") {
+    return err({
+      code: "type",
+      what: `cannot store ${kindName(value)} in a ${type}`,
+      where,
+      why: `A ${type} variable holds an integer, so a boolean, an array or a reference cannot be stored in it.`,
+      how: `Store an integer that fits ${type}.`,
+    });
+  }
+  if (integerFits(value, type)) return ok(undefined);
+  return err({
+    code: "range",
+    what: `integer ${value} does not fit in ${type}`,
+    where,
+    why: `A ${type} variable holds only integers in its range, so this value cannot be stored in it.`,
+    how: `Use a value that fits ${type}, or declare the variable with a wider type.`,
+  });
+}

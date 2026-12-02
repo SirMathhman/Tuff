@@ -1,5 +1,6 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueBlock } from "./ast.ts";
 import type { ProjectError } from "./errors.ts";
+import { isTypeName, type TypeName } from "./operations.ts";
 import { advance, MAX_DEPTH, peek, type Parser } from "./parseState.ts";
 import { err, ok, type Result } from "./result.ts";
 import { describeToken, isIdentifier } from "./tokenize.ts";
@@ -46,6 +47,21 @@ export function binding(p: Parser): Result<Stmt, ProjectError> {
       how: "Write 'let' followed by a name such as x, e.g. let x = 2;.",
     });
   }
+  let annotation: TypeName | undefined;
+  if (peek(p) === ":") {
+    advance(p);
+    const typeName = advance(p);
+    if (typeName === undefined || !isTypeName(typeName)) {
+      return err({
+        code: "syntax",
+        what: `expected a type after ':', found ${describeToken(typeName)}`,
+        where: "parseStatements.ts: binding",
+        why: "A type annotation names one of U8, U16, U32, U64, I8, I16, I32, I64 or Bool.",
+        how: `Write one of those names after ':', e.g. let ${name} : U8 = 1;.`,
+      });
+    }
+    annotation = typeName;
+  }
   const equals = advance(p);
   if (equals !== "=") {
     return err({
@@ -71,7 +87,7 @@ export function binding(p: Parser): Result<Stmt, ProjectError> {
     });
   }
   p.declared.add(name);
-  return ok({ kind: "let", name, mutable, init: init.value });
+  return ok({ kind: "let", name, mutable, annotation, init: init.value });
 }
 
 export function reference(p: Parser): Result<ReferenceNode, ProjectError> {

@@ -4,7 +4,7 @@ import type { ProjectError } from "./errors.ts";
 const KEYWORDS = ["let", "mut", "true", "false", "if", "else", "loop", "break", "while", "match", "case"];
 
 // The single source of the symbol tokens. Longer symbols come first so that '==' is not read as '='.
-const SYMBOLS = ["&&", "||", "<=", ">=", "==", "!=", "=>", "=", ";", ",", "(", ")", "{", "}", "[", "]", "+", "-", "*", "/", "%", "&", "!", "<", ">"];
+const SYMBOLS = ["&&", "||", "<=", ">=", "==", "!=", "=>", "=", ";", ",", ":", "(", ")", "{", "}", "[", "]", "+", "-", "*", "/", "%", "&", "!", "<", ">"];
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
 

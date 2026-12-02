@@ -1,6 +1,6 @@
-import type { ArrayNode, Expr, LoopBody, MatchCase, ValueBlock } from "./ast.ts";
+import type { ArrayNode, Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "./ast.ts";
 import type { ProjectError } from "./errors.ts";
-import { additive, negate } from "./operations.ts";
+import { additive, checkType, negate } from "./operations.ts";
 import { chainExited, inScope, spendStep, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState.ts";
 import { runStatements } from "./evalStatements.ts";
 import {
@@ -34,13 +34,23 @@ const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 // actually runs sets exited, which ends the loop once the pass finishes. A loop yields the value of its
 // break (exit); a while has no value and its breaks carry none.
 // The state of one evaluation, passed to every rule.
+// A typed arithmetic result must fit its type. The checker recorded the type of each node that needs this check.
+function checkedNode(e: Evaluator, node: Expr, result: Result<Operand, ProjectError>): Result<Operand, ProjectError> {
+  if (!result.ok) return result;
+  const type = e.types.get(node);
+  if (type === undefined) return result;
+  const fit = checkType(result.value, type, "evaluate.ts: checkedNode");
+  return fit.ok ? result : fit;
+}
+
 // Runs a program: its statements, then its final expression. A boolean result is 1 for true and 0 for false.
-export function evaluateProgram(program: ValueBlock): Result<number | bigint, ProjectError> {
+export function evaluateProgram(program: ValueBlock, types: TypeMap): Result<number | bigint, ProjectError> {
   const e: Evaluator = {
     scope: newScope(undefined),
     skipping: false,
     loop: undefined,
     steps: 0,
+    types,
     rules: { expr: evaluateExpr, array: evaluateArray },
   };
   const list = runStatements(e, program.statements);
@@ -65,9 +75,9 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
     case "dereference":
       return dereference(e, node.name);
     case "unary":
-      return unary(e, node.operator, node.operand);
+      return checkedNode(e, node, unary(e, node.operator, node.operand));
     case "binary":
-      return binary(e, node.operator, node.left, node.right);
+      return checkedNode(e, node, binary(e, node.operator, node.left, node.right));
     case "logical":
       return logical(e, node.operator, node.left, node.right);
     case "block":

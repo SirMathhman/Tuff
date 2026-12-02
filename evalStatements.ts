@@ -1,7 +1,7 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt } from "./ast.ts";
 import type { ProjectError } from "./errors.ts";
 import { chainExited, inScope, spendStep, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState.ts";
-import { kindName, replaceElement, replaceWhole, type Operand } from "./operations.ts";
+import { checkType, kindName, replaceElement, replaceWhole, type Operand, type TypeName } from "./operations.ts";
 import { err, ok, type Result } from "./result.ts";
 import { findBinding, isArrayValue, isReference, type Element, type Reference, type Value } from "./scope.ts";
 
@@ -16,9 +16,9 @@ export function runStatements(e: Evaluator, statements: readonly Stmt[]): Result
 export function runStatement(e: Evaluator, statement: Stmt): Result<void, ProjectError> {
   switch (statement.kind) {
     case "let":
-      return binding(e, statement.name, statement.mutable, statement.init);
+      return binding(e, statement.name, statement.mutable, statement.annotation, statement.init);
     case "assign":
-      return assignment(e, statement.name, statement.throughReference, statement.indexes, statement.value);
+      return assignment(e, statement.name, statement.throughReference, statement.indexes, statement.value, e.types.get(statement));
     case "break":
       return breakStatement(e, statement.value);
     case "block":
@@ -30,9 +30,19 @@ export function runStatement(e: Evaluator, statement: Stmt): Result<void, Projec
   }
 }
 
-export function binding(e: Evaluator, name: string, mutable: boolean, init: ArrayNode | ReferenceNode | Expr): Result<void, ProjectError> {
+export function binding(
+  e: Evaluator,
+  name: string,
+  mutable: boolean,
+  annotation: TypeName | undefined,
+  init: ArrayNode | ReferenceNode | Expr,
+): Result<void, ProjectError> {
   const value = initialValue(e, init);
   if (!value.ok) return value;
+  if (annotation !== undefined) {
+    const fit = checkType(value.value, annotation, "evalStatements.ts: binding");
+    if (!fit.ok) return fit;
+  }
   e.scope.bindings.set(name, { value: value.value, mutable });
   return ok(undefined);
 }
@@ -84,6 +94,7 @@ export function assignment(
   throughReference: boolean,
   indexNodes: readonly Expr[],
   valueNode: ArrayNode | Expr,
+  target: TypeName | undefined,
 ): Result<void, ProjectError> {
   const indexes: Operand[] = [];
   for (const indexNode of indexNodes) {
@@ -93,6 +104,10 @@ export function assignment(
   }
   const value: Result<Element, ProjectError> = valueNode.kind === "array" ? e.rules.array(e, valueNode) : e.rules.expr(e, valueNode);
   if (!value.ok) return value;
+  if (target !== undefined) {
+    const fit = checkType(value.value, target, "evalStatements.ts: assignment");
+    if (!fit.ok) return fit;
+  }
   return throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value);
 }
 

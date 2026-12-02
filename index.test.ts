@@ -69,6 +69,33 @@ test("interpretTuff returns an error when a minus and a suffixed literal are sep
   expect(result.error.what).toContain("does not fit in U8");
 });
 
+test('interpretTuff("let x : U8 = 100U8; x") => 100', () => {
+  expect(interpretTuff("let x : U8 = 100U8; x")).toEqual({ ok: true, value: 100 });
+});
+
+test("interpretTuff returns a range error when an annotated initial value does not fit its type", () => {
+  const result = interpretTuff("let x : U8 = 300; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("range");
+  expect(result.error.what).toContain("does not fit in U8");
+});
+
+test("interpretTuff returns a type error when two different integer types are combined", () => {
+  const result = interpretTuff("let x : U8 = 1; let y : U16 = 2; x + y");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("cannot apply '+' to U8 and U16");
+});
+
+test("interpretTuff returns a range error when a typed sum leaves its type", () => {
+  const result = interpretTuff("let x : U8 = 255U8; x + 1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("range");
+});
+
 test('interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }") => 10', () => {
   expect(interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }")).toEqual({ ok: true, value: 10 });
 });

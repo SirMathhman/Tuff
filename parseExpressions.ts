@@ -1,6 +1,6 @@
 import type { ArrayNode, Expr, LoopBody, MatchCase } from "./ast.ts";
 import type { ProjectError } from "./errors.ts";
-import { checkedInteger, SUFFIXED_INTEGER, suffixedInteger, type Operand } from "./operations.ts";
+import { checkedInteger, SUFFIXED_INTEGER, suffixedInteger, type Operand, isTypeName, type TypeName } from "./operations.ts";
 import { advance, MAX_DEPTH, peek, type Parser } from "./parseState.ts";
 import { indexOperand, statementList, valueBody } from "./parseStatements.ts";
 import { err, ok, type Result } from "./result.ts";
@@ -162,7 +162,7 @@ export function negativeSuffixedLiteral(token: string): Result<Expr, ProjectErro
   const suffixed = SUFFIXED_INTEGER.exec(token);
   const literal = suffixedInteger(suffixed?.[1] ?? "", suffixed?.[2] ?? "", true);
   if (!literal.ok) return literal;
-  return ok({ kind: "literal", value: literal.value });
+  return ok({ kind: "literal", value: literal.value, suffix: literalSuffix(token) });
 }
 
 export function dereferenceOperand(p: Parser): Result<Expr, ProjectError> {
@@ -212,14 +212,14 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
   if (token === "*") return dereferenceOperand(p);
   if (token === "(") return groupedExpression(p);
   if (token === "{") return blockExpression(p);
-  if (token === "true" || token === "false") return ok({ kind: "literal", value: token === "true" });
+  if (token === "true" || token === "false") return ok({ kind: "literal", value: token === "true", suffix: undefined });
   if (token === "if") return ifExpression(p);
   if (token === "loop") return loopExpression(p);
   if (token === "match") return matchExpression(p);
   if (/^\d+$/.test(token) || SUFFIXED_INTEGER.test(token)) {
     const literal = integerLiteral(token);
     if (!literal.ok) return literal;
-    return ok({ kind: "literal", value: literal.value });
+    return ok({ kind: "literal", value: literal.value, suffix: literalSuffix(token) });
   }
   if (isIdentifier(token)) return peek(p) === "[" ? indexExpression(p, token) : ok({ kind: "variable", name: token });
   if (token === "[") {
@@ -460,4 +460,10 @@ export function loopBody(p: Parser): Result<LoopBody, ProjectError> {
     });
   }
   return ok({ statements: list.value, trailing });
+}
+
+// The type a suffixed literal token carries, or undefined for a plain integer.
+export function literalSuffix(token: string): TypeName | undefined {
+  const suffix = SUFFIXED_INTEGER.exec(token)?.[2];
+  return suffix !== undefined && isTypeName(suffix) ? suffix : undefined;
 }

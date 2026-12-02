@@ -1,5 +1,5 @@
 import type { ProjectError } from "./errors.ts";
-import type { ArrayNode, Expr } from "./ast.ts";
+import type { ArrayNode, Expr, TypeMap } from "./ast.ts";
 import type { Operand } from "./operations.ts";
 import { err, ok, type Result } from "./result.ts";
 import { newScope, type ArrayValue, type Scope } from "./scope.ts";
@@ -30,6 +30,8 @@ export type Evaluator = {
   loop: LoopFrame | undefined;
   // Loop passes performed so far, counted against MAX_LOOP_STEPS.
   steps: number;
+  // The static types the checker found for nodes that need a run-time range check.
+  readonly types: TypeMap;
   // Entry points into the expression rules, which live in evaluate.ts. Statement rules reach expressions
   // through these, so evalStatements.ts never imports evaluate.ts.
   readonly rules: {
