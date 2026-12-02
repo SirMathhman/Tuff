@@ -85,6 +85,33 @@ test('interpretTuff("8 / 2 * 3") => 12', () => {
   expect(interpretTuff("8 / 2 * 3")).toEqual({ ok: true, value: 12 });
 });
 
+test('interpretTuff("0 * -1") => 0 without negative zero', () => {
+  const result = interpretTuff("0 * -1");
+  expect(result).toEqual({ ok: true, value: 0 });
+  if (result.ok) expect(Object.is(result.value, 0)).toBe(true);
+});
+
+test('interpretTuff("-0") => 0 without negative zero', () => {
+  const result = interpretTuff("-0");
+  expect(result).toEqual({ ok: true, value: 0 });
+  if (result.ok) expect(Object.is(result.value, 0)).toBe(true);
+});
+
+test('interpretTuff("7 % -3") => 1', () => {
+  expect(interpretTuff("7 % -3")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("10 / 3 / 2") => 1', () => {
+  expect(interpretTuff("10 / 3 / 2")).toEqual({ ok: true, value: 1 });
+});
+
+test("interpretTuff returns an error when taking the remainder by zero", () => {
+  const result = interpretTuff("1 % 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("division by zero");
+});
+
 test("interpretTuff returns an error when dividing by zero", () => {
   const result = interpretTuff("1 / 0");
   expect(result.ok).toBe(false);
