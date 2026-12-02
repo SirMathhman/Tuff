@@ -30,15 +30,12 @@ export function runStatement(e: Evaluator, statement: Stmt): Result<void, Projec
   }
 }
 
-// Declares the name in the current scope with the value of its initializer.
 export function binding(e: Evaluator, name: string, mutable: boolean, init: ArrayNode | ReferenceNode | Expr): Result<void, ProjectError> {
   const value = initialValue(e, init);
   if (!value.ok) return value;
   e.scope.bindings.set(name, { value: value.value, mutable });
   return ok(undefined);
 }
-
-// Declares the name in the current scope with the value of its initializer.
 
 export function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Expr): Result<Value, ProjectError> {
   if (init.kind === "reference") return reference(e, init);
@@ -78,7 +75,6 @@ export function reference(e: Evaluator, node: ReferenceNode): Result<Reference, 
   return ok({ scope: found.scope, name: node.name, mutable: node.mutable });
 }
 
-// Evaluates the indexes, then the value, and stores it: through a reference, or into a variable or element.
 export function assignment(
   e: Evaluator,
   name: string,
@@ -97,8 +93,6 @@ export function assignment(
   return throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value);
 }
 
-// Evaluates the indexes, then the value, and stores it: through a reference, or into a variable or element.
-// Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
 export function assignThrough(e: Evaluator, name: string, value: Element): Result<void, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) return unknownVariable(name, "evalStatements.ts: assignThrough");
@@ -133,10 +127,6 @@ export function assignThrough(e: Evaluator, name: string, value: Element): Resul
   return ok(undefined);
 }
 
-// Evaluates the indexes, then the value, and stores it: through a reference, or into a variable or element.
-// Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
-// Stores the value in the nearest binding of NAME, which must be declared 'let mut' and keep its kind.
-// With indexes, it stores into one element of the array instead.
 export function assignVariable(e: Evaluator, name: string, indexes: readonly Operand[], value: Element): Result<void, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) {
@@ -163,11 +153,6 @@ export function assignVariable(e: Evaluator, name: string, indexes: readonly Ope
   return ok(undefined);
 }
 
-// Evaluates the indexes, then the value, and stores it: through a reference, or into a variable or element.
-// Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
-// Stores the value in the nearest binding of NAME, which must be declared 'let mut' and keep its kind.
-// With indexes, it stores into one element of the array instead.
-// Runs the taken branch and checks the other with its effects skipped. An else is optional.
 export function ifStatement(e: Evaluator, conditionNode: Expr, thenNode: Stmt, elseNode: Stmt | undefined): Result<void, ProjectError> {
   const condition = e.rules.expr(e, conditionNode);
   if (!condition.ok) return condition;
@@ -186,12 +171,6 @@ export function ifStatement(e: Evaluator, conditionNode: Expr, thenNode: Stmt, e
   return withSkipping(e, taken, () => inScope(e, () => runStatement(e, elseNode)));
 }
 
-// Evaluates the indexes, then the value, and stores it: through a reference, or into a variable or element.
-// Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
-// Stores the value in the nearest binding of NAME, which must be declared 'let mut' and keep its kind.
-// With indexes, it stores into one element of the array instead.
-// Runs the taken branch and checks the other with its effects skipped. An else is optional.
-// Repeats the body while the condition holds, checking the condition before every pass. A 'break;' ends it.
 export function whileStatement(e: Evaluator, conditionNode: Expr, body: Stmt): Result<void, ProjectError> {
   const frame: LoopFrame = { breakValues: [], exited: false, exit: undefined, outer: e.loop };
   e.loop = frame;
@@ -203,13 +182,6 @@ export function whileStatement(e: Evaluator, conditionNode: Expr, body: Stmt): R
   return result.ok ? ok(undefined) : result;
 }
 
-// Evaluates the indexes, then the value, and stores it: through a reference, or into a variable or element.
-// Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
-// Stores the value in the nearest binding of NAME, which must be declared 'let mut' and keep its kind.
-// With indexes, it stores into one element of the array instead.
-// Runs the taken branch and checks the other with its effects skipped. An else is optional.
-// Repeats the body while the condition holds, checking the condition before every pass. A 'break;' ends it.
-// One pass of a while: its condition, then its body, which is skipped when the condition fails. Returns the condition.
 export function whilePass(e: Evaluator, conditionNode: Expr, body: Stmt): Result<boolean, ProjectError> {
   const step = spendStep(e);
   if (!step.ok) return step;

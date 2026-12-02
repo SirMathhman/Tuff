@@ -1,17 +1,17 @@
 # Tuff Architecture
 
-Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out. It performs no I/O and has no globals. Its only repetition is `loop` and `while`, which draw on one step budget for the whole program. The only inputs are the source string and the limits the interpreter enforces.
+Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectError>` out. It performs no I/O and has no globals. Its only repetition is `loop` and `while`, which draw on one step budget for the whole program. The only inputs are the source string and the limits the interpreter enforces.
 
 ## Definitions
 
-- **Integer**: digits, optionally followed by `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64` with no space. A suffix limits the value to its range, including a leading minus, and adds no kind. A 64-bit value beyond 2^53-1 is a BigInt, which mixes with no plain integer.
-- **Binding**: a name, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` bindings are assignable. `true` and `false` are 1 and 0 as results.
-- **Array**: `[a, b]` has a static size, one element kind and may nest; only literals create one; `a[i]` reads or writes a checked element.
+- **Integer**: digits, optionally followed with no space by `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. A suffix range-checks the literal, including a leading minus, and adds no kind. Values beyond 2^53-1 are BigInts, which never mix with plain integers.
+- **Binding**: a name, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` is assignable. `true` and `false` are 1 and 0 as results.
+- **Array**: `[a, b]` has a static size and one element kind, and may nest; `a[i]` reads or writes a checked element.
 - **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
-- **Operators**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit. `<`, `<=`, `>`, `>=` take integers, `==`, `!=` take one kind, and no chaining.
-- **If**: an expression needs a boolean `c`, a required `else` and one kind for both branches; a statement has an optional `else`.
-- **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern equals `v`. Patterns are integers, `true`, `false` or `_`; cases share one kind and must cover every value.
-- **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` repeats while `c` holds and yields no value. `break;` ends either; a break outside a loop is an error.
+- **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains.
+- **If**: an expression needs a boolean condition, a required `else` and one kind for both branches; a statement's `else` is optional.
+- **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern equals `v`. Patterns are integers, booleans or `_`; cases share one kind and must cover every value.
+- **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value. A break outside a loop is an error.
 - **Block statement**: `{ statements }` at statement start, with no value; other `{` is a block expression.
 - **Invariant**: every failure is a `Result` error with what, where, why and how; nothing throws.
 
@@ -25,7 +25,7 @@ Modules, with dependencies flowing only downward:
 - `scope.ts`: Scope, Binding, Reference and name resolution. Depends on nothing.
 - `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result and scope modules.
 - `ast.ts`: the syntax tree types. Depends on the error and operations modules.
-- `parseState.ts`, `parseStatements.ts`, `parse.ts`: parser state and tokens, statement rules, and expression rules with the program entry. Syntax errors and checks that need no values. Depends on tokens, ast, errors and result.
+- `parseState.ts`, `parseStatements.ts`, `parseExpressions.ts`, `parse.ts`: parser state, statement rules, expression rules, and the program entry. Syntax errors and checks that need no values. Depends on tokenize, operations, ast, errors and result.
 - `evalState.ts`, `evalStatements.ts`, `evaluate.ts`: evaluator state, statement rules, and expression rules with the program entry. Makes every value check. Depends on ast, operations, scope, errors and result.
 - `index.ts`: the public `interpretTuff` entry point that composes the stages.
 
@@ -34,11 +34,11 @@ Each rule module calls the expression rules through entry points held in its sta
 ## Potential Problems
 
 - **Reference lifetime**: references are safe only while they target a visible name; any feature storing a reference past scope exit must re-check this.
-- **Arrays are not values**: they cannot be copied, passed or returned, so never aliased. A skipped out-of-bounds index is still reported.
+- **Arrays are not values**: they cannot be copied, passed or returned, so they are never aliased. A skipped out-of-bounds index is still reported.
 - **Deferred value checks**: a syntax error anywhere is reported before any value error. A program that ends without its final expression reports that error after its statements run.
-- **Nested loop cost**: the step budget is shared by all loops and whiles, so nesting cannot multiply the work beyond 100,000 passes in total.
+- **Shared step budget**: all loops and whiles share 100,000 passes, so nesting cannot multiply the work beyond that total.
 - **Statement-only breaks**: a `break` is a statement, so it cannot be an operand; it sits in a block, loop, while body, if branch or block expression.
-- **Short-circuit in evaluation**: skipping is a run-time flag in `evaluate.ts`, so skipped operands and branches perform no writes or breaks while they are still checked.
+- **Short-circuit in evaluation**: skipping is a run-time flag in `evaluate.ts`, so skipped operands and branches perform no writes or breaks but are still checked.
 - **Checked skipped code**: a skipped branch is still value-checked, so `if (true) 1 else 1 / 0` fails with division by zero.
 - **Aliasing**: many `&mut` references may name one variable; no exclusivity rule rejects them. Writes are sequential, so this is safe today; a borrow rule is needed before concurrency.
 - **Syntactic statement lookahead**: a token scan decides whether `if` or `{` starts a statement, so it must agree with the parser. Bracket pairs are computed once per parse. A dangling `else` binds to the nearest `if`.
@@ -70,6 +70,7 @@ Controls still required:
 - Make ast.ts depend on the values module rather than on operations.
 - Replace free-text `where` and `what` fields with structured error codes, so tests and callers can match errors without parsing text.
 - Cap source length and report an excess as a ProjectError.
+- Move the modules into a src/ directory and split index.test.ts by feature, so no directory or test file grows large.
 
 ## Performance
 

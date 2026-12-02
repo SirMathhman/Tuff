@@ -53,7 +53,6 @@ export function checkedBigInteger(value: bigint): Result<bigint, ProjectError> {
   });
 }
 
-// Integers outside the safe range would lose precision or become Infinity, so they are errors.
 export function checkedInteger(value: number): Result<number, ProjectError> {
   // Adding 0 turns a negative zero, such as the result of -0 or 0 * -1, into zero.
   if (Number.isSafeInteger(value)) return ok(value + 0);
@@ -65,8 +64,6 @@ export function checkedInteger(value: number): Result<number, ProjectError> {
   });
 }
 
-// Integers outside the safe range would lose precision or become Infinity, so they are errors.
-// Arithmetic takes integers only; a boolean operand is an error naming the operator.
 export function requireInteger(value: Operand, operator: string): Result<Integer, ProjectError> {
   if (typeof value === "number" || typeof value === "bigint") return ok(value);
   return err({
@@ -76,9 +73,6 @@ export function requireInteger(value: Operand, operator: string): Result<Integer
     how: "Use integers in the arithmetic, or read the boolean directly without an operator.",
   });
 }
-
-// Integers outside the safe range would lose precision or become Infinity, so they are errors.
-// Arithmetic takes integers only; a boolean operand is an error naming the operator.
 
 export function integerOperands(
   left: Operand,
@@ -181,7 +175,6 @@ export function multiplicative(a: Integer, b: Integer, operator: string): Result
   return checkedInteger((a - remainder) / b);
 }
 
-// Assigns a whole variable. An array may be replaced only by an array of the same shape.
 export function replaceWhole(name: string, current: Value, value: Element): Result<Value, ProjectError> {
   if (isReference(current)) {
     return err({
@@ -215,8 +208,6 @@ export function replaceWhole(name: string, current: Value, value: Element): Resu
   return ok(value);
 }
 
-// Assigns a whole variable. An array may be replaced only by an array of the same shape.
-// Assigns one element of the array held by NAME, found by following the indexes.
 export function replaceElement(name: string, current: Value, indexes: readonly Operand[], value: Element): Result<Value, ProjectError> {
   if (!isArrayValue(current)) {
     return err({
@@ -235,9 +226,6 @@ export function replaceElement(name: string, current: Value, indexes: readonly O
   return updatePath(current, path, value, name);
 }
 
-// Assigns a whole variable. An array may be replaced only by an array of the same shape.
-// Assigns one element of the array held by NAME, found by following the indexes.
-// Returns the array with the element at 'path' replaced by 'value'. The element must keep its kind and shape.
 export function updatePath(array: ArrayValue, path: readonly number[], value: Element, name: string): Result<ArrayValue, ProjectError> {
   const [first, ...rest] = path;
   if (first === undefined) return ok(array);
@@ -278,11 +266,6 @@ export function updatePath(array: ArrayValue, path: readonly number[], value: El
   return ok([...array.slice(0, first), replacement, ...array.slice(first + 1)]);
 }
 
-// Assigns a whole variable. An array may be replaced only by an array of the same shape.
-// Assigns one element of the array held by NAME, found by following the indexes.
-// Returns the array with the element at 'path' replaced by 'value'. The element must keep its kind and shape.
-// Two elements have the same shape when they are both integers, both booleans, or arrays of equal length
-// whose elements also have the same shape.
 export function sameShape(a: Element, b: Element): boolean {
   if (!isArrayValue(a) || !isArrayValue(b)) return !isArrayValue(a) && !isArrayValue(b) && typeof a === typeof b;
   if (a.length !== b.length) return false;
@@ -292,12 +275,6 @@ export function sameShape(a: Element, b: Element): boolean {
   });
 }
 
-// Assigns a whole variable. An array may be replaced only by an array of the same shape.
-// Assigns one element of the array held by NAME, found by following the indexes.
-// Returns the array with the element at 'path' replaced by 'value'. The element must keep its kind and shape.
-// Two elements have the same shape when they are both integers, both booleans, or arrays of equal length
-// whose elements also have the same shape.
-// An index must be an integer that lies inside the array.
 export function requireIndex(index: Operand, name: string): Result<number, ProjectError> {
   if (typeof index !== "number") {
     return err({
@@ -318,7 +295,6 @@ export function requireIndex(index: Operand, name: string): Result<number, Proje
 // Two elements have the same shape when they are both integers, both booleans, or arrays of equal length
 // whose elements also have the same shape.
 // An index must be an integer that lies inside the array.
-
 export function outOfBounds(index: number, length: number, name: string, where: string): Result<never, ProjectError> {
   return err({
     what: `index ${index} is out of bounds for array ${JSON.stringify(name)} of length ${length}`,

@@ -8,7 +8,7 @@ import type { Result } from "./result.ts";
 //   comparison  := sum (('<' | '<=' | '>' | '>=' | '==' | '!=') sum)?
 //   sum         := term (('+' | '-') term)*
 //   term        := factor (('*' | '/' | '%') factor)*
-//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | IDENT index+ | INTEGER | INTEGER 'U8' | 'true' | 'false'
+//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | IDENT index+ | INTEGER | SUFFIXED | '-' SUFFIXED | 'true' | 'false'
 //           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody | 'match' matchBody
 //   matchBody := '(' expr ')' '{' ('case' pattern '=>' expr ';')* '}'
 //   pattern   := INTEGER | 'true' | 'false' | '_'   ('_' matches any value)

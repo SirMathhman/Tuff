@@ -4,7 +4,6 @@ import { advance, MAX_DEPTH, peek, type Parser } from "./parseState.ts";
 import { err, ok, type Result } from "./result.ts";
 import { describeToken, isIdentifier } from "./tokenize.ts";
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
 export function valueBody(p: Parser): Result<ValueBlock, ProjectError> {
   const list = statementList(p);
   if (!list.ok) return list;
@@ -13,8 +12,6 @@ export function valueBody(p: Parser): Result<ValueBlock, ProjectError> {
   return ok({ statements: list.value, result: result.value });
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
 export function statementList(p: Parser): Result<Stmt[], ProjectError> {
   const statements: Stmt[] = [];
   while (startsStatement(p)) {
@@ -25,9 +22,6 @@ export function statementList(p: Parser): Result<Stmt[], ProjectError> {
   return ok(statements);
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
 export function statement(p: Parser): Result<Stmt, ProjectError> {
   const next = peek(p);
   if (next === "let") return binding(p);
@@ -38,10 +32,6 @@ export function statement(p: Parser): Result<Stmt, ProjectError> {
   return assignment(p);
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
 export function binding(p: Parser): Result<Stmt, ProjectError> {
   advance(p);
   const mutable = peek(p) === "mut";
@@ -81,11 +71,6 @@ export function binding(p: Parser): Result<Stmt, ProjectError> {
   return ok({ kind: "let", name, mutable, init: init.value });
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
 export function reference(p: Parser): Result<ReferenceNode, ProjectError> {
   advance(p);
   const mutable = peek(p) === "mut";
@@ -102,12 +87,6 @@ export function reference(p: Parser): Result<ReferenceNode, ProjectError> {
   return ok({ kind: "reference", name, mutable });
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
-// Parses 'break expr;' or, in a while, 'break;'.
 export function breakStatement(p: Parser): Result<Stmt, ProjectError> {
   advance(p);
   const frame = p.loop;
@@ -147,14 +126,6 @@ export function breakStatement(p: Parser): Result<Stmt, ProjectError> {
   return ok({ kind: "break", value: value.value });
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
-// Parses 'break expr;' or, in a while, 'break;'.
-// Parses '{ statements }' in a fresh block, with an optional ';' after it. The block has no value.
-// Nested block statements count toward MAX_DEPTH, as factors do.
 export function blockStatement(p: Parser): Result<Stmt, ProjectError> {
   if (p.depth >= MAX_DEPTH) {
     return err({
@@ -185,15 +156,6 @@ export function blockStatement(p: Parser): Result<Stmt, ProjectError> {
   return ok({ kind: "block", statements: list.value });
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
-// Parses 'break expr;' or, in a while, 'break;'.
-// Parses '{ statements }' in a fresh block, with an optional ';' after it. The block has no value.
-// Nested block statements count toward MAX_DEPTH, as factors do.
-// Parses 'if (condition) statement [else statement]'. A statement has no value, so 'else' is optional here.
 export function ifStatement(p: Parser): Result<Stmt, ProjectError> {
   advance(p);
   const opening = advance(p);
@@ -227,16 +189,6 @@ export function ifStatement(p: Parser): Result<Stmt, ProjectError> {
   return ok({ kind: "if", condition: condition.value, then: thenBranch.value, otherwise: otherwise.value });
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
-// Parses 'break expr;' or, in a while, 'break;'.
-// Parses '{ statements }' in a fresh block, with an optional ';' after it. The block has no value.
-// Nested block statements count toward MAX_DEPTH, as factors do.
-// Parses 'if (condition) statement [else statement]'. A statement has no value, so 'else' is optional here.
-// Parses 'while (condition) statement'. The body is one statement, and a bare 'break;' may end it.
 export function whileStatement(p: Parser): Result<Stmt, ProjectError> {
   advance(p);
   const opening = advance(p);
@@ -271,17 +223,6 @@ export function whileStatement(p: Parser): Result<Stmt, ProjectError> {
   return ok({ kind: "while", condition: condition.value, body: body.value });
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
-// Parses 'break expr;' or, in a while, 'break;'.
-// Parses '{ statements }' in a fresh block, with an optional ';' after it. The block has no value.
-// Nested block statements count toward MAX_DEPTH, as factors do.
-// Parses 'if (condition) statement [else statement]'. A statement has no value, so 'else' is optional here.
-// Parses 'while (condition) statement'. The body is one statement, and a bare 'break;' may end it.
-// One statement as the body of an if or while, in its own block.
 export function branchStatement(p: Parser, owner: string): Result<Stmt, ProjectError> {
   if (!startsStatement(p)) {
     return err({
@@ -298,18 +239,6 @@ export function branchStatement(p: Parser, owner: string): Result<Stmt, ProjectE
   return result;
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
-// Parses 'break expr;' or, in a while, 'break;'.
-// Parses '{ statements }' in a fresh block, with an optional ';' after it. The block has no value.
-// Nested block statements count toward MAX_DEPTH, as factors do.
-// Parses 'if (condition) statement [else statement]'. A statement has no value, so 'else' is optional here.
-// Parses 'while (condition) statement'. The body is one statement, and a bare 'break;' may end it.
-// One statement as the body of an if or while, in its own block.
-// Parses 'NAME indexes? = value;' or '*NAME = expr;'. The value is an expression, or an array literal.
 export function assignment(p: Parser): Result<Stmt, ProjectError> {
   const throughReference = peek(p) === "*";
   if (throughReference) advance(p);
@@ -328,19 +257,6 @@ export function assignment(p: Parser): Result<Stmt, ProjectError> {
   return ok({ kind: "assign", name, throughReference, indexes, value: value.value });
 }
 
-// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
-// Zero or more statements.
-// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
-// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
-// Parses 'break expr;' or, in a while, 'break;'.
-// Parses '{ statements }' in a fresh block, with an optional ';' after it. The block has no value.
-// Nested block statements count toward MAX_DEPTH, as factors do.
-// Parses 'if (condition) statement [else statement]'. A statement has no value, so 'else' is optional here.
-// Parses 'while (condition) statement'. The body is one statement, and a bare 'break;' may end it.
-// One statement as the body of an if or while, in its own block.
-// Parses 'NAME indexes? = value;' or '*NAME = expr;'. The value is an expression, or an array literal.
-// Parses '[expr]' after the name of an assignment target or an indexed read, returning the index.
 export function indexOperand(p: Parser, name: string): Result<Expr, ProjectError> {
   advance(p);
   const index = p.rules.expr(p);
@@ -384,10 +300,6 @@ export function endStatement(p: Parser, name: string): Result<void, ProjectError
   return ok(undefined);
 }
 
-// ---- lookahead and bracket pairing ----
-
-// True when the body of the block opened at 'open' ends in ';', or ends in a nested block statement.
-// The nested case is followed iteratively, and stops after MAX_DEPTH levels.
 export function endsInStatement(p: Parser, open: number): boolean {
   let start = open;
   for (let level = 0; level < MAX_DEPTH; level++) {
@@ -403,18 +315,9 @@ export function endsInStatement(p: Parser, open: number): boolean {
   return false;
 }
 
-// ---- lookahead and bracket pairing ----
-
-// True when the body of the block opened at 'open' ends in ';', or ends in a nested block statement.
-// The nested case is followed iteratively, and stops after MAX_DEPTH levels.
-// Where each bracket opens and closes, computed once per parse so lookahead never rescans the source.
-// A bracket with no partner is absent from the maps.
-// True when the next tokens begin a statement.
 export function startsStatement(p: Parser): boolean {
   return startsStatementAt(p, p.position, 0);
 }
-
-// ---- lookahead and bracket pairing ----
 
 // True when the body of the block opened at 'open' ends in ';', or ends in a nested block statement.
 // The nested case is followed iteratively, and stops after MAX_DEPTH levels.
