@@ -5,9 +5,9 @@
 import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
-import { isArrayType, isRefType, type StructField, type StructType, type TypeName } from "../shared/types";
+import { holdsReference, isArrayType, isRefType, type StructField, type StructType, type TypeName } from "../shared/types";
 import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type Typed } from "./typeState";
-import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkStatements, checkStructLiteral, walkFields } from "./typeStatements";
+import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkStatements, checkStructLiteral, walkFieldTypes } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 // The scopes mirror the evaluator's: one for the program, and one for each block, branch and loop pass.
@@ -81,7 +81,7 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
     case "call": {
       const called = checkCall(c, node.name, node.args);
       if (!called.ok || node.fields.length === 0) return called;
-      return walkFields(called.value, node.fields);
+      return walkFieldTypes(called.value, node.fields);
     }
     case "this":
       return checkThis(c, node);
@@ -131,7 +131,7 @@ function checkThis(c: Checker, node: Expr): Result<Typed, ProjectError> {
   }
   const fields: StructField[] = [];
   for (const [name, binding] of c.scopes[c.scopes.length - 1] ?? []) {
-    if (binding.type !== undefined && isRefType(binding.type)) {
+    if (binding.type !== undefined && holdsReference(binding.type)) {
       return typeError(`binding ${JSON.stringify(name)} is a reference, which 'this' cannot hold`, "A struct field cannot hold a reference, since the struct could outlive the reference's target.", "Remove the reference binding from the block, or read it with this.NAME.");
     }
     fields.push({ name, type: binding.type ?? "I32", mutable: false });

@@ -32,6 +32,9 @@ export const isArrayType = (ty: Ty): ty is ArrayType => typeof ty === "object" &
 export const isStructType = (ty: Ty): ty is StructType => typeof ty === "object" && "struct" in ty;
 export const isNamedType = (ty: Ty): ty is NamedType => typeof ty === "object" && "named" in ty;
 
+// Whether a value of the type holds a reference, directly or in an array. A struct never does: it is built from values.
+export const holdsReference = (ty: Ty): boolean => isRefType(ty) || (isArrayType(ty) && holdsReference(ty.element));
+
 export const tyText = (ty: Ty): string => {
   if (typeof ty === "string") return ty;
   if (isArrayType(ty)) return `[${tyText(ty.element)}; ${ty.length}]`;

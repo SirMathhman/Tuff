@@ -21,6 +21,7 @@ import {
     type Element,
     type Value
 } from "../shared/scope";
+import { walkFields } from "../shared/fields";
 import { isStructType, type Operand } from "../shared/types";
 import { findStruct } from "../shared/scope";
 import { chainExited, inScope, spendStep, spendSteps, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
@@ -435,7 +436,7 @@ function structValueOf(e: Evaluator, node: ValueNode): Result<Value, ProjectErro
   if (node.kind === "call") {
     const called = e.rules.call(e, node.name, node.args);
     if (!called.ok) return called;
-    return walkFields(called.value, node.fields);
+    return walkValueFields(called.value, node.fields);
   }
   return err({
     code: "type",
@@ -450,13 +451,12 @@ function structValueOf(e: Evaluator, node: ValueNode): Result<Value, ProjectErro
 function readField(e: Evaluator, name: string, fields: readonly string[]): Result<Value, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) return unknownVariable(e, name, "evaluate.ts: readField");
-  return walkFields(found.binding.value, fields);
+  return walkValueFields(found.binding.value, fields);
 }
 
-// Follows the fields from a value, one after another.
-function walkFields(start: Value, fields: readonly string[]): Result<Value, ProjectError> {
-  let value: Value = start;
-  for (const field of fields) {
+// Follows the fields from a value, one after another, reading each field of a struct value.
+function walkValueFields(start: Value, fields: readonly string[]): Result<Value, ProjectError> {
+  return walkFields(start, fields, (value: Value, field: string): Result<Value, ProjectError> => {
     if (!isStructValue(value)) {
       return err({
         code: "type",
@@ -476,9 +476,8 @@ function walkFields(start: Value, fields: readonly string[]): Result<Value, Proj
         how: "Read a field the struct declares.",
       });
     }
-    value = next;
-  }
-  return ok(value);
+    return ok(next);
+  });
 }
 
 // A bare 'this': a struct of the bindings of the current block, typed as the checker recorded. Each binding must hold the

@@ -1,5 +1,6 @@
 import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
 import { unknownName, type ProjectError } from "../shared/errors";
+import { walkFields } from "../shared/fields";
 import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isNamedType, isRefType, isStructType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
 import { checkStructDecl } from "./typeStructs";
@@ -376,13 +377,12 @@ export function checkFieldRead(c: Checker, name: string, fields: readonly string
   if (lookupBinding(c, name) === undefined) {
     return err(unknownName(name, "typeStatements.ts: checkFieldRead", { isFunction: lookupFn(c, name) !== undefined, declare: "let" }));
   }
-  return walkFields(lookup(c, name), fields);
+  return walkFieldTypes(lookup(c, name), fields);
 }
 
-// The type reached by following the fields from a value of the given type, one after another.
-export function walkFields(start: Typed, fields: readonly string[]): Result<Typed, ProjectError> {
-  let type: Typed = start;
-  for (const field of fields) {
+// The type reached by following the fields from a value of the given type. An untyped value stays untyped.
+export function walkFieldTypes(start: Typed, fields: readonly string[]): Result<Typed, ProjectError> {
+  return walkFields(start, fields, (type: Typed, field: string): Result<Typed, ProjectError> => {
     if (type === undefined) return ok(undefined);
     if (!isStructType(type)) {
       return typeError(`${tyText(type)} has no fields, so ${JSON.stringify(field)} cannot be read`, "Only a struct has fields.", "Read a field of a struct.");
@@ -391,7 +391,6 @@ export function walkFields(start: Typed, fields: readonly string[]): Result<Type
     if (declared === undefined) {
       return typeError(`struct ${type.struct} has no field ${JSON.stringify(field)}`, "A field can be read only if the struct declares it.", "Read a field the struct declares.");
     }
-    type = declared.type;
-  }
-  return ok(type);
+    return ok(declared.type);
+  });
 }

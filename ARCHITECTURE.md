@@ -13,7 +13,7 @@ Errors are `Result` values with a code, what, where, why and how; nothing throws
 - **Operators and branches**: `!`, `&&`, `||` take booleans and short-circuit; comparisons take integers. `if` needs a boolean condition and a matching required `else`. `match` takes the first matching case and covers every value.
 - **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, and sees enclosing bindings at call time. Return type NAME is the struct its body's `this` builds.
 - **Loops**: `loop { body }` ends with `break value;`; breaks share a kind. `while` yields no value.
-- **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs copy on bind.
+- **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs hold values, never references.
 - **This**: a bare `this` is a struct of its block's bindings, named after its function. `this.NAME` is a plain `NAME`, calls included.
 - **Block statement**: `{ statements }` has no value at statement start, and is an expression elsewhere.
 
@@ -32,7 +32,7 @@ Within a stage, each statement and expression module reaches the other through e
 
 ## Potential Problems
 
-- **Reference lifetime**: references are safe only while they target a visible name. A call may not return a reference into its own scope.
+- **Reference lifetime**: references are safe only while they target a visible name. A call may not return a reference, or a struct holding one, into its own scope.
 - **Checked order**: syntax, then type, then value errors. The checker must mirror the evaluator's scopes, and its duplicate arity and name checks must agree with the evaluator's.
 - **Shared step budget**: loops, whiles, calls and array element copies share 100,000 steps.
 - **Mixed kinds**: mixing kinds in one array, if or loop is a static error; a value of unknown kind waits for run time.
@@ -41,7 +41,7 @@ Within a stage, each statement and expression module reaches the other through e
 - **Aliasing**: many `&mut` references may name one variable, with no exclusivity rule. Writes are sequential, so this is safe today; a borrow rule is needed before concurrency.
 - **Syntactic statement lookahead**: a token scan decides whether `if` or `{` starts a statement, so it must agree with the parser. A dangling `else` binds to the nearest `if`.
 - **Struct identity**: the checker builds each struct's declaration object and records it for the evaluator, which binds that same object, so a struct type is matched by identity in both stages.
-- **Field paths**: a field cannot follow an index or a call, a reference to a struct cannot be read or written, and a struct cannot contain itself.
+- **Field paths**: a field cannot follow an index, a reference to a struct cannot be read or written, and a struct cannot contain itself.
 
 ## Security Concerns
 
@@ -70,6 +70,8 @@ Controls still required:
 - Split index.test.ts by feature, so the test file stays small.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether a Bool reference should be rejected when taken, and whether references may point at other references.
+- Refuse struct fields that hold references in declarations, literals and call results, since a field must not outlive its target.
+- Range-check the untyped integers of a bare 'this' statically, as a typed binding is checked, rather than at run time.
 
 ## Performance
 
