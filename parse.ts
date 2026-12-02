@@ -1,17 +1,7 @@
+import type { ArrayNode, Expr, LoopBody, MatchCase, ReferenceNode, Stmt, ValueBlock } from "./ast.ts";
 import type { ProjectError } from "./errors.ts";
-import { checkedInteger, compare, integerOperands, kindName, kindOf, multiplicative, outOfBounds, replaceElement, replaceWhole, requireBoolean, requireIndex, requireInteger, type Operand } from "./operations.ts";
-import { andThen, err, map, ok, type Result } from "./result.ts";
-import {
-    findBinding,
-    isArrayValue,
-    isReference,
-    newScope,
-    type ArrayValue,
-    type Element,
-    type Reference,
-    type Scope,
-    type Value,
-} from "./scope.ts";
+import { checkedInteger, type Operand } from "./operations.ts";
+import { err, ok, type Result } from "./result.ts";
 import { describeToken, isIdentifier } from "./tokenize.ts";
 
 // Grammar (tokens are those of tokenize.ts: integers, identifiers, keywords and symbols):
@@ -20,7 +10,7 @@ import { describeToken, isIdentifier } from "./tokenize.ts";
 //   comparison  := sum (('<' | '<=' | '>' | '>=' | '==' | '!=') sum)?
 //   sum         := term (('+' | '-') term)*
 //   term        := factor (('*' | '/' | '%') factor)*
-//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | INTEGER 'U8' | 'true' | 'false'
+//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | IDENT index+ | INTEGER | INTEGER 'U8' | 'true' | 'false'
 //           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody | 'match' matchBody
 //   matchBody := '(' expr ')' '{' ('case' pattern '=>' expr ';')* '}'
 //   pattern   := INTEGER | 'true' | 'false' | '_'   ('_' matches any value)
@@ -35,86 +25,70 @@ import { describeToken, isIdentifier } from "./tokenize.ts";
 //   reference  := '&' 'mut'? IDENT
 //   assignment := '*'? IDENT ('[' expr ']')* '=' (arrayLiteral | expr) ';'   ('*' takes no indexes)
 //   arrayLiteral := '[' (element (',' element)*)? ']'   element := arrayLiteral | expr
-//   index read  := IDENT ('[' expr ']')+   (the result must be an integer or boolean)
 //   program := statements
-// A block opens a new scope; its bindings are visible only inside it.
-// Only a 'let mut' binding may be assigned to after its declaration.
-// A reference is live: '*y' reads the current value of the variable it points at.
-// Only a '&mut' reference may be written through, and its target must be a 'let mut' binding.
-// A boolean takes no arithmetic. As the final result, 'true' is 1 and 'false' is 0.
-// A variable keeps its kind: an integer, a boolean or a reference.
-// '!', '&&' and '||' take booleans only. '&&' and '||' short-circuit: the right side is still
-// parsed and type-checked, but its assignments are not performed when the left side decides the result.
+//
+// This module only builds the tree in ast.ts. It reports syntax errors and the checks that need no values:
+// where 'break' may stand and what it carries, a name bound twice in one block, and literal range.
+// Kinds, bindings, array shapes and the other value checks are made by evaluate.ts.
 
 // Factor nesting beyond this is reported as an error instead of exhausting the call stack.
 const MAX_DEPTH = 256;
 
-// The value of an expression: an integer or a boolean. References are never expression values.
-// A loop or while statement that is running or being checked. Each pass through a loop body fills
-// breakValues, and a 'break' that actually runs sets exited, which ends the loop once the pass finishes.
-// A loop yields the value of its break (exit); a while has no value.
-type LoopFrame = {
-  readonly kind: "loop" | "while";
-  breakValues: Operand[];
-  exited: boolean;
-  exit: Operand | undefined;
-  readonly outer: LoopFrame | undefined;
-};
+const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 
-// Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
-// Once it is spent, the next pass is reported as an error, so nested loops cannot multiply the work.
-const MAX_LOOP_STEPS = 100000;
-
-// Explicit parser state, passed to every grammar rule instead of being captured by closures.
-// The entry points that close the recursion are held here, so a rule reaches them through the state.
+// Explicit parser state. The grammar rules are mutually recursive and all live in this module.
 type Parser = {
   readonly tokens: readonly string[];
   readonly brackets: BracketPairs;
   position: number;
   depth: number;
-  scope: Scope;
-  // True while parsing a short-circuited operand: its assignments are checked but not performed.
-  skipping: boolean;
-  // The innermost loop being parsed, or undefined outside every loop.
-  loop: LoopFrame | undefined;
-  // Loop passes performed so far, counted against MAX_LOOP_STEPS.
-  steps: number;
-  readonly rules: {
-    readonly expr: (p: Parser) => Result<Operand, ProjectError>;
-    readonly block: (p: Parser) => Result<Operand, ProjectError>;
-    readonly statements: (p: Parser) => Result<Operand, ProjectError>;
-    readonly loopExpression: (p: Parser) => Result<Operand, ProjectError>;
-    readonly statementList: (p: Parser) => Result<void, ProjectError>;
-    readonly statement: (p: Parser) => Result<void, ProjectError>;
-    readonly branch: (p: Parser, owner: string) => Result<void, ProjectError>;
-    readonly factor: (p: Parser) => Result<Operand, ProjectError>;
-    readonly arrayLiteral: (p: Parser) => Result<ArrayValue, ProjectError>;
-  };
+  // The names bound so far in the block being parsed, so a second binding of one name in a block is an error.
+  declared: Set<string>;
+  // The kind of the innermost loop being parsed, or undefined outside every loop.
+  loop: "loop" | "while" | undefined;
 };
 
-// Parses a token list as a program: bindings and assignments, then one final expression.
-export function parseTokens(tokens: readonly string[]): Result<number, ProjectError> {
-  const rules = { expr, block, statements, loopExpression, statementList, statement, branch: branchStatement, factor, arrayLiteral };
-  const parser: Parser = { tokens, brackets: pairBrackets(tokens), position: 0, depth: 0, scope: newScope(undefined), skipping: false, loop: undefined, steps: 0, rules };
-  const result = statements(parser);
-  if (!result.ok) return result;
+// Parses a token list as a program: statements, then one final expression.
+export function parseProgram(tokens: readonly string[]): Result<ValueBlock, ProjectError> {
+  const parser: Parser = { tokens, brackets: pairBrackets(tokens), position: 0, depth: 0, declared: new Set(), loop: undefined };
+  const list = statementList(parser);
+  if (!list.ok) return list;
+  let result: Expr;
+  if (peek(parser) === undefined) {
+    // A program that ends after its statements has no final expression. The error is kept in the tree and
+    // raised after the statements run, so an error in those statements is reported first.
+    result = { kind: "missing", error: unexpectedEnd() };
+  } else {
+    const last = expr(parser);
+    if (!last.ok) return last;
+    result = last.value;
+  }
+  const program: ValueBlock = { statements: list.value, result };
   const trailing = peek(parser);
   if (trailing !== undefined) {
     return err({
       what: `unexpected token ${JSON.stringify(trailing)} after the end of the expression`,
-      where: "parse.ts: parseTokens",
+      where: "parse.ts: parseProgram",
       why: "The source must be one complete expression, so a token after it has no meaning.",
       how: "Remove the extra token or join it to the expression with an operator.",
     });
   }
-  return ok(Number(result.value));
+  return ok(program);
 }
+
+// The error for a value that is expected where the source has ended.
+const unexpectedEnd = (): ProjectError => ({
+  what: "unexpected end of source",
+  where: "parse.ts: factor",
+  why: "The expression is incomplete: a value was expected after the last operator or opening bracket.",
+  how: "Add an integer, a variable, '(' or '{' where the expression stops, or remove the trailing operator.",
+});
 
 const peek = (p: Parser): string | undefined => p.tokens[p.position];
 const advance = (p: Parser): string | undefined => p.tokens[p.position++];
 
 // An integer literal: digits, optionally followed by the 'U8' suffix, which limits the value to 0..255.
-function integerLiteral(token: string): Result<number, ProjectError> {
+function integerLiteral(token: string): Result<Operand, ProjectError> {
   if (!token.endsWith("U8")) return checkedInteger(Number(token));
   const value = Number(token.slice(0, -2));
   if (value <= 255) return ok(value);
@@ -126,93 +100,424 @@ function integerLiteral(token: string): Result<number, ProjectError> {
   });
 }
 
-// Integers outside the safe range would lose precision or become Infinity, so they are errors.
-// Arithmetic takes integers only; a boolean operand is an error naming the operator.
-// Booleans only: '!', '&&' and '||' have no meaning for an integer.
-// Runs a rule with the skipping flag set when the operand is short-circuited; the flag is restored afterwards.
-function withSkipping<T>(p: Parser, skip: boolean, rule: (p: Parser) => Result<T, ProjectError>): Result<T, ProjectError> {
-  const previous = p.skipping;
-  p.skipping = previous || skip;
-  const result = rule(p);
-  p.skipping = previous;
+// Statements, then the final expression that gives the block its value. Shared by the program and blocks.
+function valueBody(p: Parser): Result<ValueBlock, ProjectError> {
+  const list = statementList(p);
+  if (!list.ok) return list;
+  const result = expr(p);
+  if (!result.ok) return result;
+  return ok({ statements: list.value, result: result.value });
+}
+
+// Zero or more statements.
+function statementList(p: Parser): Result<Stmt[], ProjectError> {
+  const statements: Stmt[] = [];
+  while (startsStatement(p)) {
+    const result = statement(p);
+    if (!result.ok) return result;
+    statements.push(result.value);
+  }
+  return ok(statements);
+}
+
+// One statement: a binding, an assignment, a break, a block statement, an if or a while statement.
+function statement(p: Parser): Result<Stmt, ProjectError> {
+  const next = peek(p);
+  if (next === "let") return binding(p);
+  if (next === "break") return breakStatement(p);
+  if (next === "{") return blockStatement(p);
+  if (next === "if") return ifStatement(p);
+  if (next === "while") return whileStatement(p);
+  return assignment(p);
+}
+
+// Parses 'let [mut] NAME = (reference | arrayLiteral | expr);' and records the name in the current block.
+function binding(p: Parser): Result<Stmt, ProjectError> {
+  advance(p);
+  const mutable = peek(p) === "mut";
+  if (mutable) advance(p);
+  const name = advance(p);
+  if (name === undefined || !isIdentifier(name)) {
+    return err({
+      what: `expected a variable name after 'let', found ${describeToken(name)}`,
+      where: "parse.ts: binding",
+      why: "A 'let' binding must introduce a name that is an identifier and is not a keyword.",
+      how: "Write 'let' followed by a name such as x, e.g. let x = 2;.",
+    });
+  }
+  const equals = advance(p);
+  if (equals !== "=") {
+    return err({
+      what: `expected '=' after 'let ${name}', found ${describeToken(equals)}`,
+      where: "parse.ts: binding",
+      why: "A binding assigns its value with '=' placed directly after the name.",
+      how: `Write 'let ${name} = <expression>;'.`,
+    });
+  }
+  const init: Result<ArrayNode | ReferenceNode | Expr, ProjectError> =
+    peek(p) === "&" ? reference(p) : peek(p) === "[" ? arrayLiteral(p) : expr(p);
+  if (!init.ok) return init;
+  const ended = endStatement(p, name);
+  if (!ended.ok) return ended;
+  if (p.declared.has(name)) {
+    return err({
+      what: `variable ${JSON.stringify(name)} is already declared in this block`,
+      where: "parse.ts: binding",
+      why: "Each name may be bound only once per block, so a second binding of the same name is ambiguous.",
+      how: "Rename one of the bindings or remove the duplicate; an inner block may shadow the name instead.",
+    });
+  }
+  p.declared.add(name);
+  return ok({ kind: "let", name, mutable, init: init.value });
+}
+
+// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
+function reference(p: Parser): Result<ReferenceNode, ProjectError> {
+  advance(p);
+  const mutable = peek(p) === "mut";
+  if (mutable) advance(p);
+  const name = advance(p);
+  if (name === undefined || !isIdentifier(name)) {
+    return err({
+      what: `expected a variable name after '&', found ${describeToken(name)}`,
+      where: "parse.ts: reference",
+      why: "A reference points at a named variable, so '&' must be followed by that variable's name.",
+      how: "Write '&' directly before a variable, e.g. let y = &x;.",
+    });
+  }
+  return ok({ kind: "reference", name, mutable });
+}
+
+// Parses 'break expr;' or, in a while, 'break;'.
+function breakStatement(p: Parser): Result<Stmt, ProjectError> {
+  advance(p);
+  const frame = p.loop;
+  if (frame === undefined) {
+    return err({
+      what: "'break' outside of a loop",
+      where: "parse.ts: breakStatement",
+      why: "'break' ends the innermost loop, so it has no meaning where no loop is running.",
+      how: "Move the 'break' into the body of a 'loop' or 'while', or remove it.",
+    });
+  }
+  if (frame === "while") {
+    if (peek(p) !== ";") {
+      return err({
+        what: "'break' has a value inside 'while'",
+        where: "parse.ts: breakStatement",
+        why: "A while loop has no value, so a break inside it can only end the loop without one.",
+        how: "Write 'break;' to end the while, or move the value into a 'loop'.",
+      });
+    }
+    const ended = endStatement(p, "break");
+    if (!ended.ok) return ended;
+    return ok({ kind: "break", value: undefined });
+  }
+  if (peek(p) === ";") {
+    return err({
+      what: "'break' has no value",
+      where: "parse.ts: breakStatement",
+      why: "The value of a loop is the value of its break, so a break must carry one.",
+      how: "Write 'break <value>;' with the value the loop should produce.",
+    });
+  }
+  const value = expr(p);
+  if (!value.ok) return value;
+  const ended = endStatement(p, "break");
+  if (!ended.ok) return ended;
+  return ok({ kind: "break", value: value.value });
+}
+
+// Parses '{ statements }' in a fresh block, with an optional ';' after it. The block has no value.
+// Nested block statements count toward MAX_DEPTH, as factors do.
+function blockStatement(p: Parser): Result<Stmt, ProjectError> {
+  if (p.depth >= MAX_DEPTH) {
+    return err({
+      what: `expression nests deeper than ${MAX_DEPTH} levels`,
+      where: "parse.ts: blockStatement",
+      why: "Each nested block adds one level, and past this limit parsing would exhaust the call stack.",
+      how: "Reduce the nesting of blocks, brackets and negations.",
+    });
+  }
+  advance(p);
+  p.depth++;
+  const outer = p.declared;
+  p.declared = new Set();
+  const list = statementList(p);
+  p.declared = outer;
+  p.depth--;
+  if (!list.ok) return list;
+  if (peek(p) !== "}") {
+    return err({
+      what: `expected a statement or '}' in the block, found ${describeToken(peek(p))}`,
+      where: "parse.ts: blockStatement",
+      why: "Inside a block statement every item is a binding, an assignment, a break or a nested block, so a bare value cannot stand there.",
+      how: "Remove the value, or join it to a statement that ends with ';'.",
+    });
+  }
+  advance(p);
+  if (peek(p) === ";") advance(p);
+  return ok({ kind: "block", statements: list.value });
+}
+
+// Parses 'if (condition) statement [else statement]'. A statement has no value, so 'else' is optional here.
+function ifStatement(p: Parser): Result<Stmt, ProjectError> {
+  advance(p);
+  const opening = advance(p);
+  if (opening !== "(") {
+    return err({
+      what: `expected '(' after 'if', found ${describeToken(opening)}`,
+      where: "parse.ts: ifStatement",
+      why: "The condition of an if is written in parentheses, so where it ends is unambiguous.",
+      how: "Write 'if (' followed by a boolean condition and ')'.",
+    });
+  }
+  const condition = expr(p);
+  if (!condition.ok) return condition;
+  const closing = advance(p);
+  if (closing !== ")") {
+    return err({
+      what: `missing ')' to close the condition of 'if', found ${describeToken(closing)}`,
+      where: "parse.ts: ifStatement",
+      why: "The condition is written in parentheses, so it must be closed before the branch begins.",
+      how: "Add ')' after the condition.",
+    });
+  }
+  const thenBranch = branchStatement(p, "if");
+  if (!thenBranch.ok) return thenBranch;
+  if (peek(p) !== "else") {
+    return ok({ kind: "if", condition: condition.value, then: thenBranch.value, otherwise: undefined });
+  }
+  advance(p);
+  const otherwise = branchStatement(p, "if");
+  if (!otherwise.ok) return otherwise;
+  return ok({ kind: "if", condition: condition.value, then: thenBranch.value, otherwise: otherwise.value });
+}
+
+// Parses 'while (condition) statement'. The body is one statement, and a bare 'break;' may end it.
+function whileStatement(p: Parser): Result<Stmt, ProjectError> {
+  advance(p);
+  const opening = advance(p);
+  if (opening !== "(") {
+    return err({
+      what: `expected '(' after 'while', found ${describeToken(opening)}`,
+      where: "parse.ts: whileStatement",
+      why: "The condition of a while is written in parentheses, so where it ends is unambiguous.",
+      how: "Write 'while (' followed by a boolean condition and ')'.",
+    });
+  }
+  const outerLoop = p.loop;
+  p.loop = "while";
+  const condition = expr(p);
+  if (!condition.ok) {
+    p.loop = outerLoop;
+    return condition;
+  }
+  const closing = advance(p);
+  if (closing !== ")") {
+    p.loop = outerLoop;
+    return err({
+      what: `missing ')' to close the condition of 'while', found ${describeToken(closing)}`,
+      where: "parse.ts: whileStatement",
+      why: "The condition is written in parentheses, so it must be closed before the body begins.",
+      how: "Add ')' after the condition.",
+    });
+  }
+  const body = branchStatement(p, "while");
+  p.loop = outerLoop;
+  if (!body.ok) return body;
+  return ok({ kind: "while", condition: condition.value, body: body.value });
+}
+
+// One statement as the body of an if or while, in its own block.
+function branchStatement(p: Parser, owner: string): Result<Stmt, ProjectError> {
+  if (!startsStatement(p)) {
+    return err({
+      what: `expected a statement in the body of '${owner}', found ${describeToken(peek(p))}`,
+      where: "parse.ts: branchStatement",
+      why: `The body of '${owner}' is one statement: a binding, an assignment, a break, a block or another if or while.`,
+      how: "Write one statement as the body, or wrap several in braces.",
+    });
+  }
+  const outer = p.declared;
+  p.declared = new Set();
+  const result = statement(p);
+  p.declared = outer;
   return result;
 }
 
-function expr(p: Parser): Result<Operand, ProjectError> {
+// Parses 'NAME indexes? = value;' or '*NAME = expr;'. The value is an expression, or an array literal.
+function assignment(p: Parser): Result<Stmt, ProjectError> {
+  const throughReference = peek(p) === "*";
+  if (throughReference) advance(p);
+  const name = advance(p) ?? "";
+  const indexes: Expr[] = [];
+  while (!throughReference && peek(p) === "[") {
+    const index = indexOperand(p, name);
+    if (!index.ok) return index;
+    indexes.push(index.value);
+  }
+  advance(p);
+  const value: Result<ArrayNode | Expr, ProjectError> = peek(p) === "[" ? arrayLiteral(p) : expr(p);
+  if (!value.ok) return value;
+  const ended = endStatement(p, name);
+  if (!ended.ok) return ended;
+  return ok({ kind: "assign", name, throughReference, indexes, value: value.value });
+}
+
+// Parses '[expr]' after the name of an assignment target or an indexed read, returning the index.
+function indexOperand(p: Parser, name: string): Result<Expr, ProjectError> {
+  advance(p);
+  const index = expr(p);
+  if (!index.ok) return index;
+  const closing = advance(p);
+  if (closing !== "]") {
+    return err({
+      what: `missing ']' to close the index of ${JSON.stringify(name)}, found ${describeToken(closing)}`,
+      where: "parse.ts: indexOperand",
+      why: "Every '[' must be matched by a ']' so the index is unambiguous.",
+      how: "Add ']' after the index expression.",
+    });
+  }
+  return index;
+}
+
+// Consumes the ';' that ends a binding or assignment of the given name.
+function endStatement(p: Parser, name: string): Result<void, ProjectError> {
+  const semicolon = advance(p);
+  if (semicolon !== ";") {
+    return err({
+      what: `expected ';' after the value of '${name}', found ${describeToken(semicolon)}`,
+      where: "parse.ts: endStatement",
+      why: "Each binding must end with ';' so the next statement or the final expression is unambiguous.",
+      how: "Add ';' after the value expression.",
+    });
+  }
+  return ok(undefined);
+}
+
+// Parses '[element, ...]'. An element is an expression or a nested array literal.
+// Nested arrays count toward MAX_DEPTH, as factors do.
+function arrayLiteral(p: Parser): Result<ArrayNode, ProjectError> {
+  if (p.depth >= MAX_DEPTH) {
+    return err({
+      what: `expression nests deeper than ${MAX_DEPTH} levels`,
+      where: "parse.ts: arrayLiteral",
+      why: "Each nested array adds one level, and past this limit parsing would exhaust the call stack.",
+      how: "Reduce the nesting of arrays, brackets and blocks.",
+    });
+  }
+  advance(p);
+  p.depth++;
+  const elements = arrayElements(p);
+  p.depth--;
+  return elements;
+}
+
+function arrayElements(p: Parser): Result<ArrayNode, ProjectError> {
+  const elements: (ArrayNode | Expr)[] = [];
+  if (peek(p) === "]") {
+    advance(p);
+    return ok({ kind: "array", elements });
+  }
+  while (true) {
+    const element: Result<ArrayNode | Expr, ProjectError> = peek(p) === "[" ? arrayLiteral(p) : expr(p);
+    if (!element.ok) return element;
+    elements.push(element.value);
+    const separator = advance(p);
+    if (separator === "]") return ok({ kind: "array", elements });
+    if (separator !== ",") {
+      return err({
+        what: `expected ',' or ']' in an array, found ${describeToken(separator)}`,
+        where: "parse.ts: arrayElements",
+        why: "Elements of an array are separated by ',' and the array ends with ']', so the list is unambiguous.",
+        how: "Add ',' between elements or ']' after the last one.",
+      });
+    }
+  }
+}
+
+// Parses '{ statements }' as a block expression, in a fresh block; the value is its final expression.
+function blockExpression(p: Parser): Result<Expr, ProjectError> {
+  const outer = p.declared;
+  p.declared = new Set();
+  const body = valueBody(p);
+  p.declared = outer;
+  if (!body.ok) return body;
+  const closing = advance(p);
+  if (closing !== "}") {
+    return err({
+      what: `missing '}' to close '{', found ${describeToken(closing)}`,
+      where: "parse.ts: blockExpression",
+      why: "Every '{' must be matched by a '}' so the block's scope and final expression are unambiguous.",
+      how: "Add '}' after the block's final expression.",
+    });
+  }
+  return ok({ kind: "block", block: body.value });
+}
+
+// Parses 'expr', the lowest precedence: '||' of conjunctions.
+function expr(p: Parser): Result<Expr, ProjectError> {
   let left = conjunction(p);
   while (left.ok && peek(p) === "||") {
     advance(p);
-    const leftBool = requireBoolean(left.value, "||");
-    if (!leftBool.ok) return leftBool;
-    const right = withSkipping(p, leftBool.value, conjunction);
+    const right = conjunction(p);
     if (!right.ok) return right;
-    const rightBool = requireBoolean(right.value, "||");
-    if (!rightBool.ok) return rightBool;
-    left = ok(leftBool.value || rightBool.value);
+    const node: Expr = { kind: "logical", operator: "||", left: left.value, right: right.value };
+    left = ok(node);
   }
   return left;
 }
 
-const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
+function conjunction(p: Parser): Result<Expr, ProjectError> {
+  let left = comparison(p);
+  while (left.ok && peek(p) === "&&") {
+    advance(p);
+    const right = comparison(p);
+    if (!right.ok) return right;
+    const node: Expr = { kind: "logical", operator: "&&", left: left.value, right: right.value };
+    left = ok(node);
+  }
+  return left;
+}
 
-// Equality takes two integers or two booleans of the same kind; ordering takes integers only.
 // Comparisons do not chain: 'a < b < c' is a syntax error, because the second '<' is not expected.
-function comparison(p: Parser): Result<Operand, ProjectError> {
+function comparison(p: Parser): Result<Expr, ProjectError> {
   const left = sum(p);
   const operator = peek(p);
   if (!left.ok || operator === undefined || !COMPARISON_OPERATORS.has(operator)) return left;
   advance(p);
   const right = sum(p);
   if (!right.ok) return right;
-  return compare(left.value, right.value, operator);
+  return ok({ kind: "binary", operator, left: left.value, right: right.value });
 }
 
-function conjunction(p: Parser): Result<Operand, ProjectError> {
-  let left = comparison(p);
-  while (left.ok && peek(p) === "&&") {
-    advance(p);
-    const leftBool = requireBoolean(left.value, "&&");
-    if (!leftBool.ok) return leftBool;
-    const right = withSkipping(p, !leftBool.value, comparison);
-    if (!right.ok) return right;
-    const rightBool = requireBoolean(right.value, "&&");
-    if (!rightBool.ok) return rightBool;
-    left = ok(leftBool.value && rightBool.value);
-  }
-  return left;
-}
-
-function sum(p: Parser): Result<Operand, ProjectError> {
+function sum(p: Parser): Result<Expr, ProjectError> {
   let left = term(p);
   while (left.ok && (peek(p) === "+" || peek(p) === "-")) {
     const operator = advance(p) ?? "";
     const right = term(p);
     if (!right.ok) return right;
-    const operands = integerOperands(left.value, right.value, operator);
-    if (!operands.ok) return operands;
-    const [a, b] = operands.value;
-    left = checkedInteger(operator === "+" ? a + b : a - b);
+    const node: Expr = { kind: "binary", operator, left: left.value, right: right.value };
+    left = ok(node);
   }
   return left;
 }
 
-function term(p: Parser): Result<Operand, ProjectError> {
+function term(p: Parser): Result<Expr, ProjectError> {
   let left = factor(p);
   while (left.ok && (peek(p) === "*" || peek(p) === "/" || peek(p) === "%")) {
     const operator = advance(p) ?? "";
     const right = factor(p);
     if (!right.ok) return right;
-    const operands = integerOperands(left.value, right.value, operator);
-    if (!operands.ok) return operands;
-    const [a, b] = operands.value;
-    left = multiplicative(a, b, operator);
+    const node: Expr = { kind: "binary", operator, left: left.value, right: right.value };
+    left = ok(node);
   }
   return left;
 }
 
-// '*', '/' and '%'. Division truncates toward zero and '%' takes the sign of the dividend.
 // Every nested factor (brackets, blocks, negations) counts toward MAX_DEPTH.
-function factor(p: Parser): Result<Operand, ProjectError> {
+function factor(p: Parser): Result<Expr, ProjectError> {
   if (p.depth >= MAX_DEPTH) {
     return err({
       what: `expression nests deeper than ${MAX_DEPTH} levels`,
@@ -227,21 +532,13 @@ function factor(p: Parser): Result<Operand, ProjectError> {
   return result;
 }
 
-function factorBody(p: Parser): Result<Operand, ProjectError> {
+function factorBody(p: Parser): Result<Expr, ProjectError> {
   const token = advance(p);
-  if (token === undefined) {
-    return err({
-      what: "unexpected end of source",
-      where: "parse.ts: factor",
-      why: "The expression is incomplete: a value was expected after the last operator or opening bracket.",
-      how: "Add an integer, a variable, '(' or '{' where the expression stops, or remove the trailing operator.",
-    });
-  }
-  if (token === "-") {
-    return andThen(p.rules.factor(p), (value) => andThen(requireInteger(value, "-"), (n) => checkedInteger(-n)));
-  }
-  if (token === "!") {
-    return andThen(p.rules.factor(p), (value) => map(requireBoolean(value, "!"), (b) => !b));
+  if (token === undefined) return err(unexpectedEnd());
+  if (token === "-" || token === "!") {
+    const operand = factor(p);
+    if (!operand.ok) return operand;
+    return ok({ kind: "unary", operator: token, operand: operand.value });
   }
   if (token === "*") {
     const name = advance(p);
@@ -253,10 +550,10 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
         how: "Write '*' directly before a reference variable, e.g. *y.",
       });
     }
-    return dereference(p, name);
+    return ok({ kind: "dereference", name });
   }
   if (token === "(") {
-    const inner = p.rules.expr(p);
+    const inner = expr(p);
     if (!inner.ok) return inner;
     const closing = advance(p);
     if (closing !== ")") {
@@ -269,31 +566,21 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
     }
     return inner;
   }
-  if (token === "{") {
-    return p.rules.block(p);
-  }
-  if (token === "true" || token === "false") {
-    return ok(token === "true");
-  }
-  if (token === "if") {
-    return ifExpression(p);
-  }
-  if (token === "loop") {
-    return p.rules.loopExpression(p);
-  }
-  if (token === "match") {
-    return matchExpression(p);
-  }
+  if (token === "{") return blockExpression(p);
+  if (token === "true" || token === "false") return ok({ kind: "literal", value: token === "true" });
+  if (token === "if") return ifExpression(p);
+  if (token === "loop") return loopExpression(p);
+  if (token === "match") return matchExpression(p);
   if (/^\d+(U8)?$/.test(token)) {
-    return integerLiteral(token);
+    const literal = integerLiteral(token);
+    if (!literal.ok) return literal;
+    return ok({ kind: "literal", value: literal.value });
   }
-  if (isIdentifier(token)) {
-    return peek(p) === "[" ? indexRead(p, token) : lookup(p, token);
-  }
+  if (isIdentifier(token)) return peek(p) === "[" ? indexExpression(p, token) : ok({ kind: "variable", name: token });
   if (token === "[") {
     return err({
       what: "an array literal cannot be used as a value here",
-      where: "parse.ts: factorBody",
+      where: "parse.ts: factor",
       why: "An array is created only as the value of a 'let' binding or an assignment, and its elements are read with an index.",
       how: "Bind the array with let, e.g. let a = [1, 2];, and read an element with a[0].",
     });
@@ -306,9 +593,19 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
   });
 }
 
-// Parses '(condition) then-expr else else-expr' after the 'if' keyword. The condition must be a boolean.
-// Only the taken branch is performed; the other is parsed and type-checked, as with '&&' and '||'.
-function ifExpression(p: Parser): Result<Operand, ProjectError> {
+// Parses one or more indexes after a variable name, e.g. m[1][0].
+function indexExpression(p: Parser, name: string): Result<Expr, ProjectError> {
+  const indexes: Expr[] = [];
+  while (peek(p) === "[") {
+    const index = indexOperand(p, name);
+    if (!index.ok) return index;
+    indexes.push(index.value);
+  }
+  return ok({ kind: "index", name, indexes });
+}
+
+// Parses '(condition) then-expr else else-expr' after the 'if' keyword.
+function ifExpression(p: Parser): Result<Expr, ProjectError> {
   const opening = advance(p);
   if (opening !== "(") {
     return err({
@@ -318,7 +615,7 @@ function ifExpression(p: Parser): Result<Operand, ProjectError> {
       how: "Write 'if (' followed by a boolean condition and ')'.",
     });
   }
-  const condition = p.rules.expr(p);
+  const condition = expr(p);
   if (!condition.ok) return condition;
   const closing = advance(p);
   if (closing !== ")") {
@@ -329,16 +626,7 @@ function ifExpression(p: Parser): Result<Operand, ProjectError> {
       how: "Add ')' after the condition.",
     });
   }
-  const taken = condition.value;
-  if (typeof taken !== "boolean") {
-    return err({
-      what: `the condition of 'if' is the integer ${taken}, not a boolean`,
-      where: "parse.ts: ifExpression",
-      why: "An if chooses a branch by a boolean condition, and an integer has no truth value here.",
-      how: "Use a boolean condition, such as a comparison or a boolean variable.",
-    });
-  }
-  const thenBranch = withSkipping(p, !taken, p.rules.expr);
+  const thenBranch = expr(p);
   if (!thenBranch.ok) return thenBranch;
   const elseKeyword = advance(p);
   if (elseKeyword !== "else") {
@@ -349,17 +637,9 @@ function ifExpression(p: Parser): Result<Operand, ProjectError> {
       how: "Add 'else' followed by the expression for the false case.",
     });
   }
-  const elseBranch = withSkipping(p, taken, p.rules.expr);
+  const elseBranch = expr(p);
   if (!elseBranch.ok) return elseBranch;
-  if (typeof thenBranch.value !== typeof elseBranch.value) {
-    return err({
-      what: `the branches of 'if' produce different kinds: ${kindName(thenBranch.value)} and ${kindName(elseBranch.value)}`,
-      where: "parse.ts: ifExpression",
-      why: "Both branches must produce the same kind, so the value of the if has one known kind.",
-      how: "Make both branches integers or both booleans.",
-    });
-  }
-  return ok(taken ? thenBranch.value : elseBranch.value);
+  return ok({ kind: "if", condition: condition.value, then: thenBranch.value, otherwise: elseBranch.value });
 }
 
 // A case pattern: an integer or boolean value, or '_' which matches any value.
@@ -378,10 +658,8 @@ function pattern(p: Parser): Result<Pattern, ProjectError> {
   });
 }
 
-// Parses '(scrutinee) { case pattern => expr; ... }' after the 'match' keyword. The first case whose pattern
-// equals the scrutinee is taken. Later cases are parsed and type-checked but not performed, as with 'if'.
-// Every case value must have one kind, and the cases must cover every value of the scrutinee.
-function matchExpression(p: Parser): Result<Operand, ProjectError> {
+// Parses '(scrutinee) { case pattern => expr; ... }' after the 'match' keyword.
+function matchExpression(p: Parser): Result<Expr, ProjectError> {
   const opening = advance(p);
   if (opening !== "(") {
     return err({
@@ -391,8 +669,8 @@ function matchExpression(p: Parser): Result<Operand, ProjectError> {
       how: "Write 'match (' followed by the value and ')'.",
     });
   }
-  const scrutinee = p.rules.expr(p);
-  if (!scrutinee.ok) return scrutinee;
+  const subject = expr(p);
+  if (!subject.ok) return subject;
   const closing = advance(p);
   if (closing !== ")") {
     return err({
@@ -411,11 +689,7 @@ function matchExpression(p: Parser): Result<Operand, ProjectError> {
       how: "Write '{' followed by the cases and '}'.",
     });
   }
-  const subject = scrutinee.value;
-  const covered = new Set<Operand>();
-  let wildcard = false;
-  let chosen: Operand | undefined;
-  let kindOfCases: Operand | undefined;
+  const cases: MatchCase[] = [];
   while (peek(p) !== "}") {
     const caseKeyword = advance(p);
     if (caseKeyword !== "case") {
@@ -437,30 +711,9 @@ function matchExpression(p: Parser): Result<Operand, ProjectError> {
         how: "Write '=>' between the pattern and the value.",
       });
     }
-    const matches = label.value === "_" || label.value === subject;
-    if (label.value !== "_" && typeof label.value !== typeof subject) {
-      return err({
-        what: `cannot match ${kindName(subject)} ${subject} against ${kindName(label.value)} ${label.value} in 'case'`,
-        where: "parse.ts: matchExpression",
-        why: "A case pattern must have the same kind as the value of the match, and an integer never equals a boolean.",
-        how: "Use patterns of the same kind as the matched value.",
-      });
-    }
-    const taken = matches && chosen === undefined;
-    const body = withSkipping(p, !taken, p.rules.expr);
+    const body = expr(p);
     if (!body.ok) return body;
-    if (kindOfCases !== undefined && typeof body.value !== typeof kindOfCases) {
-      return err({
-        what: `the cases of 'match' produce different kinds: ${kindName(kindOfCases)} and ${kindName(body.value)}`,
-        where: "parse.ts: matchExpression",
-        why: "Every case must produce the same kind, so the value of the match has one known kind.",
-        how: "Make all cases integers or all booleans.",
-      });
-    }
-    kindOfCases ??= body.value;
-    if (taken) chosen = body.value;
-    if (label.value === "_") wildcard = true;
-    else covered.add(label.value);
+    cases.push({ pattern: label.value, body: body.value });
     const semicolon = advance(p);
     if (semicolon !== ";") {
       return err({
@@ -472,33 +725,11 @@ function matchExpression(p: Parser): Result<Operand, ProjectError> {
     }
   }
   advance(p);
-  const exhaustive = wildcard || (typeof subject === "boolean" && covered.has(true) && covered.has(false));
-  if (!exhaustive || chosen === undefined) {
-    return err({
-      what: "the cases of 'match' do not cover every value of the matched value",
-      where: "parse.ts: matchExpression",
-      why: "A match must have a case for every value, and an integer is covered only by '_', while a boolean is covered by 'true' and 'false' or by '_'.",
-      how: "Add a 'case _ => value;' or, for a boolean, add the missing 'case true' or 'case false'.",
-    });
-  }
-  return ok(chosen);
+  return ok({ kind: "match", subject: subject.value, cases });
 }
 
-// Writes are not performed while skipping, or after a 'break' in the current or an enclosing loop has run.
-function suppressed(p: Parser): boolean {
-  return p.skipping || chainExited(p.loop);
-}
-
-function chainExited(frame: LoopFrame | undefined): boolean {
-  for (let current = frame; current !== undefined; current = current.outer) {
-    if (current.exited) return true;
-  }
-  return false;
-}
-
-// Parses 'loop { body }'. The body is parsed again for each pass, so it runs once per iteration.
-// A loop that is skipped, or that is nested in a broken loop, is parsed once and never iterates.
-function loopExpression(p: Parser): Result<Operand, ProjectError> {
+// Parses 'loop { body }'.
+function loopExpression(p: Parser): Result<Expr, ProjectError> {
   const opening = advance(p);
   if (opening !== "{") {
     return err({
@@ -508,277 +739,46 @@ function loopExpression(p: Parser): Result<Operand, ProjectError> {
       how: "Write 'loop {' followed by the body and '}'.",
     });
   }
-  const bodyStart = p.position;
-  const frame: LoopFrame = { kind: "loop", breakValues: [], exited: false, exit: undefined, outer: p.loop };
-  p.loop = frame;
-  let result = loopPass(p, frame);
-  if (result.ok && frame.breakValues.length === 0) {
-    result = err({
-      what: "loop has no break, so it never produces a value",
-      where: "parse.ts: loopExpression",
-      why: "A loop yields the value of its break, and a loop without one could only run until the iteration limit.",
-      how: "Add 'break <value>;' to the body of the loop.",
-    });
-  }
-  while (result.ok && !p.skipping && !chainExited(frame)) {
-    p.position = bodyStart;
-    result = loopPass(p, frame);
-  }
-  p.loop = frame.outer;
-  if (!result.ok) return result;
-  const [first] = frame.breakValues;
-  if (first === undefined) return err({ what: "loop has no break", where: "parse.ts: loopExpression", why: "A loop yields the value of its break.", how: "Add 'break <value>;' to the body of the loop." });
-  if (frame.breakValues.some((value) => typeof value !== typeof first)) {
-    return err({
-      what: "the breaks of 'loop' produce different kinds",
-      where: "parse.ts: loopExpression",
-      why: "A loop has one value, so every break must produce the same kind.",
-      how: "Make every break produce an integer, or every break produce a boolean.",
-    });
-  }
-  return ok(frame.exit ?? first);
+  const outerLoop = p.loop;
+  p.loop = "loop";
+  const body = loopBody(p);
+  p.loop = outerLoop;
+  if (!body.ok) return body;
+  return ok({ kind: "loop", body: body.value });
 }
 
-// Counts one loop pass against the shared budget, which every loop and while statement draws on.
-function spendStep(p: Parser): Result<void, ProjectError> {
-  if (p.steps >= MAX_LOOP_STEPS) {
-    return err({
-      what: `loop steps exceed the budget of ${MAX_LOOP_STEPS} passes for the whole program`,
-      where: "parse.ts: spendStep",
-      why: "A loop that never reaches a break would run forever, so the interpreter stops all loops together after a fixed number of passes.",
-      how: "Make the loops reach a break sooner, or reduce how many times they run.",
-    });
+// The statements of a loop body and an optional final expression, then the closing '}'.
+function loopBody(p: Parser): Result<LoopBody, ProjectError> {
+  const outer = p.declared;
+  p.declared = new Set();
+  const list = statementList(p);
+  if (!list.ok) {
+    p.declared = outer;
+    return list;
   }
-  p.steps++;
-  return ok(undefined);
-}
-
-// One pass through the loop body, starting from the position the caller has set.
-function loopPass(p: Parser, frame: LoopFrame): Result<void, ProjectError> {
-  const step = spendStep(p);
-  if (!step.ok) return step;
-  frame.breakValues.length = 0;
-  const outer = p.scope;
-  p.scope = newScope(outer);
-  const result = loopBodyStatements(p);
-  p.scope = outer;
-  return result;
-}
-
-// Statements and an optional final expression, whose value a loop discards, then the closing '}'.
-function loopBodyStatements(p: Parser): Result<void, ProjectError> {
-  const list = p.rules.statementList(p);
-  if (!list.ok) return list;
+  let trailing: Expr | undefined;
   if (peek(p) !== "}") {
-    const trailing = p.rules.expr(p);
-    if (!trailing.ok) return trailing;
+    const value = expr(p);
+    if (!value.ok) {
+      p.declared = outer;
+      return value;
+    }
+    trailing = value.value;
   }
+  p.declared = outer;
   const closing = advance(p);
   if (closing !== "}") {
     return err({
       what: `missing '}' to close the body of 'loop', found ${describeToken(closing)}`,
-      where: "parse.ts: loopBodyStatements",
+      where: "parse.ts: loopBody",
       why: "Every '{' must be matched by a '}' so the body of the loop is unambiguous.",
       how: "Add '}' after the body.",
     });
   }
-  return ok(undefined);
+  return ok({ statements: list.value, trailing });
 }
 
-// Parses 'break expr;'. The value is recorded for the loop's type, and the loop ends after this pass
-// when the break actually runs, which makes the rest of the body skipped.
-function breakStatement(p: Parser): Result<void, ProjectError> {
-  advance(p);
-  const frame = p.loop;
-  if (frame === undefined) {
-    return err({
-      what: "'break' outside of a loop",
-      where: "parse.ts: breakStatement",
-      why: "'break' ends the innermost loop, so it has no meaning where no loop is running.",
-      how: "Move the 'break' into the body of a 'loop' or 'while', or remove it.",
-    });
-  }
-  if (frame.kind === "while") {
-    if (peek(p) !== ";") {
-      return err({
-        what: "'break' has a value inside 'while'",
-        where: "parse.ts: breakStatement",
-        why: "A while loop has no value, so a break inside it can only end the loop without one.",
-        how: "Write 'break;' to end the while, or move the value into a 'loop'.",
-      });
-    }
-    const ended = endStatement(p, "break");
-    if (!ended.ok) return ended;
-    if (!suppressed(p)) frame.exited = true;
-    return ok(undefined);
-  }
-  if (peek(p) === ";") {
-    return err({
-      what: "'break' has no value",
-      where: "parse.ts: breakStatement",
-      why: "The value of a loop is the value of its break, so a break must carry one.",
-      how: "Write 'break <value>;' with the value the loop should produce.",
-    });
-  }
-  const value = p.rules.expr(p);
-  if (!value.ok) return value;
-  const ended = endStatement(p, "break");
-  if (!ended.ok) return ended;
-  frame.breakValues.push(value.value);
-  if (!suppressed(p)) {
-    frame.exited = true;
-    frame.exit = value.value;
-  }
-  return ok(undefined);
-}
-
-// Runs a block in a fresh scope; the caller has already consumed '{'.
-function block(p: Parser): Result<Operand, ProjectError> {
-  const outer = p.scope;
-  p.scope = newScope(outer);
-  const result = blockBody(p);
-  p.scope = outer;
-  return result;
-}
-
-// Bindings and assignments followed by a final expression; shared by the program and blocks.
-function statements(p: Parser): Result<Operand, ProjectError> {
-  const list = statementList(p);
-  if (!list.ok) return list;
-  return p.rules.expr(p);
-}
-
-// Zero or more statements.
-function statementList(p: Parser): Result<void, ProjectError> {
-  while (startsStatement(p)) {
-    const result = p.rules.statement(p);
-    if (!result.ok) return result;
-  }
-  return ok(undefined);
-}
-
-// One statement: a binding, an assignment, a break, a block statement or an if statement.
-function statement(p: Parser): Result<void, ProjectError> {
-  const next = peek(p);
-  if (next === "let") return binding(p);
-  if (next === "break") return breakStatement(p);
-  if (next === "{") return blockStatement(p);
-  if (next === "if") return ifStatement(p);
-  if (next === "while") return whileStatement(p);
-  return assignment(p);
-}
-
-// Parses 'if (condition) statement [else statement]'. The condition must be a boolean. Only the taken
-// branch is performed; the other is checked. A statement has no value, so 'else' is optional here.
-function ifStatement(p: Parser): Result<void, ProjectError> {
-  advance(p);
-  const opening = advance(p);
-  if (opening !== "(") {
-    return err({
-      what: `expected '(' after 'if', found ${describeToken(opening)}`,
-      where: "parse.ts: ifStatement",
-      why: "The condition of an if is written in parentheses, so where it ends is unambiguous.",
-      how: "Write 'if (' followed by a boolean condition and ')'.",
-    });
-  }
-  const condition = p.rules.expr(p);
-  if (!condition.ok) return condition;
-  const closing = advance(p);
-  if (closing !== ")") {
-    return err({
-      what: `missing ')' to close the condition of 'if', found ${describeToken(closing)}`,
-      where: "parse.ts: ifStatement",
-      why: "The condition is written in parentheses, so it must be closed before the branch begins.",
-      how: "Add ')' after the condition.",
-    });
-  }
-  const taken = condition.value;
-  if (typeof taken !== "boolean") {
-    return err({
-      what: `the condition of 'if' is the integer ${taken}, not a boolean`,
-      where: "parse.ts: ifStatement",
-      why: "An if chooses a branch by a boolean condition, and an integer has no truth value here.",
-      how: "Use a boolean condition, such as a comparison or a boolean variable.",
-    });
-  }
-  const thenBranch = withSkipping(p, !taken, (q) => branchStatement(q, "if"));
-  if (!thenBranch.ok) return thenBranch;
-  if (peek(p) !== "else") return ok(undefined);
-  advance(p);
-  return withSkipping(p, taken, (q) => q.rules.branch(q, "if"));
-}
-
-// Parses 'while (condition) statement'. The condition is checked before every pass, and the body is one
-// statement, performed only while the condition holds. The loop ends when the condition is false or a
-// 'break;' runs. A while has no value.
-function whileStatement(p: Parser): Result<void, ProjectError> {
-  advance(p);
-  const start = p.position;
-  const frame: LoopFrame = { kind: "while", breakValues: [], exited: false, exit: undefined, outer: p.loop };
-  p.loop = frame;
-  let result = whilePass(p);
-  while (result.ok && result.value && !p.skipping && !chainExited(frame)) {
-    p.position = start;
-    result = whilePass(p);
-  }
-  p.loop = frame.outer;
-  return result.ok ? ok(undefined) : result;
-}
-
-// One pass of a while: its condition, then its body if the condition holds. Returns the condition.
-function whilePass(p: Parser): Result<boolean, ProjectError> {
-  const step = spendStep(p);
-  if (!step.ok) return step;
-  const opening = advance(p);
-  if (opening !== "(") {
-    return err({
-      what: `expected '(' after 'while', found ${describeToken(opening)}`,
-      where: "parse.ts: whilePass",
-      why: "The condition of a while is written in parentheses, so where it ends is unambiguous.",
-      how: "Write 'while (' followed by a boolean condition and ')'.",
-    });
-  }
-  const condition = p.rules.expr(p);
-  if (!condition.ok) return condition;
-  const closing = advance(p);
-  if (closing !== ")") {
-    return err({
-      what: `missing ')' to close the condition of 'while', found ${describeToken(closing)}`,
-      where: "parse.ts: whilePass",
-      why: "The condition is written in parentheses, so it must be closed before the body begins.",
-      how: "Add ')' after the condition.",
-    });
-  }
-  const taken = condition.value;
-  if (typeof taken !== "boolean") {
-    return err({
-      what: `the condition of 'while' is the integer ${taken}, not a boolean`,
-      where: "parse.ts: whilePass",
-      why: "A while repeats while its condition is true, and an integer has no truth value here.",
-      how: "Use a boolean condition, such as a comparison or a boolean variable.",
-    });
-  }
-  const body = withSkipping(p, !taken, (q) => q.rules.branch(q, "while"));
-  if (!body.ok) return body;
-  return ok(taken);
-}
-
-// One statement as the body of an if or while, in its own scope.
-function branchStatement(p: Parser, owner: string): Result<void, ProjectError> {
-  if (!startsStatement(p)) {
-    return err({
-      what: `expected a statement in the body of '${owner}', found ${describeToken(peek(p))}`,
-      where: "parse.ts: branchStatement",
-      why: `The body of '${owner}' is one statement: a binding, an assignment, a break, a block or another if or while.`,
-      how: "Write one statement as the body, or wrap several in braces.",
-    });
-  }
-  const outer = p.scope;
-  p.scope = newScope(outer);
-  const result = p.rules.statement(p);
-  p.scope = outer;
-  return result;
-}
+// ---- lookahead and bracket pairing ----
 
 // True when the body of the block opened at 'open' ends in ';', or ends in a nested block statement.
 // The nested case is followed iteratively, and stops after MAX_DEPTH levels.
@@ -838,38 +838,6 @@ function pairBrackets(tokens: readonly string[]): BracketPairs {
   return { braceClose, braceOpen, parenClose, squareClose };
 }
 
-// Parses '{ statements }' in a fresh scope, with an optional ';' after it. The block has no value.
-// Nested block statements count toward MAX_DEPTH, as factors do.
-function blockStatement(p: Parser): Result<void, ProjectError> {
-  if (p.depth >= MAX_DEPTH) {
-    return err({
-      what: `expression nests deeper than ${MAX_DEPTH} levels`,
-      where: "parse.ts: blockStatement",
-      why: "Each nested block adds one level, and past this limit parsing would exhaust the call stack.",
-      how: "Reduce the nesting of blocks, brackets and negations.",
-    });
-  }
-  advance(p);
-  p.depth++;
-  const outer = p.scope;
-  p.scope = newScope(outer);
-  const list = statementList(p);
-  p.scope = outer;
-  p.depth--;
-  if (!list.ok) return list;
-  if (peek(p) !== "}") {
-    return err({
-      what: `expected a statement or '}' in the block, found ${describeToken(peek(p))}`,
-      where: "parse.ts: blockStatement",
-      why: "Inside a block statement every item is a binding, an assignment, a break or a nested block, so a bare value cannot stand there.",
-      how: "Remove the value, or join it to a statement that ends with ';'.",
-    });
-  }
-  advance(p);
-  if (peek(p) === ";") advance(p);
-  return ok(undefined);
-}
-
 // True when the next tokens begin a statement.
 function startsStatement(p: Parser): boolean {
   return startsStatementAt(p, p.position, 0);
@@ -905,375 +873,3 @@ function startsStatementAt(p: Parser, index: number, nesting: number): boolean {
   return p.tokens[next] === "=";
 }
 
-// Parses 'let [mut] NAME = (reference | expr);' and adds the binding to the current block.
-function binding(p: Parser): Result<void, ProjectError> {
-  advance(p);
-  const mutable = peek(p) === "mut";
-  if (mutable) advance(p);
-  const name = advance(p);
-  if (name === undefined || !isIdentifier(name)) {
-    return err({
-      what: `expected a variable name after 'let', found ${describeToken(name)}`,
-      where: "parse.ts: binding",
-      why: "A 'let' binding must introduce a name that is an identifier and is not a keyword.",
-      how: "Write 'let' followed by a name such as x, e.g. let x = 2;.",
-    });
-  }
-  const equals = advance(p);
-  if (equals !== "=") {
-    return err({
-      what: `expected '=' after 'let ${name}', found ${describeToken(equals)}`,
-      where: "parse.ts: binding",
-      why: "A binding assigns its value with '=' placed directly after the name.",
-      how: `Write 'let ${name} = <expression>;'.`,
-    });
-  }
-  const value: Result<Value, ProjectError> =
-    peek(p) === "&" ? reference(p) : peek(p) === "[" ? arrayLiteral(p) : p.rules.expr(p);
-  if (!value.ok) return value;
-  const ended = endStatement(p, name);
-  if (!ended.ok) return ended;
-  if (p.scope.bindings.has(name)) {
-    return err({
-      what: `variable ${JSON.stringify(name)} is already declared in this block`,
-      where: "parse.ts: binding",
-      why: "Each name may be bound only once per block, so a second binding of the same name is ambiguous.",
-      how: "Rename one of the bindings or remove the duplicate; an inner block may shadow the name instead.",
-    });
-  }
-  p.scope.bindings.set(name, { value: value.value, mutable });
-  return ok(undefined);
-}
-
-// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
-function reference(p: Parser): Result<Reference, ProjectError> {
-  advance(p);
-  const mutable = peek(p) === "mut";
-  if (mutable) advance(p);
-  const name = advance(p);
-  if (name === undefined || !isIdentifier(name)) {
-    return err({
-      what: `expected a variable name after '&', found ${describeToken(name)}`,
-      where: "parse.ts: reference",
-      why: "A reference points at a named variable, so '&' must be followed by that variable's name.",
-      how: "Write '&' directly before a variable, e.g. let y = &x;.",
-    });
-  }
-  const found = findBinding(p.scope, name);
-  if (found === undefined) {
-    return unknownVariable(name, "parse.ts: reference");
-  }
-  if (isReference(found.binding.value)) {
-    return err({
-      what: `cannot take a reference to ${JSON.stringify(name)}, which is itself a reference`,
-      where: "parse.ts: reference",
-      why: "References point directly at integer variables, so a reference to a reference is not supported.",
-      how: "Take the reference to the integer variable itself, then read it with '*' where needed.",
-    });
-  }
-  if (isArrayValue(found.binding.value)) {
-    return err({
-      what: `cannot take a reference to ${JSON.stringify(name)}, which is an array`,
-      where: "parse.ts: reference",
-      why: "References point at integer variables, and an array is not an integer.",
-      how: `Read an element with an index, e.g. ${name}[0].`,
-    });
-  }
-  if (typeof found.binding.value === "boolean") {
-    return err({
-      what: `cannot take a reference to ${JSON.stringify(name)}, which is a boolean`,
-      where: "parse.ts: reference",
-      why: "References point at integer variables, so a reference to a boolean is not supported.",
-      how: `Read the boolean directly by its name, e.g. ${name}.`,
-    });
-  }
-  if (mutable && !found.binding.mutable) {
-    return err({
-      what: `cannot take a mutable reference to immutable variable ${JSON.stringify(name)}`,
-      where: "parse.ts: reference",
-      why: "A '&mut' reference allows writes to the variable, so the variable must have been declared with 'let mut'.",
-      how: `Declare it with 'let mut ${name} = ...;' before taking '&mut ${name}', or use '&${name}' to read it only.`,
-    });
-  }
-  return ok({ scope: found.scope, name, mutable });
-}
-
-// Parses 'NAME indexes? = value;' or '*NAME = expr;'. The value is an expression, or an array literal.
-function assignment(p: Parser): Result<void, ProjectError> {
-  const throughReference = peek(p) === "*";
-  if (throughReference) advance(p);
-  const name = advance(p) ?? "";
-  const indexes: Operand[] = [];
-  while (!throughReference && peek(p) === "[") {
-    const index = indexOperand(p, name);
-    if (!index.ok) return index;
-    indexes.push(index.value);
-  }
-  advance(p);
-  const value: Result<Element, ProjectError> = peek(p) === "[" ? arrayLiteral(p) : p.rules.expr(p);
-  if (!value.ok) return value;
-  const ended = endStatement(p, name);
-  if (!ended.ok) return ended;
-  return throughReference
-    ? assignThrough(p, name, value.value)
-    : assignVariable(p, name, indexes, value.value);
-}
-
-// Parses '[expr]' after the name of an assignment target, returning the index.
-function indexOperand(p: Parser, name: string): Result<Operand, ProjectError> {
-  advance(p);
-  const index = p.rules.expr(p);
-  if (!index.ok) return index;
-  const closing = advance(p);
-  if (closing !== "]") {
-    return err({
-      what: `missing ']' to close the index of ${JSON.stringify(name)}, found ${describeToken(closing)}`,
-      where: "parse.ts: indexOperand",
-      why: "Every '[' must be matched by a ']' so the index is unambiguous.",
-      how: "Add ']' after the index expression.",
-    });
-  }
-  return index;
-}
-
-// Writes through the reference NAME, which must be a '&mut' reference to an integer variable.
-function assignThrough(p: Parser, name: string, value: Element): Result<void, ProjectError> {
-  const found = findBinding(p.scope, name);
-  if (found === undefined) return unknownVariable(name, "parse.ts: assignThrough");
-  const pointer = found.binding.value;
-  if (!isReference(pointer)) {
-    return err({
-      what: `cannot assign through '*' to ${JSON.stringify(name)}, which is not a reference`,
-      where: "parse.ts: assignThrough",
-      why: "'*' writes through a reference, and this variable holds an integer or a boolean.",
-      how: `Assign to ${name} directly if it is declared with 'let mut', or declare it as 'let ${name} = &mut <variable>;'.`,
-    });
-  }
-  if (!pointer.mutable) {
-    return err({
-      what: `cannot assign through immutable reference ${JSON.stringify(name)}`,
-      where: "parse.ts: assignThrough",
-      why: "A reference made with '&' allows reading only, so writing through it would change a value the reference was not granted.",
-      how: `Declare the reference as 'let ${name} = &mut <variable>;' if it must write.`,
-    });
-  }
-  if (typeof value !== "number") {
-    return err({
-      what: `cannot assign ${kindName(value)} through reference ${JSON.stringify(name)}`,
-      where: "parse.ts: assignThrough",
-      why: "A reference points at an integer variable, so only an integer can be stored through it.",
-      how: "Assign an integer through the reference, or assign the value to a variable of its own kind directly.",
-    });
-  }
-  if (!suppressed(p)) pointer.scope.bindings.set(pointer.name, { value, mutable: true });
-  return ok(undefined);
-}
-
-// Stores the value in the nearest binding of NAME, which must be declared 'let mut' and keep its kind.
-// With indexes, it stores into one element of the array instead.
-function assignVariable(p: Parser, name: string, indexes: readonly Operand[], value: Element): Result<void, ProjectError> {
-  const found = findBinding(p.scope, name);
-  if (found === undefined) {
-    return err({
-      what: `unknown variable ${JSON.stringify(name)}`,
-      where: "parse.ts: assignment",
-      why: "Only a variable that has been declared with 'let mut' can be assigned, and no such binding exists.",
-      how: `Declare it first with 'let mut ${name} = <expression>;' in this block or an enclosing one.`,
-    });
-  }
-  if (!found.binding.mutable) {
-    return err({
-      what: `cannot assign to immutable variable ${JSON.stringify(name)}`,
-      where: "parse.ts: assignment",
-      why: "A variable declared with 'let' keeps its first value, so assigning to it would change a value that was fixed.",
-      how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
-    });
-  }
-  const updated = indexes.length === 0
-    ? replaceWhole(name, found.binding.value, value)
-    : replaceElement(name, found.binding.value, indexes, value);
-  if (!updated.ok) return updated;
-  if (!suppressed(p)) found.scope.bindings.set(name, { value: updated.value, mutable: true });
-  return ok(undefined);
-}
-
-// Assigns a whole variable. An array may be replaced only by an array of the same shape.
-// Assigns one element of the array held by NAME, found by following the indexes.
-// Returns the array with the element at 'path' replaced by 'value'. The element must keep its kind and shape.
-// Two elements have the same shape when they are both integers, both booleans, or arrays of equal length
-// whose elements also have the same shape.
-// An index must be an integer that lies inside the array.
-// Parses '[element, ...]'. An element is an expression or a nested array literal, and all elements share one kind.
-// Nested arrays count toward MAX_DEPTH, as factors do.
-function arrayLiteral(p: Parser): Result<ArrayValue, ProjectError> {
-  if (p.depth >= MAX_DEPTH) {
-    return err({
-      what: `expression nests deeper than ${MAX_DEPTH} levels`,
-      where: "parse.ts: arrayLiteral",
-      why: "Each nested array adds one level, and past this limit parsing would exhaust the call stack.",
-      how: "Reduce the nesting of arrays, brackets and blocks.",
-    });
-  }
-  advance(p);
-  p.depth++;
-  const elements = arrayElements(p);
-  p.depth--;
-  return elements;
-}
-
-function arrayElements(p: Parser): Result<ArrayValue, ProjectError> {
-  const elements: Element[] = [];
-  if (peek(p) === "]") {
-    advance(p);
-    return ok(elements);
-  }
-  while (true) {
-    const element: Result<Element, ProjectError> = peek(p) === "[" ? p.rules.arrayLiteral(p) : p.rules.expr(p);
-    if (!element.ok) return element;
-    const first = elements[0];
-    if (first !== undefined && kindOf(first) !== kindOf(element.value)) {
-      return err({
-        what: `array elements have different kinds: ${kindName(first)} and ${kindName(element.value)}`,
-        where: "parse.ts: arrayElements",
-        why: "An array holds one kind of element, so an integer, a boolean and a nested array cannot share it.",
-        how: "Make every element the same kind.",
-      });
-    }
-    elements.push(element.value);
-    const separator = advance(p);
-    if (separator === "]") return ok(elements);
-    if (separator !== ",") {
-      return err({
-        what: `expected ',' or ']' in an array, found ${describeToken(separator)}`,
-        where: "parse.ts: arrayElements",
-        why: "Elements of an array are separated by ',' and the array ends with ']', so the list is unambiguous.",
-        how: "Add ',' between elements or ']' after the last one.",
-      });
-    }
-  }
-}
-
-// Reads an element, following one index after another, e.g. m[1][0].
-function indexRead(p: Parser, name: string): Result<Operand, ProjectError> {
-  const found = findBinding(p.scope, name);
-  if (found === undefined) return unknownVariable(name, "parse.ts: indexRead");
-  let current: Value = found.binding.value;
-  while (peek(p) === "[") {
-    const index = indexOperand(p, name);
-    if (!index.ok) return index;
-    if (!isArrayValue(current)) {
-      return err({
-        what: `cannot index ${JSON.stringify(name)}, which is ${kindName(current)}`,
-        where: "parse.ts: indexRead",
-        why: "Only an array can be indexed, and this value is an integer, a boolean or a reference.",
-        how: `Index an array variable, or use ${name} directly.`,
-      });
-    }
-    const position = requireIndex(index.value, name);
-    if (!position.ok) return position;
-    if (position.value < 0 || position.value >= current.length) {
-      return outOfBounds(position.value, current.length, name, "parse.ts: indexRead");
-    }
-    const element = current[position.value];
-    if (element === undefined) return outOfBounds(position.value, current.length, name, "parse.ts: indexRead");
-    current = element;
-  }
-  if (typeof current === "object") {
-    return err({
-      what: `${JSON.stringify(name)} indexes an array, not a value`,
-      where: "parse.ts: indexRead",
-      why: "An array can be read only one element at a time, so the index must reach an integer or a boolean.",
-      how: `Add another index to reach an element, e.g. ${name}[0][0].`,
-    });
-  }
-  return ok(current);
-}
-
-// The kind of an element or value, as it appears in messages.
-// Consumes the ';' that ends a binding or assignment of the given name.
-function endStatement(p: Parser, name: string): Result<void, ProjectError> {
-  const semicolon = advance(p);
-  if (semicolon !== ";") {
-    return err({
-      what: `expected ';' after the value of '${name}', found ${describeToken(semicolon)}`,
-      where: "parse.ts: endStatement",
-      why: "Each binding must end with ';' so the next statement or the final expression is unambiguous.",
-      how: "Add ';' after the value expression.",
-    });
-  }
-  return ok(undefined);
-}
-
-function blockBody(p: Parser): Result<Operand, ProjectError> {
-  const result = p.rules.statements(p);
-  if (!result.ok) return result;
-  const closing = advance(p);
-  if (closing !== "}") {
-    return err({
-      what: `missing '}' to close '{', found ${describeToken(closing)}`,
-      where: "parse.ts: blockBody",
-      why: "Every '{' must be matched by a '}' so the block's scope and final expression are unambiguous.",
-      how: "Add '}' after the block's final expression.",
-    });
-  }
-  return result;
-}
-
-// Reads the integer that the reference variable NAME points at, at the time of reading.
-function dereference(p: Parser, name: string): Result<number, ProjectError> {
-  const found = findBinding(p.scope, name);
-  if (found === undefined) {
-    return unknownVariable(name, "parse.ts: dereference");
-  }
-  const pointer = found.binding.value;
-  if (!isReference(pointer)) {
-    return err({
-      what: `cannot dereference ${JSON.stringify(name)}, which is not a reference`,
-      where: "parse.ts: dereference",
-      why: "'*' only reads through a reference, and this variable holds an integer or a boolean.",
-      how: `Use ${name} directly, or declare it as 'let ${name} = &<variable>;'.`,
-    });
-  }
-  const referenced = pointer.scope.bindings.get(pointer.name)?.value;
-  if (typeof referenced !== "number") {
-    return err({
-      what: `cannot dereference ${JSON.stringify(name)} into a reference`,
-      where: "parse.ts: dereference",
-      why: "The value a reference points at must be an integer to be used as one.",
-      how: "Point the reference at an integer variable.",
-    });
-  }
-  return ok(referenced);
-}
-
-function lookup(p: Parser, name: string): Result<Operand, ProjectError> {
-  const found = findBinding(p.scope, name);
-  if (found === undefined) return unknownVariable(name, "parse.ts: lookup");
-  const value = found.binding.value;
-  if (isReference(value)) {
-    return err({
-      what: `reference ${JSON.stringify(name)} used as a value`,
-      where: "parse.ts: lookup",
-      why: "A reference is not an integer or a boolean, so it cannot be used in arithmetic or as the result.",
-      how: `Read the variable it points at with '*${name}'.`,
-    });
-  }
-  if (isArrayValue(value)) {
-    return err({
-      what: `array ${JSON.stringify(name)} used as a value`,
-      where: "parse.ts: lookup",
-      why: "An array is not an integer or a boolean, so it cannot be used in arithmetic or as the result.",
-      how: `Read an element with an index, e.g. ${name}[0].`,
-    });
-  }
-  return ok(value);
-}
-
-function unknownVariable(name: string, where: string): Result<never, ProjectError> {
-  return err({
-    what: `unknown variable ${JSON.stringify(name)}`,
-    where,
-    why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
-    how: `Declare it first with 'let ${name} = <expression>;' in this block or an enclosing one.`,
-  });
-}

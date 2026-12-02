@@ -4,15 +4,15 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 ## Definitions
 
-- **Integer**: digits, optionally followed by `U8` with no space (`100U8`). The suffix limits the value to 0..255 and adds no kind; `case` patterns reject it.
-- **Binding**: a name in a scope with a value, `mutable` flag and fixed kind (integer, boolean, reference or array); only `let mut` bindings are assignable. `true` and `false` are 1 and 0 as results.
-- **Array**: `[a, b]` has a static size, one element kind and may nest; only literals create one, and `a[i]` reads or writes a checked element.
+- **Integer**: digits, optionally followed by `U8` with no space. The suffix limits the value to 0..255 and adds no kind; `case` patterns reject it.
+- **Binding**: a name with a value, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` bindings are assignable. `true` and `false` are 1 and 0 as results.
+- **Array**: `[a, b]` has a static size, one element kind and may nest; only literals create one; `a[i]` reads or writes a checked element.
 - **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
-- **Operators**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit, assigning nothing when skipped. `<`, `<=`, `>`, `>=` take integers, `==`, `!=` take one kind, and no chaining.
-- **If**: an expression needs a boolean `c`, a required `else` and one kind for both branches; a statement has one-statement branches and an optional `else`.
-- **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern (integer, `true`, `false` or `_`) equals `v`; cases must share one kind and cover every value, or parsing fails.
-- **Loops**: `loop { body }` yields its `break value;`, and breaks share a kind; `while (c) statement` repeats while boolean `c` holds, with no value. `break;` ends either; a bare or outside break is an error.
-- **Block statement**: `{ statements }` at statement start, ending in `;` or a nested block; no value. Other `{` is a block expression, e.g. `{ 2 + 3 } * 4`.
+- **Operators**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit. `<`, `<=`, `>`, `>=` take integers, `==`, `!=` take one kind, and no chaining.
+- **If**: an expression needs a boolean `c`, a required `else` and one kind for both branches; a statement has an optional `else`.
+- **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern (integer, `true`, `false` or `_`) equals `v`; cases must share one kind and cover every value, or evaluation fails.
+- **Loops**: `loop { body }` yields its `break value;`, and breaks share a kind. `while (c) statement` repeats while `c` holds, with no value; `break;` ends either. A bare or outside break is an error.
+- **Block statement**: `{ statements }` at statement start, ending in `;` or a nested block; no value. Other `{` is a block expression.
 - **Invariant**: every failure is a `Result` error with what, where, why and how; nothing throws.
 
 ## Structure
@@ -24,21 +24,21 @@ Modules, with dependencies flowing only downward:
 - `tokenize.ts`: source text to tokens (integers, identifiers, keywords and symbols). Depends on the error and result modules.
 - `scope.ts`: Scope, Binding, Reference and name resolution. Depends on nothing.
 - `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result and scope modules.
-- `parse.ts`: the recursive-descent grammar. Depends on tokens, operations, scope, errors and result.
+- `ast.ts`: the syntax tree types. Depends on the error and operations modules.
+- `parse.ts`: tokens to the tree, with syntax errors and checks that need no values. Depends on tokens, ast, operations, errors and result.
+- `evaluate.ts`: runs the tree and makes every value check. Depends on ast, operations, scope, errors and result.
 - `index.ts`: the public `interpretTuff` entry point that composes the stages.
 
-Grammar rules are mutually recursive. They reach one another through entry points held in the explicit parser state (tokens, position, nesting depth, current scope, the skipping flag, the innermost loop frame and the rule entry points), not through closure variables or module imports. A rule module therefore never imports a module that imports it back, and the grammar may be split across files.
-
-The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run it. Until then the parser evaluates as it reads. A loop or while is run by re-parsing its body from the saved position on each pass, which is the stopgap for the AST: when the AST exists, `evaluate.ts` walks the body once per pass and the body is parsed once.
+The grammar rules in parse.ts are mutually recursive and call one another directly, since they share a module. Parsing never runs a value, so a loop or while runs its body from the same tree on each pass, and the body is parsed once.
 
 ## Potential Problems
 
 - **Reference lifetime**: references are safe only while they target a visible name; any feature storing a reference past scope exit must re-check this.
 - **Arrays are not values**: they cannot be copied, passed or returned, so never aliased. A skipped out-of-bounds index is still reported.
-- **Eager evaluation**: evaluation happens during parsing, so constructs are checked only as they run; loops re-check their body on every pass.
+- **Deferred value checks**: a syntax error anywhere is reported before any value error. A program that ends without its final expression reports that error after its statements run.
 - **Nested loop cost**: the step budget is shared by all loops and whiles, so nesting cannot multiply the work beyond 100,000 passes in total.
 - **Statement-only breaks**: a `break` is a statement, so it cannot be an operand; it sits in a block, loop, while body, if branch or block expression.
-- **Short-circuit in the parser**: skipping is a parse-time flag, so `&&`, `||` and `if` evaluation rules live in `parse.ts` until they move to `evaluate.ts`.
+- **Short-circuit in evaluation**: skipping is a run-time flag in `evaluate.ts`, so skipped operands and branches perform no writes or breaks while they are still checked.
 - **Checked skipped code**: a skipped branch is still type-checked, so `if (true) 1 else 1 / 0` is an error.
 - **Aliasing**: many `&mut` references may name one variable; no exclusivity rule rejects them. Writes are sequential, so this is safe today; a borrow rule is needed before concurrency.
 - **Syntactic statement lookahead**: a token scan decides whether `if` or `{` starts a statement, so it must agree with the parser. Bracket pairs are computed once per parse. A dangling `else` binds to the nearest `if`.
@@ -60,9 +60,7 @@ Controls still required:
 
 ## Future Work
 
-- Emit an AST from the parser and evaluate it in its own module, so loops run without re-parsing.
 - Decide statement or expression from the parse itself, so no token lookahead is needed.
-- Move the statement rules (`if`, `while`, block) out of parse.ts. Their cycles now pass through the rule entry points, so the move needs no circular import.
 - Allow expression statements.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether references may point at booleans or at other references, both of which are rejected today.
@@ -71,7 +69,7 @@ Controls still required:
 ## Performance
 
 - The tokenizer is linear in source length, using a sticky regular expression.
-- Each loop or while pass re-parses its body, so a loop costs passes times body length, and nested loops multiply.
+- Each loop or while pass re-runs its body from the tree, so a loop costs passes times body length, and nested loops multiply.
 - Each element write copies its array, and each whole-array assignment checks shape, so one write costs time proportional to the array's length. The step budget counts passes, not this work, so a loop of writes over a large array is the first array risk.
 - Each block allocates a new Map, so deep nesting allocates one scope per level.
 - Each read of a reference walks the scope chain. This is cheap at current depths but grows with nesting.

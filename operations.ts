@@ -11,7 +11,7 @@ export function checkedInteger(value: number): Result<number, ProjectError> {
   if (Number.isSafeInteger(value)) return ok(value + 0);
   return err({
     what: `integer ${value} is outside the exact integer range`,
-    where: "parse.ts: checkedInteger",
+    where: "operations.ts: checkedInteger",
     why: `Integers beyond ${Number.MAX_SAFE_INTEGER} cannot be represented exactly, so this result would be silently wrong.`,
     how: "Use smaller integers or fewer multiplications so every intermediate result stays in range.",
   });
@@ -23,7 +23,7 @@ export function requireInteger(value: Operand, operator: string): Result<number,
   if (typeof value === "number") return ok(value);
   return err({
     what: `cannot apply '${operator}' to the boolean ${value}`,
-    where: "parse.ts: requireInteger",
+    where: "operations.ts: requireInteger",
     why: "Booleans take no arithmetic, so '+', '-', '*' and unary '-' need integer operands.",
     how: "Use integers in the arithmetic, or read the boolean directly without an operator.",
   });
@@ -51,7 +51,7 @@ export function requireBoolean(value: Operand, operator: string): Result<boolean
   if (typeof value === "boolean") return ok(value);
   return err({
     what: `cannot apply '${operator}' to the integer ${value}`,
-    where: "parse.ts: requireBoolean",
+    where: "operations.ts: requireBoolean",
     why: `The operator '${operator}' takes booleans only, and an integer has no truth value for it.`,
     how: "Use a boolean operand, such as true, false or a boolean variable.",
   });
@@ -62,7 +62,7 @@ export function compare(a: Operand, b: Operand, operator: string): Result<boolea
     if (typeof a !== typeof b) {
       return err({
         what: `cannot compare ${kindName(a)} with ${kindName(b)} using '${operator}'`,
-        where: "parse.ts: compare",
+        where: "operations.ts: compare",
         why: "Equality compares two values of the same kind, and an integer is never equal to a boolean.",
         how: "Compare two integers or two booleans.",
       });
@@ -84,7 +84,7 @@ export function multiplicative(a: number, b: number, operator: string): Result<n
   if (b === 0) {
     return err({
       what: `division by zero in '${operator}' with ${a} ${operator} 0`,
-      where: "parse.ts: multiplicative",
+      where: "operations.ts: multiplicative",
       why: "A quotient or remainder by zero has no value, so the result would be undefined.",
       how: "Make the right-hand operand non-zero.",
     });
@@ -100,7 +100,7 @@ export function replaceWhole(name: string, current: Value, value: Element): Resu
   if (isReference(current)) {
     return err({
       what: `cannot assign ${kindName(value)} to reference ${JSON.stringify(name)}`,
-      where: "parse.ts: assignVariable",
+      where: "operations.ts: replaceWhole",
       why: "A reference variable holds a reference, and replacing it would change its kind; only the value it points at may change.",
       how: `Write through it with '*${name} = <expression>;' instead.`,
     });
@@ -111,7 +111,7 @@ export function replaceWhole(name: string, current: Value, value: Element): Resu
         what: isArrayValue(value)
           ? `cannot assign an array to array ${JSON.stringify(name)} of another shape`
           : `cannot assign ${kindName(value)} to array ${JSON.stringify(name)}`,
-        where: "parse.ts: assignVariable",
+        where: "operations.ts: replaceWhole",
         why: "An array keeps its size and element kinds, so it can be replaced only by an array with the same shape.",
         how: `Assign an array literal with the same number of elements, or write single elements with ${name}[i] = value;.`,
       });
@@ -121,7 +121,7 @@ export function replaceWhole(name: string, current: Value, value: Element): Resu
   if (isArrayValue(value) || typeof current !== typeof value) {
     return err({
       what: `cannot assign ${kindName(value)} to ${kindName(current)} variable ${JSON.stringify(name)}`,
-      where: "parse.ts: assignVariable",
+      where: "operations.ts: replaceWhole",
       why: "A variable keeps the kind it was declared with, so an integer, a boolean and an array cannot replace one another.",
       how: `Assign a value of the same kind as ${name}, or declare a new variable for the other kind.`,
     });
@@ -135,7 +135,7 @@ export function replaceElement(name: string, current: Value, indexes: readonly O
   if (!isArrayValue(current)) {
     return err({
       what: `cannot index ${JSON.stringify(name)}, which is ${kindName(current)}`,
-      where: "parse.ts: assignVariable",
+      where: "operations.ts: replaceElement",
       why: "Only an array can be indexed, and this variable holds an integer, a boolean or a reference.",
       how: `Index an array variable, or assign the whole value to ${name} directly.`,
     });
@@ -162,7 +162,7 @@ export function updatePath(array: ArrayValue, path: readonly number[], value: El
     if (isArrayValue(element) !== isArrayValue(value) || (typeof element !== "object" && typeof element !== typeof value)) {
       return err({
         what: `cannot store ${kindName(value)} in an element of ${JSON.stringify(name)}, which holds ${kindName(element)}`,
-        where: "parse.ts: updatePath",
+        where: "operations.ts: updatePath",
         why: "Every element of an array keeps its kind, so a value of another kind cannot replace it.",
         how: "Store a value of the same kind as the element already there.",
       });
@@ -170,7 +170,7 @@ export function updatePath(array: ArrayValue, path: readonly number[], value: El
     if (isArrayValue(element) && isArrayValue(value) && !sameShape(element, value)) {
       return err({
         what: `cannot store an array of another shape in an element of ${JSON.stringify(name)}`,
-        where: "parse.ts: updatePath",
+        where: "operations.ts: updatePath",
         why: "A nested array keeps its size, so its replacement must have the same shape.",
         how: "Store an array literal with the same number of elements.",
       });
@@ -180,7 +180,7 @@ export function updatePath(array: ArrayValue, path: readonly number[], value: El
     if (!isArrayValue(element)) {
       return err({
         what: `cannot index into an element of ${JSON.stringify(name)}, which holds ${kindName(element)}`,
-        where: "parse.ts: updatePath",
+        where: "operations.ts: updatePath",
         why: "Only a nested array can be indexed again, and this element is an integer or a boolean.",
         how: "Use fewer indexes, so the last one reaches the element.",
       });
@@ -216,7 +216,7 @@ export function requireIndex(index: Operand, name: string): Result<number, Proje
   if (typeof index !== "number") {
     return err({
       what: `index of ${JSON.stringify(name)} is the boolean ${index}, not an integer`,
-      where: "parse.ts: requireIndex",
+      where: "operations.ts: requireIndex",
       why: "An array is indexed by integers, and a boolean cannot select an element.",
       how: "Use an integer index, such as a[0].",
     });

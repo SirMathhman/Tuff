@@ -1,11 +1,14 @@
 import { andThen, err, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 import { tokenize } from "./tokenize.ts";
-import { parseTokens } from "./parse.ts";
+import { parseProgram } from "./parse.ts";
+import { evaluateProgram } from "./evaluate.ts";
 
-// The public entry point: tokenize the source, then parse and evaluate the tokens.
+// The public entry point: tokenize the source, parse the tokens into a tree, then evaluate the tree.
 export function interpretTuff(tuffSource: string): Result<number, ProjectError> {
-  const result = andThen(tokenize(tuffSource), (tokens) => parseTokens(tokens));
+  const tokens = tokenize(tuffSource);
+  const parsed = andThen(tokens, (list) => parseProgram(list));
+  const result = andThen(parsed, (program) => evaluateProgram(program));
   if (!result.ok) {
     return err({
       ...result.error,
