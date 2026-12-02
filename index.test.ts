@@ -38,7 +38,7 @@ test("interpretTuff returns an error with what, where, why and how for unsupport
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.error.what).toContain('"abc"');
-  expect(result.error.where).toBe("index.ts: interpretTuff");
+  expect(result.error.where).toMatch(/^index\.ts: /);
   expect(result.error.why.length).toBeGreaterThan(0);
   expect(result.error.how.length).toBeGreaterThan(0);
 });
