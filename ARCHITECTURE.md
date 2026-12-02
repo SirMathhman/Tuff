@@ -4,17 +4,15 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 ## Definitions
 
-- **Token**: integer, identifier, keyword, or punctuation; the keywords and symbols are listed once, in tokenize.ts.
-- **Scope**: a block's bindings and a link to the enclosing scope.
-- **Binding**: value, `mutable` flag and fixed kind (integer, boolean, reference or array); only `let mut` bindings are assignable. As the result, `true` is 1 and `false` is 0.
-- **Array**: `[a, b]` has a static size, one element kind and may nest; created only by literals, indexed as `a[i]` with checks.
-- **Reference**: names a variable, so reads see its latest value. `&mut` permits `*y = expr;`, `&` reads only; only integer variables are targets.
-- **Logical operator**: `!`, `&&`, `||` take booleans and short-circuit, assigning nothing in a skipped operand.
-- **Comparison**: `<`, `<=`, `>`, `>=` take integers; `==`, `!=` take one kind. No chaining.
-- **If**: an expression needs a boolean `c`, a required `else` and one kind for both branches. A statement needs one-statement branches and an optional `else`.
-- **Loop**: `loop { body }` yields the value of its `break value;`. Breaks share a kind; a break outside a loop, or without a value, is an error.
-- **While**: `while (c) statement` repeats while boolean `c` holds, with a one-statement body. It has no value; `break;` ends it.
-- **Block statement**: `{ statements }` at statement start, ending in `;` or a nested block statement; no value. Other `{` is a block expression, as in `{ 2 + 3 } * 4`.
+- **Token**: integer, identifier, keyword or punctuation (see tokenize.ts).
+- **Binding**: a name in a scope, with a value, `mutable` flag and fixed kind (integer, boolean, reference or array); only `let mut` bindings are assignable. `true` and `false` are 1 and 0 as results.
+- **Array**: `[a, b]` has a static size, one element kind and may nest; only literals create one, and `a[i]` reads or writes a checked element.
+- **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
+- **Operators**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit, assigning nothing when skipped. `<`, `<=`, `>`, `>=` take integers, `==`, `!=` take one kind, and no chaining.
+- **If**: an expression needs a boolean `c`, a required `else` and one kind for both branches; a statement has one-statement branches and an optional `else`.
+- **Loop**: `loop { body }` yields its `break value;`; breaks share a kind, and a bare or outside break is an error.
+- **While**: `while (c) statement` repeats while boolean `c` holds, with no value; `break;` ends it.
+- **Block statement**: `{ statements }` at statement start, ending in `;` or a nested block; no value. Other `{` is a block expression, e.g. `{ 2 + 3 } * 4`.
 - **Invariant**: every failure is a `Result` error with what, where, why and how; nothing throws.
 
 ## Structure
@@ -34,15 +32,15 @@ The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run 
 
 ## Potential Problems
 
-- **Reference lifetime**: references are safe only because a reference may target a visible name. Any feature that stores references past scope exit must re-check this.
+- **Reference lifetime**: references are safe only while they target a visible name; any feature storing a reference past scope exit must re-check this.
 - **Arrays are not values**: they cannot be copied, passed or returned, so never aliased. A skipped out-of-bounds index is still reported.
-- **Eager evaluation**: evaluation happens during parsing, so a construct cannot be validated before it runs; loops re-check their body on every pass.
+- **Eager evaluation**: evaluation happens during parsing, so constructs are checked only as they run; loops re-check their body on every pass.
 - **Nested loop cost**: the step budget is shared by all loops and whiles, so nesting cannot multiply the work beyond 100,000 passes in total.
-- **Statement-only breaks**: a `break` is a statement, so it cannot be an operand. It sits in a block, a loop or while body, an if-statement branch or a block expression.
-- **Short-circuit in the parser**: skipping is a parse-time flag, so the evaluation rules for `&&`, `||` and `if` live in `parse.ts`. They must move to `evaluate.ts` with the AST.
+- **Statement-only breaks**: a `break` is a statement, so it cannot be an operand; it sits in a block, loop, while body, if branch or block expression.
+- **Short-circuit in the parser**: skipping is a parse-time flag, so `&&`, `||` and `if` evaluation rules live in `parse.ts` until they move to `evaluate.ts`.
 - **Checked skipped code**: a skipped branch is still type-checked, so `if (true) 1 else 1 / 0` is an error.
-- **Aliasing**: any number of `&mut` references may name one variable, and no exclusivity rule rejects them. Writes run sequentially, so this is safe today; a borrow rule is needed before any concurrency.
-- **Syntactic statement lookahead**: whether an `if` or `{` starts a statement is decided by scanning tokens, not by parsing, so the scan and the parser must agree. Bracket pairs are computed once per parse. A dangling `else` binds to the nearest `if`.
+- **Aliasing**: many `&mut` references may name one variable; no exclusivity rule rejects them. Writes are sequential, so this is safe today; a borrow rule is needed before concurrency.
+- **Syntactic statement lookahead**: a token scan decides whether `if` or `{` starts a statement, so it must agree with the parser. Bracket pairs are computed once per parse. A dangling `else` binds to the nearest `if`.
 
 ## Security Concerns
 
@@ -50,7 +48,7 @@ Source text is untrusted input from any caller. Today the only risk is resource 
 
 Controls in place:
 
-- A nesting depth limit of 256 factors, blocks and if-statement chains, reported as a ProjectError.
+- A nesting depth limit of 256 factors, blocks, array literals and if-statement chains, reported as a ProjectError.
 - Checked integer arithmetic: any result outside the safe integer range is a ProjectError.
 - Array indexes checked against the static length, reported as a ProjectError.
 - A step budget of 100,000 passes shared by every loop and while in the program, nested or sequential, reported as a ProjectError.
@@ -71,6 +69,7 @@ Controls still required:
 
 - The tokenizer is linear in source length, using a sticky regular expression.
 - Each loop or while pass re-parses its body, so a loop costs passes times body length, and nested loops multiply.
+- Each element write copies its array, and each whole-array assignment checks shape, so one write costs time proportional to the array's length. The step budget counts passes, not this work, so a loop of writes over a large array is the first array risk.
 - Each block allocates a new Map, so deep nesting allocates one scope per level.
 - Each read of a reference walks the scope chain. This is cheap at current depths but grows with nesting.
 - Statement lookahead reads precomputed bracket pairs, so each check costs time proportional to its nesting depth, not the source length.

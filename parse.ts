@@ -82,12 +82,14 @@ type Parser = {
     readonly expr: (p: Parser) => Result<Operand, ProjectError>;
     readonly block: (p: Parser) => Result<Operand, ProjectError>;
     readonly statements: (p: Parser) => Result<Operand, ProjectError>;
+    readonly loopExpression: (p: Parser) => Result<Operand, ProjectError>;
+    readonly statementList: (p: Parser) => Result<void, ProjectError>;
   };
 };
 
 // Parses a token list as a program: bindings and assignments, then one final expression.
 export function parseTokens(tokens: readonly string[]): Result<number, ProjectError> {
-  const rules = { expr, block, statements };
+  const rules = { expr, block, statements, loopExpression, statementList };
   const parser: Parser = { tokens, brackets: pairBrackets(tokens), position: 0, depth: 0, scope: newScope(undefined), skipping: false, loop: undefined, steps: 0, rules };
   const result = statements(parser);
   if (!result.ok) return result;
@@ -339,7 +341,7 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
     return ifExpression(p);
   }
   if (token === "loop") {
-    return loopExpression(p);
+    return p.rules.loopExpression(p);
   }
   if (/^\d+$/.test(token)) {
     return checkedInteger(Number(token));
@@ -502,7 +504,7 @@ function loopPass(p: Parser, frame: LoopFrame): Result<void, ProjectError> {
 
 // Statements and an optional final expression, whose value a loop discards, then the closing '}'.
 function loopBodyStatements(p: Parser): Result<void, ProjectError> {
-  const list = statementList(p);
+  const list = p.rules.statementList(p);
   if (!list.ok) return list;
   if (peek(p) !== "}") {
     const trailing = p.rules.expr(p);
@@ -1048,7 +1050,9 @@ function replaceWhole(name: string, current: Value, value: Element): Result<Valu
   if (isArrayValue(current)) {
     if (!isArrayValue(value) || !sameShape(current, value)) {
       return err({
-        what: `cannot assign ${kindName(value)} to array ${JSON.stringify(name)}`,
+        what: isArrayValue(value)
+          ? `cannot assign an array of another shape to array ${JSON.stringify(name)}`
+          : `cannot assign ${kindName(value)} to array ${JSON.stringify(name)}`,
         where: "parse.ts: assignVariable",
         why: "An array keeps its size and element kinds, so it can be replaced only by an array with the same shape.",
         how: `Assign an array literal with the same number of elements, or write single elements with ${name}[i] = value;.`,
