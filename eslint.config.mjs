@@ -12,9 +12,17 @@ export default tseslint.config(
         {
           publicOnly: true,
           require: { FunctionDeclaration: true, ClassDeclaration: true, MethodDefinition: true },
-          contexts: ["TSInterfaceDeclaration", "TSTypeAliasDeclaration", "TSEnumDeclaration", "VariableDeclaration"],
+          contexts: [
+            "TSInterfaceDeclaration",
+            "TSTypeAliasDeclaration",
+            "TSEnumDeclaration",
+            "VariableDeclaration",
+            "TSPropertySignature",
+          ],
         },
       ],
+      "jsdoc/require-param": "error",
+      "jsdoc/require-returns": "error",
       "max-lines": ["warn", { max: 300 }],
       "max-lines-per-function": ["warn", { max: 50 }],
       "no-restricted-syntax": [

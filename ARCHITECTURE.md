@@ -20,7 +20,7 @@ The layers form a strict, acyclic dependency direction:
 - `core/`: types (`Result`, error union) and the pure constructors that build them. Imports nothing from the project.
 - `lexer/`: turns source text into tokens. Depends on `core/`. A parser that builds an AST is not written yet.
 - `evaluator/`: evaluates tokens to an exit code. Depends on `core/` and the lexer's token types.
-- `interpreter.ts`: composes lexer and evaluator into `interpretTuff(source: string): Result<ExitCode, TuffError>`.
+- `interpreter.ts`: composes lexer and evaluator into `interpretTuff(source: string): Result<number, TuffError>`, where the success value is an exit code.
 - `index.ts`: package entry point that re-exports the interpreter. No CLI exists yet; a future `cli/` would map results to process exit codes and stderr output.
 
 Tests live beside the module they cover, for example `interpreter.test.ts`. Each file stays small. ESLint warns on file and function size; directory size is not yet enforced.
@@ -43,8 +43,10 @@ Tests live beside the module they cover, for example `interpreter.test.ts`. Each
 
 - Replace the direct tokenizer-and-evaluator with a parser that produces an AST.
 - Remove the mutual recursion in expression parsing: use an explicit-stack or precedence-climbing loop, or pass the sub-parser in as a parameter, so each parser function can live in its own file.
-- Split the entry point from the library so `interpreter.ts` has no process dependencies.
+- Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Add a dependency-direction check so the layer rules above are verified automatically.
+- Enforce the directory limit (at most 10 files and 10 subdirectories per folder) in the lint configuration.
+- Make integer division exact for every safe integer, using a method that does not depend on floating-point rounding.
 
 ## Performance
 

@@ -80,6 +80,9 @@ function expression(cursor: Cursor): Result<number, TuffError> {
 /**
  * Evaluates tokens with standard precedence: `*` and `/` bind tighter than `+` and `-`.
  * Division truncates toward zero.
+ * @param tokens The tokens produced by tokenize.
+ * @param sourceLength Length of the original source, used to position end-of-input errors.
+ * @returns Ok with the value, or Err describing the failure.
  */
 export function evaluate(tokens: Token[], sourceLength: number): Result<number, TuffError> {
   const cursor: Cursor = { tokens, index: 0, sourceLength, depth: 0 };
