@@ -4,9 +4,9 @@
 // the nodes whose values the evaluator must check at run time: arithmetic results and assignments to typed variables.
 import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { ok, type Result } from "../shared/result";
+import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isRefType, type TypeName } from "../shared/types";
-import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, typeError, type Branch, type Checker, type Typed } from "./typeState";
+import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, typeError, type Branch, type Checker, type Typed } from "./typeState";
 import { checkCall, checkExprs, checkLoopBody, checkStatements } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
@@ -59,7 +59,7 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
     case "literal":
       return checkLiteral(node, expected);
     case "variable":
-      return ok(lookup(c, node.name));
+      return checkVariable(c, node.name);
     case "index":
       return checkIndexRead(c, node.name, node.indexes);
     case "dereference":
@@ -105,6 +105,20 @@ function checkIndexRead(c: Checker, name: string, indexes: readonly Expr[]): Res
     type = type.element;
   }
   return ok(type);
+}
+
+// A variable read must name a binding in scope, so an unknown name is reported before the program runs.
+function checkVariable(c: Checker, name: string): Result<Typed, ProjectError> {
+  if (lookupBinding(c, name) === undefined) {
+    return err({
+      code: "name",
+      what: `unknown variable ${JSON.stringify(name)}`,
+      where: "typecheck.ts: checkVariable",
+      why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
+      how: `Declare it first with 'let ${name} = <expression>;' in this block or an enclosing one.`,
+    });
+  }
+  return ok(lookup(c, name));
 }
 
 // Records the type of a node whose value the evaluator checks at run time, when that type is known.

@@ -1,0 +1,124 @@
+import type { ValueNode } from "../shared/ast";
+import type { ProjectError } from "../shared/errors";
+import { checkType } from "../shared/operations";
+import { err, ok, type Result } from "../shared/result";
+import { findFunction, isReference, isWithin, newScope, type Element, type Value } from "../shared/scope";
+import { isArrayType, type Ty } from "../shared/types";
+import { MAX_CALL_DEPTH, spendStep, type Evaluator } from "./evalState";
+import { argumentValue } from "./evalStatements";
+
+// Runs a call's body in its own frame: its scope, outside any loop, one level deeper. The caller's state is restored after.
+function inCallFrame<T>(e: Evaluator, scope: Evaluator["scope"], run: () => Result<T, ProjectError>): Result<T, ProjectError> {
+  const saved = { scope: e.scope, loop: e.loop, depth: e.depth };
+  e.scope = scope;
+  e.loop = undefined;
+  e.depth++;
+  const result = run();
+  e.scope = saved.scope;
+  e.loop = saved.loop;
+  e.depth = saved.depth;
+  return result;
+}
+
+// A call: binds the arguments to the parameters in a new scope on top of the function's closure, runs the body there,
+// and checks the result. Each call costs one step and one level of depth. A reference returned must not point into the
+// call's own scope, since that scope ends with the call.
+export function callFunction(e: Evaluator, name: string, args: readonly ValueNode[]): Result<Value, ProjectError> {
+  const fn = findFunction(e.scope, name);
+  if (fn === undefined) {
+    return err({
+      code: "name",
+      what: `unknown function ${JSON.stringify(name)}`,
+      where: "evaluate.ts: callFunction",
+      why: "A call may refer only to a function declared earlier in the same scope or an enclosing one, and no such function exists.",
+      how: "Declare the function with 'fn' before calling it.",
+    });
+  }
+  if (args.length !== fn.params.length) {
+    return err({
+      code: "type",
+      what: `the call to ${JSON.stringify(name)} gives ${args.length} arguments, but it takes ${fn.params.length}`,
+      where: "evaluate.ts: callFunction",
+      why: "A call passes exactly one argument for each parameter of the function.",
+      how: `Pass ${fn.params.length} arguments.`,
+    });
+  }
+  // The arguments are evaluated in the caller's scope, before the call begins.
+  const values: Value[] = [];
+  for (const arg of args) {
+    const value = argumentValue(e, arg);
+    if (!value.ok) return value;
+    values.push(value.value);
+  }
+  // A call in a skipped operand, such as the untaken branch of an if, is not run: running it could recurse without end.
+  // Its arguments were checked above, and it yields a stand-in of its return type.
+  if (e.skipping) return skippedResult(name, fn.returnType, values);
+  if (e.depth >= MAX_CALL_DEPTH) {
+    return err({
+      code: "limit",
+      what: `calls nest deeper than ${MAX_CALL_DEPTH} levels`,
+      where: "evaluate.ts: callFunction",
+      why: "Each call adds one level of nesting, and past this limit the recursion would exhaust the call stack.",
+      how: "Reduce the depth of the recursion.",
+    });
+  }
+  const step = spendStep(e);
+  if (!step.ok) return step;
+  const callScope = newScope(fn.scope);
+  for (let index = 0; index < values.length; index++) {
+    const param = fn.params[index];
+    const value = values[index];
+    if (param === undefined || value === undefined) continue;
+    const fit = checkType(value, param.type, "evaluate.ts: callFunction");
+    if (!fit.ok) return fit;
+    callScope.bindings.set(param.name, { value, mutable: false });
+  }
+  const result = inCallFrame(e, callScope, () => argumentValue(e, fn.body));
+  if (!result.ok) return result;
+  const value = result.value;
+  if (isReference(value) && isWithin(value.scope, callScope)) {
+    return err({
+      code: "type",
+      what: `the call to ${JSON.stringify(name)} returns a reference to a value of its own call`,
+      where: "evaluate.ts: callFunction",
+      why: "A reference into a call's own scope would outlive the call, since that scope ends when the call returns.",
+      how: "Return a reference to a variable declared outside the call.",
+    });
+  }
+  if (fn.returnType !== undefined) {
+    const fit = checkType(value, fn.returnType, "evaluate.ts: callFunction");
+    if (!fit.ok) return fit;
+  }
+  return ok(value);
+}
+
+// The stand-in a skipped call yields: a zero of the return type, or a reference the call was passed.
+function skippedResult(name: string, returnType: Ty | undefined, values: readonly Value[]): Result<Value, ProjectError> {
+  if (returnType === undefined) return ok(0);
+  const zero = zeroOf(returnType, values);
+  if (zero === undefined) {
+    return err({
+      code: "type",
+      what: `the call to ${JSON.stringify(name)} returns a reference that no argument supplies`,
+      where: "evaluate.ts: skippedResult",
+      why: "A call in an operand that is not run still needs a value of its return type, and a reference return needs a reference argument to stand in.",
+      how: "Pass a reference argument to the call, or move it out of the operand that is not run.",
+    });
+  }
+  return ok(zero);
+}
+
+// A zero value of a type, or undefined when the type is a reference and no reference is among the values.
+function zeroOf(type: Ty, values: readonly Value[]): Value | undefined {
+  if (typeof type === "string") return type === "Bool" ? false : 0;
+  if (isArrayType(type)) {
+    const elements: Element[] = [];
+    for (let index = 0; index < type.length; index++) {
+      const element = zeroOf(type.element, values);
+      if (element === undefined || isReference(element)) return undefined;
+      elements.push(element);
+    }
+    return elements;
+  }
+  return values.find((value) => isReference(value));
+}

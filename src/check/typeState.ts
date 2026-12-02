@@ -1,4 +1,4 @@
-import type { ArrayNode, Expr, TypeMap } from "../shared/ast";
+import type { ArrayNode, Expr, ReferenceNode, TypeMap } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { integerFits } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
@@ -71,7 +71,16 @@ export function typeError(what: string, why: string, how: string): Result<never,
 }
 
 // A value that flows into a joined result: the node it comes from, and its type.
-export type Branch = { readonly node: Expr | ArrayNode; readonly type: Typed };
+export type Branch = { readonly node: Expr | ArrayNode | ReferenceNode; readonly type: Typed };
+
+// The kind of a value whose type is unknown, when it is an untyped integer literal, must match the expected type. Returns the
+// kind that mismatches, or undefined when there is no mismatch to report.
+export function kindMismatch(node: Expr | ArrayNode | ReferenceNode, expected: Ty): string | undefined {
+  const kind = knownKind({ node, type: undefined });
+  if (kind === undefined) return undefined;
+  const expectedKind = typeof expected === "string" ? (expected === "Bool" ? "a boolean" : "an integer") : isArrayType(expected) ? "an array" : "a reference";
+  return kind === expectedKind ? undefined : kind;
+}
 
 // An integer value, such as an untyped literal or a case pattern, must fit the type it meets. A Bool or no type is not checked here.
 export function checkValueFits(value: number | bigint, type: TypeName | undefined, where: string): Result<void, ProjectError> {
@@ -86,7 +95,7 @@ export function checkValueFits(value: number | bigint, type: TypeName | undefine
 }
 
 // An untyped integer literal next to a typed value must fit that type.
-export function checkLiteralFits(node: Expr | ArrayNode, type: TypeName): Result<void, ProjectError> {
+export function checkLiteralFits(node: Expr | ArrayNode | ReferenceNode, type: TypeName): Result<void, ProjectError> {
   if (node.kind !== "literal" || typeof node.value === "boolean") return ok(undefined);
   return checkValueFits(node.value, type, "typecheck.ts: checkLiteralFits");
 }
@@ -94,7 +103,7 @@ export function checkLiteralFits(node: Expr | ArrayNode, type: TypeName): Result
 
 // The kind of a value the checker can name: a boolean, an integer, an array or a reference. An untyped integer literal
 // is an integer; any other untyped value has no known kind.
-function knownKind(branch: Branch): string | undefined {
+export function knownKind(branch: Branch): string | undefined {
   if (branch.type === undefined) {
     return branch.node.kind === "literal" && typeof branch.node.value !== "boolean" ? "an integer" : undefined;
   }

@@ -2,7 +2,7 @@ import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt, ValueNode } from "
 import type { ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isRefType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
-import { bindFn, bindName, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type FnSig, type Typed } from "./typeState";
+import { bindFn, bindName, inScope, joinBranches, kindMismatch, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type FnSig, type Typed } from "./typeState";
 
 // The type of '&x' or '&mut x': a reference to a variable of scalar type. A reference to anything else is untyped here.
 function referenceType(c: Checker, node: ReferenceNode): Typed {
@@ -212,6 +212,14 @@ function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<v
   });
   if (!body.ok) return body;
   const annotation = statement.returnType;
+  const kind = annotation !== undefined && body.value === undefined ? kindMismatch(statement.body, annotation) : undefined;
+  if (annotation !== undefined && kind !== undefined) {
+    return typeError(
+      `the body of ${JSON.stringify(statement.name)} is ${kind}, but its return type is ${tyText(annotation)}`,
+      "A function returns the type it declares, so its body must have that kind.",
+      `Make the body return ${tyText(annotation)}, or change the return type.`,
+    );
+  }
   if (annotation !== undefined && body.value !== undefined && !sameTy(annotation, body.value)) {
     return typeError(
       `the body of ${JSON.stringify(statement.name)} has type ${tyText(body.value)}, but its return type is ${tyText(annotation)}`,
@@ -248,6 +256,14 @@ export function checkCall(c: Checker, name: string, args: readonly ValueNode[]):
     if (arg === undefined || paramType === undefined) continue;
     const argType = arg.kind === "array" || arg.kind === "reference" ? checkArgument(c, arg) : c.rules.expr(c, arg, typeof paramType === "string" ? paramType : undefined);
     if (!argType.ok) return argType;
+    const argKind = argType.value === undefined ? kindMismatch(arg, paramType) : undefined;
+    if (argKind !== undefined) {
+      return typeError(
+        `argument ${index + 1} of ${JSON.stringify(name)} is ${argKind}, but the parameter has type ${tyText(paramType)}`,
+        "An argument must have the type of the parameter it is passed to.",
+        `Pass a value of type ${tyText(paramType)}.`,
+      );
+    }
     if (argType.value !== undefined && !sameTy(paramType, argType.value)) {
       return typeError(
         `argument ${index + 1} of ${JSON.stringify(name)} has type ${tyText(argType.value)}, but the parameter has type ${tyText(paramType)}`,

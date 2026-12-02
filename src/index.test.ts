@@ -185,6 +185,29 @@ test("interpretTuff returns a limit error when recursion is deeper than the call
   expect(result.error.code).toBe("limit");
 });
 
+test("interpretTuff allows 256 nested calls and reports a limit error for the 257th", () => {
+  const countdown = (n: number): string => `fn d(n : I32) : I32 => if (n == 0) 0 else d(n - 1); d(${n})`;
+  expect(interpretTuff(countdown(255))).toEqual({ ok: true, value: 0 });
+  const result = interpretTuff(countdown(256));
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("limit");
+});
+
+test("interpretTuff returns a name error for an unknown variable in a function body", () => {
+  const result = interpretTuff("fn f() : I32 => zzz; 1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("name");
+});
+
+test("interpretTuff returns a type error when a function body's kind does not match its return type", () => {
+  const result = interpretTuff("fn f() : Bool => 1; 2");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
 test("interpretTuff returns a name error when a function is called before its declaration", () => {
   const result = interpretTuff("let a : I32 = one(); fn one() : I32 => 1; a");
   expect(result.ok).toBe(false);
