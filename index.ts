@@ -1,18 +1,18 @@
 import { andThen, err, map, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 
-// Grammar (tokens are integers, '+', '-', '*', '(' and ')'):
+// Grammar (tokens are integers, '+', '-', '*', '(' ')' '{' and '}'):
 //   expr   := term (('+' | '-') term)*
 //   term   := factor ('*' factor)*
-//   factor := '-' factor | '(' expr ')' | INTEGER
+//   factor := '-' factor | '(' expr ')' | '{' expr '}' | INTEGER
 export function interpretTuff(tuffSource: string): Result<number, ProjectError> {
   const result = andThen(tokenize(tuffSource), (tokens) => parseTokens(tokens));
   if (!result.ok) {
     return err({
       what: `Unsupported Tuff source: ${JSON.stringify(tuffSource)}`,
       where: "index.ts: interpretTuff",
-      why: `${result.error}. Tuff source must be integers combined with '+', '-', '*' and parentheses, such as 2 + 3 or (2 + 3) * 4.`,
-      how: 'Fix the reported problem so the source uses only integers, "+", "-", "*" and balanced parentheses, e.g. interpretTuff("(2 + 3) * 4").',
+      why: `${result.error}. Tuff source must be integers combined with '+', '-', '*' and grouping by parentheses or braces, such as 2 + 3, (2 + 3) * 4 or { 2 + 3 } * 4.`,
+      how: 'Fix the reported problem so the source uses only integers, "+", "-", "*" and balanced grouping, e.g. interpretTuff("{ 2 + 3 } * 4").',
     });
   }
   return ok(result.value);
@@ -22,7 +22,7 @@ type Failure = string;
 
 // Splits the source into tokens; any other character is a failure.
 function tokenize(source: string): Result<string[], Failure> {
-  const tokenPattern = /\s*(\d+|[()+*-])/y;
+  const tokenPattern = /\s*(\d+|[(){}+*-])/y;
   const tokens: string[] = [];
   let position = 0;
   while (position < source.length) {
@@ -76,11 +76,12 @@ function parseTokens(tokens: string[]): Result<number, Failure> {
     if (token === "-") {
       return map(factor(), (value) => -value);
     }
-    if (token === "(") {
+    if (token === "(" || token === "{") {
+      const closer = token === "(" ? ")" : "}";
       const inner = expr();
       if (!inner.ok) return inner;
-      if (advance() !== ")") {
-        return err("missing ')' to close '('");
+      if (advance() !== closer) {
+        return err(`missing '${closer}' to close '${token}'`);
       }
       return inner;
     }
