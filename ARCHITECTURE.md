@@ -75,7 +75,7 @@ Controls still required:
 - Split index.test.ts by feature, so the test file stays small.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether a Bool reference should be rejected when taken, and whether references may point at other references.
-- Resolve struct names once, in a shared module that both the checker and the evaluator use.
+- Give the checker and evaluator one declaration object per struct, so struct types need no name matching at run time.
 
 ## Performance
 

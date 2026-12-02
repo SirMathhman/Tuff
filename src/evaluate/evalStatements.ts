@@ -1,9 +1,10 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { checkDefault, checkType, copyCost, kindName, replaceElement, replaceField, replaceWhole } from "../shared/operations";
+import { resolveNames } from "../shared/resolve";
 import { err, ok, type Result } from "../shared/result";
 import { findBinding, findStruct, isArrayValue, isReference, isStructValue, type Element, type Reference, type Scope, type Value } from "../shared/scope";
-import { isArrayType, isNamedType, type Operand, type StructField, type Ty } from "../shared/types";
+import { type Operand, type StructField, type Ty } from "../shared/types";
 import { chainExited, inScope, spendStep, spendSteps, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 
 export function runStatements(e: Evaluator, statements: readonly Stmt[]): Result<void, ProjectError> {
@@ -333,25 +334,7 @@ export function breakStatement(e: Evaluator, valueNode: Expr | undefined): Resul
 
 // A type as the program sees it: a struct name is resolved to the struct declared in scope, and an array's element too.
 export function resolveType(scope: Scope, ty: Ty): Result<Ty, ProjectError> {
-  if (isNamedType(ty)) {
-    const struct = findStruct(scope, ty.named);
-    if (struct === undefined) {
-      return err({
-        code: "name",
-        what: `unknown type ${JSON.stringify(ty.named)}`,
-        where: "evalStatements.ts: resolveType",
-        why: "A type name must name a struct declared before it is used.",
-        how: `Declare struct ${ty.named} before using it.`,
-      });
-    }
-    return ok(struct);
-  }
-  if (isArrayType(ty)) {
-    const element = resolveType(scope, ty.element);
-    if (!element.ok) return element;
-    return ok({ element: element.value, length: ty.length });
-  }
-  return ok(ty);
+  return resolveNames(ty, (name) => findStruct(scope, name), "evalStatements.ts: resolveType");
 }
 
 // A struct declaration: its field types are resolved in the scope, and the struct is bound there.

@@ -2,7 +2,8 @@ import type { ArrayNode, Expr, ReferenceNode, TypeMap } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { integerFits } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
-import { isArrayType, isNamedType, isStructType, sameTy, tyText, type StructType, type Ty, type TypeName } from "../shared/types";
+import { resolveNames } from "../shared/resolve";
+import { isArrayType, isStructType, sameTy, tyText, type StructType, type Ty, type TypeName } from "../shared/types";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 export type Typed = Ty | undefined;
@@ -56,25 +57,7 @@ export function lookupStruct(c: Checker, name: string): StructType | undefined {
 
 // Resolves the names written in a type to the structs declared before it. A struct name not declared is an error.
 export function resolveTy(c: Checker, ty: Ty): Result<Ty, ProjectError> {
-  if (isNamedType(ty)) {
-    const struct = lookupStruct(c, ty.named);
-    if (struct === undefined) {
-      return err({
-        code: "name",
-        what: `unknown type ${JSON.stringify(ty.named)}`,
-        where: "typeState.ts: resolveTy",
-        why: "A type name must name a struct declared before it is used.",
-        how: `Declare struct ${ty.named} before using it.`,
-      });
-    }
-    return ok(struct);
-  }
-  if (isArrayType(ty)) {
-    const element = resolveTy(c, ty.element);
-    if (!element.ok) return element;
-    return ok({ element: element.value, length: ty.length });
-  }
-  return ok(ty);
+  return resolveNames(ty, (name) => lookupStruct(c, name), "typeState.ts: resolveTy");
 }
 
 // Declares a function in the innermost scope. Its signature is set before its body is checked, so it can call itself.
