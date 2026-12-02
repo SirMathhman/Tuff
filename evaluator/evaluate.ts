@@ -1,0 +1,71 @@
+import { type Result } from "../core/result.ts";
+import { fail, invalidSource, overflow, type TuffError } from "../core/tuff-error.ts";
+import type { Token } from "../lexer/tokenize.ts";
+
+/** Read position over the token list. */
+interface Cursor {
+  tokens: Token[];
+  index: number;
+  sourceLength: number;
+}
+
+function operand(cursor: Cursor): Result<number, TuffError> {
+  const token = cursor.tokens[cursor.index];
+  if (token?.kind !== "number") {
+    return invalidSource(token?.position ?? cursor.sourceLength, "Expected a number.");
+  }
+  cursor.index++;
+  return { ok: true, value: token.value };
+}
+
+function term(cursor: Cursor): Result<number, TuffError> {
+  const first = operand(cursor);
+  if (!first.ok) return first;
+  let value = first.value;
+  for (;;) {
+    const token = cursor.tokens[cursor.index];
+    if (token?.kind !== "op" || (token.op !== "*" && token.op !== "/")) {
+      return { ok: true, value };
+    }
+    cursor.index++;
+    const right = operand(cursor);
+    if (!right.ok) return right;
+    if (token.op === "/" && right.value === 0) {
+      return fail({ kind: "division-by-zero", position: token.position, message: "Division by zero." });
+    }
+    const next = token.op === "*" ? value * right.value : Math.trunc(value / right.value);
+    if (!Number.isSafeInteger(next)) return overflow(token.position);
+    value = next;
+  }
+}
+
+function expression(cursor: Cursor): Result<number, TuffError> {
+  const first = term(cursor);
+  if (!first.ok) return first;
+  let value = first.value;
+  for (;;) {
+    const token = cursor.tokens[cursor.index];
+    if (token?.kind !== "op" || (token.op !== "+" && token.op !== "-")) {
+      return { ok: true, value };
+    }
+    cursor.index++;
+    const right = term(cursor);
+    if (!right.ok) return right;
+    const next = token.op === "+" ? value + right.value : value - right.value;
+    if (!Number.isSafeInteger(next)) return overflow(token.position);
+    value = next;
+  }
+}
+
+/**
+ * Evaluates tokens with standard precedence: `*` and `/` bind tighter than `+` and `-`.
+ * Division truncates toward zero.
+ */
+export function evaluate(tokens: Token[], sourceLength: number): Result<number, TuffError> {
+  const cursor: Cursor = { tokens, index: 0, sourceLength };
+  const result = expression(cursor);
+  if (!result.ok) return result;
+  const leftover = tokens[cursor.index];
+  if (leftover) return invalidSource(leftover.position, "Unexpected token.");
+  return result;
+}

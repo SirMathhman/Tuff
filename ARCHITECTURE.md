@@ -7,27 +7,27 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Source**: Tuff program text, always an untrusted string.
 - **Interpreter**: the pure function from source to an outcome. It performs no I/O.
 - **Outcome**: a `Result` whose success value is an exit code and whose failure value is a structured error.
-- **Exit code**: the integer result of a program. No range is enforced yet, so negative and large values are allowed.
+- **Exit code**: a safe integer (`Number.isSafeInteger`) result of a program. Negative values are allowed. Mapping to the operating system's status range is the CLI's job, not the interpreter's.
 - **Structured error**: a discriminated union with a `kind` tag, a source position, and a message. It answers what failed, where, why, and how to fix it.
 - **Invariant**: the interpreter never throws. Every failure is a returned `Err`.
+- **Invariant**: an exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
 - **Invariant**: the core has no dependency on Bun, the filesystem, or the process environment.
 
 ## Structure
 
 The layers form a strict, acyclic dependency direction:
 
-- `core/`: types only (`Result`, error union, exit code). Imports nothing from the project.
-- `lexer/` and `parser/`: turn source text into an AST. Depend on `core/`.
-- `evaluator/`: evaluates an AST to an exit code. Depends on `core/` and the AST types.
-- `interpreter.ts`: composes lexer, parser, and evaluator into `interpretTuff(source: string): Result<ExitCode, TuffError>`.
-- `cli/` (entry point, `index.ts`): reads a file or argument, calls the interpreter, maps the result to a process exit code and stderr output.
+- `core/`: types only (`Result`, error union). Imports nothing from the project.
+- `lexer/`: turns source text into tokens. Depends on `core/`. A parser that builds an AST is not written yet.
+- `evaluator/`: evaluates tokens to an exit code. Depends on `core/` and the lexer's token types.
+- `interpreter.ts`: composes lexer and evaluator into `interpretTuff(source: string): Result<ExitCode, TuffError>`.
+- `index.ts`: package entry point that re-exports the interpreter. No CLI exists yet; a future `cli/` would map results to process exit codes and stderr output.
 
 Tests live beside the module they cover, for example `interpreter.test.ts`. Each file stays small. ESLint warns on file and function size; directory size is not yet enforced.
 
 ## Potential Problems
 
-- `Number()` accepts very large integers, and integer arithmetic can lose precision beyond 2^53.
-- The entry point and the library share `index.ts`, so importing the interpreter pulls in CLI concerns.
+- Integer literals and arithmetic outside the safe integer range return `overflow`, but the evaluator still uses JavaScript numbers, so the result is exact only within 2^53.
 - No architecture-level tests exist for the dependency direction. Circular imports can appear unnoticed as the project grows.
 
 ## Security Concerns

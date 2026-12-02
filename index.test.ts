@@ -25,3 +25,10 @@ test("interpretTuff applies precedence and integer division", () => {
   expect(interpretTuff("7 / 2")).toEqual({ ok: true, value: 3 });
   expect(interpretTuff("1 / 0").ok).toBe(false);
 });
+
+test("interpretTuff returns overflow outside the safe integer range", () => {
+  expect(interpretTuff("9007199254740991")).toEqual({ ok: true, value: 9007199254740991 });
+  expect(interpretTuff("9007199254740992").ok).toBe(false);
+  expect(interpretTuff("1000000000 * 1000000000 * 1000000000").ok).toBe(false);
+  expect(interpretTuff("9".repeat(400)).ok).toBe(false);
+});
