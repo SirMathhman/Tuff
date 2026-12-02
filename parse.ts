@@ -543,39 +543,83 @@ function statementList(p: Parser): Result<void, ProjectError> {
   return ok(undefined);
 }
 
-// A '{' starts a block statement when the token before its matching '}' is ';', so its body ends in a
-// statement and has no value. Otherwise the braces are a block expression, as in '{ 2 + 3 } * 4'.
+// A '{' starts a block statement when its body ends in a statement, so the block has no value.
+// Otherwise the braces are a block expression, as in '{ 2 + 3 } * 4'.
 function isBlockStatement(p: Parser): boolean {
-  if (peek(p) !== "{") return false;
-  let depth = 0;
-  for (let i = p.position; i < p.tokens.length; i++) {
-    const token = p.tokens[i];
-    if (token === "{") depth++;
-    if (token === "}") {
-      depth--;
-      if (depth === 0) return p.tokens[i - 1] === ";";
-    }
+  return peek(p) === "{" && endsInStatement(p.tokens, p.position);
+}
+
+// True when the body of the block opened at 'open' ends in ';', or ends in a nested block statement.
+// The nested case is followed iteratively, and stops after MAX_DEPTH levels.
+function endsInStatement(tokens: readonly string[], open: number): boolean {
+  let start = open;
+  for (let level = 0; level < MAX_DEPTH; level++) {
+    const close = matchingClose(tokens, start);
+    if (close === undefined) return false;
+    const last = tokens[close - 1];
+    if (last === ";") return true;
+    if (last !== "}") return false;
+    const inner = matchingOpen(tokens, close - 1);
+    if (inner === undefined) return false;
+    start = inner;
   }
   return false;
 }
 
+// Index of the '}' that closes the '{' at 'open', or undefined when it is never closed.
+function matchingClose(tokens: readonly string[], open: number): number | undefined {
+  let depth = 0;
+  for (let i = open; i < tokens.length; i++) {
+    if (tokens[i] === "{") depth++;
+    if (tokens[i] === "}") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return undefined;
+}
+
+// Index of the '{' that opens the '}' at 'close', or undefined when it has no opener.
+function matchingOpen(tokens: readonly string[], close: number): number | undefined {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    if (tokens[i] === "}") depth++;
+    if (tokens[i] === "{") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return undefined;
+}
+
 // Parses '{ statements }' in a fresh scope, with an optional ';' after it. The block has no value.
+// Nested block statements count toward MAX_DEPTH, as factors do.
 function blockStatement(p: Parser): Result<void, ProjectError> {
+  if (p.depth >= MAX_DEPTH) {
+    return err({
+      what: `expression nests deeper than ${MAX_DEPTH} levels`,
+      where: "parse.ts: blockStatement",
+      why: "Each nested block adds one level, and past this limit parsing would exhaust the call stack.",
+      how: "Reduce the nesting of blocks, brackets and negations.",
+    });
+  }
   advance(p);
+  p.depth++;
   const outer = p.scope;
   p.scope = newScope(outer);
   const list = statementList(p);
   p.scope = outer;
+  p.depth--;
   if (!list.ok) return list;
-  const closing = advance(p);
-  if (closing !== "}") {
+  if (peek(p) !== "}") {
     return err({
-      what: `missing '}' to close the block statement, found ${describeToken(closing)}`,
+      what: `expected a statement or '}' in the block, found ${describeToken(peek(p))}`,
       where: "parse.ts: blockStatement",
-      why: "Every '{' must be matched by a '}' so the statements of the block are unambiguous.",
-      how: "Add '}' after the last statement of the block.",
+      why: "Inside a block statement every item is a binding, an assignment, a break or a nested block, so a bare value cannot stand there.",
+      how: "Remove the value, or join it to a statement that ends with ';'.",
     });
   }
+  advance(p);
   if (peek(p) === ";") advance(p);
   return ok(undefined);
 }

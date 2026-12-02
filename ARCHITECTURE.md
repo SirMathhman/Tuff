@@ -4,16 +4,16 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 ## Definitions
 
-- **Token**: an integer, an identifier, a keyword (`let`, `mut`, `true`, `false`, `if`, `else`, `loop`, `break`) or punctuation.
-- **Scope**: the bindings of one block and a link to the enclosing scope.
-- **Binding**: a value, a `mutable` flag and a fixed kind (integer, boolean or reference). Only `let mut` bindings may be assigned after declaration. As the final result `true` is 1 and `false` is 0.
-- **Reference**: names a (scope, name) pair, so reads see the latest assignment. `&mut` permits `*y = expr;`; `&` reads only. Today it may point only at an integer variable.
-- **Logical operator**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit. A skipped operand is checked but not assigned.
-- **Comparison**: `<`, `<=`, `>`, `>=` take integers; `==`, `!=` take two values of one kind. Results are booleans and do not chain, so `1 < 2 < 3` is an error.
-- **If expression**: `if (condition) a else b`. The condition is a parenthesised boolean, `else` is required, and both branches share a kind. The other branch is skipped.
-- **Loop**: `loop { body }` runs its body once per pass until a `break value;` runs, and its value is that break's value. All breaks in one loop share a kind.
-- **Break**: `break value;` is a statement for the innermost loop. Once it runs, the rest of the body is skipped. It is an error outside a loop or without a value.
-- **Invariant**: every failure is returned as a `Result` error with what, where, why and how. Nothing throws.
+- **Token**: integer, identifier, keyword (`let`, `mut`, `true`, `false`, `if`, `else`, `loop`, `break`), or punctuation.
+- **Scope**: one block's bindings and a link to the enclosing scope.
+- **Binding**: value, `mutable` flag and fixed kind (integer, boolean or reference); only `let mut` bindings are assignable. As the result, `true` is 1 and `false` is 0.
+- **Reference**: names a (scope, name) pair, so reads see the latest value. `&mut` permits `*y = expr;`, `&` reads only, and only integer variables are targets.
+- **Logical operator**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit without assigning a skipped operand.
+- **Comparison**: `<`, `<=`, `>`, `>=` take integers; `==`, `!=` take one kind. Results do not chain (`1 < 2 < 3` is an error).
+- **If expression**: `if (condition) a else b`: a parenthesised boolean condition, a required `else`, one kind for both branches, and the other branch is skipped.
+- **Loop**: `loop { body }` repeats its body until a `break value;` runs for the innermost loop, and that value is the loop's value; the rest of the body is skipped. Breaks in one loop share a kind, and a break outside a loop or without a value is an error.
+- **Block statement**: `{ statements }` at statement start whose body ends in `;` or a nested block statement: fresh scope, no value, optional `;`. Other `{` is a block expression, as in `{ 2 + 3 } * 4`.
+- **Invariant**: every failure is a `Result` error with what, where, why and how; nothing throws.
 
 ## Structure
 
@@ -33,11 +33,11 @@ The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run 
 ## Potential Problems
 
 - **Reference lifetime**: references are safe only because a reference may target a visible name. Any feature that stores references past scope exit must re-check this.
-- **Eager evaluation**: because evaluation happens during parsing, a construct cannot be validated before it runs. Loops therefore re-check their body on every pass, and a function would need the same treatment.
+- **Eager evaluation**: evaluation happens during parsing, so a construct cannot be validated before it runs; loops re-check their body on every pass.
 - **Nested loop cost**: the step budget is shared by all loops, so nested loops cannot multiply the work beyond 100,000 passes in total.
-- **Loop-only breaks**: a `break` is a statement, not an expression, and there are no expression statements. A conditional break must therefore sit inside a binding such as `let k = if (c) { break n; 0 } else 0;`.
+- **Loop-only breaks**: a `break` is a statement, not an expression, so a conditional break must sit inside a binding such as `let k = if (c) { break n; 0 } else 0;`.
 - **Short-circuit in the parser**: skipping is a parse-time flag, so the evaluation rules for `&&`, `||` and `if` live in `parse.ts`. They must move to `evaluate.ts` with the AST.
-- **Checked skipped code**: a skipped branch is still type-checked and its constant errors still fire, so `if (true) 1 else 1 / 0` is an error. This is deliberate, but it means skipping is not the same as not parsing.
+- **Checked skipped code**: a skipped branch is still type-checked, so `if (true) 1 else 1 / 0` is an error. Skipping is not the same as not parsing.
 - **Aliasing**: any number of `&mut` references may name one variable, and no exclusivity rule rejects them. Writes run sequentially, so this is safe today; a borrow rule is needed before any concurrency.
 
 ## Security Concerns
@@ -46,7 +46,7 @@ Source text is untrusted input from any caller. Today the only risk is resource 
 
 Controls in place:
 
-- A nesting depth limit of 256 factors, reported as a ProjectError.
+- A nesting depth limit of 256 factors and blocks, reported as a ProjectError.
 - Checked integer arithmetic: any result outside the safe integer range is a ProjectError.
 - A step budget of 100,000 loop passes shared by every loop in the program, nested or sequential, reported as a ProjectError.
 
