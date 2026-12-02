@@ -258,11 +258,20 @@ test("interpretTuff returns an error for break outside a loop", () => {
   expect(result.error.what).toContain("'break' outside of a loop");
 });
 
-test("interpretTuff returns an error when a loop does not break within the iteration limit", () => {
+test("interpretTuff returns an error when a loop does not break within the step budget", () => {
   const result = interpretTuff("let r = loop { let k = if (false) { break 1; 0 } else 0; }; r");
   expect(result.ok).toBe(false);
   if (result.ok) return;
-  expect(result.error.what).toContain("did not break within");
+  expect(result.error.what).toContain("exceed the budget");
+});
+
+test("interpretTuff returns an error when nested loops together exceed the step budget", () => {
+  const result = interpretTuff(
+    "let mut a = 0; let r = loop { a = a + 1; let q = loop { break 1; }; let z = if (a == 60000) { break 2; 0 } else 0; }; r",
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("exceed the budget");
 });
 
 test("interpretTuff returns an error when applying '!' to an integer", () => {

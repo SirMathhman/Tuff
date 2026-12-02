@@ -42,8 +42,9 @@ type LoopFrame = {
   readonly outer: LoopFrame | undefined;
 };
 
-// A loop that has not broken after this many passes is stopped with an error.
-const MAX_LOOP_ITERATIONS = 10000;
+// Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
+// Once it is spent, the next pass is reported as an error, so nested loops cannot multiply the work.
+const MAX_LOOP_STEPS = 100000;
 
 // Explicit parser state, passed to every grammar rule instead of being captured by closures.
 // The entry points that close the recursion are held here, so a rule reaches them through the state.
@@ -56,6 +57,8 @@ type Parser = {
   skipping: boolean;
   // The innermost loop being parsed, or undefined outside every loop.
   loop: LoopFrame | undefined;
+  // Loop passes performed so far, counted against MAX_LOOP_STEPS.
+  steps: number;
   readonly rules: {
     readonly expr: (p: Parser) => Result<Operand, ProjectError>;
     readonly block: (p: Parser) => Result<Operand, ProjectError>;
@@ -66,7 +69,7 @@ type Parser = {
 // Parses a token list as a program: bindings and assignments, then one final expression.
 export function parseTokens(tokens: readonly string[]): Result<number, ProjectError> {
   const rules = { expr, block, statements };
-  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined), skipping: false, loop: undefined, rules };
+  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined), skipping: false, loop: undefined, steps: 0, rules };
   const result = statements(parser);
   if (!result.ok) return result;
   const trailing = peek(parser);
@@ -425,18 +428,7 @@ function loopExpression(p: Parser): Result<Operand, ProjectError> {
       how: "Add 'break <value>;' to the body of the loop.",
     });
   }
-  let passes = 1;
   while (result.ok && !p.skipping && !chainExited(frame)) {
-    if (passes >= MAX_LOOP_ITERATIONS) {
-      result = err({
-        what: `loop did not break within ${MAX_LOOP_ITERATIONS} iterations`,
-        where: "parse.ts: loopExpression",
-        why: "A loop that never reaches a break would run forever, so the interpreter stops it after a fixed number of iterations.",
-        how: "Make the loop reach a break within the limit, for example by changing the condition that breaks it.",
-      });
-      break;
-    }
-    passes++;
     p.position = bodyStart;
     result = loopPass(p, frame);
   }
@@ -457,6 +449,15 @@ function loopExpression(p: Parser): Result<Operand, ProjectError> {
 
 // One pass through the loop body, starting from the position the caller has set.
 function loopPass(p: Parser, frame: LoopFrame): Result<void, ProjectError> {
+  if (p.steps >= MAX_LOOP_STEPS) {
+    return err({
+      what: `loop steps exceed the budget of ${MAX_LOOP_STEPS} passes for the whole program`,
+      where: "parse.ts: loopPass",
+      why: "A loop that never reaches a break would run forever, so the interpreter stops all loops together after a fixed number of passes.",
+      how: "Make the loops reach a break sooner, or reduce how many times they run.",
+    });
+  }
+  p.steps++;
   frame.breakValues.length = 0;
   const outer = p.scope;
   p.scope = newScope(outer);
