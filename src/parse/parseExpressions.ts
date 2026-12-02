@@ -223,17 +223,7 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
     return ok({ kind: "literal", value: literal.value, suffix: literalSuffix(token) });
   }
   if (token === "this") return thisPath(p);
-  if (isIdentifier(token)) {
-    if (peek(p) === "." && p.tokens[p.position + 1] === "this") {
-      advance(p);
-      advance(p);
-      return ok({ kind: "outerThis", name: token });
-    }
-    if (peek(p) === "[") return indexExpression(p, token);
-    if (peek(p) === "(") return callExpression(p, token);
-    if (peek(p) === "{") return structLiteral(p, token);
-    return fieldPath(p, token);
-  }
+  if (isIdentifier(token)) return identifierExpression(p, token);
   if (token === "[") {
     return err({
       code: "syntax",
@@ -250,6 +240,15 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
     why: "A value (an integer, a boolean, a variable, '-', '(' or '{') must appear here, and this token cannot start a value.",
     how: "Replace the token with an integer, 'true', 'false', a declared variable, or a grouped expression.",
   });
+}
+
+// What a name starts: 'NAME.this', an index, a call, a struct literal, or a variable with its fields.
+function identifierExpression(p: Parser, name: string): Result<Expr, ProjectError> {
+  if (outerThisNext(p)) return outerThisPath(p, name);
+  if (peek(p) === "[") return indexExpression(p, name);
+  if (peek(p) === "(") return callExpression(p, name);
+  if (peek(p) === "{") return structLiteral(p, name);
+  return fieldPath(p, name);
 }
 
 export function indexExpression(p: Parser, name: string): Result<Expr, ProjectError> {
@@ -596,6 +595,18 @@ function structLiteral(p: Parser, name: string): Result<Expr, ProjectError> {
   }
   advance(p);
   return ok({ kind: "structLiteral", name, fields });
+}
+
+// Whether the next tokens are '.this', so the name before them is a function whose body 'NAME.this' names.
+function outerThisNext(p: Parser): boolean {
+  return peek(p) === "." && p.tokens[p.position + 1] === "this";
+}
+
+// 'NAME.this', the struct of the body of the function NAME. Consumes the dot and 'this'.
+function outerThisPath(p: Parser, name: string): Result<Expr, ProjectError> {
+  advance(p);
+  advance(p);
+  return ok({ kind: "outerThis", name });
 }
 
 // A bare 'this' is the struct of the current block's bindings. 'this.NAME' names one binding, read through the enclosing

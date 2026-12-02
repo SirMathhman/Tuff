@@ -180,38 +180,37 @@ function blockStruct(c: Checker, frame: FnFrame, index: number, node: Expr): Res
     c.types.set(node, type);
     return ok(type);
   }
-  // A function that returns its own name has one struct, so each 'this' in its body must have the first one's fields.
-  if (frame.struct === undefined) {
-    frame.struct = { struct: frame.name, fields, members };
-  } else if (!sameFields(frame.struct.fields, fields) || !sameMembers(frame.struct.members, members)) {
-    return typeError(
+  // A function that returns its own name has one struct, so each 'this' in its body must have the first one's fields. The
+  // first 'this' of a pass gives the struct that pass's members, whose signatures the pass has just checked.
+  const differs = (): Result<Typed, ProjectError> =>
+    typeError(
       `'this' in ${JSON.stringify(frame.name)} has different fields or functions from an earlier 'this' in the same function`,
       "A function that returns its own name returns one struct, so every 'this' in its body builds the same fields and functions.",
       "Give each 'this' in the body the same bindings and functions in its block.",
     );
+  if (frame.struct === undefined) {
+    frame.struct = { struct: frame.name, fields, members };
+  } else if (!sameFields(frame.struct.fields, fields)) {
+    return differs();
+  } else if (frame.passMembers === undefined) {
+    frame.struct.members = members;
+  }
+  if (frame.passMembers === undefined) {
+    frame.passMembers = members;
+  } else if (!sameMembers(frame.passMembers, members)) {
+    return differs();
   }
   c.types.set(node, frame.struct);
   return ok(frame.struct);
 }
 
-// Whether two lists of members have the same names and signatures, in the same order.
+// Whether two lists of members name the same functions, in the same order. Within one pass a function has one signature
+// object, so the signatures are compared by identity.
 function sameMembers(a: readonly StructMember[], b: readonly StructMember[]): boolean {
   return a.length === b.length && a.every((member, index) => {
     const other = b[index];
-    return other !== undefined && member.name === other.name && sameSig(member.sig, other.sig);
+    return other !== undefined && member.name === other.name && member.sig === other.sig;
   });
-}
-
-// Whether two signatures have the same parameter types and, where both are known, the same return type. A return type that
-// is not yet known, because the body is still being checked, agrees with any.
-function sameSig(a: FnSig, b: FnSig): boolean {
-  const sameParams = a.params.length === b.params.length && a.params.every((ty, index) => {
-    const other = b.params[index];
-    return other !== undefined && sameTy(ty, other);
-  });
-  if (!sameParams) return false;
-  if (a.returnType === undefined || b.returnType === undefined) return true;
-  return sameTy(a.returnType, b.returnType);
 }
 
 // Whether two lists of struct fields have the same names and types, in the same order.

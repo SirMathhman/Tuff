@@ -3,7 +3,7 @@ import type { ProjectError } from "../shared/errors";
 import { integerFits } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
 import { resolveNames } from "../shared/resolve";
-import { isArrayType, isStructType, sameTy, tyText, type FnSig, type StructType, type Ty, type TypeName } from "../shared/types";
+import { isArrayType, isStructType, sameTy, tyText, type FnSig, type StructMember, type StructType, type Ty, type TypeName } from "../shared/types";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 export type Typed = Ty | undefined;
@@ -23,7 +23,16 @@ export type { FnSig } from "../shared/types";
 // and every later 'this' in the body must have the same fields.
 // 'depth' is the number of scopes that enclose the body, so a scope below it is outside the function.
 // 'bodyScope' is the scope of the body's block, or of the parameters when the body is not a block, which 'NAME.this' names.
-export type FnFrame = { readonly name: string; readonly namesItself: boolean; struct: StructType | undefined; readonly depth: number; readonly bodyScope: number; readonly sig: FnSig };
+// 'passMembers' holds the members the 'this' values of the current pass have seen, so they must agree.
+export type FnFrame = {
+  readonly name: string;
+  readonly namesItself: boolean;
+  struct: StructType | undefined;
+  passMembers: readonly StructMember[] | undefined;
+  readonly depth: number;
+  readonly bodyScope: number;
+  readonly sig: FnSig;
+};
 
 // Records that the innermost function writes the scope at 'index', when that scope is outside the function's body.
 export function noteOuterWrite(c: Checker, index: number): void {

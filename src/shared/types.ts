@@ -26,7 +26,8 @@ export type FnSig = { readonly params: readonly Ty[]; returnType: Ty | undefined
 // A function declared in the block of a struct's 'this': a member that 'value.NAME(args)' calls.
 export type StructMember = { readonly name: string; readonly sig: FnSig };
 
-export type StructType = { readonly struct: string; readonly fields: readonly StructField[]; readonly members: readonly StructMember[] };
+// The members are replaced when a function's body is checked again, so every 'this' of a pass sees that pass's signatures.
+export type StructType = { readonly struct: string; readonly fields: readonly StructField[]; members: readonly StructMember[] };
 
 // A type named in an annotation, before the name is resolved to a struct declared in scope.
 export type NamedType = { readonly named: string };

@@ -33,7 +33,7 @@ Within a stage, each statement and expression module reaches the other through e
 ## Potential Problems
 
 - **Reference lifetime**: a reference is safe only while its target is visible. A call may not return one, and a struct never holds one.
-- **Checked order**: syntax, then type, then value errors. The checker must mirror the evaluator's scopes and checks. A self-named body is checked twice, so its first pass may leave only state the second overwrites.
+- **Checked order**: syntax, then type, then value errors. The checker must mirror the evaluator's scopes and checks. A self-named body is checked twice; the second pass keeps the struct's identity but replaces its members with that pass's signatures.
 - **Shared step budget**: loops, whiles, calls and array element copies share 100,000 steps.
 - **Mixed kinds**: mixing kinds in one array, if or loop is a static error; an unknown kind waits for run time.
 - **Statement-only breaks**: a `break` is a statement, so it is never an operand.

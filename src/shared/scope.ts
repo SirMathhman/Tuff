@@ -56,6 +56,12 @@ export type Scope = {
   owner?: { readonly name: string; readonly block: boolean };
 };
 
+// The scope a function's body runs in, which 'NAME.this' names: the block directly inside the parameter scope when the body
+// is a block, and the parameter scope otherwise. The checker and the evaluator both use this rule.
+export function bodyScope<T>(block: boolean, parameters: T, inner: T): T {
+  return block ? inner : parameters;
+}
+
 export const newScope = (parent: Scope | undefined): Scope => ({
   bindings: new Map(),
   functions: new Map(),

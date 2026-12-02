@@ -1,6 +1,7 @@
 import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
 import { unknownName, type ProjectError } from "../shared/errors";
 import { walkFields } from "../shared/fields";
+import { bodyScope } from "../shared/scope";
 import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isNamedType, isRefType, isStructType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
 import { checkStructDecl } from "./typeStructs";
@@ -256,8 +257,9 @@ function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<v
   const sig: FnSig = { params, returnType: annotation };
   bindFn(c, statement.name, sig);
   const depth = c.scopes.length;
-  const frame: FnFrame = { name: statement.name, namesItself, struct: undefined, depth, bodyScope: depth + (statement.body.kind === "block" ? 1 : 0), sig };
+  const frame: FnFrame = { name: statement.name, namesItself, struct: undefined, passMembers: undefined, depth, bodyScope: bodyScope(statement.body.kind === "block", depth, depth + 1), sig };
   const checkBody = (): Result<Typed, ProjectError> => {
+    frame.passMembers = undefined;
     c.fnFrames.push(frame);
     const result = inScope(c, (): Result<Typed, ProjectError> => {
       statement.params.forEach((param, index) => bindName(c, param.name, params[index]));

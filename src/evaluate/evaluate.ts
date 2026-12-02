@@ -17,6 +17,7 @@ import {
     isReference,
     isStructValue,
     newScope,
+    bodyScope,
     type ArrayValue,
     type Element,
     type Scope,
@@ -534,7 +535,7 @@ function outerThisValue(e: Evaluator, node: Expr, name: string): Result<Value, P
   let previous: Scope | undefined;
   for (let scope: Scope | undefined = e.scope; scope !== undefined; scope = scope.parent) {
     if (scope.owner?.name === name) {
-      return thisValue(e, node, scope.owner.block ? (previous ?? scope) : scope);
+      return thisValue(e, node, bodyScope(scope.owner.block, scope, previous ?? scope));
     }
     previous = scope;
   }
