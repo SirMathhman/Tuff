@@ -49,6 +49,28 @@ test('interpretTuff("let x = true; x") => 1', () => {
   expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
 });
 
+test('interpretTuff("let mut b = true; b = false; b") => 0', () => {
+  expect(interpretTuff("let mut b = true; b = false; b")).toEqual({ ok: true, value: 0 });
+});
+
+test('interpretTuff("let b = false; { let b = 3; b }") => 3', () => {
+  expect(interpretTuff("let b = false; { let b = 3; b }")).toEqual({ ok: true, value: 3 });
+});
+
+test("interpretTuff returns an error when applying '+' to a boolean", () => {
+  const result = interpretTuff("let x = true; x + 1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot apply '+' to the boolean true");
+});
+
+test("interpretTuff returns an error when assigning a boolean to an integer variable", () => {
+  const result = interpretTuff("let mut x = 1; x = true; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot assign a boolean to an integer variable");
+});
+
 test('interpretTuff("let x = 1; let y = &x; *y") => 1', () => {
   expect(interpretTuff("let x = 1; let y = &x; *y")).toEqual({ ok: true, value: 1 });
 });
