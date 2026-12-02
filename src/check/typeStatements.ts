@@ -1,5 +1,5 @@
 import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
-import type { ProjectError } from "../shared/errors";
+import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isRefType, isStructType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
 import { checkStructDecl } from "./typeStructs";
@@ -358,13 +358,7 @@ export function checkStructLiteral(c: Checker, name: string, fields: readonly { 
 // A field read has the type of the field it reaches, walking the fields from a variable.
 export function checkFieldRead(c: Checker, name: string, fields: readonly string[]): Result<Typed, ProjectError> {
   if (lookupBinding(c, name) === undefined) {
-    return err({
-      code: "name",
-      what: `unknown variable ${JSON.stringify(name)}`,
-      where: "typeStatements.ts: checkFieldRead",
-      why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
-      how: `Declare it first with 'let ${name} = <expression>;' in this block or an enclosing one.`,
-    });
+    return err(unknownName(name, "typeStatements.ts: checkFieldRead", { isFunction: lookupFn(c, name) !== undefined, declare: "let" }));
   }
   let type: Typed = lookup(c, name);
   for (const field of fields) {

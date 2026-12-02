@@ -1,9 +1,9 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
-import type { ProjectError } from "../shared/errors";
+import { unknownName, type ProjectError } from "../shared/errors";
 import { checkDefault, checkType, copyCost, kindName, replaceElement, replaceField, replaceWhole } from "../shared/operations";
 import { resolveNames } from "../shared/resolve";
 import { err, ok, type Result } from "../shared/result";
-import { findBinding, findStruct, isArrayValue, isReference, isStructValue, type Element, type Reference, type Scope, type Value } from "../shared/scope";
+import { findBinding, findFunction, findStruct, isArrayValue, isReference, isStructValue, type Element, type Reference, type Scope, type Value } from "../shared/scope";
 import { isStructType, type Operand, type Ty } from "../shared/types";
 import { chainExited, inScope, spendStep, spendSteps, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 
@@ -79,7 +79,7 @@ export function argumentValue(e: Evaluator, node: ValueNode): Result<Value, Proj
   if (node.kind === "call") return e.rules.call(e, node.name, node.args);
   if (node.kind === "variable") {
     const found = findBinding(e.scope, node.name);
-    if (found === undefined) return unknownVariable(node.name, "evalStatements.ts: argumentValue");
+    if (found === undefined) return unknownVariable(e, node.name, "evalStatements.ts: argumentValue");
     return ok(found.binding.value);
   }
   return e.rules.expr(e, node);
@@ -110,7 +110,7 @@ export function storableValue(value: Result<Value, ProjectError>): Result<Elemen
 // Points at the variable NAME, which must be an integer or boolean, and may be written through only with '&mut'.
 export function reference(e: Evaluator, node: ReferenceNode): Result<Reference, ProjectError> {
   const found = findBinding(e.scope, node.name);
-  if (found === undefined) return unknownVariable(node.name, "evalStatements.ts: reference");
+  if (found === undefined) return unknownVariable(e, node.name, "evalStatements.ts: reference");
   if (isReference(found.binding.value)) {
     return err({
       code: "type",
@@ -179,7 +179,7 @@ export function assignment(
 
 export function assignThrough(e: Evaluator, name: string, value: Element): Result<void, ProjectError> {
   const found = findBinding(e.scope, name);
-  if (found === undefined) return unknownVariable(name, "evalStatements.ts: assignThrough");
+  if (found === undefined) return unknownVariable(e, name, "evalStatements.ts: assignThrough");
   const pointer = found.binding.value;
   if (!isReference(pointer)) {
     return err({
@@ -218,13 +218,7 @@ export function assignThrough(e: Evaluator, name: string, value: Element): Resul
 export function assignVariable(e: Evaluator, name: string, indexes: readonly Operand[], value: Element, fieldNames: readonly string[] = []): Result<void, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) {
-    return err({
-      code: "name",
-      what: `unknown variable ${JSON.stringify(name)}`,
-      where: "evalStatements.ts: assignment",
-      why: "Only a variable that has been declared with 'let mut' can be assigned, and no such binding exists.",
-      how: `Declare it first with 'let mut ${name} = <expression>;' in this block or an enclosing one.`,
-    });
+    return err(unknownName(name, "evalStatements.ts: assignment", { isFunction: findFunction(e.scope, name) !== undefined, declare: "let mut" }));
   }
   if (!found.binding.mutable) {
     return err({

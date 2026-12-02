@@ -25,3 +25,33 @@ export type ProjectError = {
   readonly why: string;
   readonly how: string;
 };
+
+/**
+ * The error for a name that no binding in scope declares. A function name read as a variable gets its own fix,
+ * and declare says which 'let' form the fix uses: 'let' for a read, 'let mut' for an assignment.
+ */
+export function unknownName(
+  name: string,
+  where: string,
+  options: { readonly isFunction: boolean; readonly declare: "let" | "let mut" },
+): ProjectError {
+  if (options.isFunction) {
+    return {
+      code: "name",
+      what: `${JSON.stringify(name)} is a function, not a variable`,
+      where,
+      why: "A function is called with parentheses, so it cannot be read as a variable.",
+      how: `Call it as ${name}(...) or this.${name}(...), with its arguments inside the parentheses.`,
+    };
+  }
+  return {
+    code: "name",
+    what: `unknown variable ${JSON.stringify(name)}`,
+    where,
+    why:
+      options.declare === "let mut"
+        ? "Only a variable that has been declared with 'let mut' can be assigned, and no such binding exists."
+        : "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
+    how: `Declare it first with '${options.declare} ${name} = <expression>;' in this block or an enclosing one.`,
+  };
+}

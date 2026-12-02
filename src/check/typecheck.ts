@@ -3,10 +3,10 @@
 // the type it meets. The checker reports two typed values of different types, and a literal that does not fit. It records
 // the nodes whose values the evaluator must check at run time: arithmetic results and assignments to typed variables.
 import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
-import type { ProjectError } from "../shared/errors";
+import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isRefType, type TypeName } from "../shared/types";
-import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, typeError, type Branch, type Checker, type Typed } from "./typeState";
+import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type Typed } from "./typeState";
 import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkStatements, checkStructLiteral } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
@@ -114,13 +114,7 @@ function checkIndexRead(c: Checker, name: string, indexes: readonly Expr[]): Res
 // A variable read must name a binding in scope, so an unknown name is reported before the program runs.
 function checkVariable(c: Checker, name: string): Result<Typed, ProjectError> {
   if (lookupBinding(c, name) === undefined) {
-    return err({
-      code: "name",
-      what: `unknown variable ${JSON.stringify(name)}`,
-      where: "typecheck.ts: checkVariable",
-      why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
-      how: `Declare it first with 'let ${name} = <expression>;' in this block or an enclosing one.`,
-    });
+    return err(unknownName(name, "typecheck.ts: checkVariable", { isFunction: lookupFn(c, name) !== undefined, declare: "let" }));
   }
   return ok(lookup(c, name));
 }

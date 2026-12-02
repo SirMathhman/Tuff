@@ -1,8 +1,8 @@
 import type { ArrayNode, Expr, TypeMap, ValueNode } from "../shared/ast";
-import type { ProjectError } from "../shared/errors";
+import { unknownName, type ProjectError } from "../shared/errors";
 import type { } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
-import { newScope, type ArrayValue, type Scope, type Value } from "../shared/scope";
+import { findFunction, newScope, type ArrayValue, type Scope, type Value } from "../shared/scope";
 import { type Operand } from "../shared/types";
 
 // Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
@@ -103,12 +103,6 @@ export function spendSteps(e: Evaluator, count: number): Result<void, ProjectErr
   return ok(undefined);
 }
 
-export function unknownVariable(name: string, where: string): Result<never, ProjectError> {
-  return err({
-    code: "name",
-    what: `unknown variable ${JSON.stringify(name)}`,
-    where,
-    why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
-    how: `Declare it first with 'let ${name} = <expression>;' in this block or an enclosing one.`,
-  });
+export function unknownVariable(e: Evaluator, name: string, where: string): Result<never, ProjectError> {
+  return err(unknownName(name, where, { isFunction: findFunction(e.scope, name) !== undefined, declare: "let" }));
 }

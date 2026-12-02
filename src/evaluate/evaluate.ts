@@ -330,7 +330,7 @@ function evaluateArray(e: Evaluator, node: ArrayNode): Result<ArrayValue, Projec
 // Reads an element, following one index after another, e.g. m[1][0].
 function indexRead(e: Evaluator, name: string, indexNodes: readonly Expr[]): Result<Operand, ProjectError> {
   const found = findBinding(e.scope, name);
-  if (found === undefined) return unknownVariable(name, "evaluate.ts: indexRead");
+  if (found === undefined) return unknownVariable(e, name, "evaluate.ts: indexRead");
   let current: Value = found.binding.value;
   for (const indexNode of indexNodes) {
     const index = evaluateExpr(e, indexNode);
@@ -368,7 +368,7 @@ function indexRead(e: Evaluator, name: string, indexNodes: readonly Expr[]): Res
 // Reads the integer that the reference variable NAME points at, at the time of reading.
 function dereference(e: Evaluator, name: string): Result<Operand, ProjectError> {
   const found = findBinding(e.scope, name);
-  if (found === undefined) return unknownVariable(name, "evaluate.ts: dereference");
+  if (found === undefined) return unknownVariable(e, name, "evaluate.ts: dereference");
   const pointer = found.binding.value;
   if (!isReference(pointer)) {
     return err({
@@ -394,7 +394,7 @@ function dereference(e: Evaluator, name: string): Result<Operand, ProjectError> 
 
 function lookup(e: Evaluator, name: string): Result<Operand, ProjectError> {
   const found = findBinding(e.scope, name);
-  if (found === undefined) return unknownVariable(name, "evaluate.ts: lookup");
+  if (found === undefined) return unknownVariable(e, name, "evaluate.ts: lookup");
   const value = found.binding.value;
   if (isStructValue(value)) {
     return err({
@@ -442,7 +442,7 @@ function structValueOf(e: Evaluator, node: Expr): Result<Value, ProjectError> {
 // Follows the fields from a variable, one after another.
 function readField(e: Evaluator, name: string, fields: readonly string[]): Result<Value, ProjectError> {
   const found = findBinding(e.scope, name);
-  if (found === undefined) return unknownVariable(name, "evaluate.ts: readField");
+  if (found === undefined) return unknownVariable(e, name, "evaluate.ts: readField");
   let value: Value = found.binding.value;
   for (const field of fields) {
     if (!isStructValue(value)) {

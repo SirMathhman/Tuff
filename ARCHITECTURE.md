@@ -19,20 +19,16 @@ Failures are `Result` errors with a code, what, where, why and how; nothing thro
 
 ## Structure
 
-Stages sit in `src/` by directory. Dependencies flow only downward, and lint enforces it:
+Each stage is a directory under `src/`. Dependencies point one way, and `eslint.config.js` enforces these zones:
 
-- `result.ts`, `errors.ts`, `types.ts`: the Result type, the ProjectError type, and type names with static types and Operand. Depend on nothing.
-- `tokenize.ts`: source text to tokens. Depends on the error and result modules.
-- `resolve.ts`: resolves struct names in a type through a caller's lookup. Depends on errors, result and types.
-- `scope.ts`: Scope, Binding, Reference, FunctionDef, struct and array values, and name lookup. Depends on ast and types.
-- `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result, scope and types modules.
-- `ast.ts`: the syntax tree types. Depends on types and errors.
-- `typeState.ts`, `typeStatements.ts`, `typeStructs.ts`, `typecheck.ts`: checker state, statement rules, struct declarations, and expression rules with the program check. Depends on ast, operations, resolve, types, errors and result.
-- `parseState.ts`, `parseStatements.ts`, `parseExpressions.ts`, `parse.ts`: parser state, statement rules, expression rules, and the program entry. Depends on tokenize, operations, ast, types, errors and result.
-- `evalState.ts`, `evalStatements.ts`, `calls.ts`, `evaluate.ts`: evaluator state, statement rules, call rules, and expression rules with the program entry. Depends on ast, operations, resolve, scope, types, errors and result.
-- `index.ts`: the public `interpretTuff` entry point, which runs the stages in order and stops at the first error.
+- `src/shared/`: the Result and ProjectError types, type names, the syntax tree, scopes, struct resolution, and pure operations on integers, booleans and arrays. Imports no stage.
+- `src/tokenize/`: source text to tokens. Imports shared only.
+- `src/parse/`: tokens to the syntax tree. Imports tokenize and shared; never check or evaluate.
+- `src/check/`: static checks over the syntax tree. Imports shared; never parse or evaluate.
+- `src/evaluate/`: runs the syntax tree. Imports shared; never parse or check.
+- `src/index.ts`: the public `interpretTuff` entry point. It runs tokenize, parse, check and evaluate in order and stops at the first error.
 
-Each rule module reaches expression rules through entry points in its state, so no module imports one that imports it back. Parsing runs no value, so loops run their body from the same tree.
+Within a stage, each statement and expression module reaches the other through entry points held in the stage's state module, so no module imports one that imports it back (`import-x/no-cycle` enforces this). Parsing runs no value, so loops run their body from the same tree.
 
 ## Potential Problems
 
