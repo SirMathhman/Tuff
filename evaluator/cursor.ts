@@ -1,5 +1,8 @@
 import type { Token } from "../lexer/tokenize.ts";
 
+/** A plain value: an integer or a boolean. */
+export type Scalar = number | boolean;
+
 /** A reference to another binding, created by `&name` or `&mut name`. */
 export interface Reference {
   /** The binding the reference points at. Reading through it sees later assignments. */
@@ -8,8 +11,8 @@ export interface Reference {
   mutable: boolean;
 }
 
-/** What a binding holds: a number, or a reference to another binding. */
-export type Value = number | Reference;
+/** What a binding holds: a scalar, or a reference to another binding. */
+export type Value = Scalar | Reference;
 
 /** A value bound by a let declaration. */
 export interface Binding {
@@ -48,6 +51,15 @@ export function isCloser(token: Token | undefined, closer: ")" | "}"): boolean {
 }
 
 /**
+ * Reports whether a held value is a reference rather than a scalar.
+ * @param value The value to check.
+ * @returns True if the value is a reference.
+ */
+export function isReference(value: Value): value is Reference {
+  return typeof value === "object";
+}
+
+/**
  * Finds the binding for a name, searching from the innermost block outward.
  * @param scopes The enclosing blocks, outermost first.
  * @param name The name to look up.
@@ -74,4 +86,3 @@ export function describeFound(token: Token | undefined): string {
   if (token.kind === "semicolon") return 'the ";"';
   return "an operator, a number, or a bracket";
 }
-

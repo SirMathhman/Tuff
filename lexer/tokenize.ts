@@ -81,6 +81,42 @@ export interface AmpersandToken {
   /** Zero-based index of the ampersand. */
   position: number;
 }
+/** A boolean literal, `true` or `false`. */
+export interface BoolToken {
+  /** Discriminant for boolean tokens. */
+  kind: "bool";
+  /** The value of the literal. */
+  value: boolean;
+  /** Zero-based index where the literal starts. */
+  position: number;
+}
+/** A comparison operator. */
+export type CompareOp = "==" | "!=" | "<" | "<=" | ">" | ">=";
+/** A comparison operator. */
+export interface CompareToken {
+  /** Discriminant for comparison tokens. */
+  kind: "compare";
+  /** The comparison operator. */
+  op: CompareOp;
+  /** Zero-based index where the operator starts. */
+  position: number;
+}
+/** A short-circuit logical operator. */
+export interface LogicToken {
+  /** Discriminant for logical tokens. */
+  kind: "logic";
+  /** The logical operator. */
+  op: "&&" | "||";
+  /** Zero-based index where the operator starts. */
+  position: number;
+}
+/** The logical negation prefix. */
+export interface NotToken {
+  /** Discriminant for negation tokens. */
+  kind: "not";
+  /** Zero-based index of the exclamation mark. */
+  position: number;
+}
 /** A lexical token. */
 export type Token =
   | NumberToken
@@ -92,7 +128,11 @@ export type Token =
   | MutToken
   | EqualsToken
   | SemicolonToken
-  | AmpersandToken;
+  | AmpersandToken
+  | BoolToken
+  | CompareToken
+  | LogicToken
+  | NotToken;
 
 /**
  * Splits Tuff source into tokens, skipping whitespace.
@@ -120,6 +160,7 @@ export function tokenize(source: string): Result<Token[], TuffError> {
       const name = source.slice(start, i);
       if (name === "let") tokens.push({ kind: "let", position: start });
       else if (name === "mut") tokens.push({ kind: "mut", position: start });
+      else if (name === "true" || name === "false") tokens.push({ kind: "bool", value: name === "true", position: start });
       else tokens.push({ kind: "identifier", name, position: start });
     } else if (c === "+" || c === "-" || c === "*" || c === "/") {
       tokens.push({ kind: "op", op: c, position: i });
@@ -130,19 +171,36 @@ export function tokenize(source: string): Result<Token[], TuffError> {
     } else if (c === "{" || c === "}") {
       tokens.push({ kind: "brace", brace: c, position: i });
       i++;
+    } else if (["==", "!=", "<=", ">="].includes(source.slice(i, i + 2))) {
+      tokens.push({ kind: "compare", op: source.slice(i, i + 2) as CompareOp, position: i });
+      i += 2;
+    } else if (c === "<" || c === ">") {
+      tokens.push({ kind: "compare", op: c, position: i });
+      i++;
+    } else if (c === "!") {
+      tokens.push({ kind: "not", position: i });
+      i++;
     } else if (c === "=") {
       tokens.push({ kind: "equals", position: i });
       i++;
     } else if (c === ";") {
       tokens.push({ kind: "semicolon", position: i });
       i++;
+    } else if (c === "&" && source[i + 1] === "&") {
+      tokens.push({ kind: "logic", op: "&&", position: i });
+      i += 2;
     } else if (c === "&") {
       tokens.push({ kind: "ampersand", position: i });
       i++;
+    } else if (c === "|" && source[i + 1] === "|") {
+      tokens.push({ kind: "logic", op: "||", position: i });
+      i += 2;
+    } else if (c === "|") {
+      return invalidSource(i, 'Expected "||", but found a single "|".', 'Write "||" for logical or, or remove the "|".');
     } else {
       return invalidSource(
         i,
-        `Unexpected character "${c}". Only digits, letters, _, + - * /, =, ;, &, parentheses and braces are allowed.`,
+        `Unexpected character "${c}". Only digits, letters, _, + - * /, =, ;, &, !, <, >, parentheses and braces are allowed.`,
         "Remove the character, or replace it with a permitted one.",
       );
     }

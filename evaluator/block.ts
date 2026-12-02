@@ -1,11 +1,11 @@
 import { type Result } from "../core/result.ts";
 import { invalidSource, type TuffError } from "../core/tuff-error.ts";
 import type { IdentifierToken, Token } from "../lexer/tokenize.ts";
-import { describeFound, isCloser, lookup, type Cursor, type Scope, type Value } from "./cursor.ts";
+import { describeFound, isCloser, isReference, lookup, type Cursor, type Scalar, type Scope, type Value } from "./cursor.ts";
 import { reference, resolveReference } from "./reference.ts";
 
 /** Parses one expression. Passed in so block does not import the expression parser. */
-export type ParseExpression = (cursor: Cursor) => Result<number, TuffError>;
+export type ParseExpression = (cursor: Cursor) => Result<Scalar, TuffError>;
 
 /**
  * Parses the value of a declaration or assignment and the semicolon that ends it.
@@ -128,11 +128,13 @@ function assignment(cursor: Cursor, nameToken: IdentifierToken, parseExpression:
     );
   }
 
-  if (typeof binding.value !== "number") {
+  const current = binding.value;
+
+  if (isReference(current)) {
     return invalidSource(
       nameToken.position,
-      `Name "${nameToken.name}" holds a reference, so a plain assignment cannot replace it with a number.`,
-      `Assign through the reference with *${nameToken.name} = ...;, or declare a new name for the number.`,
+      `Name "${nameToken.name}" holds a reference, so a plain assignment cannot replace it with a value.`,
+      `Assign through the reference with *${nameToken.name} = ...;, or declare a new name for the value.`,
     );
   }
 
@@ -144,6 +146,14 @@ function assignment(cursor: Cursor, nameToken: IdentifierToken, parseExpression:
     `End the assignment with ";", such as ${nameToken.name} = 1;.`,
   );
   if (!value.ok) return value;
+
+  if (typeof current !== typeof value.value) {
+    return invalidSource(
+      nameToken.position,
+      `Name "${nameToken.name}" holds a ${typeof current}, so it cannot be assigned a ${typeof value.value}.`,
+      `Assign a ${typeof current} to "${nameToken.name}", or declare a new name for the ${typeof value.value}.`,
+    );
+  }
 
   binding.value = value.value;
   return { ok: true, value: null };
@@ -169,6 +179,24 @@ function dereferenceAssignment(cursor: Cursor, parseExpression: ParseExpression)
     `End the assignment with ";", such as *${token.name} = 1;.`,
   );
   if (!value.ok) return value;
+
+  const target = held.target.value;
+
+  if (isReference(target)) {
+    return invalidSource(
+      token.position,
+      `Reference "${token.name}" points at another reference, so a value cannot be assigned through it.`,
+      "Point the reference at a binding that holds a value.",
+    );
+  }
+
+  if (typeof target !== typeof value.value) {
+    return invalidSource(
+      token.position,
+      `Reference "${token.name}" points at a ${typeof target}, so it cannot be assigned a ${typeof value.value}.`,
+      `Assign a ${typeof target} through "${token.name}", or point the reference at a ${typeof value.value}.`,
+    );
+  }
 
   held.target.value = value.value;
   return { ok: true, value: null };
@@ -217,7 +245,7 @@ function body(
   cursor: Cursor,
   parseExpression: ParseExpression,
   atEnd: (token: Token | undefined) => boolean,
-): Result<number, TuffError> {
+): Result<Scalar, TuffError> {
   const scope: Scope = new Map();
   cursor.scopes.push(scope);
 
@@ -258,7 +286,7 @@ function body(
  * @param parseExpression Parses declared values and the final expression.
  * @returns Ok with the final expression's value, or Err describing the failure.
  */
-export function block(cursor: Cursor, parseExpression: ParseExpression): Result<number, TuffError> {
+export function block(cursor: Cursor, parseExpression: ParseExpression): Result<Scalar, TuffError> {
   return body(cursor, parseExpression, (token) => isCloser(token, "}"));
 }
 
@@ -268,6 +296,6 @@ export function block(cursor: Cursor, parseExpression: ParseExpression): Result<
  * @param parseExpression Parses declared values and the final expression.
  * @returns Ok with the final expression's value, or Err describing the failure.
  */
-export function program(cursor: Cursor, parseExpression: ParseExpression): Result<number, TuffError> {
+export function program(cursor: Cursor, parseExpression: ParseExpression): Result<Scalar, TuffError> {
   return body(cursor, parseExpression, (token) => token === undefined);
 }

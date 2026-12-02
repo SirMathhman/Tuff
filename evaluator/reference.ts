@@ -1,7 +1,7 @@
 import { type Result } from "../core/result.ts";
 import { invalidSource, type TuffError } from "../core/tuff-error.ts";
 import type { IdentifierToken } from "../lexer/tokenize.ts";
-import { describeFound, lookup, type Cursor, type Reference } from "./cursor.ts";
+import { describeFound, isReference, lookup, type Cursor, type Reference, type Scalar } from "./cursor.ts";
 
 /** A name that holds a reference, checked for the use it is about to get. */
 export interface ResolvedReference {
@@ -82,12 +82,12 @@ export function resolveReference(cursor: Cursor, purpose: "read" | "write"): Res
   }
   const held = binding.value;
 
-  if (typeof held === "number") {
+  if (!isReference(held)) {
     return invalidSource(
       nameToken.position,
       reading
-        ? `Name "${nameToken.name}" holds a number, not a reference, so "*" has nothing to read.`
-        : `Name "${nameToken.name}" holds a number, not a reference, so "*" has nothing to assign through.`,
+        ? `Name "${nameToken.name}" holds a ${typeof held}, not a reference, so "*" has nothing to read.`
+        : `Name "${nameToken.name}" holds a ${typeof held}, not a reference, so "*" has nothing to assign through.`,
       reading
         ? `Remove the "*", or bind a reference to it with let r = &${nameToken.name};.`
         : `Assign to "${nameToken.name}" directly, such as ${nameToken.name} = 1;, or bind a reference with let r = &mut ${nameToken.name};.`,
@@ -106,11 +106,11 @@ export function resolveReference(cursor: Cursor, purpose: "read" | "write"): Res
 }
 
 /**
- * Reads the number that a reference points at, for `*name`.
+ * Reads the value that a reference points at, for `*name`.
  * @param cursor The read position, at the `*`.
- * @returns Ok with the referenced number, or Err if the name is not a reference to a number.
+ * @returns Ok with the referenced value, or Err if the name is not a reference to a value.
  */
-export function dereference(cursor: Cursor): Result<number, TuffError> {
+export function dereference(cursor: Cursor): Result<Scalar, TuffError> {
   cursor.index++;
   const resolved = resolveReference(cursor, "read");
   if (!resolved.ok) return resolved;
@@ -118,11 +118,11 @@ export function dereference(cursor: Cursor): Result<number, TuffError> {
   const { token, reference: held } = resolved.value;
   const target = held.target.value;
 
-  if (typeof target !== "number") {
+  if (isReference(target)) {
     return invalidSource(
       token.position,
-      `Name "${token.name}" refers to a reference, and only a number can be read here.`,
-      "Point the reference at a binding that holds a number.",
+      `Name "${token.name}" refers to a reference, and only a value can be read here.`,
+      "Point the reference at a binding that holds a value.",
     );
   }
   cursor.index++;

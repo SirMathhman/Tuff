@@ -165,3 +165,31 @@ test("interpretTuff explains that & is only valid in a let declaration", () => {
 test("interpretTuff keeps a reference bound to its target when a name is shadowed", () => {
   expect(interpretTuff("let x = 1; let y = &x; { let x = 2; *y }")).toEqual({ ok: true, value: 1 });
 });
+
+test("interpretTuff returns a boolean result as an exit code of 1 or 0", () => {
+  expect(interpretTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("false")).toEqual({ ok: true, value: 0 });
+  expect(interpretTuff("let mut b = true; let r = &mut b; *r = false; b")).toEqual({ ok: true, value: 0 });
+  expect(interpretTuff("let b = true; let r = &b; *r")).toEqual({ ok: true, value: 1 });
+});
+
+test("interpretTuff compares numbers and booleans with comparison and logic operators", () => {
+  expect(interpretTuff("1 < 2")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("1 == 1")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("true == false")).toEqual({ ok: true, value: 0 });
+  expect(interpretTuff("1 != 2 && 2 >= 2")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("!false")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("1 < 2 && 3 > 2 || false")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("false || false")).toEqual({ ok: true, value: 0 });
+});
+
+test("interpretTuff rejects mixed types in arithmetic, comparisons and logic", () => {
+  expect(interpretTuff("true + 1").ok).toBe(false);
+  expect(interpretTuff("1 && true").ok).toBe(false);
+  expect(interpretTuff("!1").ok).toBe(false);
+  expect(interpretTuff("1 == true").ok).toBe(false);
+  expect(interpretTuff("true < false").ok).toBe(false);
+  expect(interpretTuff("1 | 2").ok).toBe(false);
+  expect(interpretTuff("let mut b = true; b = 1; b").ok).toBe(false);
+  expect(interpretTuff("let b = true; let r = &b; *r + 1").ok).toBe(false);
+});
