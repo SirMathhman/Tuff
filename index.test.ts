@@ -57,6 +57,25 @@ test('interpretTuff("let b = false; { let b = 3; b }") => 3', () => {
   expect(interpretTuff("let b = false; { let b = 3; b }")).toEqual({ ok: true, value: 3 });
 });
 
+test('interpretTuff("!false") => 1', () => {
+  expect(interpretTuff("!false")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("true && false || true") => 1', () => {
+  expect(interpretTuff("true && false || true")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("let mut x = 0; let b = false && { x = 1; true }; x") => 0', () => {
+  expect(interpretTuff("let mut x = 0; let b = false && { x = 1; true }; x")).toEqual({ ok: true, value: 0 });
+});
+
+test("interpretTuff returns an error when applying '!' to an integer", () => {
+  const result = interpretTuff("!1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot apply '!' to the integer 1");
+});
+
 test("interpretTuff returns an error when applying '+' to a boolean", () => {
   const result = interpretTuff("let x = true; x + 1");
   expect(result.ok).toBe(false);

@@ -1,12 +1,14 @@
-import { andThen, err, ok, type Result } from "./result.ts";
+import { andThen, err, map, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 import { describeToken, isIdentifier } from "./tokenize.ts";
 import { findBinding, newScope, type Reference, type Scope, type Value } from "./scope.ts";
 
-// Grammar (tokens: integers, identifiers, 'true', 'false', 'let', 'mut', '=', ';', '+', '-', '*', '&', '(', ')', '{', '}'):
-//   expr   := term (('+' | '-') term)*
-//   term   := factor ('*' factor)*
-//   factor := '-' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
+// Grammar (tokens: integers, identifiers, 'true', 'false', 'let', 'mut', '=', ';', '+', '-', '*', '&', '!', '&&', '||', '(', ')', '{', '}'):
+//   expr        := conjunction ('||' conjunction)*
+//   conjunction := sum ('&&' sum)*
+//   sum         := term (('+' | '-') term)*
+//   term        := factor ('*' factor)*
+//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
 //   block  := '{' statements '}'
 //   statements := (binding | assignment)* expr
 //   binding    := 'let' 'mut'? IDENT '=' (reference | expr) ';'
@@ -19,6 +21,8 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 // Only a '&mut' reference may be written through, and its target must be a 'let mut' binding.
 // A boolean takes no arithmetic. As the final result, 'true' is 1 and 'false' is 0.
 // A variable keeps its kind: an integer, a boolean or a reference.
+// '!', '&&' and '||' take booleans only. '&&' and '||' short-circuit: the right side is still
+// parsed and type-checked, but its assignments are not performed when the left side decides the result.
 
 // Factor nesting beyond this is reported as an error instead of exhausting the call stack.
 const MAX_DEPTH = 256;
@@ -33,6 +37,8 @@ type Parser = {
   position: number;
   depth: number;
   scope: Scope;
+  // True while parsing a short-circuited operand: its assignments are checked but not performed.
+  skipping: boolean;
   readonly rules: {
     readonly expr: (p: Parser) => Result<Operand, ProjectError>;
     readonly block: (p: Parser) => Result<Operand, ProjectError>;
@@ -43,7 +49,7 @@ type Parser = {
 // Parses a token list as a program: bindings and assignments, then one final expression.
 export function parseTokens(tokens: readonly string[]): Result<number, ProjectError> {
   const rules = { expr, block, statements };
-  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined), rules };
+  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined), skipping: false, rules };
   const result = statements(parser);
   if (!result.ok) return result;
   const trailing = peek(parser);
@@ -95,7 +101,57 @@ function integerOperands(
   return ok([a.value, b.value]);
 }
 
+// Booleans only: '!', '&&' and '||' have no meaning for an integer.
+function requireBoolean(value: Operand, operator: string): Result<boolean, ProjectError> {
+  if (typeof value === "boolean") return ok(value);
+  return err({
+    what: `cannot apply '${operator}' to the integer ${value}`,
+    where: "parse.ts: requireBoolean",
+    why: `The operator '${operator}' takes booleans only, and an integer has no truth value for it.`,
+    how: "Use a boolean operand, such as true, false or a boolean variable.",
+  });
+}
+
+// Runs a rule with the skipping flag set when the operand is short-circuited; the flag is restored afterwards.
+function withSkipping(p: Parser, skip: boolean, rule: (p: Parser) => Result<Operand, ProjectError>): Result<Operand, ProjectError> {
+  const previous = p.skipping;
+  p.skipping = previous || skip;
+  const result = rule(p);
+  p.skipping = previous;
+  return result;
+}
+
 function expr(p: Parser): Result<Operand, ProjectError> {
+  let left = conjunction(p);
+  while (left.ok && peek(p) === "||") {
+    advance(p);
+    const leftBool = requireBoolean(left.value, "||");
+    if (!leftBool.ok) return leftBool;
+    const right = withSkipping(p, leftBool.value, conjunction);
+    if (!right.ok) return right;
+    const rightBool = requireBoolean(right.value, "||");
+    if (!rightBool.ok) return rightBool;
+    left = ok(leftBool.value || rightBool.value);
+  }
+  return left;
+}
+
+function conjunction(p: Parser): Result<Operand, ProjectError> {
+  let left = sum(p);
+  while (left.ok && peek(p) === "&&") {
+    advance(p);
+    const leftBool = requireBoolean(left.value, "&&");
+    if (!leftBool.ok) return leftBool;
+    const right = withSkipping(p, !leftBool.value, sum);
+    if (!right.ok) return right;
+    const rightBool = requireBoolean(right.value, "&&");
+    if (!rightBool.ok) return rightBool;
+    left = ok(leftBool.value && rightBool.value);
+  }
+  return left;
+}
+
+function sum(p: Parser): Result<Operand, ProjectError> {
   let left = term(p);
   while (left.ok && (peek(p) === "+" || peek(p) === "-")) {
     const operator = advance(p) ?? "";
@@ -151,6 +207,9 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
   }
   if (token === "-") {
     return andThen(factor(p), (value) => andThen(requireInteger(value, "-"), (n) => checkedInteger(-n)));
+  }
+  if (token === "!") {
+    return andThen(factor(p), (value) => map(requireBoolean(value, "!"), (b) => !b));
   }
   if (token === "*") {
     const name = advance(p);
@@ -351,7 +410,7 @@ function assignThrough(p: Parser, name: string, value: Operand): Result<void, Pr
       how: "Assign an integer through the reference, or assign the boolean to a boolean variable directly.",
     });
   }
-  pointer.scope.bindings.set(pointer.name, { value, mutable: true });
+  if (!p.skipping) pointer.scope.bindings.set(pointer.name, { value, mutable: true });
   return ok(undefined);
 }
 
@@ -391,7 +450,7 @@ function assignVariable(p: Parser, name: string, value: Operand): Result<void, P
       how: `Assign a value of the same kind as ${name}, or declare a new variable for the other kind.`,
     });
   }
-  found.scope.bindings.set(name, { value, mutable: true });
+  if (!p.skipping) found.scope.bindings.set(name, { value, mutable: true });
   return ok(undefined);
 }
 
