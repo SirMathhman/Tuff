@@ -16,11 +16,34 @@ interface Cursor {
 /** Parses one expression starting at the cursor. Passed in so operand does not import the expression parser. */
 type Parse = (cursor: Cursor) => Result<number, TuffError>;
 
+/**
+ * Returns the closing character that a grouping opener requires.
+ * @param token The token to check, if any.
+ * @returns ")" for "(", "}" for "{", or undefined if the token opens no group.
+ */
+function closerFor(token: Token | undefined): ")" | "}" | undefined {
+  if (token?.kind === "paren" && token.paren === "(") return ")";
+  if (token?.kind === "brace" && token.brace === "{") return "}";
+  return undefined;
+}
+
+/**
+ * Reports whether a token is the given closing character.
+ * @param token The token to check, if any.
+ * @param closer The closing character the group requires.
+ * @returns True if the token is that closing character.
+ */
+function isCloser(token: Token | undefined, closer: ")" | "}"): boolean {
+  if (token?.kind === "paren") return token.paren === closer;
+  return token?.kind === "brace" && token.brace === closer;
+}
+
 function operand(cursor: Cursor, parseExpression: Parse): Result<number, TuffError> {
   const token = cursor.tokens[cursor.index];
-  if (token?.kind === "paren" && token.paren === "(") {
+  const closer = closerFor(token);
+  if (token && closer) {
     if (cursor.depth >= MAX_NESTING) {
-      return invalidSource(token.position, "Parentheses are nested too deeply.");
+      return invalidSource(token.position, "Groups are nested too deeply.");
     }
     cursor.index++;
     cursor.depth++;
@@ -28,8 +51,8 @@ function operand(cursor: Cursor, parseExpression: Parse): Result<number, TuffErr
     cursor.depth--;
     if (!inner.ok) return inner;
     const close = cursor.tokens[cursor.index];
-    if (close?.kind !== "paren" || close.paren !== ")") {
-      return invalidSource(close?.position ?? cursor.sourceLength, "Expected ')'.");
+    if (!isCloser(close, closer)) {
+      return invalidSource(close?.position ?? cursor.sourceLength, `Expected '${closer}'.`);
     }
     cursor.index++;
     return inner;

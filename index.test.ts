@@ -26,6 +26,12 @@ test("interpretTuff groups with parentheses", () => {
   expect(interpretTuff("1 + 2)").ok).toBe(false);
 });
 
+test("interpretTuff groups with braces", () => {
+  expect(interpretTuff("{ 2 + 3 } * 4")).toEqual({ ok: true, value: 20 });
+  expect(interpretTuff("{ 2 + 3").ok).toBe(false);
+  expect(interpretTuff("(2 + 3}").ok).toBe(false);
+});
+
 test("interpretTuff returns an error instead of throwing on deep nesting", () => {
   const deep = "(".repeat(100000) + "1" + ")".repeat(100000);
   expect(interpretTuff(deep).ok).toBe(false);

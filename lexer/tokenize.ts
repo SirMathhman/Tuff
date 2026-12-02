@@ -28,8 +28,17 @@ export interface ParenToken {
   /** Zero-based index of the parenthesis. */
   position: number;
 }
+/** A brace used for grouping. */
+export interface BraceToken {
+  /** Discriminant for brace tokens. */
+  kind: "brace";
+  /** The brace character. */
+  brace: "{" | "}";
+  /** Zero-based index of the brace. */
+  position: number;
+}
 /** A lexical token. */
-export type Token = NumberToken | OpToken | ParenToken;
+export type Token = NumberToken | OpToken | ParenToken | BraceToken;
 
 /**
  * Splits Tuff source into tokens, skipping whitespace.
@@ -54,6 +63,9 @@ export function tokenize(source: string): Result<Token[], TuffError> {
       i++;
     } else if (c === "(" || c === ")") {
       tokens.push({ kind: "paren", paren: c, position: i });
+      i++;
+    } else if (c === "{" || c === "}") {
+      tokens.push({ kind: "brace", brace: c, position: i });
       i++;
     } else {
       return invalidSource(i, `Unexpected character "${c}".`);
