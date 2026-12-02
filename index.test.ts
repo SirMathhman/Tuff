@@ -347,6 +347,33 @@ test("interpretTuff returns an error when an if statement's condition is an inte
   expect(result.error.what).toContain("not a boolean");
 });
 
+test('interpretTuff("let mut x = 0; if (false) { x = 1; } else { x = 2; } x") => 2', () => {
+  expect(interpretTuff("let mut x = 0; if (false) { x = 1; } else { x = 2; } x")).toEqual({ ok: true, value: 2 });
+});
+
+test('interpretTuff("let r = loop { if (true) break 4; }; r") => 4', () => {
+  expect(interpretTuff("let r = loop { if (true) break 4; }; r")).toEqual({ ok: true, value: 4 });
+});
+
+test('interpretTuff("let mut x = 3; if (false) x = 1; x") => 3', () => {
+  expect(interpretTuff("let mut x = 3; if (false) x = 1; x")).toEqual({ ok: true, value: 3 });
+});
+
+test('interpretTuff("if (true) { 1 } else 2") => 1', () => {
+  expect(interpretTuff("if (true) { 1 } else 2")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("let mut x = 0; if (true) if (false) x = 1; else x = 2; x") => 2', () => {
+  expect(interpretTuff("let mut x = 0; if (true) if (false) x = 1; else x = 2; x")).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff returns an error when if statements nest deeper than the limit", () => {
+  const result = interpretTuff("let mut x = 0; " + "if (true) ".repeat(300) + "x = 1; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("nests deeper than 256 levels");
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);
