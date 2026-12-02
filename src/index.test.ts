@@ -128,6 +128,14 @@ test("interpretTuff returns a limit error when the source is longer than the cap
   expect(result.error.code).toBe("limit");
 });
 
+test("interpretTuff returns a step-budget error when element writes copy a large array too often", () => {
+  const elements = Array.from({ length: 2000 }, () => "0").join(", ");
+  const result = interpretTuff(`let mut a = [${elements}]; let mut i = 0; while (i < 20000) { a[0] = 1; i = i + 1; } a[0]`);
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("limit");
+});
+
 test('interpretTuff("let mut x : U8 = 5U8; let y : *mut U8 = &mut x; *y = 7U8; x") => 7', () => {
   expect(interpretTuff("let mut x : U8 = 5U8; let y : *mut U8 = &mut x; *y = 7U8; x")).toEqual({ ok: true, value: 7 });
 });
