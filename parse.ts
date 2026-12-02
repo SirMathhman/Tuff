@@ -69,7 +69,8 @@ const advance = (p: Parser): string | undefined => p.tokens[p.position++];
 
 // Integers outside the safe range would lose precision or become Infinity, so they are errors.
 function checkedInteger(value: number): Result<number, ProjectError> {
-  if (Number.isSafeInteger(value)) return ok(value);
+  // Adding 0 turns a negative zero, such as the result of -0 or 0 * -1, into zero.
+  if (Number.isSafeInteger(value)) return ok(value + 0);
   return err({
     what: `integer ${value} is outside the exact integer range`,
     where: "parse.ts: checkedInteger",
@@ -191,10 +192,9 @@ function multiplicative(a: number, b: number, operator: string): Result<number, 
     });
   }
   // The remainder of safe integers is exact, so (a - remainder) / b is an exact quotient.
-  // Adding 0 turns a negative zero into zero.
   const remainder = a % b;
-  if (operator === "%") return ok(remainder + 0);
-  return checkedInteger((a - remainder) / b + 0);
+  if (operator === "%") return checkedInteger(remainder);
+  return checkedInteger((a - remainder) / b);
 }
 
 // Every nested factor (brackets, blocks, negations) counts toward MAX_DEPTH.
