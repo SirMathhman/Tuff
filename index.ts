@@ -4,5 +4,5 @@
  * @returns The exit code.
  */
 export function interpretTuff(tuffSource: string): number {
-  return 0;
+  return /^\d+$/.test(tuffSource) ? Number(tuffSource) : 0;
 }
