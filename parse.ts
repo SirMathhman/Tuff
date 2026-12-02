@@ -3,7 +3,7 @@ import type { ProjectError } from "./errors.ts";
 import { describeToken, isIdentifier } from "./tokenize.ts";
 import { findBinding, newScope, type Reference, type Scope, type Value } from "./scope.ts";
 
-// Grammar (tokens: integers, identifiers, 'true', 'false', 'let', 'mut', '=', ';', '+', '-', '*', '&', '!', '&&', '||', '(', ')', '{', '}'):
+// Grammar (tokens are those of tokenize.ts: integers, identifiers, keywords and symbols):
 //   expr        := conjunction ('||' conjunction)*
 //   conjunction := comparison ('&&' comparison)*
 //   comparison  := sum (('<' | '<=' | '>' | '>=' | '==' | '!=') sum)?

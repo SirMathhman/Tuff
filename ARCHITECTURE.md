@@ -6,9 +6,10 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 - **Token**: an integer, an identifier, a keyword (`let`, `mut`, `true`, `false`) or punctuation. Only the tokenizer produces tokens.
 - **Scope**: the bindings of one block plus a link to the enclosing scope. Each block opens exactly one scope.
-- **Binding**: a value plus a `mutable` flag. Only `let mut` bindings may be assigned after declaration, either by name or through a `&mut` reference. A binding keeps its kind: an integer stays an integer, a boolean stays a boolean and a reference stays a reference. A boolean takes no arithmetic, and as the final result `true` is 1 and `false` is 0.
+- **Binding**: a value plus a `mutable` flag. Only `let mut` bindings may be assigned after declaration, by name or through a `&mut` reference. A binding keeps its kind (integer, boolean or reference). A boolean takes no arithmetic; as the final result `true` is 1 and `false` is 0.
 - **Reference**: a value that names a (scope, name) pair rather than copying a number. Reads resolve it at the moment of use, so `*y` sees the latest assignment. A `&mut` reference also permits writes through it with `*y = expr;`; a `&` reference permits reads only. Today a reference may point only at an integer variable.
 - **Logical operator**: `!`, `&&` and `||` take booleans only. `&&` and `||` short-circuit: the right operand is skipped when the left decides the result. A skipped operand is still parsed and type-checked, but performs no assignment.
+- **Comparison**: `<`, `<=`, `>` and `>=` take integers; `==` and `!=` take two values of the same kind. A comparison yields a boolean and does not chain, so `1 < 2 < 3` is an error.
 - **Invariant**: every failure is returned as a `Result` error with what, where, why and how. Nothing throws.
 
 ## Structure
