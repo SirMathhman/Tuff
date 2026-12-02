@@ -21,8 +21,7 @@ export default tseslint.config(
         "error",
         {
           selector: "ThrowStatement",
-          message:
-            "What: a throw statement. Why: throw is banned in this project, so failures must not escape as exceptions. How: return a value instead (e.g. Number.NaN for an invalid number). The location is given by the file, line and column ESLint reports above.",
+          message: "Use a Result instead.",
         },
       ],
     },
