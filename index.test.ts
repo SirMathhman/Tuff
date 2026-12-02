@@ -26,6 +26,11 @@ test("interpretTuff groups with parentheses", () => {
   expect(interpretTuff("1 + 2)").ok).toBe(false);
 });
 
+test("interpretTuff returns an error instead of throwing on deep nesting", () => {
+  const deep = "(".repeat(100000) + "1" + ")".repeat(100000);
+  expect(interpretTuff(deep).ok).toBe(false);
+});
+
 test("interpretTuff applies precedence and integer division", () => {
   expect(interpretTuff("2 + 3 * 4")).toEqual({ ok: true, value: 14 });
   expect(interpretTuff("7 / 2")).toEqual({ ok: true, value: 3 });

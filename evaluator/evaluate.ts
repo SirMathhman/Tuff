@@ -2,18 +2,27 @@ import { type Result } from "../core/result.ts";
 import { fail, invalidSource, overflow, type TuffError } from "../core/tuff-error.ts";
 import type { Token } from "../lexer/tokenize.ts";
 
+/** Deepest allowed parenthesis nesting. Deeper input returns an error instead of exhausting the stack. */
+const MAX_NESTING = 1000;
+
 /** Read position over the token list. */
 interface Cursor {
   tokens: Token[];
   index: number;
   sourceLength: number;
+  depth: number;
 }
 
 function operand(cursor: Cursor): Result<number, TuffError> {
   const token = cursor.tokens[cursor.index];
   if (token?.kind === "paren" && token.paren === "(") {
+    if (cursor.depth >= MAX_NESTING) {
+      return invalidSource(token.position, "Parentheses are nested too deeply.");
+    }
     cursor.index++;
+    cursor.depth++;
     const inner = expression(cursor);
+    cursor.depth--;
     if (!inner.ok) return inner;
     const close = cursor.tokens[cursor.index];
     if (close?.kind !== "paren" || close.paren !== ")") {
@@ -73,7 +82,7 @@ function expression(cursor: Cursor): Result<number, TuffError> {
  * Division truncates toward zero.
  */
 export function evaluate(tokens: Token[], sourceLength: number): Result<number, TuffError> {
-  const cursor: Cursor = { tokens, index: 0, sourceLength };
+  const cursor: Cursor = { tokens, index: 0, sourceLength, depth: 0 };
   const result = expression(cursor);
   if (!result.ok) return result;
   const leftover = tokens[cursor.index];
