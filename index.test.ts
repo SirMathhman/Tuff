@@ -234,6 +234,37 @@ test('interpretTuff("let mut x = 0; let y = if (false) { x = 1; 1 } else 2; x") 
   expect(interpretTuff("let mut x = 0; let y = if (false) { x = 1; 1 } else 2; x")).toEqual({ ok: true, value: 0 });
 });
 
+test('interpretTuff("let x = loop { break 5; }; x") => 5', () => {
+  expect(interpretTuff("let x = loop { break 5; }; x")).toEqual({ ok: true, value: 5 });
+});
+
+test('interpretTuff("let mut n = 0; let r = loop { n = n + 1; let k = if (n == 2) { break n; 0 } else 0; }; n") => 2', () => {
+  expect(
+    interpretTuff("let mut n = 0; let r = loop { n = n + 1; let k = if (n == 2) { break n; 0 } else 0; }; n"),
+  ).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff returns an error when a loop has no break", () => {
+  const result = interpretTuff("loop { 1 }");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("loop has no break");
+});
+
+test("interpretTuff returns an error for break outside a loop", () => {
+  const result = interpretTuff("break 1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("'break' outside of a loop");
+});
+
+test("interpretTuff returns an error when a loop does not break within the iteration limit", () => {
+  const result = interpretTuff("let r = loop { let k = if (false) { break 1; 0 } else 0; }; r");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("did not break within");
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);

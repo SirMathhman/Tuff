@@ -10,9 +10,11 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 //   sum         := term (('+' | '-') term)*
 //   term        := factor (('*' | '/' | '%') factor)*
 //   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
-//           | 'if' '(' expr ')' expr 'else' expr
+//           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody
 //   block  := '{' statements '}'
-//   statements := (binding | assignment)* expr
+//   loopBody   := '{' (binding | assignment | break)* expr? '}'
+//   statements := (binding | assignment | break)* expr
+//   break      := 'break' expr ';'
 //   binding    := 'let' 'mut'? IDENT '=' (reference | expr) ';'
 //   reference  := '&' 'mut'? IDENT
 //   assignment := '*'? IDENT '=' expr ';'
@@ -32,6 +34,17 @@ const MAX_DEPTH = 256;
 // The value of an expression: an integer or a boolean. References are never expression values.
 type Operand = number | boolean;
 
+// The body of a loop that is running or being checked. Each pass through the body fills breakValues,
+// and a 'break' that actually runs sets exit, which ends the loop once the pass finishes.
+type LoopFrame = {
+  breakValues: Operand[];
+  exit: Operand | undefined;
+  readonly outer: LoopFrame | undefined;
+};
+
+// A loop that has not broken after this many passes is stopped with an error.
+const MAX_LOOP_ITERATIONS = 10000;
+
 // Explicit parser state, passed to every grammar rule instead of being captured by closures.
 // The entry points that close the recursion are held here, so a rule reaches them through the state.
 type Parser = {
@@ -41,6 +54,8 @@ type Parser = {
   scope: Scope;
   // True while parsing a short-circuited operand: its assignments are checked but not performed.
   skipping: boolean;
+  // The innermost loop being parsed, or undefined outside every loop.
+  loop: LoopFrame | undefined;
   readonly rules: {
     readonly expr: (p: Parser) => Result<Operand, ProjectError>;
     readonly block: (p: Parser) => Result<Operand, ProjectError>;
@@ -51,7 +66,7 @@ type Parser = {
 // Parses a token list as a program: bindings and assignments, then one final expression.
 export function parseTokens(tokens: readonly string[]): Result<number, ProjectError> {
   const rules = { expr, block, statements };
-  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined), skipping: false, rules };
+  const parser: Parser = { tokens, position: 0, depth: 0, scope: newScope(undefined), skipping: false, loop: undefined, rules };
   const result = statements(parser);
   if (!result.ok) return result;
   const trailing = peek(parser);
@@ -301,6 +316,9 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
   if (token === "if") {
     return ifExpression(p);
   }
+  if (token === "loop") {
+    return loopExpression(p);
+  }
   if (/^\d+$/.test(token)) {
     return checkedInteger(Number(token));
   }
@@ -371,6 +389,132 @@ function ifExpression(p: Parser): Result<Operand, ProjectError> {
   return ok(taken ? thenBranch.value : elseBranch.value);
 }
 
+// Writes are not performed while skipping, or after a 'break' in the current or an enclosing loop has run.
+function suppressed(p: Parser): boolean {
+  return p.skipping || chainExited(p.loop);
+}
+
+function chainExited(frame: LoopFrame | undefined): boolean {
+  for (let current = frame; current !== undefined; current = current.outer) {
+    if (current.exit !== undefined) return true;
+  }
+  return false;
+}
+
+// Parses 'loop { body }'. The body is parsed again for each pass, so it runs once per iteration.
+// A loop that is skipped, or that is nested in a broken loop, is parsed once and never iterates.
+function loopExpression(p: Parser): Result<Operand, ProjectError> {
+  const opening = advance(p);
+  if (opening !== "{") {
+    return err({
+      what: `expected '{' after 'loop', found ${describeToken(opening)}`,
+      where: "parse.ts: loopExpression",
+      why: "The body of a loop is a braced block, so where it begins and ends is unambiguous.",
+      how: "Write 'loop {' followed by the body and '}'.",
+    });
+  }
+  const bodyStart = p.position;
+  const frame: LoopFrame = { breakValues: [], exit: undefined, outer: p.loop };
+  p.loop = frame;
+  let result = loopPass(p, frame);
+  if (result.ok && frame.breakValues.length === 0) {
+    result = err({
+      what: "loop has no break, so it never produces a value",
+      where: "parse.ts: loopExpression",
+      why: "A loop yields the value of its break, and a loop without one could only run until the iteration limit.",
+      how: "Add 'break <value>;' to the body of the loop.",
+    });
+  }
+  let passes = 1;
+  while (result.ok && !p.skipping && !chainExited(frame)) {
+    if (passes >= MAX_LOOP_ITERATIONS) {
+      result = err({
+        what: `loop did not break within ${MAX_LOOP_ITERATIONS} iterations`,
+        where: "parse.ts: loopExpression",
+        why: "A loop that never reaches a break would run forever, so the interpreter stops it after a fixed number of iterations.",
+        how: "Make the loop reach a break within the limit, for example by changing the condition that breaks it.",
+      });
+      break;
+    }
+    passes++;
+    p.position = bodyStart;
+    result = loopPass(p, frame);
+  }
+  p.loop = frame.outer;
+  if (!result.ok) return result;
+  const [first] = frame.breakValues;
+  if (first === undefined) return err({ what: "loop has no break", where: "parse.ts: loopExpression", why: "A loop yields the value of its break.", how: "Add 'break <value>;' to the body of the loop." });
+  if (frame.breakValues.some((value) => typeof value !== typeof first)) {
+    return err({
+      what: "the breaks of 'loop' produce different kinds",
+      where: "parse.ts: loopExpression",
+      why: "A loop has one value, so every break must produce the same kind.",
+      how: "Make every break produce an integer, or every break produce a boolean.",
+    });
+  }
+  return ok(frame.exit ?? first);
+}
+
+// One pass through the loop body, starting from the position the caller has set.
+function loopPass(p: Parser, frame: LoopFrame): Result<void, ProjectError> {
+  frame.breakValues.length = 0;
+  const outer = p.scope;
+  p.scope = newScope(outer);
+  const result = loopBodyStatements(p);
+  p.scope = outer;
+  return result;
+}
+
+// Statements and an optional final expression, whose value a loop discards, then the closing '}'.
+function loopBodyStatements(p: Parser): Result<void, ProjectError> {
+  const list = statementList(p);
+  if (!list.ok) return list;
+  if (peek(p) !== "}") {
+    const trailing = p.rules.expr(p);
+    if (!trailing.ok) return trailing;
+  }
+  const closing = advance(p);
+  if (closing !== "}") {
+    return err({
+      what: `missing '}' to close the body of 'loop', found ${describeToken(closing)}`,
+      where: "parse.ts: loopBodyStatements",
+      why: "Every '{' must be matched by a '}' so the body of the loop is unambiguous.",
+      how: "Add '}' after the body.",
+    });
+  }
+  return ok(undefined);
+}
+
+// Parses 'break expr;'. The value is recorded for the loop's type, and the loop ends after this pass
+// when the break actually runs, which makes the rest of the body skipped.
+function breakStatement(p: Parser): Result<void, ProjectError> {
+  advance(p);
+  const frame = p.loop;
+  if (frame === undefined) {
+    return err({
+      what: "'break' outside of a loop",
+      where: "parse.ts: breakStatement",
+      why: "'break' ends the innermost loop, so it has no meaning where no loop is running.",
+      how: "Move the 'break' into the body of a 'loop', or remove it.",
+    });
+  }
+  if (peek(p) === ";") {
+    return err({
+      what: "'break' has no value",
+      where: "parse.ts: breakStatement",
+      why: "The value of a loop is the value of its break, so a break must carry one.",
+      how: "Write 'break <value>;' with the value the loop should produce.",
+    });
+  }
+  const value = p.rules.expr(p);
+  if (!value.ok) return value;
+  const ended = endStatement(p, "break");
+  if (!ended.ok) return ended;
+  frame.breakValues.push(value.value);
+  if (!suppressed(p)) frame.exit = value.value;
+  return ok(undefined);
+}
+
 // Runs a block in a fresh scope; the caller has already consumed '{'.
 function block(p: Parser): Result<Operand, ProjectError> {
   const outer = p.scope;
@@ -382,17 +526,25 @@ function block(p: Parser): Result<Operand, ProjectError> {
 
 // Bindings and assignments followed by a final expression; shared by the program and blocks.
 function statements(p: Parser): Result<Operand, ProjectError> {
-  while (startsStatement(p)) {
-    const result = peek(p) === "let" ? binding(p) : assignment(p);
-    if (!result.ok) return result;
-  }
+  const list = statementList(p);
+  if (!list.ok) return list;
   return p.rules.expr(p);
 }
 
-// True when the next tokens begin a statement: 'let', or an identifier (optionally after '*') followed by '='.
+// Zero or more statements, each of which is a binding, an assignment or a break.
+function statementList(p: Parser): Result<void, ProjectError> {
+  while (startsStatement(p)) {
+    const next = peek(p);
+    const result = next === "let" ? binding(p) : next === "break" ? breakStatement(p) : assignment(p);
+    if (!result.ok) return result;
+  }
+  return ok(undefined);
+}
+
+// True when the next tokens begin a statement: 'let' or 'break', or an identifier (optionally after '*') followed by '='.
 // An expression never contains '=', so this lookahead is unambiguous.
 function startsStatement(p: Parser): boolean {
-  if (peek(p) === "let") return true;
+  if (peek(p) === "let" || peek(p) === "break") return true;
   const offset = peek(p) === "*" ? 1 : 0;
   const name = p.tokens[p.position + offset];
   return name !== undefined && isIdentifier(name) && p.tokens[p.position + offset + 1] === "=";
@@ -524,7 +676,7 @@ function assignThrough(p: Parser, name: string, value: Operand): Result<void, Pr
       how: "Assign an integer through the reference, or assign the boolean to a boolean variable directly.",
     });
   }
-  if (!p.skipping) pointer.scope.bindings.set(pointer.name, { value, mutable: true });
+  if (!suppressed(p)) pointer.scope.bindings.set(pointer.name, { value, mutable: true });
   return ok(undefined);
 }
 
@@ -564,7 +716,7 @@ function assignVariable(p: Parser, name: string, value: Operand): Result<void, P
       how: `Assign a value of the same kind as ${name}, or declare a new variable for the other kind.`,
     });
   }
-  if (!p.skipping) found.scope.bindings.set(name, { value, mutable: true });
+  if (!suppressed(p)) found.scope.bindings.set(name, { value, mutable: true });
   return ok(undefined);
 }
 
