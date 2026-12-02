@@ -20,7 +20,9 @@ import {
 //   sum         := term (('+' | '-') term)*
 //   term        := factor (('*' | '/' | '%') factor)*
 //   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
-//           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody
+//           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody | 'match' matchBody
+//   matchBody := '(' expr ')' '{' ('case' pattern '=>' expr ';')* '}'
+//   pattern   := INTEGER | 'true' | 'false' | '_'   ('_' matches any value)
 //   block  := '{' statements '}'
 //   loopBody   := '{' (binding | assignment | break | blockStatement | ifStatement)* expr? '}'
 //   statements := (binding | assignment | break | blockStatement | ifStatement | whileStatement)* expr
@@ -343,6 +345,9 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
   if (token === "loop") {
     return p.rules.loopExpression(p);
   }
+  if (token === "match") {
+    return matchExpression(p);
+  }
   if (/^\d+$/.test(token)) {
     return checkedInteger(Number(token));
   }
@@ -419,6 +424,128 @@ function ifExpression(p: Parser): Result<Operand, ProjectError> {
     });
   }
   return ok(taken ? thenBranch.value : elseBranch.value);
+}
+
+// A case pattern: an integer or boolean value, or '_' which matches any value.
+type Pattern = Operand | "_";
+
+function pattern(p: Parser): Result<Pattern, ProjectError> {
+  const token = advance(p);
+  if (token === "_") return ok("_");
+  if (token === "true" || token === "false") return ok(token === "true");
+  if (token !== undefined && /^\d+$/.test(token)) return checkedInteger(Number(token));
+  return err({
+    what: `expected a pattern after 'case', found ${describeToken(token)}`,
+    where: "parse.ts: pattern",
+    why: "A case compares the scrutinee with a value, so its pattern must be an integer, 'true', 'false', or '_' to match any value.",
+    how: "Write an integer, true, false or _ after 'case'.",
+  });
+}
+
+// Parses '(scrutinee) { case pattern => expr; ... }' after the 'match' keyword. The first case whose pattern
+// equals the scrutinee is taken. Later cases are parsed and type-checked but not performed, as with 'if'.
+// Every case value must have one kind, and the cases must cover every value of the scrutinee.
+function matchExpression(p: Parser): Result<Operand, ProjectError> {
+  const opening = advance(p);
+  if (opening !== "(") {
+    return err({
+      what: `expected '(' after 'match', found ${describeToken(opening)}`,
+      where: "parse.ts: matchExpression",
+      why: "The value matched on is written in parentheses, so where it ends is unambiguous.",
+      how: "Write 'match (' followed by the value and ')'.",
+    });
+  }
+  const scrutinee = p.rules.expr(p);
+  if (!scrutinee.ok) return scrutinee;
+  const closing = advance(p);
+  if (closing !== ")") {
+    return err({
+      what: `missing ')' to close the value of 'match', found ${describeToken(closing)}`,
+      where: "parse.ts: matchExpression",
+      why: "The value is written in parentheses, so it must be closed before the cases begin.",
+      how: "Add ')' after the value.",
+    });
+  }
+  const openingBrace = advance(p);
+  if (openingBrace !== "{") {
+    return err({
+      what: `expected '{' after the value of 'match', found ${describeToken(openingBrace)}`,
+      where: "parse.ts: matchExpression",
+      why: "The cases of a match are a braced block, so where they begin and end is unambiguous.",
+      how: "Write '{' followed by the cases and '}'.",
+    });
+  }
+  const subject = scrutinee.value;
+  const covered = new Set<Operand>();
+  let wildcard = false;
+  let chosen: Operand | undefined;
+  let kindOfCases: Operand | undefined;
+  while (peek(p) !== "}") {
+    const caseKeyword = advance(p);
+    if (caseKeyword !== "case") {
+      return err({
+        what: `expected 'case' or '}' in 'match', found ${describeToken(caseKeyword)}`,
+        where: "parse.ts: matchExpression",
+        why: "Each case of a match starts with the keyword 'case', and the cases end at '}'.",
+        how: "Write 'case pattern => value;' for each case, then close the match with '}'.",
+      });
+    }
+    const label = pattern(p);
+    if (!label.ok) return label;
+    const arrow = advance(p);
+    if (arrow !== "=>") {
+      return err({
+        what: `expected '=>' after the pattern of 'case', found ${describeToken(arrow)}`,
+        where: "parse.ts: matchExpression",
+        why: "The pattern is separated from its value by '=>', so the value is unambiguous.",
+        how: "Write '=>' between the pattern and the value.",
+      });
+    }
+    const matches = label.value === "_" || label.value === subject;
+    if (label.value !== "_" && typeof label.value !== typeof subject) {
+      return err({
+        what: `cannot match ${kindName(subject)} ${subject} against ${kindName(label.value)} ${label.value} in 'case'`,
+        where: "parse.ts: matchExpression",
+        why: "A case pattern must have the same kind as the value of the match, and an integer never equals a boolean.",
+        how: "Use patterns of the same kind as the matched value.",
+      });
+    }
+    const taken = matches && chosen === undefined;
+    const body = withSkipping(p, !taken, p.rules.expr);
+    if (!body.ok) return body;
+    if (kindOfCases !== undefined && typeof body.value !== typeof kindOfCases) {
+      return err({
+        what: `the cases of 'match' produce different kinds: ${kindName(kindOfCases)} and ${kindName(body.value)}`,
+        where: "parse.ts: matchExpression",
+        why: "Every case must produce the same kind, so the value of the match has one known kind.",
+        how: "Make all cases integers or all booleans.",
+      });
+    }
+    kindOfCases ??= body.value;
+    if (taken) chosen = body.value;
+    if (label.value === "_") wildcard = true;
+    else covered.add(label.value);
+    const semicolon = advance(p);
+    if (semicolon !== ";") {
+      return err({
+        what: `missing ';' after the value of 'case', found ${describeToken(semicolon)}`,
+        where: "parse.ts: matchExpression",
+        why: "Each case ends with ';' so the value of one case is separated from the next case.",
+        how: "Add ';' after the value of the case.",
+      });
+    }
+  }
+  advance(p);
+  const exhaustive = wildcard || (typeof subject === "boolean" && covered.has(true) && covered.has(false));
+  if (!exhaustive || chosen === undefined) {
+    return err({
+      what: "the cases of 'match' do not cover every value of the matched value",
+      where: "parse.ts: matchExpression",
+      why: "A match must have a case for every value, and an integer is covered only by '_', while a boolean is covered by 'true' and 'false' or by '_'.",
+      how: "Add a 'case _ => value;' or, for a boolean, add the missing 'case true' or 'case false'.",
+    });
+  }
+  return ok(chosen);
 }
 
 // Writes are not performed while skipping, or after a 'break' in the current or an enclosing loop has run.

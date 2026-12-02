@@ -663,3 +663,14 @@ test("interpretTuff returns an error with what, where, why and how for unsupport
   expect(result.error.why.length).toBeGreaterThan(0);
   expect(result.error.how.length).toBeGreaterThan(0);
 });
+
+test("interpretTuff takes the first matching case of a match expression", () => {
+  expect(interpretTuff("let x = match (true) { case true => 1; case false => 2; }; x")).toEqual({ ok: true, value: 1 });
+});
+
+test("interpretTuff returns an error when a match does not cover every value", () => {
+  const result = interpretTuff("match (1) { case 1 => 2; }");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("do not cover every value");
+});

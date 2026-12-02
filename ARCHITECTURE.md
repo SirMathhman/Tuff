@@ -10,6 +10,7 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 - **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
 - **Operators**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit, assigning nothing when skipped. `<`, `<=`, `>`, `>=` take integers, `==`, `!=` take one kind, and no chaining.
 - **If**: an expression needs a boolean `c`, a required `else` and one kind for both branches; a statement has one-statement branches and an optional `else`.
+- **Match**: `match (v) { case p => expr; ... }` takes the first case whose pattern (integer, `true`, `false` or `_`) equals `v`; cases must share one kind and cover every value, else it is a parse error.
 - **Loop**: `loop { body }` yields its `break value;`; breaks share a kind, and a bare or outside break is an error.
 - **While**: `while (c) statement` repeats while boolean `c` holds, with no value; `break;` ends it.
 - **Block statement**: `{ statements }` at statement start, ending in `;` or a nested block; no value. Other `{` is a block expression, e.g. `{ 2 + 3 } * 4`.
