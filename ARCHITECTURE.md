@@ -32,7 +32,7 @@ Within a stage, each statement and expression module reaches the other through e
 
 ## Potential Problems
 
-- **Reference lifetime**: references are safe only while they target a visible name. A call may not return a reference, or a struct holding one, into its own scope.
+- **Reference lifetime**: references are safe only while they target a visible name. A call may not return a reference into its own scope, and a struct never holds one.
 - **Checked order**: syntax, then type, then value errors. The checker must mirror the evaluator's scopes, and its duplicate arity and name checks must agree with the evaluator's.
 - **Shared step budget**: loops, whiles, calls and array element copies share 100,000 steps.
 - **Mixed kinds**: mixing kinds in one array, if or loop is a static error; a value of unknown kind waits for run time.
@@ -70,7 +70,6 @@ Controls still required:
 - Split index.test.ts by feature, so the test file stays small.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether a Bool reference should be rejected when taken, and whether references may point at other references.
-- Refuse struct fields that hold references in declarations, literals and call results, since a field must not outlive its target.
 - Range-check the untyped integers of a bare 'this' statically, as a typed binding is checked, rather than at run time.
 
 ## Performance

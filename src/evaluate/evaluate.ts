@@ -91,7 +91,7 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
         return evaluateExpr(e, node.block.result);
       });
     case "if":
-      return checkedNode(e, node, ifExpression(e, node.condition, node.then, node.otherwise));
+      return checkedNode(e, node, ifExpression(e, node.condition, node.then, node.otherwise, (branchNode) => evaluateExpr(e, branchNode)));
     case "match":
       return checkedNode(e, node, matchExpression(e, node.subject, node.cases));
     case "loop":
@@ -167,7 +167,8 @@ function logical(e: Evaluator, operator: "&&" | "||", leftNode: Expr, rightNode:
 }
 
 // The taken branch is performed; the other is checked and skipped. Both must produce one kind.
-function ifExpression(e: Evaluator, conditionNode: Expr, thenNode: Expr, elseNode: Expr): Result<Operand, ProjectError> {
+// The branches are evaluated by 'branch', so an if yields an integer or boolean through evaluateExpr, or any value through argumentValue.
+function ifExpression<T extends Value>(e: Evaluator, conditionNode: Expr, thenNode: Expr, elseNode: Expr, branch: (node: Expr) => Result<T, ProjectError>): Result<T, ProjectError> {
   const condition = evaluateExpr(e, conditionNode);
   if (!condition.ok) return condition;
   const taken = condition.value;
@@ -180,9 +181,9 @@ function ifExpression(e: Evaluator, conditionNode: Expr, thenNode: Expr, elseNod
       how: "Use a boolean condition, such as a comparison or a boolean variable.",
     });
   }
-  const thenBranch = withSkipping(e, !taken, () => evaluateExpr(e, thenNode));
+  const thenBranch = withSkipping(e, !taken, () => branch(thenNode));
   if (!thenBranch.ok) return thenBranch;
-  const elseBranch = withSkipping(e, taken, () => evaluateExpr(e, elseNode));
+  const elseBranch = withSkipping(e, taken, () => branch(elseNode));
   if (!elseBranch.ok) return elseBranch;
   if (typeof thenBranch.value !== typeof elseBranch.value) {
     return err({
@@ -433,6 +434,7 @@ function structValueOf(e: Evaluator, node: ValueNode): Result<Value, ProjectErro
   if (node.kind === "field") return readField(e, node.name, node.fields);
   if (node.kind === "structLiteral") return buildStruct(e, node.name, node.fields);
   if (node.kind === "this") return thisValue(e, node);
+  if (node.kind === "if") return ifExpression(e, node.condition, node.then, node.otherwise, (branchNode) => argumentValue(e, branchNode));
   if (node.kind === "call") {
     const called = e.rules.call(e, node.name, node.args);
     if (!called.ok) return called;

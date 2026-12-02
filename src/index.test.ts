@@ -240,6 +240,28 @@ test('interpretTuff("fn Foo() : Foo => { let x = 100; this } Foo().x") => 100', 
   expect(interpretTuff("fn Foo() : Foo => { let x = 100; this } Foo().x")).toEqual({ ok: true, value: 100 });
 });
 
+test("interpretTuff rejects a struct field that holds a reference, when a function returns the struct", () => {
+  const result = interpretTuff("struct S { f : *I32 } fn mk() : S => { let y = 1; S { f : &y } }; let s = mk(); 3");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
+test("interpretTuff rejects a struct field that holds a reference, when a literal builds the struct", () => {
+  const result = interpretTuff("struct S { f : *I32 } let x = 1; let s = S { f : &x }; 5");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
+test("interpretTuff rejects reading a parameter as a field of 'this'", () => {
+  const result = interpretTuff("fn Foo(a : I32) : Foo => { this } Foo(1).a");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("has no field");
+});
+
 test("interpretTuff assigns a whole struct from a literal", () => {
   expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
 });

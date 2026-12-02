@@ -19,14 +19,18 @@ export type Binding = { readonly type: Typed; readonly defaulted: boolean };
 // declaration does not write one. The return type is undefined when it cannot be known statically.
 export type FnSig = { readonly params: readonly Ty[]; returnType: Typed };
 
+// A function whose body is being checked. When its return type names it, the struct is the one its first 'this' builds,
+// and every later 'this' in the body must have the same fields.
+export type FnFrame = { readonly name: string; readonly namesItself: boolean; struct: StructType | undefined };
+
 export type Checker = {
   readonly scopes: Map<string, Binding>[];
   // The functions declared in each scope, in step with scopes.
   readonly fnScopes: Map<string, FnSig>[];
   // The struct declarations in each scope, in step with scopes.
   readonly structScopes: Map<string, StructType>[];
-  // The names of the functions whose bodies are being checked, innermost last. A bare 'this' names its struct after the last.
-  readonly fnNames: string[];
+  // The functions whose bodies are being checked, innermost last. A bare 'this' belongs to the last one.
+  readonly fnFrames: FnFrame[];
   readonly types: TypeMap;
   // The values that flow out of each enclosing loop or while, so a loop's type is the join of its breaks.
   readonly loops: Branch[][];

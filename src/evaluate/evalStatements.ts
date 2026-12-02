@@ -79,7 +79,7 @@ export function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Exp
 // The value of an argument or a function body. A variable is read as it is, so a reference variable passes on its reference.
 export function argumentValue(e: Evaluator, node: ValueNode): Result<Value, ProjectError> {
   if (node.kind === "array") return e.rules.array(e, node);
-  if (isStructNode(node)) return e.rules.struct(e, node);
+  if (isStructNode(node) || node.kind === "if") return e.rules.struct(e, node);
   if (node.kind === "reference") return reference(e, node);
   if (node.kind === "call") return e.rules.call(e, node.name, node.args);
   if (node.kind === "block") {

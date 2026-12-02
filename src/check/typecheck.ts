@@ -5,7 +5,7 @@
 import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
-import { holdsReference, isArrayType, isRefType, type StructField, type StructType, type TypeName } from "../shared/types";
+import { holdsReference, isArrayType, isRefType, sameTy, type StructField, type StructType, type TypeName } from "../shared/types";
 import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type Typed } from "./typeState";
 import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkStatements, checkStructLiteral, walkFieldTypes } from "./typeStatements";
 
@@ -15,7 +15,7 @@ const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 
 // Checks the whole program and returns the types the evaluator needs, or the first static type error.
 export function checkProgram(program: ValueBlock): Result<TypeMap, ProjectError> {
-  const c: Checker = { scopes: [new Map()], fnScopes: [new Map()], structScopes: [new Map()], fnNames: [], types: new Map(), loops: [], rules: { expr: checkExpr } };
+  const c: Checker = { scopes: [new Map()], fnScopes: [new Map()], structScopes: [new Map()], fnFrames: [], types: new Map(), loops: [], rules: { expr: checkExpr } };
   const statements = checkStatements(c, program.statements);
   if (!statements.ok) return statements;
   const result = checkExpr(c, program.result);
@@ -119,8 +119,8 @@ function checkIndexRead(c: Checker, name: string, indexes: readonly Expr[]): Res
 // A bare 'this' is a struct of the bindings declared in its own block, named after the function it is in. Each binding is
 // a field, an untyped integer is an I32, and a reference binding is refused, since a struct could outlive its target.
 function checkThis(c: Checker, node: Expr): Result<Typed, ProjectError> {
-  const fnName = c.fnNames[c.fnNames.length - 1];
-  if (fnName === undefined) {
+  const frame = c.fnFrames[c.fnFrames.length - 1];
+  if (frame === undefined) {
     return err({
       code: "name",
       what: "'this' is used outside a function",
@@ -136,9 +136,31 @@ function checkThis(c: Checker, node: Expr): Result<Typed, ProjectError> {
     }
     fields.push({ name, type: binding.type ?? "I32", mutable: false });
   }
-  const type: StructType = { struct: fnName, fields };
-  c.types.set(node, type);
-  return ok(type);
+  if (!frame.namesItself) {
+    const type: StructType = { struct: frame.name, fields };
+    c.types.set(node, type);
+    return ok(type);
+  }
+  // A function that returns its own name has one struct, so each 'this' in its body must have the first one's fields.
+  if (frame.struct === undefined) {
+    frame.struct = { struct: frame.name, fields };
+  } else if (!sameFields(frame.struct.fields, fields)) {
+    return typeError(
+      `'this' in ${JSON.stringify(frame.name)} has different fields from an earlier 'this' in the same function`,
+      "A function that returns its own name returns one struct, so every 'this' in its body builds the same fields.",
+      "Give each 'this' in the body the same bindings in its block.",
+    );
+  }
+  c.types.set(node, frame.struct);
+  return ok(frame.struct);
+}
+
+// Whether two lists of struct fields have the same names and types, in the same order.
+function sameFields(a: readonly StructField[], b: readonly StructField[]): boolean {
+  return a.length === b.length && a.every((field, index) => {
+    const other = b[index];
+    return other !== undefined && field.name === other.name && sameTy(field.type, other.type);
+  });
 }
 
 // A variable read must name a binding in scope, so an unknown name is reported before the program runs.

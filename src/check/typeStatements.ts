@@ -4,7 +4,7 @@ import { walkFields } from "../shared/fields";
 import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isNamedType, isRefType, isStructType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
 import { checkStructDecl } from "./typeStructs";
-import { bindFn, bindName, inScope, joinBranches, kindMismatch, lookup, lookupBinding, lookupFn, resolveTy, lookupStruct, typeError, type Branch, type Checker, type FnSig, type Typed } from "./typeState";
+import { bindFn, bindName, inScope, joinBranches, kindMismatch, lookup, lookupBinding, lookupFn, resolveTy, lookupStruct, typeError, type Branch, type Checker, type FnFrame, type FnSig, type Typed } from "./typeState";
 
 // The type of '&x' or '&mut x': a reference to a variable of scalar type. A reference to anything else is untyped here.
 function referenceType(c: Checker, node: ReferenceNode): Typed {
@@ -249,12 +249,23 @@ function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<v
   }
   const sig: FnSig = { params, returnType: annotation };
   bindFn(c, statement.name, sig);
-  c.fnNames.push(statement.name);
-  const body = inScope(c, (): Result<Typed, ProjectError> => {
-    statement.params.forEach((param, index) => bindName(c, param.name, params[index]));
-    return checkArgument(c, statement.body);
-  });
-  c.fnNames.pop();
+  const frame: FnFrame = { name: statement.name, namesItself, struct: undefined };
+  const checkBody = (): Result<Typed, ProjectError> => {
+    c.fnFrames.push(frame);
+    const result = inScope(c, (): Result<Typed, ProjectError> => {
+      statement.params.forEach((param, index) => bindName(c, param.name, params[index]));
+      return checkArgument(c, statement.body);
+    });
+    c.fnFrames.pop();
+    return result;
+  };
+  let body = checkBody();
+  // A body that returns its own struct is checked again once its 'this' has fixed that struct, so that the recursive calls
+  // in it, which were untyped the first time, have the struct as their type.
+  if (namesItself && body.ok && body.value === undefined && frame.struct !== undefined) {
+    sig.returnType = frame.struct;
+    body = checkBody();
+  }
   if (!body.ok) return body;
   if (namesItself) {
     if (body.value === undefined || !isStructType(body.value) || body.value.struct !== statement.name) {
