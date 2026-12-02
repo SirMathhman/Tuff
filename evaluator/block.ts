@@ -21,6 +21,37 @@ function describeFound(token: Token | undefined): string {
 }
 
 /**
+ * Parses the value of a declaration or assignment and the semicolon that ends it.
+ * @param cursor The read position, at the first token of the value.
+ * @param parseExpression Parses the value.
+ * @param name The name being declared or assigned, for error messages.
+ * @param fix How to end the statement, for the error message when the semicolon is missing.
+ * @returns Ok with the value, or Err describing the failure.
+ */
+function valueAndSemicolon(
+  cursor: Cursor,
+  parseExpression: ParseExpression,
+  name: string,
+  fix: string,
+): Result<number, TuffError> {
+  const value = parseExpression(cursor);
+  if (!value.ok) return value;
+
+  const semicolon = cursor.tokens[cursor.index];
+
+  if (semicolon?.kind !== "semicolon") {
+    return invalidSource(
+      semicolon?.position ?? cursor.sourceLength,
+      `Expected ";" after the value of "${name}".`,
+      fix,
+    );
+  }
+
+  cursor.index++;
+  return value;
+}
+
+/**
  * Parses one let declaration, with an optional `mut`, and binds its name in the scope.
  * @param cursor The read position, at the let keyword.
  * @param scope The scope that receives the name.
@@ -61,20 +92,14 @@ function declaration(cursor: Cursor, scope: Scope, parseExpression: ParseExpress
   }
 
   cursor.index++;
-  const value = parseExpression(cursor);
+  const value = valueAndSemicolon(
+    cursor,
+    parseExpression,
+    nameToken.name,
+    `End the declaration with ";", such as let ${nameToken.name} = 1;.`,
+  );
   if (!value.ok) return value;
 
-  const semicolon = cursor.tokens[cursor.index];
-
-  if (semicolon?.kind !== "semicolon") {
-    return invalidSource(
-      semicolon?.position ?? cursor.sourceLength,
-      `Expected ";" after the value of "${nameToken.name}".`,
-      `End the declaration with ";", such as let ${nameToken.name} = 1;.`,
-    );
-  }
-
-  cursor.index++;
   scope.set(nameToken.name, { value: value.value, mutable });
   return { ok: true, value: null };
 }
@@ -106,20 +131,14 @@ function assignment(cursor: Cursor, nameToken: IdentifierToken, parseExpression:
   }
 
   cursor.index += 2;
-  const value = parseExpression(cursor);
+  const value = valueAndSemicolon(
+    cursor,
+    parseExpression,
+    nameToken.name,
+    `End the assignment with ";", such as ${nameToken.name} = 1;.`,
+  );
   if (!value.ok) return value;
 
-  const semicolon = cursor.tokens[cursor.index];
-
-  if (semicolon?.kind !== "semicolon") {
-    return invalidSource(
-      semicolon?.position ?? cursor.sourceLength,
-      `Expected ";" after the value assigned to "${nameToken.name}".`,
-      `End the assignment with ";", such as ${nameToken.name} = 1;.`,
-    );
-  }
-
-  cursor.index++;
   binding.value = value.value;
   return { ok: true, value: null };
 }

@@ -8,9 +8,10 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Source**: Tuff program text, always an untrusted string.
 - **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block.
-- **Block**: a braced group holding zero or more `let` declarations followed by one final expression, which gives the block its value.
-- **Program**: the whole source. It has the shape of a block without braces: zero or more `let` declarations, then a final expression that gives the program its value.
-- **Scope**: the names declared by one block. A nested block sees the names of enclosing blocks and may shadow them.
+- **Statement**: either a `let` declaration, which binds a name, or an assignment `name = ...;`, which changes a `let mut` binding.
+- **Block**: a braced group holding zero or more statements followed by one final expression, which gives the block its value.
+- **Program**: the whole source. It has the shape of a block without braces: zero or more statements, then a final expression that gives the program its value.
+- **Scope**: the bindings declared by one block. A nested block sees the names of enclosing blocks and may shadow them. An assignment updates the innermost binding of its name.
 - **Interpreter**: the pure function from source to an outcome. It performs no I/O.
 - **Outcome**: a `Result` whose success value is an exit code and whose failure value is a structured error.
 - **Exit code**: a safe integer (`Number.isSafeInteger`) result of a program. Negative values are allowed. Mapping to the operating system's status range is the CLI's job, not the interpreter's.
@@ -22,8 +23,8 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - Every structured error has all four parts (kind, position, message, fix), and its message names the context, such as the offending token or operands.
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
-- A name is bound once per block and must be declared before it is used. Only a `let mut` name can be assigned with `name = ...;`.
-- A block or the whole program is zero or more `let` declarations followed by a final expression. A body without a final expression is an error.
+- A name is bound once per block and must be declared before it is used. Only a `let mut` binding can be assigned with `name = ...;`. Assigning to a plain `let` name, or to an undeclared name, is an error.
+- A block or the whole program is zero or more statements followed by a final expression. A body without a final expression is an error.
 - The core has no dependency on Bun, the filesystem, or the process environment.
 
 ## Structure
@@ -31,8 +32,8 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 The layers form a strict, acyclic dependency direction:
 
 - `core/`: types (`Result`, error union) and the pure constructors that build them. Imports nothing from the project.
-- `lexer/`: turns source text into tokens, including names, `let`, `=` and `;`. Depends on `core/`. A parser that builds an AST is not written yet.
-- `evaluator/`: evaluates tokens to an exit code in a single pass, tracking a stack of block scopes as it goes. `evaluate.ts` parses expressions, `block.ts` parses blocks and the program with their `let` declarations, and `cursor.ts` holds the shared read position and scopes. `block.ts` receives the expression parser as a parameter, so the files stay acyclic. Depends on `core/` and the lexer's token types. There is no AST.
+- `lexer/`: turns source text into tokens, including names, `let`, `mut`, `=` and `;`. Depends on `core/`. A parser that builds an AST is not written yet.
+- `evaluator/`: evaluates tokens to an exit code in a single pass, tracking a stack of block scopes as it goes. `evaluate.ts` parses expressions, `block.ts` parses blocks and the program as statements (`let` declarations and assignments), and `cursor.ts` holds the shared read position, scopes, and bindings. `block.ts` receives the expression parser as a parameter, so the files stay acyclic. Depends on `core/` and the lexer's token types. There is no AST.
 - `interpreter.ts`: composes lexer and evaluator into `interpretTuff(source: string): Result<number, TuffError>`, where the success value is an exit code.
 - `index.ts`: package entry point that re-exports the interpreter. No CLI exists yet; a future `cli/` would map results to process exit codes and stderr output.
 
@@ -45,6 +46,7 @@ Tests live beside the module they cover, such as `lexer/tokenize.test.ts`. Inter
 - Expression parsing in `evaluator/evaluate.ts` and block parsing in `evaluator/block.ts` call each other recursively. Group nesting, counting parentheses and braces together, is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
 - Names have no length limit, and error messages echo them, so one long name can produce a long message.
 - A block's scope is not popped when its parse fails. The failure ends the whole parse, so this is harmless today, but it must be fixed before any error recovery is added.
+- Evaluation happens while parsing, so an assignment takes effect as soon as it is read. Once conditionals or loops exist, an assignment in a branch that is not taken would still run. The AST work in Future Work must land before control flow.
 
 ## Security Concerns
 
@@ -61,7 +63,7 @@ Tests live beside the module they cover, such as `lexer/tokenize.test.ts`. Inter
 - Give grouping a single token kind that records its opener and closer, so each grouping rule is written once.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Add a dependency-direction check so the layer rules above are verified automatically.
-- Enforce the directory limit (at most 10 files and 10 subdirectories per folder) in the lint configuration.
+- Enforce the directory limit (at most 10 files and 10 subdirectories per folder) with a check outside ESLint, since ESLint has no directory rule.
 - Make integer division exact for every safe integer, using a method that does not depend on floating-point rounding.
 
 ## Performance

@@ -131,3 +131,10 @@ test("interpretTuff assigns to let mut names, including from an inner block", ()
   expect(interpretTuff("x = 1; x").ok).toBe(false);
   expect(interpretTuff("let mut x = 0; x = 1 x").ok).toBe(false);
 });
+
+test("interpretTuff assigns the innermost binding of a name", () => {
+  expect(interpretTuff("let x = 0; { let mut x = 1; x = 2; x }")).toEqual({ ok: true, value: 2 });
+  expect(interpretTuff("let mut x = 0; { let x = 5; x = 1; x }").ok).toBe(false);
+  expect(interpretTuff("let mut x = 0; x = 1;").ok).toBe(false);
+  expect(interpretTuff("let mut = 1; 1").ok).toBe(false);
+});
