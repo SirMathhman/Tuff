@@ -7,7 +7,11 @@ export default tseslint.config(
     rules: {
       "max-lines": ["warn", { max: 300 }],
       "max-lines-per-function": ["warn", { max: 50 }],
-      "no-restricted-syntax": ["error", { selector: "ThrowStatement", message: "Return an Err instead of throwing." }],
+      "no-restricted-syntax": [
+        "error",
+        { selector: "ThrowStatement", message: "Return an Err instead of throwing." },
+        { selector: "TSTypeLiteral", message: "Declare an interface instead of an object type literal." },
+      ],
     },
   },
 );

@@ -1,18 +1,43 @@
 /** A successful outcome. */
-export type Ok<T> = { ok: true; value: T };
+export interface Ok<T> {
+  ok: true;
+  value: T;
+}
 /** A failed outcome. */
-export type Err<E> = { ok: false; error: E };
+export interface Err<E> {
+  ok: false;
+  error: E;
+}
 /** Either a successful value or a failure. */
 export type Result<T, E> = Ok<T> | Err<E>;
 
+/** A position in the source with a message. */
+export interface SourceError {
+  position: number;
+  message: string;
+}
+/** Source text that is not a valid Tuff expression. */
+export interface InvalidSourceError extends SourceError {
+  kind: "invalid-source";
+}
+/** A division whose divisor is zero. */
+export interface DivisionByZeroError extends SourceError {
+  kind: "division-by-zero";
+}
 /** A structured interpretation failure. */
-export type TuffError =
-  | { kind: "invalid-source"; position: number; message: string }
-  | { kind: "division-by-zero"; position: number; message: string };
+export type TuffError = InvalidSourceError | DivisionByZeroError;
 
-type Token =
-  | { kind: "number"; value: number; position: number }
-  | { kind: "op"; op: "+" | "-" | "*" | "/"; position: number };
+interface NumberToken {
+  kind: "number";
+  value: number;
+  position: number;
+}
+interface OpToken {
+  kind: "op";
+  op: "+" | "-" | "*" | "/";
+  position: number;
+}
+type Token = NumberToken | OpToken;
 
 function invalid(position: number, message: string): Err<TuffError> {
   return { ok: false, error: { kind: "invalid-source", position, message } };
