@@ -3,7 +3,55 @@ import { err, ok, type Result } from "./result.ts";
 import { isArrayValue, isReference, type ArrayValue, type Element, type Value } from "./scope.ts";
 
 // The value of an expression: an integer or a boolean. References are never expression values.
-export type Operand = number | boolean;
+// An integer is a number, or a BigInt when it lies beyond the safe range (only 64-bit literals reach it).
+export type Operand = number | bigint | boolean;
+export type Integer = number | bigint;
+
+// The literal suffixes and the range each one allows. Unsigned suffixes start at 0.
+const SUFFIX_RANGES: Readonly<Record<string, readonly [bigint, bigint]>> = {
+  U8: [0n, 2n ** 8n - 1n],
+  U16: [0n, 2n ** 16n - 1n],
+  U32: [0n, 2n ** 32n - 1n],
+  U64: [0n, 2n ** 64n - 1n],
+  I8: [-(2n ** 7n), 2n ** 7n - 1n],
+  I16: [-(2n ** 15n), 2n ** 15n - 1n],
+  I32: [-(2n ** 31n), 2n ** 31n - 1n],
+  I64: [-(2n ** 63n), 2n ** 63n - 1n],
+};
+
+// Digits followed by a suffix, with no space between them.
+export const SUFFIXED_INTEGER = /^(\d+)(U8|U16|U32|U64|I8|I16|I32|I64)$/;
+
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
+// The value of a suffixed literal, optionally negated, checked against its suffix range. The value is a number
+// when it is safe, and a BigInt otherwise.
+export function suffixedInteger(digits: string, suffix: string, negative: boolean): Result<Integer, ProjectError> {
+  const range = SUFFIX_RANGES[suffix];
+  const text = `${negative ? "-" : ""}${digits}`;
+  const value = negative ? -BigInt(digits) : BigInt(digits);
+  if (range === undefined || value < range[0] || value > range[1]) {
+    return err({
+      what: `integer ${text} does not fit in ${suffix}`,
+      where: "operations.ts: suffixedInteger",
+      why: `A ${suffix} literal must be between ${range?.[0]} and ${range?.[1]}, so this value cannot be stored in ${suffix}.`,
+      how: `Use a value within the range of ${suffix}, or change the suffix.`,
+    });
+  }
+  if (value >= -MAX_SAFE && value <= MAX_SAFE) return ok(Number(value) + 0);
+  return ok(value);
+}
+
+// A BigInt result must stay in the 64-bit range of the suffixes U64 and I64, from -2^63 up to 2^64-1.
+export function checkedBigInteger(value: bigint): Result<bigint, ProjectError> {
+  if (value >= -(2n ** 63n) && value <= 2n ** 64n - 1n) return ok(value);
+  return err({
+    what: `integer ${value} is outside the 64-bit range`,
+    where: "operations.ts: checkedBigInteger",
+    why: "A 64-bit integer lies between -2^63 and 2^64-1, so a larger result would have no 64-bit value.",
+    how: "Use smaller 64-bit values or fewer multiplications so every intermediate result stays in range.",
+  });
+}
 
 // Integers outside the safe range would lose precision or become Infinity, so they are errors.
 export function checkedInteger(value: number): Result<number, ProjectError> {
@@ -19,8 +67,8 @@ export function checkedInteger(value: number): Result<number, ProjectError> {
 
 // Integers outside the safe range would lose precision or become Infinity, so they are errors.
 // Arithmetic takes integers only; a boolean operand is an error naming the operator.
-export function requireInteger(value: Operand, operator: string): Result<number, ProjectError> {
-  if (typeof value === "number") return ok(value);
+export function requireInteger(value: Operand, operator: string): Result<Integer, ProjectError> {
+  if (typeof value === "number" || typeof value === "bigint") return ok(value);
   return err({
     what: `cannot apply '${operator}' to the boolean ${value}`,
     where: "operations.ts: requireInteger",
@@ -36,11 +84,19 @@ export function integerOperands(
   left: Operand,
   right: Operand,
   operator: string,
-): Result<[number, number], ProjectError> {
+): Result<[Integer, Integer], ProjectError> {
   const a = requireInteger(left, operator);
   if (!a.ok) return a;
   const b = requireInteger(right, operator);
   if (!b.ok) return b;
+  if (typeof a.value !== typeof b.value) {
+    return err({
+      what: `cannot apply '${operator}' to a plain integer and a 64-bit integer`,
+      where: "operations.ts: integerOperands",
+      why: "A plain integer and a 64-bit integer are different kinds, so they cannot be combined in one operation.",
+      how: "Use two plain integers or two 64-bit integers in the operation.",
+    });
+  }
   return ok([a.value, b.value]);
 }
 
@@ -78,17 +134,47 @@ export function compare(a: Operand, b: Operand, operator: string): Result<boolea
   return ok(x >= y);
 }
 
+// Unary '-'. A 64-bit integer is checked against its own range.
+export function negate(value: Integer): Result<Integer, ProjectError> {
+  return typeof value === "bigint" ? checkedBigInteger(-value) : checkedInteger(-value);
+}
+
+// A plain integer and a 64-bit integer cannot be combined; the operands are checked by integerOperands first.
+function mixedKinds(operator: string): Result<never, ProjectError> {
+  return err({
+    what: `cannot apply '${operator}' to a plain integer and a 64-bit integer`,
+    where: "operations.ts: mixedKinds",
+    why: "A plain integer and a 64-bit integer are different kinds, so they cannot be combined in one operation.",
+    how: "Use two plain integers or two 64-bit integers in the operation.",
+  });
+}
+
+function divisionByZero(a: Integer, operator: string): Result<never, ProjectError> {
+  return err({
+    what: `division by zero in '${operator}' with ${a} ${operator} 0`,
+    where: "operations.ts: multiplicative",
+    why: "A quotient or remainder by zero has no value, so the result would be undefined.",
+    how: "Make the right-hand operand non-zero.",
+  });
+}
+
+// '+' and '-' on two plain integers, or two 64-bit integers.
+export function additive(a: Integer, b: Integer, operator: string): Result<Integer, ProjectError> {
+  if (typeof a === "bigint" && typeof b === "bigint") return checkedBigInteger(operator === "+" ? a + b : a - b);
+  if (typeof a === "number" && typeof b === "number") return checkedInteger(operator === "+" ? a + b : a - b);
+  return mixedKinds(operator);
+}
+
 // '*', '/' and '%'. Division truncates toward zero and '%' takes the sign of the dividend.
-export function multiplicative(a: number, b: number, operator: string): Result<number, ProjectError> {
-  if (operator === "*") return checkedInteger(a * b);
-  if (b === 0) {
-    return err({
-      what: `division by zero in '${operator}' with ${a} ${operator} 0`,
-      where: "operations.ts: multiplicative",
-      why: "A quotient or remainder by zero has no value, so the result would be undefined.",
-      how: "Make the right-hand operand non-zero.",
-    });
+export function multiplicative(a: Integer, b: Integer, operator: string): Result<Integer, ProjectError> {
+  if (typeof a === "bigint" && typeof b === "bigint") {
+    if (operator === "*") return checkedBigInteger(a * b);
+    if (b === 0n) return divisionByZero(a, operator);
+    return checkedBigInteger(operator === "%" ? a % b : a / b);
   }
+  if (typeof a !== "number" || typeof b !== "number") return mixedKinds(operator);
+  if (operator === "*") return checkedInteger(a * b);
+  if (b === 0) return divisionByZero(a, operator);
   // The remainder of safe integers is exact, so (a - remainder) / b is an exact quotient.
   const remainder = a % b;
   if (operator === "%") return checkedInteger(remainder);
@@ -215,10 +301,12 @@ export function sameShape(a: Element, b: Element): boolean {
 export function requireIndex(index: Operand, name: string): Result<number, ProjectError> {
   if (typeof index !== "number") {
     return err({
-      what: `index of ${JSON.stringify(name)} is the boolean ${index}, not an integer`,
+      what: typeof index === "bigint"
+        ? `index of ${JSON.stringify(name)} is the 64-bit integer ${index}, not a plain integer`
+        : `index of ${JSON.stringify(name)} is the boolean ${index}, not an integer`,
       where: "operations.ts: requireIndex",
-      why: "An array is indexed by integers, and a boolean cannot select an element.",
-      how: "Use an integer index, such as a[0].",
+      why: "An array is indexed by plain integers, and a boolean or a 64-bit integer cannot select an element.",
+      how: "Use a plain integer index, such as a[0].",
     });
   }
   return ok(index);
@@ -246,5 +334,6 @@ export const kindOf = (element: Element): string => (isArrayValue(element) ? "ar
 export const kindName = (value: Value | Element): string => {
   if (isArrayValue(value)) return "an array";
   if (isReference(value)) return "a reference";
+  if (typeof value === "bigint") return "a 64-bit integer";
   return typeof value === "number" ? "an integer" : "a boolean";
 };

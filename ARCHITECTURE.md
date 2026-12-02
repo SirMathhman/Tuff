@@ -4,7 +4,7 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 ## Definitions
 
-- **Integer**: digits, optionally followed by `U8` with no space. The suffix limits the value to 0..255 and adds no kind; `case` patterns reject it.
+- **Integer**: digits, optionally followed by `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64` with no space. A suffix limits the value to its range, including a leading minus, and adds no kind. A 64-bit value beyond 2^53-1 is a BigInt, which mixes with no plain integer.
 - **Binding**: a name, a `mutable` flag and a fixed kind (integer, boolean, reference or array); only `let mut` bindings are assignable. `true` and `false` are 1 and 0 as results.
 - **Array**: `[a, b]` has a static size, one element kind and may nest; only literals create one; `a[i]` reads or writes a checked element.
 - **Reference**: names a variable and reads its latest value; `&mut` permits `*y = expr;`, `&` reads only; only integers are targets.
@@ -50,7 +50,7 @@ Source text is untrusted input from any caller, including text a model generated
 Controls in place:
 
 - A nesting depth limit of 256 factors, blocks, array literals and if-statement chains, reported as a ProjectError.
-- Checked integer arithmetic: any result outside the safe integer range is a ProjectError.
+- Checked integer arithmetic: a plain result outside the safe integer range, or a BigInt result outside the 64-bit range, is a ProjectError.
 - Array indexes checked against the static length, reported as a ProjectError.
 - A step budget of 100,000 passes shared by every loop and while in the program, nested or sequential, reported as a ProjectError.
 
@@ -65,7 +65,7 @@ Controls still required:
 - Allow expression statements.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether references may point at booleans or at other references, both of which are rejected today.
-- Decide whether `U8` should become its own kind, so values carry their width, rather than only a range check on literals.
+- Decide whether suffixed integers should become their own kinds, so values carry their width, rather than only a range check on literals.
 - Move the value types in scope.ts into a values module, and the array updates in operations.ts into an arrays module.
 - Make ast.ts depend on the values module rather than on operations.
 - Replace free-text `where` and `what` fields with structured error codes, so tests and callers can match errors without parsing text.

@@ -119,11 +119,13 @@ export function assignThrough(e: Evaluator, name: string, value: Element): Resul
       how: `Declare the reference as 'let ${name} = &mut <variable>;' if it must write.`,
     });
   }
-  if (typeof value !== "number") {
+  const target = pointer.scope.bindings.get(pointer.name)?.value;
+  const plainOrWide = typeof value === "number" || typeof value === "bigint";
+  if (!plainOrWide || (typeof value !== typeof target && (typeof value === "bigint" || typeof target === "bigint"))) {
     return err({
       what: `cannot assign ${kindName(value)} through reference ${JSON.stringify(name)}`,
       where: "evalStatements.ts: assignThrough",
-      why: "A reference points at an integer variable, so only an integer can be stored through it.",
+      why: "A reference points at an integer variable, so only an integer of the same kind as that variable can be stored through it.",
       how: "Assign an integer through the reference, or assign the value to a variable of its own kind directly.",
     });
   }

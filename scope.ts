@@ -10,12 +10,12 @@ export type Reference = {
 };
 
 // An element of a statically sized array: an integer, a boolean or a nested array.
-export type Element = number | boolean | readonly Element[];
+export type Element = number | bigint | boolean | readonly Element[];
 
 // An array held by a binding. Arrays are created only by literals and are never copied as values.
 export type ArrayValue = readonly Element[];
 
-export type Value = number | boolean | Reference | ArrayValue;
+export type Value = number | bigint | boolean | Reference | ArrayValue;
 
 export const isReference = (value: Value): value is Reference => typeof value === "object" && !Array.isArray(value);
 

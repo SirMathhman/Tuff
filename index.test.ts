@@ -17,6 +17,39 @@ test('interpretTuff("0U8") => 0', () => {
   expect(interpretTuff("0U8")).toEqual({ ok: true, value: 0 });
 });
 
+test('interpretTuff("-128I8") => -128', () => {
+  expect(interpretTuff("-128I8")).toEqual({ ok: true, value: -128 });
+});
+
+test("interpretTuff returns an error when a signed literal exceeds its suffix range", () => {
+  const result = interpretTuff("128I8");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("does not fit in I8");
+});
+
+test("interpretTuff returns an error when a negated unsigned literal is below its range", () => {
+  const result = interpretTuff("-1U8");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("does not fit in U8");
+});
+
+test('interpretTuff("18446744073709551615U64") => 18446744073709551615n', () => {
+  expect(interpretTuff("18446744073709551615U64")).toEqual({ ok: true, value: 18446744073709551615n });
+});
+
+test("interpretTuff returns an error when a 64-bit integer is combined with a plain integer", () => {
+  const result = interpretTuff("18446744073709551615U64 + 1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("plain integer and a 64-bit integer");
+});
+
+test('interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }") => 10', () => {
+  expect(interpretTuff("match (1U8) { case 1U8 => 10; case _ => 0; }")).toEqual({ ok: true, value: 10 });
+});
+
 test("interpretTuff returns an error when a U8 suffix is separated from its integer", () => {
   expect(interpretTuff("1 U8").ok).toBe(false);
 });

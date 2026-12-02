@@ -1,9 +1,9 @@
 import type { ArrayNode, Expr, LoopBody, MatchCase, ValueBlock } from "./ast.ts";
 import type { ProjectError } from "./errors.ts";
+import { additive, negate } from "./operations.ts";
 import { chainExited, inScope, spendStep, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState.ts";
 import { runStatements } from "./evalStatements.ts";
 import {
-    checkedInteger,
     compare,
     integerOperands,
     kindName,
@@ -35,7 +35,7 @@ const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 // break (exit); a while has no value and its breaks carry none.
 // The state of one evaluation, passed to every rule.
 // Runs a program: its statements, then its final expression. A boolean result is 1 for true and 0 for false.
-export function evaluateProgram(program: ValueBlock): Result<number, ProjectError> {
+export function evaluateProgram(program: ValueBlock): Result<number | bigint, ProjectError> {
   const e: Evaluator = {
     scope: newScope(undefined),
     skipping: false,
@@ -47,7 +47,8 @@ export function evaluateProgram(program: ValueBlock): Result<number, ProjectErro
   if (!list.ok) return list;
   const result = evaluateExpr(e, program.result);
   if (!result.ok) return result;
-  return ok(Number(result.value));
+  if (typeof result.value === "boolean") return ok(result.value ? 1 : 0);
+  return ok(result.value);
 }
 
 // Runs an operand with the skipping flag set when its effects must not be performed; the flag is restored afterwards.
@@ -89,7 +90,7 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
 function unary(e: Evaluator, operator: "-" | "!", operandNode: Expr): Result<Operand, ProjectError> {
   const operand = evaluateExpr(e, operandNode);
   if (!operand.ok) return operand;
-  if (operator === "-") return andThen(requireInteger(operand.value, "-"), (n) => checkedInteger(-n));
+  if (operator === "-") return andThen(requireInteger(operand.value, "-"), negate);
   return map(requireBoolean(operand.value, "!"), (b) => !b);
 }
 
@@ -103,8 +104,7 @@ function binary(e: Evaluator, operator: string, leftNode: Expr, rightNode: Expr)
   const operands = integerOperands(left.value, right.value, operator);
   if (!operands.ok) return operands;
   const [a, b] = operands.value;
-  if (operator === "+") return checkedInteger(a + b);
-  if (operator === "-") return checkedInteger(a - b);
+  if (operator === "+" || operator === "-") return additive(a, b, operator);
   return multiplicative(a, b, operator);
 }
 
@@ -312,7 +312,7 @@ function indexRead(e: Evaluator, name: string, indexNodes: readonly Expr[]): Res
 }
 
 // Reads the integer that the reference variable NAME points at, at the time of reading.
-function dereference(e: Evaluator, name: string): Result<number, ProjectError> {
+function dereference(e: Evaluator, name: string): Result<number | bigint, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) return unknownVariable(name, "evaluate.ts: dereference");
   const pointer = found.binding.value;
@@ -325,7 +325,7 @@ function dereference(e: Evaluator, name: string): Result<number, ProjectError> {
     });
   }
   const referenced = pointer.scope.bindings.get(pointer.name)?.value;
-  if (typeof referenced !== "number") {
+  if (typeof referenced !== "number" && typeof referenced !== "bigint") {
     return err({
       what: `cannot dereference ${JSON.stringify(name)} into a reference`,
       where: "evaluate.ts: dereference",

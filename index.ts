@@ -5,7 +5,7 @@ import { parseProgram } from "./parse.ts";
 import { evaluateProgram } from "./evaluate.ts";
 
 // The public entry point: tokenize the source, parse the tokens into a tree, then evaluate the tree.
-export function interpretTuff(tuffSource: string): Result<number, ProjectError> {
+export function interpretTuff(tuffSource: string): Result<number | bigint, ProjectError> {
   const tokens = tokenize(tuffSource);
   const parsed = andThen(tokens, (list) => parseProgram(list));
   const result = andThen(parsed, (program) => evaluateProgram(program));

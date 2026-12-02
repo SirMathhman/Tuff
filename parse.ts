@@ -1,6 +1,6 @@
 import type { ArrayNode, Expr, LoopBody, MatchCase, ValueBlock } from "./ast.ts";
 import type { ProjectError } from "./errors.ts";
-import { checkedInteger, type Operand } from "./operations.ts";
+import { checkedInteger, SUFFIXED_INTEGER, suffixedInteger, type Operand } from "./operations.ts";
 import { advance, MAX_DEPTH, pairBrackets, type Parser, peek } from "./parseState.ts";
 import { indexOperand, statementList, valueBody } from "./parseStatements.ts";
 import { err, ok, type Result } from "./result.ts";
@@ -12,7 +12,7 @@ import { describeToken, isIdentifier } from "./tokenize.ts";
 //   comparison  := sum (('<' | '<=' | '>' | '>=' | '==' | '!=') sum)?
 //   sum         := term (('+' | '-') term)*
 //   term        := factor (('*' | '/' | '%') factor)*
-//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | IDENT index+ | INTEGER | INTEGER 'U8' | 'true' | 'false'
+//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | IDENT index+ | INTEGER | SUFFIXED | '-' SUFFIXED | 'true' | 'false'
 //           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody | 'match' matchBody
 //   matchBody := '(' expr ')' '{' ('case' pattern '=>' expr ';')* '}'
 //   pattern   := INTEGER | 'true' | 'false' | '_'   ('_' matches any value)
@@ -80,17 +80,11 @@ const unexpectedEnd = (): ProjectError => ({
   why: "The expression is incomplete: a value was expected after the last operator or opening bracket.",
   how: "Add an integer, a variable, '(' or '{' where the expression stops, or remove the trailing operator.",
 });
-// An integer literal: digits, optionally followed by the 'U8' suffix, which limits the value to 0..255.
+// An integer literal: digits, optionally followed by a suffix such as 'U8' or 'I64' that limits its range.
 function integerLiteral(token: string): Result<Operand, ProjectError> {
-  if (!token.endsWith("U8")) return checkedInteger(Number(token));
-  const value = Number(token.slice(0, -2));
-  if (value <= 255) return ok(value);
-  return err({
-    what: `integer ${value} does not fit in U8`,
-    where: "parse.ts: integerLiteral",
-    why: "A U8 literal must be between 0 and 255, so a larger value cannot be stored in one byte.",
-    how: "Use a value from 0 to 255 before the U8 suffix, or drop the suffix.",
-  });
+  const suffixed = SUFFIXED_INTEGER.exec(token);
+  if (suffixed === null) return checkedInteger(Number(token));
+  return suffixedInteger(suffixed[1] ?? "", suffixed[2] ?? "", false);
 }
 
 // Statements, then the final expression that gives the block its value. Shared by the program and blocks.
@@ -246,6 +240,15 @@ function factor(p: Parser): Result<Expr, ProjectError> {
 function factorBody(p: Parser): Result<Expr, ProjectError> {
   const token = advance(p);
   if (token === undefined) return err(unexpectedEnd());
+  // A minus directly before a suffixed literal is part of it, so its range check covers the sign: '-128I8' is valid.
+  const next = peek(p);
+  if (token === "-" && next !== undefined && SUFFIXED_INTEGER.test(next)) {
+    advance(p);
+    const suffixed = SUFFIXED_INTEGER.exec(next);
+    const literal = suffixedInteger(suffixed?.[1] ?? "", suffixed?.[2] ?? "", true);
+    if (!literal.ok) return literal;
+    return ok({ kind: "literal", value: literal.value });
+  }
   if (token === "-" || token === "!") {
     const operand = factor(p);
     if (!operand.ok) return operand;
@@ -282,7 +285,7 @@ function factorBody(p: Parser): Result<Expr, ProjectError> {
   if (token === "if") return ifExpression(p);
   if (token === "loop") return loopExpression(p);
   if (token === "match") return matchExpression(p);
-  if (/^\d+(U8)?$/.test(token)) {
+  if (/^\d+$/.test(token) || SUFFIXED_INTEGER.test(token)) {
     const literal = integerLiteral(token);
     if (!literal.ok) return literal;
     return ok({ kind: "literal", value: literal.value });
@@ -360,7 +363,7 @@ function pattern(p: Parser): Result<Pattern, ProjectError> {
   const token = advance(p);
   if (token === "_") return ok("_");
   if (token === "true" || token === "false") return ok(token === "true");
-  if (token !== undefined && /^\d+$/.test(token)) return checkedInteger(Number(token));
+  if (token !== undefined && (/^\d+$/.test(token) || SUFFIXED_INTEGER.test(token))) return integerLiteral(token);
   return err({
     what: `expected a pattern after 'case', found ${describeToken(token)}`,
     where: "parse.ts: pattern",
