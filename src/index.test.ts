@@ -311,6 +311,17 @@ test('interpretTuff("fn Outer() : Outer => { let x = 3; fn Inner() => Outer.this
   expect(interpretTuff("fn Outer() : Outer => { let x = 3; fn Inner() => Outer.this; this } Outer().x")).toEqual({ ok: true, value: 3 });
 });
 
+test("interpretTuff rejects a member whose return type is only known in a later pass", () => {
+  const result = interpretTuff("fn A() : A => { let flag = true; fn g() => A().flag; this }; if (false) { let b : I32 = A().g(); 0 } else 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
+test('interpretTuff("fn g(p : I32) => if (p == 0) { let q = 1; g.this } else g.this; g(0).p") => 0', () => {
+  expect(interpretTuff("fn g(p : I32) => if (p == 0) { let q = 1; g.this } else g.this; g(0).p")).toEqual({ ok: true, value: 0 });
+});
+
 test("interpretTuff assigns a whole struct from a literal", () => {
   expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
 });
