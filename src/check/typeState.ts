@@ -25,6 +25,8 @@ export type Checker = {
   readonly fnScopes: Map<string, FnSig>[];
   // The struct declarations in each scope, in step with scopes.
   readonly structScopes: Map<string, StructType>[];
+  // The names of the functions whose bodies are being checked, innermost last. A bare 'this' names its struct after the last.
+  readonly fnNames: string[];
   readonly types: TypeMap;
   // The values that flow out of each enclosing loop or while, so a loop's type is the join of its breaks.
   readonly loops: Branch[][];

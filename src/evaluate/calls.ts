@@ -3,7 +3,7 @@ import type { ProjectError } from "../shared/errors";
 import { checkType } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
 import { findFunction, isReference, isWithin, newScope, type Element, type Value } from "../shared/scope";
-import { isArrayType, type Ty } from "../shared/types";
+import { isArrayType, isStructType, type Ty } from "../shared/types";
 import { MAX_CALL_DEPTH, spendStep, type Evaluator } from "./evalState";
 import { argumentValue, resolveType } from "./evalStatements";
 
@@ -123,6 +123,15 @@ function zeroOf(type: Ty, values: readonly Value[]): Value | undefined {
       elements.push(element);
     }
     return elements;
+  }
+  if (isStructType(type)) {
+    const fields: Record<string, Value> = {};
+    for (const field of type.fields) {
+      const zero = zeroOf(field.type, values);
+      if (zero === undefined) return undefined;
+      fields[field.name] = zero;
+    }
+    return { type, values: fields };
   }
   return values.find((value) => isReference(value));
 }

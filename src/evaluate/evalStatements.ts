@@ -61,9 +61,14 @@ export function binding(
   return ok(undefined);
 }
 
+// The expressions whose value is a struct: a struct literal, a bare 'this', a field read, or a call whose result has fields read.
+function isStructNode(node: ValueNode): boolean {
+  return node.kind === "structLiteral" || node.kind === "field" || node.kind === "this" || (node.kind === "call" && node.fields.length > 0);
+}
+
 export function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Expr): Result<Value, ProjectError> {
   if (init.kind === "reference") return reference(e, init);
-  if (init.kind === "structLiteral" || init.kind === "field") return e.rules.struct(e, init);
+  if (isStructNode(init)) return e.rules.struct(e, init);
   const struct = structVariable(e, init);
   if (struct !== undefined) return struct;
   if (init.kind === "array") return e.rules.array(e, init);
@@ -74,9 +79,16 @@ export function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Exp
 // The value of an argument or a function body. A variable is read as it is, so a reference variable passes on its reference.
 export function argumentValue(e: Evaluator, node: ValueNode): Result<Value, ProjectError> {
   if (node.kind === "array") return e.rules.array(e, node);
-  if (node.kind === "structLiteral" || node.kind === "field") return e.rules.struct(e, node);
+  if (isStructNode(node)) return e.rules.struct(e, node);
   if (node.kind === "reference") return reference(e, node);
   if (node.kind === "call") return e.rules.call(e, node.name, node.args);
+  if (node.kind === "block") {
+    return inScope(e, (): Result<Value, ProjectError> => {
+      const list = runStatements(e, node.block.statements);
+      if (!list.ok) return list;
+      return argumentValue(e, node.block.result);
+    });
+  }
   if (node.kind === "variable") {
     const found = findBinding(e.scope, node.name);
     if (found === undefined) return unknownVariable(e, node.name, "evalStatements.ts: argumentValue");
@@ -85,9 +97,11 @@ export function argumentValue(e: Evaluator, node: ValueNode): Result<Value, Proj
   return e.rules.expr(e, node);
 }
 
-// A function declaration binds its name in the current scope, with the scope it is declared in as its closure.
+// A function declaration binds its name in the current scope, with the scope it is declared in as its closure. A return
+// type that names the function is replaced by the struct type the checker recorded for it.
 export function declareFn(e: Evaluator, statement: Extract<Stmt, { kind: "fn" }>): Result<void, ProjectError> {
-  e.scope.functions.set(statement.name, { params: statement.params, returnType: statement.returnType, body: statement.body, scope: e.scope });
+  const returnType = e.types.get(statement) ?? statement.returnType;
+  e.scope.functions.set(statement.name, { params: statement.params, returnType, body: statement.body, scope: e.scope });
   return ok(undefined);
 }
 
@@ -159,13 +173,13 @@ export function assignment(
   const struct = structVariable(e, valueNode);
   const value: Result<Element, ProjectError> = valueNode.kind === "array"
     ? e.rules.array(e, valueNode)
-    : valueNode.kind === "call"
-      ? storableValue(e.rules.call(e, valueNode.name, valueNode.args))
-      : valueNode.kind === "structLiteral" || valueNode.kind === "field"
-        ? storableValue(e.rules.struct(e, valueNode))
+    : isStructNode(valueNode)
+      ? storableValue(e.rules.struct(e, valueNode))
+      : valueNode.kind === "call"
+        ? storableValue(e.rules.call(e, valueNode.name, valueNode.args))
         : struct !== undefined
-        ? storableValue(struct)
-        : e.rules.expr(e, valueNode);
+          ? storableValue(struct)
+          : e.rules.expr(e, valueNode);
   if (!value.ok) return value;
   // The store reports a kind mismatch first, then the checked type is applied to the stored value.
   const stored = throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value, fieldNames);

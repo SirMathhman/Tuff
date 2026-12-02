@@ -21,7 +21,7 @@ import {
     type Element,
     type Value
 } from "../shared/scope";
-import { type Operand } from "../shared/types";
+import { isStructType, type Operand } from "../shared/types";
 import { findStruct } from "../shared/scope";
 import { chainExited, inScope, spendStep, spendSteps, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 import { callFunction } from "./calls";
@@ -96,7 +96,7 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
     case "loop":
       return checkedNode(e, node, loopExpression(e, node.body));
     case "call": {
-      const value = e.rules.call(e, node.name, node.args);
+      const value = node.fields.length === 0 ? e.rules.call(e, node.name, node.args) : e.rules.struct(e, node);
       if (!value.ok) return value;
       if (typeof value.value === "object") {
         return err({
@@ -110,7 +110,8 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
       return ok(value.value);
     }
     case "field":
-    case "structLiteral": {
+    case "structLiteral":
+    case "this": {
       const value = e.rules.struct(e, node);
       if (!value.ok) return value;
       if (typeof value.value === "object") {
@@ -427,9 +428,15 @@ function lookup(e: Evaluator, name: string): Result<Operand, ProjectError> {
 }
 
 // A struct literal, or a field read. Both yield a value of any kind, so a struct can be bound, passed and returned.
-function structValueOf(e: Evaluator, node: Expr): Result<Value, ProjectError> {
+function structValueOf(e: Evaluator, node: ValueNode): Result<Value, ProjectError> {
   if (node.kind === "field") return readField(e, node.name, node.fields);
   if (node.kind === "structLiteral") return buildStruct(e, node.name, node.fields);
+  if (node.kind === "this") return thisValue(e, node);
+  if (node.kind === "call") {
+    const called = e.rules.call(e, node.name, node.args);
+    if (!called.ok) return called;
+    return walkFields(called.value, node.fields);
+  }
   return err({
     code: "type",
     what: "an expression that is not a struct was read as one",
@@ -443,7 +450,12 @@ function structValueOf(e: Evaluator, node: Expr): Result<Value, ProjectError> {
 function readField(e: Evaluator, name: string, fields: readonly string[]): Result<Value, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) return unknownVariable(e, name, "evaluate.ts: readField");
-  let value: Value = found.binding.value;
+  return walkFields(found.binding.value, fields);
+}
+
+// Follows the fields from a value, one after another.
+function walkFields(start: Value, fields: readonly string[]): Result<Value, ProjectError> {
+  let value: Value = start;
   for (const field of fields) {
     if (!isStructValue(value)) {
       return err({
@@ -451,7 +463,7 @@ function readField(e: Evaluator, name: string, fields: readonly string[]): Resul
         what: `cannot read field ${JSON.stringify(field)} of ${kindName(value)}`,
         where: "evaluate.ts: readField",
         why: "Only a struct has fields, so a field can be read only from a struct value.",
-        how: "Read a field of a struct variable.",
+        how: "Read a field of a struct.",
       });
     }
     const next = value.values[field];
@@ -467,6 +479,38 @@ function readField(e: Evaluator, name: string, fields: readonly string[]): Resul
     value = next;
   }
   return ok(value);
+}
+
+// A bare 'this': a struct of the bindings of the current block, typed as the checker recorded. Each binding must hold the
+// type recorded for it, which the checker has already established, so a mismatch is reported here as a type error.
+function thisValue(e: Evaluator, node: Expr): Result<Value, ProjectError> {
+  const type = e.types.get(node);
+  if (type === undefined || !isStructType(type)) {
+    return err({
+      code: "type",
+      what: "'this' has no recorded struct type",
+      where: "evaluate.ts: thisValue",
+      why: "The checker records the struct of each bare 'this' before the program runs.",
+      how: "Check the program before evaluating it.",
+    });
+  }
+  const values: Record<string, Value> = {};
+  for (const field of type.fields) {
+    const binding = e.scope.bindings.get(field.name);
+    if (binding === undefined) {
+      return err({
+        code: "name",
+        what: `the binding ${JSON.stringify(field.name)} of 'this' is not in the current block`,
+        where: "evaluate.ts: thisValue",
+        why: "A bare 'this' holds the bindings declared in its block before it, so each one must be in scope.",
+        how: "Check the program before evaluating it.",
+      });
+    }
+    const fit = checkType(binding.value, field.type, "evaluate.ts: thisValue");
+    if (!fit.ok) return fit;
+    values[field.name] = binding.value;
+  }
+  return ok({ type, values });
 }
 
 // Builds a struct from its name and the value of each field, given in any order. Each value is checked against the

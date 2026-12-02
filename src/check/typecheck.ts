@@ -5,9 +5,9 @@
 import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
-import { isArrayType, isRefType, type TypeName } from "../shared/types";
+import { isArrayType, isRefType, type StructField, type StructType, type TypeName } from "../shared/types";
 import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type Typed } from "./typeState";
-import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkStatements, checkStructLiteral } from "./typeStatements";
+import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkStatements, checkStructLiteral, walkFields } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 // The scopes mirror the evaluator's: one for the program, and one for each block, branch and loop pass.
@@ -15,7 +15,7 @@ const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 
 // Checks the whole program and returns the types the evaluator needs, or the first static type error.
 export function checkProgram(program: ValueBlock): Result<TypeMap, ProjectError> {
-  const c: Checker = { scopes: [new Map()], fnScopes: [new Map()], structScopes: [new Map()], types: new Map(), loops: [], rules: { expr: checkExpr } };
+  const c: Checker = { scopes: [new Map()], fnScopes: [new Map()], structScopes: [new Map()], fnNames: [], types: new Map(), loops: [], rules: { expr: checkExpr } };
   const statements = checkStatements(c, program.statements);
   if (!statements.ok) return statements;
   const result = checkExpr(c, program.result);
@@ -78,8 +78,13 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
       return checkRecorded(c, node, checkMatch(c, node.subject, node.cases));
     case "loop":
       return checkRecorded(c, node, checkLoopExpr(c, node.body));
-    case "call":
-      return checkCall(c, node.name, node.args);
+    case "call": {
+      const called = checkCall(c, node.name, node.args);
+      if (!called.ok || node.fields.length === 0) return called;
+      return walkFields(called.value, node.fields);
+    }
+    case "this":
+      return checkThis(c, node);
     case "field":
       return checkFieldRead(c, node.name, node.fields);
     case "structLiteral":
@@ -108,6 +113,31 @@ function checkIndexRead(c: Checker, name: string, indexes: readonly Expr[]): Res
     if (type === undefined || !isArrayType(type)) return ok(undefined);
     type = type.element;
   }
+  return ok(type);
+}
+
+// A bare 'this' is a struct of the bindings declared in its own block, named after the function it is in. Each binding is
+// a field, an untyped integer is an I32, and a reference binding is refused, since a struct could outlive its target.
+function checkThis(c: Checker, node: Expr): Result<Typed, ProjectError> {
+  const fnName = c.fnNames[c.fnNames.length - 1];
+  if (fnName === undefined) {
+    return err({
+      code: "name",
+      what: "'this' is used outside a function",
+      where: "typecheck.ts: checkThis",
+      why: "A bare 'this' is named after the function whose body it is in, and this one is not in a function.",
+      how: "Use 'this' inside a function body, or read a binding with this.NAME.",
+    });
+  }
+  const fields: StructField[] = [];
+  for (const [name, binding] of c.scopes[c.scopes.length - 1] ?? []) {
+    if (binding.type !== undefined && isRefType(binding.type)) {
+      return typeError(`binding ${JSON.stringify(name)} is a reference, which 'this' cannot hold`, "A struct field cannot hold a reference, since the struct could outlive the reference's target.", "Remove the reference binding from the block, or read it with this.NAME.");
+    }
+    fields.push({ name, type: binding.type ?? "I32", mutable: false });
+  }
+  const type: StructType = { struct: fnName, fields };
+  c.types.set(node, type);
   return ok(type);
 }
 

@@ -34,7 +34,8 @@ export type Expr =
   | { readonly kind: "if"; readonly condition: Expr; readonly then: Expr; readonly otherwise: Expr }
   | { readonly kind: "match"; readonly subject: Expr; readonly cases: readonly MatchCase[] }
   | { readonly kind: "loop"; readonly body: LoopBody }
-  | { readonly kind: "call"; readonly name: string; readonly args: readonly ValueNode[] }
+  | { readonly kind: "call"; readonly name: string; readonly args: readonly ValueNode[]; readonly fields: readonly string[] }
+  | { readonly kind: "this" }
   // A field read: a variable's field, then the fields inside it, e.g. pt.inner.x.
   | { readonly kind: "field"; readonly name: string; readonly fields: readonly string[] }
   // A struct built from its name and a value for each field, in any order.

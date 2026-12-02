@@ -4,18 +4,18 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 ## Definitions
 
-Failures are `Result` errors with a code, what, where, why and how; nothing throws.
+Errors are `Result` values with a code, what, where, why and how; nothing throws.
 
-- **Integer and type**: digits with an optional range-checked suffix (`U8` to `I64`). A suffixed literal, `Bool`, comparison or typed binding has a type; an untyped integer takes the type it meets. Values beyond 2^53-1 are BigInts, which never mix with plain integers.
-- **Binding**: a name, value and `mutable` flag. Stores are checked against annotations; unannotated integers are I32.
+- **Integer and type**: digits with an optional range-checked suffix (`U8` to `I64`). Suffixed literals, `Bool`s, comparisons and typed bindings are typed; an untyped integer takes the type it meets. Values beyond 2^53-1 are BigInts, never mixed with plain integers.
+- **Binding**: a name, value and `mutable` flag. Annotations are checked; unannotated integers are I32.
 - **Array**: `[a, b]` has type `[T; n]`; elements share one type.
-- **Reference**: `&x` has type `*T`, `&mut x` has `*mut T`; only `*mut` permits `*y = expr;`.
-- **Operators and branches**: `!`, `&&`, `||` take booleans and short-circuit; comparisons take integers and do not chain. `if` needs a boolean condition and a matching required `else`. `match` takes the first matching case and covers every value.
-- **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, so mutual recursion is impossible. Bodies see enclosing bindings as they are at call time.
+- **Reference**: `&x` is `*T`, `&mut x` is `*mut T`; only `*mut` permits `*y = expr;`.
+- **Operators and branches**: `!`, `&&`, `||` take booleans and short-circuit; comparisons take integers. `if` needs a boolean condition and a matching required `else`. `match` takes the first matching case and covers every value.
+- **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, and sees enclosing bindings at call time. Return type NAME is the struct its body's `this` builds.
 - **Loops**: `loop { body }` ends with `break value;`; breaks share a kind. `while` yields no value.
 - **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs copy on bind.
-- **This**: `this.x` and `this.f(args)` are plain `x` and `f(args)`, under the same rules.
-- **Block statement**: `{ statements }` at statement start has no value; elsewhere it is an expression.
+- **This**: a bare `this` is a struct of its block's bindings, named after its function. `this.NAME` is a plain `NAME`, calls included.
+- **Block statement**: `{ statements }` has no value at statement start, and is an expression elsewhere.
 
 ## Structure
 

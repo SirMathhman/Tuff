@@ -554,8 +554,11 @@ export function fnStatement(p: Parser): Result<Stmt, ProjectError> {
   p.declared = outerDeclared;
   p.loop = outerLoop;
   if (!body.ok) return body;
-  const ended = endStatement(p, name);
-  if (!ended.ok) return ended;
+  // A block body ends at its '}', so the ';' after it is optional; any other body needs the ';'.
+  if (body.value.kind !== "block" || peek(p) === ";") {
+    const ended = endStatement(p, name);
+    if (!ended.ok) return ended;
+  }
   if (p.declared.has(name)) {
     return err({
       code: "name",

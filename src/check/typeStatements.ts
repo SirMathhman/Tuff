@@ -1,7 +1,7 @@
 import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
 import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
-import { isArrayType, isRefType, isStructType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
+import { isArrayType, isNamedType, isRefType, isStructType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
 import { checkStructDecl } from "./typeStructs";
 import { bindFn, bindName, inScope, joinBranches, kindMismatch, lookup, lookupBinding, lookupFn, resolveTy, lookupStruct, typeError, type Branch, type Checker, type FnSig, type Typed } from "./typeState";
 
@@ -238,19 +238,35 @@ function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<v
     if (!resolved.ok) return resolved;
     params.push(resolved.value);
   }
+  // A return type that names the function itself is the struct its body's 'this' builds, so it is found from the body.
+  const namesItself = statement.returnType !== undefined && isNamedType(statement.returnType) && statement.returnType.named === statement.name;
   let annotation: Ty | undefined;
-  if (statement.returnType !== undefined) {
+  if (statement.returnType !== undefined && !namesItself) {
     const resolved = resolveTy(c, statement.returnType);
     if (!resolved.ok) return resolved;
     annotation = resolved.value;
   }
   const sig: FnSig = { params, returnType: annotation };
   bindFn(c, statement.name, sig);
+  c.fnNames.push(statement.name);
   const body = inScope(c, (): Result<Typed, ProjectError> => {
     statement.params.forEach((param, index) => bindName(c, param.name, params[index]));
     return checkArgument(c, statement.body);
   });
+  c.fnNames.pop();
   if (!body.ok) return body;
+  if (namesItself) {
+    if (body.value === undefined || !isStructType(body.value) || body.value.struct !== statement.name) {
+      return typeError(
+        `the body of ${JSON.stringify(statement.name)} is not a struct named ${statement.name}, but its return type is ${statement.name}`,
+        "A function that returns its own name returns the struct that its body's 'this' builds, which is named after the function.",
+        `End the body with 'this' inside ${statement.name}, or change the return type.`,
+      );
+    }
+    annotation = body.value;
+    sig.returnType = body.value;
+    c.types.set(statement, body.value);
+  }
   const kind = annotation !== undefined && body.value === undefined ? kindMismatch(statement.body, annotation) : undefined;
   if (annotation !== undefined && kind !== undefined) {
     return typeError(
@@ -360,7 +376,12 @@ export function checkFieldRead(c: Checker, name: string, fields: readonly string
   if (lookupBinding(c, name) === undefined) {
     return err(unknownName(name, "typeStatements.ts: checkFieldRead", { isFunction: lookupFn(c, name) !== undefined, declare: "let" }));
   }
-  let type: Typed = lookup(c, name);
+  return walkFields(lookup(c, name), fields);
+}
+
+// The type reached by following the fields from a value of the given type, one after another.
+export function walkFields(start: Typed, fields: readonly string[]): Result<Typed, ProjectError> {
+  let type: Typed = start;
   for (const field of fields) {
     if (type === undefined) return ok(undefined);
     if (!isStructType(type)) {

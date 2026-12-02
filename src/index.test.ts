@@ -236,6 +236,10 @@ test('interpretTuff("let x = 1; this.x()") is a name error that reports an unkno
   expect(result.error.what).toContain("unknown function");
 });
 
+test('interpretTuff("fn Foo() : Foo => { let x = 100; this } Foo().x") => 100', () => {
+  expect(interpretTuff("fn Foo() : Foo => { let x = 100; this } Foo().x")).toEqual({ ok: true, value: 100 });
+});
+
 test("interpretTuff assigns a whole struct from a literal", () => {
   expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
 });

@@ -496,11 +496,20 @@ function callExpression(p: Parser, name: string): Result<Expr, ProjectError> {
     }
   }
   advance(p);
-  return ok({ kind: "call", name, args });
+  const fields = fieldNames(p);
+  if (!fields.ok) return fields;
+  return ok({ kind: "call", name, args, fields: fields.value });
 }
 
 // A variable, or a field of it: 'NAME(.FIELD)*'.
 function fieldPath(p: Parser, name: string): Result<Expr, ProjectError> {
+  const fields = fieldNames(p);
+  if (!fields.ok) return fields;
+  return ok(fields.value.length === 0 ? { kind: "variable", name } : { kind: "field", name, fields: fields.value });
+}
+
+// The fields that follow a name or a call, each written as '.FIELD'. The list is empty when no dot follows.
+function fieldNames(p: Parser): Result<string[], ProjectError> {
   const fields: string[] = [];
   while (peek(p) === ".") {
     advance(p);
@@ -509,14 +518,14 @@ function fieldPath(p: Parser, name: string): Result<Expr, ProjectError> {
       return err({
         code: "syntax",
         what: `expected a field name after '.', found ${describeToken(field)}`,
-        where: "parseExpressions.ts: fieldPath",
+        where: "parseExpressions.ts: fieldNames",
         why: "A field is written as a name after a dot, such as pt.x.",
         how: "Write the name of the field after the dot.",
       });
     }
     fields.push(field);
   }
-  return ok(fields.length === 0 ? { kind: "variable", name } : { kind: "field", name, fields });
+  return ok(fields);
 }
 
 // A struct literal: 'NAME { FIELD : VALUE, ... }', with a value for each field in any order.
@@ -562,17 +571,10 @@ function structLiteral(p: Parser, name: string): Result<Expr, ProjectError> {
   return ok({ kind: "structLiteral", name, fields });
 }
 
-// 'this.NAME' names the binding NAME in the current scope, read through the enclosing scopes as a plain name is.
+// A bare 'this' is the struct of the current block's bindings. 'this.NAME' names one binding, read through the enclosing
+// scopes as a plain name is.
 function thisPath(p: Parser): Result<Expr, ProjectError> {
-  if (peek(p) !== ".") {
-    return err({
-      code: "syntax",
-      what: `expected '.' after 'this', found ${describeToken(peek(p))}`,
-      where: "parseExpressions.ts: thisPath",
-      why: "'this' names a binding of the current scope as 'this.NAME', so the name must follow a dot.",
-      how: "Write 'this.' followed by the name, e.g. this.x.",
-    });
-  }
+  if (peek(p) !== ".") return ok({ kind: "this" });
   advance(p);
   const name = advance(p);
   if (name === undefined || !isIdentifier(name)) {
