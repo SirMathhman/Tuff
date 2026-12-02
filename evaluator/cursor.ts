@@ -1,3 +1,5 @@
+import { type Result } from "../core/result.ts";
+import { type TuffError } from "../core/tuff-error.ts";
 import type { Token } from "../lexer/tokenize.ts";
 
 /** A plain value: an integer or a boolean. */
@@ -80,9 +82,36 @@ export function lookup(scopes: Scope[], name: string): Binding | undefined {
  */
 export function describeFound(token: Token | undefined): string {
   if (token === undefined) return "the end of the source";
-  if (token.kind === "let") return 'the keyword "let"';
-  if (token.kind === "mut") return 'the keyword "mut"';
-  if (token.kind === "equals") return 'the "="';
-  if (token.kind === "semicolon") return 'the ";"';
-  return "an operator, a number, or a bracket";
+
+  switch (token.kind) {
+    case "number":
+      return "a number";
+    case "op":
+    case "compare":
+    case "logic":
+      return `the operator "${token.op}"`;
+    case "paren":
+    case "brace":
+      return "a bracket";
+    case "identifier":
+      return `the name "${token.name}"`;
+    case "let":
+      return 'the keyword "let"';
+    case "mut":
+      return 'the keyword "mut"';
+    case "bool":
+      return `the keyword "${token.value}"`;
+    case "equals":
+      return 'the "="';
+    case "semicolon":
+      return 'the ";"';
+    case "ampersand":
+      return 'the "&"';
+    case "not":
+      return 'the "!"';
+  }
 }
+
+/** Parses one expression. Passed in so block does not import the expression parser. */
+export type ParseExpression = (cursor: Cursor) => Result<Scalar, TuffError>;
+

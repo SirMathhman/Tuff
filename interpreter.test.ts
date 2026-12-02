@@ -193,3 +193,21 @@ test("interpretTuff rejects mixed types in arithmetic, comparisons and logic", (
   expect(interpretTuff("let mut b = true; b = 1; b").ok).toBe(false);
   expect(interpretTuff("let b = true; let r = &b; *r + 1").ok).toBe(false);
 });
+
+test("interpretTuff names a boolean keyword that is used as a name", () => {
+  expect(interpretTuff("let true = 1; 1")).toEqual({
+    ok: false,
+    error: {
+      kind: "invalid-source",
+      position: 4,
+      message: 'Expected a name after "let", but found the keyword "true".',
+      fix: 'Write a name made of letters, digits and underscores, not starting with a digit, between "let" and "=".',
+    },
+  });
+});
+
+test("interpretTuff reports an error on either side of && and ||", () => {
+  expect(interpretTuff("false && 1").ok).toBe(false);
+  expect(interpretTuff("true || 1").ok).toBe(false);
+  expect(interpretTuff("1 < 2 < 3").ok).toBe(false);
+});

@@ -5,7 +5,9 @@ import type {
   CompareToken,
   IdentifierToken,
   LetToken,
+  LogicToken,
   NotToken,
+  OpToken,
   Token,
 } from "../lexer/tokenize.ts";
 import { block, program } from "./block.ts";
@@ -17,6 +19,12 @@ const MAX_NESTING = 1000;
 
 /** Parses the body of a group. Passed in so operand does not import the group parsers. */
 type ParseGroup = (cursor: Cursor, closer: ")" | "}") => Result<Scalar, TuffError>;
+
+/** Returns the operator token if it belongs to one precedence level, or undefined. */
+type Matcher = (token: Token | undefined) => OpToken | LogicToken | undefined;
+
+/** Applies one binary operator to its left and right values. */
+type Combine = (left: Scalar, right: Scalar, token: OpToken | LogicToken) => Result<Scalar, TuffError>;
 
 /**
  * Returns the closing character that a grouping opener requires.
@@ -142,6 +150,45 @@ function negation(cursor: Cursor, token: NotToken, parseGroup: ParseGroup): Resu
 }
 
 /**
+ * Parses a group that starts at an opening bracket, and checks that it closes with the matching bracket.
+ * @param cursor The read position, at the opening bracket.
+ * @param token The opening bracket token.
+ * @param closer The closing character the group requires.
+ * @param parseGroup Parses the body of a group.
+ * @returns Ok with the group's value, or Err describing the failure.
+ */
+function groupOperand(
+  cursor: Cursor,
+  token: Token,
+  closer: ")" | "}",
+  parseGroup: ParseGroup,
+): Result<Scalar, TuffError> {
+  if (cursor.depth >= MAX_NESTING) {
+    return invalidSource(
+      token.position,
+      "Groups are nested more than 1,000 levels deep, so the parser stops here to avoid exhausting the stack.",
+      "Reduce the nesting to 1,000 levels or fewer.",
+    );
+  }
+  cursor.index++;
+  cursor.depth++;
+  const inner = parseGroup(cursor, closer);
+  cursor.depth--;
+  if (!inner.ok) return inner;
+  const close = cursor.tokens[cursor.index];
+
+  if (!isCloser(close, closer)) {
+    return invalidSource(
+      close?.position ?? cursor.sourceLength,
+      `Expected '${closer}' to close the group opened at position ${token.position}, but found a different token.`,
+      `Add '${closer}' where the group should end, or remove the unmatched opener.`,
+    );
+  }
+  cursor.index++;
+  return inner;
+}
+
+/**
  * Parses one operand: a literal, a declared name, a dereference, a negation, or a group.
  * @param cursor The read position.
  * @param parseGroup Parses the body of a group.
@@ -151,32 +198,7 @@ function operand(cursor: Cursor, parseGroup: ParseGroup): Result<Scalar, TuffErr
   const token = cursor.tokens[cursor.index];
   const closer = closerFor(token);
 
-  if (token && closer) {
-    if (cursor.depth >= MAX_NESTING) {
-      return invalidSource(
-        token.position,
-        "Groups are nested more than 1,000 levels deep, so the parser stops here to avoid exhausting the stack.",
-        "Reduce the nesting to 1,000 levels or fewer.",
-      );
-    }
-    cursor.index++;
-    cursor.depth++;
-    const inner = parseGroup(cursor, closer);
-    cursor.depth--;
-    if (!inner.ok) return inner;
-    const close = cursor.tokens[cursor.index];
-
-    if (!isCloser(close, closer)) {
-      return invalidSource(
-        close?.position ?? cursor.sourceLength,
-        `Expected '${closer}' to close the group opened at position ${token.position}, but found a different token.`,
-        `Add '${closer}' where the group should end, or remove the unmatched opener.`,
-      );
-    }
-    cursor.index++;
-    return inner;
-  }
-
+  if (token && closer) return groupOperand(cursor, token, closer, parseGroup);
   if (token?.kind === "not") return negation(cursor, token, parseGroup);
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
   if (token?.kind === "identifier") return identifierOperand(cursor, token);
@@ -200,46 +222,104 @@ function operand(cursor: Cursor, parseGroup: ParseGroup): Result<Scalar, TuffErr
 }
 
 /**
+ * Builds a matcher for the operators of one precedence level.
+ * @param ops The operators that belong to the level.
+ * @returns A matcher that returns the token if its operator is one of ops, or undefined.
+ */
+function levelOf(...ops: string[]): Matcher {
+  return (token) => {
+    if (token?.kind !== "op" && token?.kind !== "logic") return undefined;
+    return ops.includes(token.op) ? token : undefined;
+  };
+}
+
+/**
+ * Applies `+`, `-`, `*` or `/` to two numbers.
+ * @param left The left operand.
+ * @param right The right operand.
+ * @param token The operator token.
+ * @returns Ok with the result, or Err if an operand is a boolean, the divisor is zero, or the result overflows.
+ */
+function arithmetic(left: Scalar, right: Scalar, token: OpToken | LogicToken): Result<Scalar, TuffError> {
+  const a = numberOperand(left, token.position, token.op);
+  if (!a.ok) return a;
+  const b = numberOperand(right, token.position, token.op);
+  if (!b.ok) return b;
+
+  if (token.op === "/" && b.value === 0) {
+    return fail({
+      kind: "division-by-zero",
+      position: token.position,
+      message: "The divisor is zero, and division by zero is undefined.",
+      fix: "Change the divisor to a non-zero number.",
+    });
+  }
+  const next =
+    token.op === "*" ? a.value * b.value
+    : token.op === "/" ? Math.trunc(a.value / b.value)
+    : token.op === "+" ? a.value + b.value
+    : a.value - b.value;
+
+  if (!Number.isSafeInteger(next)) {
+    return overflow(token.position, `${a.value} ${token.op} ${b.value}`);
+  }
+  return { ok: true, value: next };
+}
+
+/**
+ * Applies `&&` or `||` to two booleans. Both operands are already evaluated, so the result is computed directly.
+ * @param left The left operand.
+ * @param right The right operand.
+ * @param token The operator token.
+ * @returns Ok with the boolean result, or Err if an operand is a number.
+ */
+function logical(left: Scalar, right: Scalar, token: OpToken | LogicToken): Result<Scalar, TuffError> {
+  const a = booleanOperand(left, token.position, token.op);
+  if (!a.ok) return a;
+  const b = booleanOperand(right, token.position, token.op);
+  if (!b.ok) return b;
+  return { ok: true, value: token.op === "&&" ? a.value && b.value : a.value || b.value };
+}
+
+/**
+ * Parses operands joined by one precedence level's operators, folding left to right.
+ * @param cursor The read position.
+ * @param parseOperand Parses an operand on either side of an operator.
+ * @param matches Returns the token if it is an operator of this level.
+ * @param combine Applies an operator to its left and right values.
+ * @returns Ok with the folded value, or Err describing the failure.
+ */
+function foldLeft(
+  cursor: Cursor,
+  parseOperand: (cursor: Cursor) => Result<Scalar, TuffError>,
+  matches: Matcher,
+  combine: Combine,
+): Result<Scalar, TuffError> {
+  const first = parseOperand(cursor);
+  if (!first.ok) return first;
+  let value = first.value;
+
+  for (;;) {
+    const token = matches(cursor.tokens[cursor.index]);
+    if (token === undefined) return { ok: true, value };
+    cursor.index++;
+
+    const right = parseOperand(cursor);
+    if (!right.ok) return right;
+    const next = combine(value, right.value, token);
+    if (!next.ok) return next;
+    value = next.value;
+  }
+}
+
+/**
  * Parses a run of operands joined by `*` and `/`.
  * @param cursor The read position.
  * @param parseGroup Parses the body of a group.
  * @returns Ok with the value, or Err describing the failure.
  */
 function term(cursor: Cursor, parseGroup: ParseGroup): Result<Scalar, TuffError> {
-  const first = operand(cursor, parseGroup);
-  if (!first.ok) return first;
-  let value = first.value;
-
-  for (;;) {
-    const token = cursor.tokens[cursor.index];
-
-    if (token?.kind !== "op" || (token.op !== "*" && token.op !== "/")) {
-      return { ok: true, value };
-    }
-    cursor.index++;
-    const right = operand(cursor, parseGroup);
-    if (!right.ok) return right;
-
-    const left = numberOperand(value, token.position, token.op);
-    if (!left.ok) return left;
-    const divisor = numberOperand(right.value, token.position, token.op);
-    if (!divisor.ok) return divisor;
-
-    if (token.op === "/" && divisor.value === 0) {
-      return fail({
-        kind: "division-by-zero",
-        position: token.position,
-        message: "The divisor is zero, and division by zero is undefined.",
-        fix: "Change the divisor to a non-zero number.",
-      });
-    }
-    const next = token.op === "*" ? left.value * divisor.value : Math.trunc(left.value / divisor.value);
-
-    if (!Number.isSafeInteger(next)) {
-      return overflow(token.position, `${left.value} ${token.op} ${divisor.value}`);
-    }
-    value = next;
-  }
+  return foldLeft(cursor, (next) => operand(next, parseGroup), levelOf("*", "/"), arithmetic);
 }
 
 /**
@@ -248,32 +328,7 @@ function term(cursor: Cursor, parseGroup: ParseGroup): Result<Scalar, TuffError>
  * @returns Ok with the value, or Err describing the failure.
  */
 function additive(cursor: Cursor): Result<Scalar, TuffError> {
-  const first = term(cursor, groupBody);
-  if (!first.ok) return first;
-  let value = first.value;
-
-  for (;;) {
-    const token = cursor.tokens[cursor.index];
-
-    if (token?.kind !== "op" || (token.op !== "+" && token.op !== "-")) {
-      return { ok: true, value };
-    }
-    cursor.index++;
-    const right = term(cursor, groupBody);
-    if (!right.ok) return right;
-
-    const left = numberOperand(value, token.position, token.op);
-    if (!left.ok) return left;
-    const addend = numberOperand(right.value, token.position, token.op);
-    if (!addend.ok) return addend;
-
-    const next = token.op === "+" ? left.value + addend.value : left.value - addend.value;
-
-    if (!Number.isSafeInteger(next)) {
-      return overflow(token.position, `${left.value} ${token.op} ${addend.value}`);
-    }
-    value = next;
-  }
+  return foldLeft(cursor, (next) => term(next, groupBody), levelOf("+", "-"), arithmetic);
 }
 
 /**
@@ -332,23 +387,7 @@ function comparison(cursor: Cursor): Result<Scalar, TuffError> {
  * @returns Ok with the value, or Err describing the failure.
  */
 function conjunction(cursor: Cursor): Result<Scalar, TuffError> {
-  const first = comparison(cursor);
-  if (!first.ok) return first;
-  let value = first.value;
-
-  for (;;) {
-    const token = cursor.tokens[cursor.index];
-    if (token?.kind !== "logic" || token.op !== "&&") return { ok: true, value };
-    cursor.index++;
-
-    const right = comparison(cursor);
-    if (!right.ok) return right;
-    const left = booleanOperand(value, token.position, "&&");
-    if (!left.ok) return left;
-    const other = booleanOperand(right.value, token.position, "&&");
-    if (!other.ok) return other;
-    value = left.value && other.value;
-  }
+  return foldLeft(cursor, comparison, levelOf("&&"), logical);
 }
 
 /**
@@ -358,23 +397,7 @@ function conjunction(cursor: Cursor): Result<Scalar, TuffError> {
  * @returns Ok with the value, or Err describing the failure.
  */
 function expression(cursor: Cursor): Result<Scalar, TuffError> {
-  const first = conjunction(cursor);
-  if (!first.ok) return first;
-  let value = first.value;
-
-  for (;;) {
-    const token = cursor.tokens[cursor.index];
-    if (token?.kind !== "logic" || token.op !== "||") return { ok: true, value };
-    cursor.index++;
-
-    const right = conjunction(cursor);
-    if (!right.ok) return right;
-    const left = booleanOperand(value, token.position, "||");
-    if (!left.ok) return left;
-    const other = booleanOperand(right.value, token.position, "||");
-    if (!other.ok) return other;
-    value = left.value || other.value;
-  }
+  return foldLeft(cursor, conjunction, levelOf("||"), logical);
 }
 
 /**
@@ -389,11 +412,14 @@ export function evaluate(tokens: Token[], sourceLength: number): Result<number, 
   const result = program(cursor, expression);
   if (!result.ok) return result;
   const leftover = tokens[cursor.index];
-  if (leftover) return invalidSource(
+
+  if (leftover) {
+    return invalidSource(
       leftover.position,
       "This token follows a complete expression, so the source has no operator or group to combine it with.",
       "Remove the token, or add the operator or group that should combine with it.",
     );
+  }
   const exitCode = typeof result.value === "boolean" ? (result.value ? 1 : 0) : result.value;
   return { ok: true, value: exitCode };
 }
