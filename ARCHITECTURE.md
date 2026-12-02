@@ -4,12 +4,13 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 
 ## Definitions
 
-- **Token**: an integer, an identifier, a keyword (`let`, `mut`, `true`, `false`) or punctuation. Only the tokenizer produces tokens.
-- **Scope**: the bindings of one block plus a link to the enclosing scope. Each block opens exactly one scope.
-- **Binding**: a value plus a `mutable` flag. Only `let mut` bindings may be assigned after declaration, by name or through a `&mut` reference. A binding keeps its kind (integer, boolean or reference). A boolean takes no arithmetic; as the final result `true` is 1 and `false` is 0.
-- **Reference**: a value that names a (scope, name) pair rather than copying a number. Reads resolve it at the moment of use, so `*y` sees the latest assignment. A `&mut` reference also permits writes through it with `*y = expr;`; a `&` reference permits reads only. Today a reference may point only at an integer variable.
-- **Logical operator**: `!`, `&&` and `||` take booleans only. `&&` and `||` short-circuit: the right operand is skipped when the left decides the result. A skipped operand is still parsed and type-checked, but performs no assignment.
+- **Token**: an integer, an identifier, a keyword (`let`, `mut`, `true`, `false`, `if`, `else`) or punctuation. Only the tokenizer produces tokens.
+- **Scope**: the bindings of one block and a link to the enclosing scope. Each block opens one scope.
+- **Binding**: a value, a `mutable` flag and a fixed kind (integer, boolean or reference). Only `let mut` bindings may be assigned after declaration. As the final result `true` is 1 and `false` is 0.
+- **Reference**: names a (scope, name) pair rather than copying a number, so reads see the latest assignment. `&mut` permits `*y = expr;`; `&` permits reads only. Today it may point only at an integer variable.
+- **Logical operator**: `!`, `&&` and `||` take booleans only. `&&` and `||` short-circuit. A skipped operand is parsed and checked but performs no assignment.
 - **Comparison**: `<`, `<=`, `>` and `>=` take integers; `==` and `!=` take two values of the same kind. A comparison yields a boolean and does not chain, so `1 < 2 < 3` is an error.
+- **If expression**: `if (condition) a else b`. The condition is a parenthesised boolean, `else` is required, and both branches must have the same kind. The value is the taken branch's; the other is skipped.
 - **Invariant**: every failure is returned as a `Result` error with what, where, why and how. Nothing throws.
 
 ## Structure
@@ -31,7 +32,8 @@ The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run 
 
 - **Reference lifetime**: references are safe only because a reference may target a visible name. Any feature that stores references past scope exit must re-check this.
 - **Eager evaluation**: because evaluation happens during parsing, a future construct such as a function or loop cannot be validated before it runs.
-- **Short-circuit in the parser**: skipping is a parse-time flag, so the evaluation rule for `&&` and `||` lives in `parse.ts`. It must move to `evaluate.ts` with the AST.
+- **Short-circuit in the parser**: skipping is a parse-time flag, so the evaluation rules for `&&`, `||` and `if` live in `parse.ts`. They must move to `evaluate.ts` with the AST.
+- **Checked skipped code**: a skipped branch is still type-checked and its constant errors still fire, so `if (true) 1 else 1 / 0` is an error. This is deliberate, but it means skipping is not the same as not parsing.
 - **Aliasing**: any number of `&mut` references may name one variable, and no exclusivity rule rejects them. Writes run sequentially, so this is safe today; a borrow rule is needed before any concurrency.
 
 ## Security Concerns
