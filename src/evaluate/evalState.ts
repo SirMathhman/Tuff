@@ -41,6 +41,8 @@ export type Evaluator = {
     readonly expr: (e: Evaluator, node: Expr) => Result<Operand, ProjectError>;
     readonly array: (e: Evaluator, node: ArrayNode) => Result<ArrayValue, ProjectError>;
     readonly call: (e: Evaluator, name: string, args: readonly ValueNode[]) => Result<Value, ProjectError>;
+    // A struct literal or a field read, which yields a value of any kind.
+    readonly struct: (e: Evaluator, node: Expr) => Result<Value, ProjectError>;
   };
 };
 

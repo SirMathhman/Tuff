@@ -9,12 +9,13 @@ Every failure is a `Result` error with a code, what, where, why and how; nothing
 - **Integer**: digits with an optional, range-checked suffix (`U8` to `I64`). Values beyond 2^53-1 are BigInts, which never mix with plain integers.
 - **Type**: a suffixed literal, `Bool`, comparison or typed binding has a type; an untyped integer takes the type it meets.
 - **Binding**: a name, a value and a `mutable` flag. Annotations are checked on every store; unannotated integers default to I32.
-- **Array**: `[a, b]` has type `[T; n]`; elements share one type. Arrays are never changed in place, so sharing one is safe.
+- **Array**: `[a, b]` has type `[T; n]`; elements share one type.
 - **Reference**: `&x` has type `*T`, `&mut x` has `*mut T`; only `*mut` permits `*y = expr;`.
 - **Operators**: `!`, `&&`, `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` one kind, and nothing chains.
 - **Branches**: `if` needs a boolean condition and a required `else`, both one kind. `match` takes the first matching case and must cover every value.
-- **Function**: `fn NAME(p : T, ...) [: T] => value;` is visible to later statements in its block, and may call itself but not functions declared after it, so mutual recursion is impossible. A body sees enclosing bindings as they are when called. Functions and variables share one name set per block.
-- **Loops**: `loop { body }` ends with `break value;`, and all breaks share a kind. `while (c) statement` yields no value.
+- **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself but not functions declared after it, so mutual recursion is impossible. A body sees enclosing bindings as they are when called.
+- **Loops**: `loop { body }` ends with `break value;`, and breaks share a kind. `while` yields no value.
+- **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one in any order; `s.f` reads a field, and `s.f = v` writes it only when `f` and `s` are both `mut`.
 - **Block statement**: `{ statements }` at statement start has no value; elsewhere `{` is a block expression.
 
 ## Structure
@@ -27,7 +28,7 @@ Modules sit in `src/` by stage: `shared/`, `tokenize/`, `parse/`, `check/` and `
 - `scope.ts`: Scope, Binding, Reference, FunctionDef and name resolution. Depends on ast and types.
 - `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result, scope and types modules.
 - `ast.ts`: the syntax tree types. Depends on types and errors.
-- `typeState.ts`, `typeStatements.ts`, `typecheck.ts`: checker state, statement rules, and expression rules with the program check. Depends on ast, operations, types, errors and result.
+- `typeState.ts`, `typeStatements.ts`, `typeStructs.ts`, `typecheck.ts`: checker state, statement rules, struct declarations, and expression rules with the program check. Depends on ast, operations, types, errors and result.
 - `parseState.ts`, `parseStatements.ts`, `parseExpressions.ts`, `parse.ts`: parser state, statement rules, expression rules, and the program entry. Depends on tokenize, operations, ast, types, errors and result.
 - `evalState.ts`, `evalStatements.ts`, `evaluate.ts`: evaluator state, statement rules, and expression rules with the program entry, including calls. Depends on ast, operations, scope, types, errors and result.
 - `index.ts`: the public `interpretTuff` entry point, which runs the stages in order and stops at the first error.

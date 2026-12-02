@@ -225,7 +225,8 @@ export function factorBody(p: Parser): Result<Expr, ProjectError> {
   if (isIdentifier(token)) {
     if (peek(p) === "[") return indexExpression(p, token);
     if (peek(p) === "(") return callExpression(p, token);
-    return ok({ kind: "variable", name: token });
+    if (peek(p) === "{") return structLiteral(p, token);
+    return fieldPath(p, token);
   }
   if (token === "[") {
     return err({
@@ -495,4 +496,67 @@ function callExpression(p: Parser, name: string): Result<Expr, ProjectError> {
   }
   advance(p);
   return ok({ kind: "call", name, args });
+}
+
+// A variable, or a field of it: 'NAME(.FIELD)*'.
+function fieldPath(p: Parser, name: string): Result<Expr, ProjectError> {
+  const fields: string[] = [];
+  while (peek(p) === ".") {
+    advance(p);
+    const field = advance(p);
+    if (field === undefined || !isIdentifier(field)) {
+      return err({
+        code: "syntax",
+        what: `expected a field name after '.', found ${describeToken(field)}`,
+        where: "parseExpressions.ts: fieldPath",
+        why: "A field is written as a name after a dot, such as pt.x.",
+        how: "Write the name of the field after the dot.",
+      });
+    }
+    fields.push(field);
+  }
+  return ok(fields.length === 0 ? { kind: "variable", name } : { kind: "field", name, fields });
+}
+
+// A struct literal: 'NAME { FIELD : VALUE, ... }', with a value for each field in any order.
+function structLiteral(p: Parser, name: string): Result<Expr, ProjectError> {
+  advance(p);
+  const fields: { name: string; value: ValueNode }[] = [];
+  while (peek(p) !== "}") {
+    const fieldName = advance(p);
+    if (fieldName === undefined || !isIdentifier(fieldName)) {
+      return err({
+        code: "syntax",
+        what: `expected a field name in the literal of ${JSON.stringify(name)}, found ${describeToken(fieldName)}`,
+        where: "parseExpressions.ts: structLiteral",
+        why: "Each field of a struct literal is given by name, followed by its value.",
+        how: "Write NAME : VALUE for each field, separated by commas.",
+      });
+    }
+    if (advance(p) !== ":") {
+      return err({
+        code: "syntax",
+        what: `expected ':' after the field ${JSON.stringify(fieldName)} in the literal of ${JSON.stringify(name)}`,
+        where: "parseExpressions.ts: structLiteral",
+        why: "A field's value is written after a colon, so the name and value are unambiguous.",
+        how: "Write NAME : VALUE for the field.",
+      });
+    }
+    const value = valueArgument(p);
+    if (!value.ok) return value;
+    fields.push({ name: fieldName, value: value.value });
+    if (peek(p) === ",") {
+      advance(p);
+    } else if (peek(p) !== "}") {
+      return err({
+        code: "syntax",
+        what: `expected ',' or '}' in the literal of ${JSON.stringify(name)}, found ${describeToken(peek(p))}`,
+        where: "parseExpressions.ts: structLiteral",
+        why: "Fields are separated by commas and the literal ends with '}'.",
+        how: "Add ',' between fields or '}' after the last one.",
+      });
+    }
+  }
+  advance(p);
+  return ok({ kind: "structLiteral", name, fields });
 }

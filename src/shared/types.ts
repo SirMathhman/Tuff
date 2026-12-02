@@ -16,15 +16,27 @@ export type RefType = { readonly target: TypeName; readonly mutable: boolean };
 // An array type: its element type and its length. The length is part of the type.
 export type ArrayType = { readonly element: Ty; readonly length: number };
 
-// Any static type: a scalar name, a reference type, or an array type.
-export type Ty = TypeName | RefType | ArrayType;
+// A struct type: its name, and its fields in declaration order. Two structs are the same type only when they are the
+// same declaration, so the type is compared by identity.
+export type StructField = { readonly name: string; readonly type: Ty; readonly mutable: boolean };
+export type StructType = { readonly struct: string; readonly fields: readonly StructField[] };
+
+// A type named in an annotation, before the name is resolved to a struct declared in scope.
+export type NamedType = { readonly named: string };
+
+// Any static type: a scalar name, a reference, an array, a struct, or a name not yet resolved.
+export type Ty = TypeName | RefType | ArrayType | StructType | NamedType;
 
 export const isRefType = (ty: Ty): ty is RefType => typeof ty === "object" && "target" in ty;
 export const isArrayType = (ty: Ty): ty is ArrayType => typeof ty === "object" && "element" in ty;
+export const isStructType = (ty: Ty): ty is StructType => typeof ty === "object" && "struct" in ty;
+export const isNamedType = (ty: Ty): ty is NamedType => typeof ty === "object" && "named" in ty;
 
 export const tyText = (ty: Ty): string => {
   if (typeof ty === "string") return ty;
   if (isArrayType(ty)) return `[${tyText(ty.element)}; ${ty.length}]`;
+  if (isStructType(ty)) return ty.struct;
+  if (isNamedType(ty)) return ty.named;
   return `*${ty.mutable ? "mut " : ""}${ty.target}`;
 };
 
@@ -34,5 +46,7 @@ export const sameTy = (a: Ty, b: Ty): boolean => {
     if (!isArrayType(a) || !isArrayType(b)) return false;
     return a.length === b.length && sameTy(a.element, b.element);
   }
+  if (isStructType(a) || isStructType(b)) return a === b;
+  if (isNamedType(a) || isNamedType(b)) return isNamedType(a) && isNamedType(b) && a.named === b.named;
   return isRefType(a) && isRefType(b) && a.target === b.target && a.mutable === b.mutable;
 };

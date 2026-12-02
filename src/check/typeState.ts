@@ -2,7 +2,7 @@ import type { ArrayNode, Expr, ReferenceNode, TypeMap } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { integerFits } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
-import { isArrayType, sameTy, tyText, type Ty, type TypeName } from "../shared/types";
+import { isArrayType, isNamedType, isStructType, sameTy, tyText, type StructType, type Ty, type TypeName } from "../shared/types";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 export type Typed = Ty | undefined;
@@ -22,6 +22,8 @@ export type Checker = {
   readonly scopes: Map<string, Binding>[];
   // The functions declared in each scope, in step with scopes.
   readonly fnScopes: Map<string, FnSig>[];
+  // The struct declarations in each scope, in step with scopes.
+  readonly structScopes: Map<string, StructType>[];
   readonly types: TypeMap;
   // The values that flow out of each enclosing loop or while, so a loop's type is the join of its breaks.
   readonly loops: Branch[][];
@@ -31,10 +33,48 @@ export type Checker = {
 export function inScope<T>(c: Checker, run: () => Result<T, ProjectError>): Result<T, ProjectError> {
   c.scopes.push(new Map());
   c.fnScopes.push(new Map());
+  c.structScopes.push(new Map());
   const result = run();
   c.scopes.pop();
   c.fnScopes.pop();
+  c.structScopes.pop();
   return result;
+}
+
+// Declares a struct in the innermost scope.
+export function bindStruct(c: Checker, name: string, type: StructType): void {
+  c.structScopes[c.structScopes.length - 1]?.set(name, type);
+}
+
+export function lookupStruct(c: Checker, name: string): StructType | undefined {
+  for (let index = c.structScopes.length - 1; index >= 0; index--) {
+    const struct = c.structScopes[index]?.get(name);
+    if (struct !== undefined) return struct;
+  }
+  return undefined;
+}
+
+// Resolves the names written in a type to the structs declared before it. A struct name not declared is an error.
+export function resolveTy(c: Checker, ty: Ty): Result<Ty, ProjectError> {
+  if (isNamedType(ty)) {
+    const struct = lookupStruct(c, ty.named);
+    if (struct === undefined) {
+      return err({
+        code: "name",
+        what: `unknown type ${JSON.stringify(ty.named)}`,
+        where: "typeState.ts: resolveTy",
+        why: "A type name must name a struct declared before it is used.",
+        how: `Declare struct ${ty.named} before using it.`,
+      });
+    }
+    return ok(struct);
+  }
+  if (isArrayType(ty)) {
+    const element = resolveTy(c, ty.element);
+    if (!element.ok) return element;
+    return ok({ element: element.value, length: ty.length });
+  }
+  return ok(ty);
 }
 
 // Declares a function in the innermost scope. Its signature is set before its body is checked, so it can call itself.
@@ -78,7 +118,7 @@ export type Branch = { readonly node: Expr | ArrayNode | ReferenceNode; readonly
 export function kindMismatch(node: Expr | ArrayNode | ReferenceNode, expected: Ty): string | undefined {
   const kind = knownKind({ node, type: undefined });
   if (kind === undefined) return undefined;
-  const expectedKind = typeof expected === "string" ? (expected === "Bool" ? "a boolean" : "an integer") : isArrayType(expected) ? "an array" : "a reference";
+  const expectedKind = typeof expected === "string" ? (expected === "Bool" ? "a boolean" : "an integer") : isArrayType(expected) ? "an array" : isStructType(expected) ? "a struct" : "a reference";
   return kind === expectedKind ? undefined : kind;
 }
 
@@ -109,6 +149,7 @@ export function knownKind(branch: Branch): string | undefined {
   }
   const ty = branch.type;
   if (typeof ty === "string") return ty === "Bool" ? "a boolean" : "an integer";
+  if (isStructType(ty)) return "a struct";
   return isArrayType(ty) ? "an array" : "a reference";
 }
 

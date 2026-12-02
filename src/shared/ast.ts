@@ -35,6 +35,10 @@ export type Expr =
   | { readonly kind: "match"; readonly subject: Expr; readonly cases: readonly MatchCase[] }
   | { readonly kind: "loop"; readonly body: LoopBody }
   | { readonly kind: "call"; readonly name: string; readonly args: readonly ValueNode[] }
+  // A field read: a variable's field, then the fields inside it, e.g. pt.inner.x.
+  | { readonly kind: "field"; readonly name: string; readonly fields: readonly string[] }
+  // A struct built from its name and a value for each field, in any order.
+  | { readonly kind: "structLiteral"; readonly name: string; readonly fields: readonly { readonly name: string; readonly value: ValueNode }[] }
   // A program that ends without its final expression. It fails when evaluated, after its statements run.
   | { readonly kind: "missing"; readonly error: ProjectError };
 
@@ -46,7 +50,9 @@ export type LoopBody = { readonly statements: readonly Stmt[]; readonly trailing
 
 export type Stmt =
   | { readonly kind: "let"; readonly name: string; readonly mutable: boolean; readonly annotation: Ty | undefined; readonly init: ArrayNode | ReferenceNode | Expr }
-  | { readonly kind: "assign"; readonly name: string; readonly throughReference: boolean; readonly indexes: readonly Expr[]; readonly value: ArrayNode | Expr }
+  | { readonly kind: "assign"; readonly name: string; readonly throughReference: boolean; readonly indexes: readonly Expr[]; readonly fields: readonly string[]; readonly value: ArrayNode | Expr }
+  // A struct declaration: its name, and its fields in order. A field may be mut.
+  | { readonly kind: "struct"; readonly name: string; readonly fields: readonly { readonly name: string; readonly type: Ty; readonly mutable: boolean }[] }
   | { readonly kind: "break"; readonly value: Expr | undefined }
   | { readonly kind: "block"; readonly statements: readonly Stmt[] }
   | { readonly kind: "if"; readonly condition: Expr; readonly then: Stmt; readonly otherwise: Stmt | undefined }

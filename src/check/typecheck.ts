@@ -7,7 +7,7 @@ import type { ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isRefType, type TypeName } from "../shared/types";
 import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, typeError, type Branch, type Checker, type Typed } from "./typeState";
-import { checkCall, checkExprs, checkLoopBody, checkStatements } from "./typeStatements";
+import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkStatements, checkStructLiteral } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 // The scopes mirror the evaluator's: one for the program, and one for each block, branch and loop pass.
@@ -15,7 +15,7 @@ const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 
 // Checks the whole program and returns the types the evaluator needs, or the first static type error.
 export function checkProgram(program: ValueBlock): Result<TypeMap, ProjectError> {
-  const c: Checker = { scopes: [new Map()], fnScopes: [new Map()], types: new Map(), loops: [], rules: { expr: checkExpr } };
+  const c: Checker = { scopes: [new Map()], fnScopes: [new Map()], structScopes: [new Map()], types: new Map(), loops: [], rules: { expr: checkExpr } };
   const statements = checkStatements(c, program.statements);
   if (!statements.ok) return statements;
   const result = checkExpr(c, program.result);
@@ -80,6 +80,10 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
       return checkRecorded(c, node, checkLoopExpr(c, node.body));
     case "call":
       return checkCall(c, node.name, node.args);
+    case "field":
+      return checkFieldRead(c, node.name, node.fields);
+    case "structLiteral":
+      return checkStructLiteral(c, node.name, node.fields);
     case "missing":
       return ok(undefined);
   }

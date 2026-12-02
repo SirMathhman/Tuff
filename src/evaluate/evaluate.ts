@@ -1,4 +1,4 @@
-import type { ArrayNode, Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
+import type { ArrayNode, Expr, LoopBody, MatchCase, TypeMap, ValueBlock, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import {
     additive, checkType, compare,
@@ -15,14 +15,17 @@ import {
     findBinding,
     isArrayValue,
     isReference,
+    isStructValue,
     newScope,
     type ArrayValue,
     type Element,
     type Value
 } from "../shared/scope";
 import { type Operand } from "../shared/types";
+import { findStruct } from "../shared/scope";
 import { chainExited, inScope, spendStep, spendSteps, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 import { callFunction } from "./calls";
+import { argumentValue } from "./evalStatements";
 import { runStatements } from "./evalStatements";
 
 // Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
@@ -51,7 +54,7 @@ export function evaluateProgram(program: ValueBlock, types: TypeMap): Result<num
     steps: 0,
     types,
     depth: 0,
-    rules: { expr: evaluateExpr, array: evaluateArray, call: callFunction },
+    rules: { expr: evaluateExpr, array: evaluateArray, call: callFunction, struct: structValueOf },
   };
   const list = runStatements(e, program.statements);
   if (!list.ok) return list;
@@ -102,6 +105,21 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
           where: "evaluate.ts: evaluateExpr",
           why: "A reference or an array can be used only where a value of its kind is expected, such as a let binding or an argument.",
           how: "Bind the call's result with let, or use an integer or boolean.",
+        });
+      }
+      return ok(value.value);
+    }
+    case "field":
+    case "structLiteral": {
+      const value = e.rules.struct(e, node);
+      if (!value.ok) return value;
+      if (typeof value.value === "object") {
+        return err({
+          code: "type",
+          what: `a struct or an array is not an integer or a boolean here`,
+          where: "evaluate.ts: evaluateExpr",
+          why: "A struct or an array can be used only where a value of its kind is expected, such as a let binding or an argument.",
+          how: "Read an integer or boolean field, or bind the struct with let.",
         });
       }
       return ok(value.value);
@@ -378,6 +396,15 @@ function lookup(e: Evaluator, name: string): Result<Operand, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) return unknownVariable(name, "evaluate.ts: lookup");
   const value = found.binding.value;
+  if (isStructValue(value)) {
+    return err({
+      code: "type",
+      what: `struct ${JSON.stringify(name)} used as a value`,
+      where: "evaluate.ts: lookup",
+      why: "A struct is not an integer or a boolean, so it cannot be used in arithmetic or as the result.",
+      how: `Read one of its fields, e.g. ${name}.field.`,
+    });
+  }
   if (isReference(value)) {
     return err({
       code: "type",
@@ -397,4 +424,103 @@ function lookup(e: Evaluator, name: string): Result<Operand, ProjectError> {
     });
   }
   return ok(value);
+}
+
+// A struct literal, or a field read. Both yield a value of any kind, so a struct can be bound, passed and returned.
+function structValueOf(e: Evaluator, node: Expr): Result<Value, ProjectError> {
+  if (node.kind === "field") return readField(e, node.name, node.fields);
+  if (node.kind === "structLiteral") return buildStruct(e, node.name, node.fields);
+  return err({
+    code: "type",
+    what: "an expression that is not a struct was read as one",
+    where: "evaluate.ts: structValueOf",
+    why: "Only a struct literal or a field read yields a struct value.",
+    how: "Use a struct literal or a field read here.",
+  });
+}
+
+// Follows the fields from a variable, one after another.
+function readField(e: Evaluator, name: string, fields: readonly string[]): Result<Value, ProjectError> {
+  const found = findBinding(e.scope, name);
+  if (found === undefined) return unknownVariable(name, "evaluate.ts: readField");
+  let value: Value = found.binding.value;
+  for (const field of fields) {
+    if (!isStructValue(value)) {
+      return err({
+        code: "type",
+        what: `cannot read field ${JSON.stringify(field)} of ${kindName(value)}`,
+        where: "evaluate.ts: readField",
+        why: "Only a struct has fields, so a field can be read only from a struct value.",
+        how: "Read a field of a struct variable.",
+      });
+    }
+    const next = value.values[field];
+    if (next === undefined) {
+      return err({
+        code: "name",
+        what: `struct ${value.type.struct} has no field ${JSON.stringify(field)}`,
+        where: "evaluate.ts: readField",
+        why: "A field can be read only if the struct declares it.",
+        how: "Read a field the struct declares.",
+      });
+    }
+    value = next;
+  }
+  return ok(value);
+}
+
+// Builds a struct from its name and the value of each field, given in any order. Each value is checked against the
+// field's type, and every field must be given once.
+function buildStruct(e: Evaluator, name: string, fields: readonly { readonly name: string; readonly value: ValueNode }[]): Result<Value, ProjectError> {
+  const struct = findStruct(e.scope, name);
+  if (struct === undefined) {
+    return err({
+      code: "name",
+      what: `unknown struct ${JSON.stringify(name)}`,
+      where: "evaluate.ts: buildStruct",
+      why: "A struct literal names a struct declared before it is used.",
+      how: `Declare struct ${name} before building it.`,
+    });
+  }
+  const values: Record<string, Value> = {};
+  const given = new Set<string>();
+  for (const field of fields) {
+    const declared = struct.fields.find((candidate) => candidate.name === field.name);
+    if (declared === undefined) {
+      return err({
+        code: "type",
+        what: `struct ${name} has no field ${JSON.stringify(field.name)}`,
+        where: "evaluate.ts: buildStruct",
+        why: "A literal gives only the fields the struct declares.",
+        how: "Remove the field, or declare it in the struct.",
+      });
+    }
+    if (given.has(field.name)) {
+      return err({
+        code: "type",
+        what: `field ${JSON.stringify(field.name)} is given twice in the literal of ${name}`,
+        where: "evaluate.ts: buildStruct",
+        why: "Each field is given once, so the value of a field is unambiguous.",
+        how: "Remove one of the two values.",
+      });
+    }
+    const value = argumentValue(e, field.value);
+    if (!value.ok) return value;
+    const fit = checkType(value.value, declared.type, "evaluate.ts: buildStruct");
+    if (!fit.ok) return fit;
+    given.add(field.name);
+    values[field.name] = value.value;
+  }
+  for (const declared of struct.fields) {
+    if (!given.has(declared.name)) {
+      return err({
+        code: "type",
+        what: `the literal of ${name} lacks the field ${JSON.stringify(declared.name)}`,
+        where: "evaluate.ts: buildStruct",
+        why: "A struct literal gives every field of the struct.",
+        how: `Give a value for ${declared.name}.`,
+      });
+    }
+  }
+  return ok({ type: struct, values });
 }

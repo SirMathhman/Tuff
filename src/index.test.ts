@@ -170,6 +170,26 @@ test("interpretTuff returns a type error when if branches have different integer
   expect(result.error.code).toBe("type");
 });
 
+test('interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y") => 7', () => {
+  expect(interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y")).toEqual({ ok: true, value: 7 });
+});
+
+test("interpretTuff returns a type error when a field is written without being declared mut", () => {
+  const result = interpretTuff("struct Point { x : I32, y : I32 } let mut pt : Point = Point { x : 3, y : 4 }; pt.x = 9; pt.x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("is not mut");
+});
+
+test("interpretTuff returns a type error when a struct literal lacks a field", () => {
+  const result = interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3 }; pt.x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("lacks the field");
+});
+
 test('interpretTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7', () => {
   expect(interpretTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)")).toEqual({ ok: true, value: 7 });
 });

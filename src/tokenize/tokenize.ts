@@ -1,10 +1,10 @@
 import type { ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
 
-const KEYWORDS = ["let", "mut", "true", "false", "if", "else", "loop", "break", "while", "match", "case", "fn"];
+const KEYWORDS = ["let", "mut", "true", "false", "if", "else", "loop", "break", "while", "match", "case", "fn", "struct"];
 
 // The single source of the symbol tokens. Longer symbols come first so that '==' is not read as '='.
-const SYMBOLS = ["&&", "||", "<=", ">=", "==", "!=", "=>", "=", ";", ",", ":", "(", ")", "{", "}", "[", "]", "+", "-", "*", "/", "%", "&", "!", "<", ">"];
+const SYMBOLS = ["&&", "||", "<=", ">=", "==", "!=", "=>", "=", ";", ",", ":", ".", "(", ")", "{", "}", "[", "]", "+", "-", "*", "/", "%", "&", "!", "<", ">"];
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
 

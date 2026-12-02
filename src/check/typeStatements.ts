@@ -1,8 +1,9 @@
 import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
-import { isArrayType, isRefType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
-import { bindFn, bindName, inScope, joinBranches, kindMismatch, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type FnSig, type Typed } from "./typeState";
+import { isArrayType, isRefType, isStructType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
+import { checkStructDecl } from "./typeStructs";
+import { bindFn, bindName, inScope, joinBranches, kindMismatch, lookup, lookupBinding, lookupFn, resolveTy, lookupStruct, typeError, type Branch, type Checker, type FnSig, type Typed } from "./typeState";
 
 // The type of '&x' or '&mut x': a reference to a variable of scalar type. A reference to anything else is untyped here.
 function referenceType(c: Checker, node: ReferenceNode): Typed {
@@ -66,6 +67,8 @@ export function checkStatement(c: Checker, statement: Stmt): Result<void, Projec
       return checkWhile(c, statement.condition, statement.body);
     case "fn":
       return checkFn(c, statement);
+    case "struct":
+      return checkStructDecl(c, statement);
   }
 }
 
@@ -87,6 +90,12 @@ function defaultArrayType(node: ArrayNode): ArrayType {
 // default type, and its run-time check then applies to integer values only.
 function checkLet(c: Checker, statement: Extract<Stmt, { kind: "let" }>): Result<void, ProjectError> {
   const init = statement.init;
+  let annotation: Ty | undefined;
+  if (statement.annotation !== undefined) {
+    const resolved = resolveTy(c, statement.annotation);
+    if (!resolved.ok) return resolved;
+    annotation = resolved.value;
+  }
   let initType: Typed;
   if (init.kind === "array") {
     const elements = checkArray(c, init);
@@ -95,11 +104,10 @@ function checkLet(c: Checker, statement: Extract<Stmt, { kind: "let" }>): Result
   } else if (init.kind === "reference") {
     initType = referenceType(c, init);
   } else {
-    const value = c.rules.expr(c, init, typeof statement.annotation === "string" ? statement.annotation : undefined);
+    const value = c.rules.expr(c, init, typeof annotation === "string" ? annotation : undefined);
     if (!value.ok) return value;
     initType = value.value;
   }
-  const annotation = statement.annotation;
   if (annotation !== undefined && initType !== undefined && !sameTy(annotation, initType)) {
     return typeError(
       `cannot initialise ${JSON.stringify(statement.name)} of type ${tyText(annotation)} with a ${tyText(initType)} value`,
@@ -163,6 +171,26 @@ function assignTarget(c: Checker, statement: Extract<Stmt, { kind: "assign" }>, 
     if (type === undefined || !isArrayType(type)) return ok(undefined);
     type = type.element;
   }
+  // Each field along the path must be declared mut, so the write reaches a mutable field of a struct.
+  for (const field of statement.fields) {
+    if (type === undefined || !isStructType(type)) return ok(undefined);
+    const declared = type.fields.find((candidate) => candidate.name === field);
+    if (declared === undefined) {
+      return typeError(
+        `struct ${type.struct} has no field ${JSON.stringify(field)}`,
+        "A field can be written only if the struct declares it.",
+        "Write a field the struct declares.",
+      );
+    }
+    if (!declared.mutable) {
+      return typeError(
+        `field ${JSON.stringify(field)} of ${type.struct} is not mut`,
+        "A field is written only when it is declared mut, and the struct variable is let mut.",
+        `Declare the field as 'mut ${field}' in struct ${type.struct}.`,
+      );
+    }
+    type = declared.type;
+  }
   return ok(type);
 }
 
@@ -204,14 +232,25 @@ export function checkArgument(c: Checker, node: ValueNode): Result<Typed, Projec
 // A function's body is checked with its parameters in scope. A written return type must match the body; without one,
 // the body's type is the return type.
 function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<void, ProjectError> {
-  const sig: FnSig = { params: statement.params.map((param) => param.type), returnType: statement.returnType };
+  const params: Ty[] = [];
+  for (const param of statement.params) {
+    const resolved = resolveTy(c, param.type);
+    if (!resolved.ok) return resolved;
+    params.push(resolved.value);
+  }
+  let annotation: Ty | undefined;
+  if (statement.returnType !== undefined) {
+    const resolved = resolveTy(c, statement.returnType);
+    if (!resolved.ok) return resolved;
+    annotation = resolved.value;
+  }
+  const sig: FnSig = { params, returnType: annotation };
   bindFn(c, statement.name, sig);
   const body = inScope(c, (): Result<Typed, ProjectError> => {
-    for (const param of statement.params) bindName(c, param.name, param.type);
+    statement.params.forEach((param, index) => bindName(c, param.name, params[index]));
     return checkArgument(c, statement.body);
   });
   if (!body.ok) return body;
-  const annotation = statement.returnType;
   const kind = annotation !== undefined && body.value === undefined ? kindMismatch(statement.body, annotation) : undefined;
   if (annotation !== undefined && kind !== undefined) {
     return typeError(
@@ -273,4 +312,71 @@ export function checkCall(c: Checker, name: string, args: readonly ValueNode[]):
     }
   }
   return ok(sig.returnType);
+}
+
+// A struct literal has its struct's type, once it names a declared struct and gives each of its fields once, with a value
+// of the field's type.
+export function checkStructLiteral(c: Checker, name: string, fields: readonly { readonly name: string; readonly value: ValueNode }[]): Result<Typed, ProjectError> {
+  const struct = lookupStruct(c, name);
+  if (struct === undefined) {
+    return err({
+      code: "name",
+      what: `unknown struct ${JSON.stringify(name)}`,
+      where: "typeStatements.ts: checkStructLiteral",
+      why: "A struct literal names a struct declared before it is used.",
+      how: `Declare struct ${name} before building it.`,
+    });
+  }
+  const given = new Set<string>();
+  for (const field of fields) {
+    const declared = struct.fields.find((candidate) => candidate.name === field.name);
+    if (declared === undefined) {
+      return typeError(`struct ${name} has no field ${JSON.stringify(field.name)}`, "A literal gives only the fields the struct declares.", "Remove the field, or declare it in the struct.");
+    }
+    if (given.has(field.name)) {
+      return typeError(`field ${JSON.stringify(field.name)} is given twice in the literal of ${name}`, "Each field is given once, so the value of a field is unambiguous.", "Remove one of the two values.");
+    }
+    given.add(field.name);
+    const value = field.value.kind === "array" || field.value.kind === "reference" ? checkArgument(c, field.value) : c.rules.expr(c, field.value, typeof declared.type === "string" ? declared.type : undefined);
+    if (!value.ok) return value;
+    const kind = value.value === undefined ? kindMismatch(field.value, declared.type) : undefined;
+    if (kind !== undefined) {
+      return typeError(`field ${JSON.stringify(field.name)} of ${name} is ${kind}, but the field has type ${tyText(declared.type)}`, "A field's value must have the field's type.", `Give the field a value of type ${tyText(declared.type)}.`);
+    }
+    if (value.value !== undefined && !sameTy(declared.type, value.value)) {
+      return typeError(`field ${JSON.stringify(field.name)} of ${name} has type ${tyText(declared.type)}, but the value has type ${tyText(value.value)}`, "A field's value must have the field's type.", `Give the field a value of type ${tyText(declared.type)}.`);
+    }
+  }
+  for (const declared of struct.fields) {
+    if (!given.has(declared.name)) {
+      return typeError(`the literal of ${name} lacks the field ${JSON.stringify(declared.name)}`, "A struct literal gives every field of the struct.", `Give a value for ${declared.name}.`);
+    }
+  }
+  return ok(struct);
+}
+
+// A field read has the type of the field it reaches, walking the fields from a variable.
+export function checkFieldRead(c: Checker, name: string, fields: readonly string[]): Result<Typed, ProjectError> {
+  if (lookupBinding(c, name) === undefined) {
+    return err({
+      code: "name",
+      what: `unknown variable ${JSON.stringify(name)}`,
+      where: "typeStatements.ts: checkFieldRead",
+      why: "A variable can be used only after it is declared in the current block or an enclosing one, and no such binding exists.",
+      how: `Declare it first with 'let ${name} = <expression>;' in this block or an enclosing one.`,
+    });
+  }
+  let type: Typed = lookup(c, name);
+  for (const field of fields) {
+    if (type === undefined) return ok(undefined);
+    if (!isStructType(type)) {
+      return typeError(`${tyText(type)} has no fields, so ${JSON.stringify(field)} cannot be read`, "Only a struct has fields.", "Read a field of a struct.");
+    }
+    const declared = type.fields.find((candidate) => candidate.name === field);
+    if (declared === undefined) {
+      return typeError(`struct ${type.struct} has no field ${JSON.stringify(field)}`, "A field can be read only if the struct declares it.", "Read a field the struct declares.");
+    }
+    type = declared.type;
+  }
+  return ok(type);
 }

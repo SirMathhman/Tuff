@@ -5,7 +5,7 @@ import { err, ok, type Result } from "../shared/result";
 import { findFunction, isReference, isWithin, newScope, type Element, type Value } from "../shared/scope";
 import { isArrayType, type Ty } from "../shared/types";
 import { MAX_CALL_DEPTH, spendStep, type Evaluator } from "./evalState";
-import { argumentValue } from "./evalStatements";
+import { argumentValue, resolveType } from "./evalStatements";
 
 // Runs a call's body in its own frame: its scope, outside any loop, one level deeper. The caller's state is restored after.
 function inCallFrame<T>(e: Evaluator, scope: Evaluator["scope"], run: () => Result<T, ProjectError>): Result<T, ProjectError> {
@@ -69,7 +69,9 @@ export function callFunction(e: Evaluator, name: string, args: readonly ValueNod
     const param = fn.params[index];
     const value = values[index];
     if (param === undefined || value === undefined) continue;
-    const fit = checkType(value, param.type, "evaluate.ts: callFunction");
+    const paramType = resolveType(fn.scope, param.type);
+    if (!paramType.ok) return paramType;
+    const fit = checkType(value, paramType.value, "evaluate.ts: callFunction");
     if (!fit.ok) return fit;
     callScope.bindings.set(param.name, { value, mutable: false });
   }
@@ -86,7 +88,9 @@ export function callFunction(e: Evaluator, name: string, args: readonly ValueNod
     });
   }
   if (fn.returnType !== undefined) {
-    const fit = checkType(value, fn.returnType, "evaluate.ts: callFunction");
+    const returnType = resolveType(fn.scope, fn.returnType);
+    if (!returnType.ok) return returnType;
+    const fit = checkType(value, returnType.value, "evaluate.ts: callFunction");
     if (!fit.ok) return fit;
   }
   return ok(value);

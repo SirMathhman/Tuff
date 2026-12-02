@@ -1,9 +1,9 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { checkDefault, checkType, copyCost, kindName, replaceElement, replaceWhole } from "../shared/operations";
+import { checkDefault, checkType, copyCost, kindName, replaceElement, replaceField, replaceWhole } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
-import { findBinding, isArrayValue, isReference, type Element, type Reference, type Value } from "../shared/scope";
-import { type Operand, type Ty } from "../shared/types";
+import { findBinding, findStruct, isArrayValue, isReference, isStructValue, type Element, type Reference, type Scope, type Value } from "../shared/scope";
+import { isArrayType, isNamedType, type Operand, type StructField, type Ty } from "../shared/types";
 import { chainExited, inScope, spendStep, spendSteps, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 
 export function runStatements(e: Evaluator, statements: readonly Stmt[]): Result<void, ProjectError> {
@@ -19,7 +19,9 @@ export function runStatement(e: Evaluator, statement: Stmt): Result<void, Projec
     case "let":
       return binding(e, statement.name, statement.mutable, statement.annotation, statement.init, e.types.get(statement));
     case "assign":
-      return assignment(e, statement.name, statement.throughReference, statement.indexes, statement.value, e.types.get(statement));
+      return assignment(e, statement.name, statement.throughReference, statement.indexes, statement.fields, statement.value, e.types.get(statement));
+    case "struct":
+      return declareStruct(e, statement);
     case "break":
       return breakStatement(e, statement.value);
     case "block":
@@ -43,8 +45,10 @@ export function binding(
 ): Result<void, ProjectError> {
   const value = initialValue(e, init);
   if (!value.ok) return value;
-  if (annotation !== undefined) {
-    const fit = checkType(value.value, annotation, "evalStatements.ts: binding");
+  const resolved = annotation === undefined ? undefined : resolveType(e.scope, annotation);
+  if (resolved !== undefined && !resolved.ok) return resolved;
+  if (resolved !== undefined) {
+    const fit = checkType(value.value, resolved.value, "evalStatements.ts: binding");
     if (!fit.ok) return fit;
   }
   // An unannotated binding takes its default type: its integers must fit it, and booleans and references pass.
@@ -58,6 +62,9 @@ export function binding(
 
 export function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Expr): Result<Value, ProjectError> {
   if (init.kind === "reference") return reference(e, init);
+  if (init.kind === "structLiteral" || init.kind === "field") return e.rules.struct(e, init);
+  const struct = structVariable(e, init);
+  if (struct !== undefined) return struct;
   if (init.kind === "array") return e.rules.array(e, init);
   if (init.kind === "call") return e.rules.call(e, init.name, init.args);
   return e.rules.expr(e, init);
@@ -66,6 +73,7 @@ export function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Exp
 // The value of an argument or a function body. A variable is read as it is, so a reference variable passes on its reference.
 export function argumentValue(e: Evaluator, node: ValueNode): Result<Value, ProjectError> {
   if (node.kind === "array") return e.rules.array(e, node);
+  if (node.kind === "structLiteral" || node.kind === "field") return e.rules.struct(e, node);
   if (node.kind === "reference") return reference(e, node);
   if (node.kind === "call") return e.rules.call(e, node.name, node.args);
   if (node.kind === "variable") {
@@ -137,6 +145,7 @@ export function assignment(
   name: string,
   throughReference: boolean,
   indexNodes: readonly Expr[],
+  fieldNames: readonly string[],
   valueNode: ArrayNode | Expr,
   target: Ty | undefined,
 ): Result<void, ProjectError> {
@@ -146,14 +155,17 @@ export function assignment(
     if (!index.ok) return index;
     indexes.push(index.value);
   }
+  const struct = structVariable(e, valueNode);
   const value: Result<Element, ProjectError> = valueNode.kind === "array"
     ? e.rules.array(e, valueNode)
     : valueNode.kind === "call"
       ? storableValue(e.rules.call(e, valueNode.name, valueNode.args))
-      : e.rules.expr(e, valueNode);
+      : struct !== undefined
+        ? storableValue(struct)
+        : e.rules.expr(e, valueNode);
   if (!value.ok) return value;
   // The store reports a kind mismatch first, then the checked type is applied to the stored value.
-  const stored = throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value);
+  const stored = throughReference ? assignThrough(e, name, value.value) : assignVariable(e, name, indexes, value.value, fieldNames);
   if (!stored.ok) return stored;
   if (target !== undefined) {
     const fit = checkType(value.value, target, "evalStatements.ts: assignment");
@@ -200,7 +212,7 @@ export function assignThrough(e: Evaluator, name: string, value: Element): Resul
   return ok(undefined);
 }
 
-export function assignVariable(e: Evaluator, name: string, indexes: readonly Operand[], value: Element): Result<void, ProjectError> {
+export function assignVariable(e: Evaluator, name: string, indexes: readonly Operand[], value: Element, fieldNames: readonly string[] = []): Result<void, ProjectError> {
   const found = findBinding(e.scope, name);
   if (found === undefined) {
     return err({
@@ -224,9 +236,11 @@ export function assignVariable(e: Evaluator, name: string, indexes: readonly Ope
     const charged = spendSteps(e, copyCost(found.binding.value, indexes));
     if (!charged.ok) return charged;
   }
-  const updated = indexes.length === 0
-    ? replaceWhole(name, found.binding.value, value)
-    : replaceElement(name, found.binding.value, indexes, value);
+  const updated = fieldNames.length > 0
+    ? replaceField(name, found.binding.value, fieldNames, value)
+    : indexes.length === 0
+      ? replaceWhole(name, found.binding.value, value)
+      : replaceElement(name, found.binding.value, indexes, value);
   if (!updated.ok) return updated;
   if (!suppressed(e)) found.scope.bindings.set(name, { value: updated.value, mutable: true });
   return ok(undefined);
@@ -313,4 +327,48 @@ export function breakStatement(e: Evaluator, valueNode: Expr | undefined): Resul
     frame.exit = value.value;
   }
   return ok(undefined);
+}
+
+// A type as the program sees it: a struct name is resolved to the struct declared in scope, and an array's element too.
+export function resolveType(scope: Scope, ty: Ty): Result<Ty, ProjectError> {
+  if (isNamedType(ty)) {
+    const struct = findStruct(scope, ty.named);
+    if (struct === undefined) {
+      return err({
+        code: "name",
+        what: `unknown type ${JSON.stringify(ty.named)}`,
+        where: "evalStatements.ts: resolveType",
+        why: "A type name must name a struct declared before it is used.",
+        how: `Declare struct ${ty.named} before using it.`,
+      });
+    }
+    return ok(struct);
+  }
+  if (isArrayType(ty)) {
+    const element = resolveType(scope, ty.element);
+    if (!element.ok) return element;
+    return ok({ element: element.value, length: ty.length });
+  }
+  return ok(ty);
+}
+
+// A struct declaration: its field types are resolved in the scope, and the struct is bound there.
+export function declareStruct(e: Evaluator, statement: Extract<Stmt, { kind: "struct" }>): Result<void, ProjectError> {
+  const fields: StructField[] = [];
+  for (const field of statement.fields) {
+    const type = resolveType(e.scope, field.type);
+    if (!type.ok) return type;
+    fields.push({ name: field.name, type: type.value, mutable: field.mutable });
+  }
+  e.scope.structs.set(statement.name, { struct: statement.name, fields });
+  return ok(undefined);
+}
+
+// A variable that holds a struct is read as that struct, so a struct can be bound or assigned from another variable.
+// Other variables are read by the expression rules, as before.
+function structVariable(e: Evaluator, node: Expr | ArrayNode | ReferenceNode): Result<Value, ProjectError> | undefined {
+  if (node.kind !== "variable") return undefined;
+  const found = findBinding(e.scope, node.name);
+  if (found === undefined || !isStructValue(found.binding.value)) return undefined;
+  return ok(found.binding.value);
 }

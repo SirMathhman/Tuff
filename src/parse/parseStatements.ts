@@ -32,6 +32,7 @@ export function statement(p: Parser): Result<Stmt, ProjectError> {
   if (next === "if") return ifStatement(p);
   if (next === "while") return whileStatement(p);
   if (next === "fn") return fnStatement(p);
+  if (next === "struct") return structStatement(p);
   return assignment(p);
 }
 
@@ -273,12 +274,38 @@ export function assignment(p: Parser): Result<Stmt, ProjectError> {
     if (!index.ok) return index;
     indexes.push(index.value);
   }
+  const fields: string[] = [];
+  if (!throughReference) {
+    if (indexes.length > 0 && peek(p) === ".") {
+      return err({
+        code: "syntax",
+        what: `a field cannot follow an index in an assignment to ${JSON.stringify(name)}`,
+        where: "parseStatements.ts: assignment",
+        why: "A write reaches a field of a variable directly, so a field after an index is not supported.",
+        how: "Write the field of the variable directly, or assign the whole element.",
+      });
+    }
+    while (peek(p) === ".") {
+      advance(p);
+      const field = advance(p);
+      if (field === undefined || !isIdentifier(field)) {
+        return err({
+          code: "syntax",
+          what: `expected a field name after '.', found ${describeToken(field)}`,
+          where: "parseStatements.ts: assignment",
+          why: "A field is written as a name after a dot, such as pt.x.",
+          how: "Write the name of the field after the dot.",
+        });
+      }
+      fields.push(field);
+    }
+  }
   advance(p);
   const value: Result<ArrayNode | Expr, ProjectError> = peek(p) === "[" ? p.rules.arrayLiteral(p) : p.rules.expr(p);
   if (!value.ok) return value;
   const ended = endStatement(p, name);
   if (!ended.ok) return ended;
-  return ok({ kind: "assign", name, throughReference, indexes, value: value.value });
+  return ok({ kind: "assign", name, throughReference, indexes, fields, value: value.value });
 }
 
 export function indexOperand(p: Parser, name: string): Result<Expr, ProjectError> {
@@ -356,7 +383,7 @@ export function startsStatement(p: Parser): boolean {
 // 'nesting' bounds the if lookahead.
 export function startsStatementAt(p: Parser, index: number, nesting: number): boolean {
   const token = p.tokens[index];
-  if (token === "let" || token === "break" || token === "while" || token === "fn") return true;
+  if (token === "let" || token === "break" || token === "while" || token === "fn" || token === "struct") return true;
   if (token === "{") return endsInStatement(p, index);
   // An 'if' at statement start is an if statement when its then-branch begins a statement. Otherwise it
   // is an if expression, as in 'if (true) 1 else 2'.
@@ -377,6 +404,7 @@ export function startsStatementAt(p: Parser, index: number, nesting: number): bo
     if (close === undefined) return false;
     next = close + 1;
   }
+  while (p.tokens[next] === "." && isIdentifier(p.tokens[next + 1] ?? "")) next += 2;
   return p.tokens[next] === "=";
 }
 
@@ -414,6 +442,7 @@ export function typeAnnotation(p: Parser, name: string, depth = 0): Result<Ty, P
   const mutable = reference && peek(p) === "mut";
   if (mutable) advance(p);
   const typeName = advance(p);
+  if (typeName !== undefined && !isTypeName(typeName) && isIdentifier(typeName) && !reference) return ok({ named: typeName });
   if (typeName === undefined || !isTypeName(typeName)) {
     return err({
       code: "syntax",
@@ -540,4 +569,89 @@ export function valueArgument(p: Parser): Result<ValueNode, ProjectError> {
   if (peek(p) === "&") return reference(p);
   if (peek(p) === "[") return p.rules.arrayLiteral(p);
   return p.rules.expr(p);
+}
+
+// A struct declaration: 'struct NAME { [mut] FIELD : TYPE, ... }'. The name joins the block's names, and each field's type
+// may name a struct declared before it. A field marked mut may be written when the struct variable is let mut.
+export function structStatement(p: Parser): Result<Stmt, ProjectError> {
+  advance(p);
+  const name = advance(p);
+  if (name === undefined || !isIdentifier(name)) {
+    return err({
+      code: "syntax",
+      what: `expected a struct name after 'struct', found ${describeToken(name)}`,
+      where: "parseStatements.ts: structStatement",
+      why: "A struct declaration gives its name after 'struct', and the name must be an identifier that is not a keyword.",
+      how: "Write 'struct' followed by a name, e.g. struct Point { x : I32, y : I32 }.",
+    });
+  }
+  const opening = advance(p);
+  if (opening !== "{") {
+    return err({
+      code: "syntax",
+      what: `expected '{' after the struct name, found ${describeToken(opening)}`,
+      where: "parseStatements.ts: structStatement",
+      why: "The fields of a struct are written in braces after its name.",
+      how: `Write '{' after the name, e.g. struct ${name} { x : I32 }.`,
+    });
+  }
+  const fields: { name: string; type: Ty; mutable: boolean }[] = [];
+  while (peek(p) !== "}") {
+    const mutable = peek(p) === "mut";
+    if (mutable) advance(p);
+    const fieldName = advance(p);
+    if (fieldName === undefined || !isIdentifier(fieldName)) {
+      return err({
+        code: "syntax",
+        what: `expected a field name in ${JSON.stringify(name)}, found ${describeToken(fieldName)}`,
+        where: "parseStatements.ts: structStatement",
+        why: "Each field is a name followed by its type, and the name must be an identifier that is not a keyword.",
+        how: "Write each field as NAME : TYPE, separated by commas.",
+      });
+    }
+    if (advance(p) !== ":") {
+      return err({
+        code: "syntax",
+        what: `expected ':' after the field ${JSON.stringify(fieldName)}`,
+        where: "parseStatements.ts: structStatement",
+        why: "A field's type is written after a colon, so the name and type are unambiguous.",
+        how: "Write NAME : TYPE for the field.",
+      });
+    }
+    const type = typeAnnotation(p, fieldName);
+    if (!type.ok) return type;
+    if (fields.some((field) => field.name === fieldName)) {
+      return err({
+        code: "name",
+        what: `field ${JSON.stringify(fieldName)} is declared twice in ${JSON.stringify(name)}`,
+        where: "parseStatements.ts: structStatement",
+        why: "Each field of a struct has its own name, so a second field of the same name is ambiguous.",
+        how: "Rename one of the fields.",
+      });
+    }
+    fields.push({ name: fieldName, type: type.value, mutable });
+    if (peek(p) === ",") {
+      advance(p);
+    } else if (peek(p) !== "}") {
+      return err({
+        code: "syntax",
+        what: `expected ',' or '}' after a field of ${JSON.stringify(name)}, found ${describeToken(peek(p))}`,
+        where: "parseStatements.ts: structStatement",
+        why: "Fields are separated by commas and the field list ends with '}'.",
+        how: "Add ',' between fields or '}' after the last one.",
+      });
+    }
+  }
+  advance(p);
+  if (p.declared.has(name)) {
+    return err({
+      code: "name",
+      what: `variable ${JSON.stringify(name)} is already declared in this block`,
+      where: "parseStatements.ts: structStatement",
+      why: "Each name may be bound only once per block, so a struct cannot share its name with a variable or function there.",
+      how: "Rename the struct or the other binding.",
+    });
+  }
+  p.declared.add(name);
+  return ok({ kind: "struct", name, fields });
 }

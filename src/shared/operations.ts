@@ -1,7 +1,7 @@
 import type { ProjectError } from "./errors";
 import { err, ok, type Result } from "./result";
-import { type ArrayValue, type Element, isArrayValue, isReference, type Value } from "./scope";
-import { type ArrayType, isArrayType, isRefType, type Operand, type Ty, tyText } from "./types";
+import { type ArrayValue, type Element, isArrayValue, isReference, isStructValue, type Value } from "./scope";
+import { type ArrayType, isArrayType, isNamedType, isRefType, isStructType, type Operand, type Ty, tyText } from "./types";
 
 // The value of an expression: an integer or a boolean. References are never expression values.
 // An integer is a number, or a BigInt when it lies beyond the safe range (only 64-bit literals reach it).
@@ -343,6 +343,7 @@ export const kindOf = (element: Element): string => (isArrayValue(element) ? "ar
 export const kindName = (value: Value | Element): string => {
   if (isArrayValue(value)) return "an array";
   if (isReference(value)) return "a reference";
+  if (isStructValue(value)) return `a ${value.type.struct} struct`;
   if (typeof value === "bigint") return "a 64-bit integer";
   return typeof value === "number" ? "an integer" : "a boolean";
 };
@@ -390,6 +391,25 @@ export function checkDefault(value: Value, type: Ty, where: string): Result<void
 
 export function checkType(value: Value, type: Ty, where: string): Result<void, ProjectError> {
   if (isArrayType(type)) return checkArrayType(value, type, where);
+  if (isStructType(type)) {
+    if (isStructValue(value) && value.type === type) return ok(undefined);
+    return err({
+      code: "type",
+      what: `cannot store ${kindName(value)} in a ${tyText(type)}`,
+      where,
+      why: "A struct variable holds a struct of its own declaration, so a value of another struct or another kind cannot be stored in it.",
+      how: `Store a ${tyText(type)} value, built with ${tyText(type)} { ... }.`,
+    });
+  }
+  if (isNamedType(type)) {
+    return err({
+      code: "name",
+      what: `unknown type ${JSON.stringify(type.named)}`,
+      where,
+      why: "A type name must name a struct declared before it is used.",
+      how: `Declare struct ${type.named} before using it.`,
+    });
+  }
   if (isRefType(type)) {
     if (isReference(value) && value.mutable === type.mutable) return ok(undefined);
     return err({
@@ -427,4 +447,54 @@ export function checkType(value: Value, type: Ty, where: string): Result<void, P
     why: `A ${type} variable holds only integers in its range, so this value cannot be stored in it.`,
     how: `Use a value that fits ${type}, or declare the variable with a wider type.`,
   });
+}
+
+// Replaces the field at the path inside a struct value, and returns the new struct: the struct is never changed in place.
+// Each field on the path must be declared mut, and the value must fit the field's type.
+export function replaceField(name: string, current: Value, fields: readonly string[], value: Element): Result<Value, ProjectError> {
+  const [first, ...rest] = fields;
+  if (first === undefined) return ok(value);
+  if (!isStructValue(current)) {
+    return err({
+      code: "type",
+      what: `cannot read field ${JSON.stringify(first)} of ${JSON.stringify(name)}, which is ${kindName(current)}`,
+      where: "operations.ts: replaceField",
+      why: "Only a struct has fields, so a field can be written only inside a struct value.",
+      how: "Write a field of a struct variable.",
+    });
+  }
+  const declared = current.type.fields.find((candidate) => candidate.name === first);
+  if (declared === undefined) {
+    return err({
+      code: "name",
+      what: `struct ${current.type.struct} has no field ${JSON.stringify(first)}`,
+      where: "operations.ts: replaceField",
+      why: "A field can be written only if the struct declares it.",
+      how: "Write a field the struct declares.",
+    });
+  }
+  if (!declared.mutable) {
+    return err({
+      code: "type",
+      what: `field ${JSON.stringify(first)} of ${current.type.struct} is not mut`,
+      where: "operations.ts: replaceField",
+      why: "A field is written only when it is declared mut, and the struct variable is let mut.",
+      how: `Declare the field as 'mut ${first}' in struct ${current.type.struct}.`,
+    });
+  }
+  const inner = current.values[first];
+  if (inner === undefined) {
+    return err({
+      code: "name",
+      what: `struct ${current.type.struct} has no value for field ${JSON.stringify(first)}`,
+      where: "operations.ts: replaceField",
+      why: "A struct value gives every field of its struct.",
+      how: "Build the struct with a value for every field.",
+    });
+  }
+  const replacement = replaceField(name, inner, rest, value);
+  if (!replacement.ok) return replacement;
+  const fit = checkType(replacement.value, declared.type, "operations.ts: replaceField");
+  if (!fit.ok) return fit;
+  return ok({ type: current.type, values: { ...current.values, [first]: replacement.value } });
 }
