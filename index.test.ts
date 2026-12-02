@@ -298,6 +298,33 @@ test('interpretTuff("let x = 0; { let x = 1; }; x") => 0', () => {
   expect(interpretTuff("let x = 0; { let x = 1; }; x")).toEqual({ ok: true, value: 0 });
 });
 
+test('interpretTuff("let mut x = 0; { x = 1; { x = 5; } } x") => 5', () => {
+  expect(interpretTuff("let mut x = 0; { x = 1; { x = 5; } } x")).toEqual({ ok: true, value: 5 });
+});
+
+test('interpretTuff("let mut x = 0; { x = 1; } 7") => 7', () => {
+  expect(interpretTuff("let mut x = 0; { x = 1; } 7")).toEqual({ ok: true, value: 7 });
+});
+
+test("interpretTuff reports a bare value in a block statement without blaming a missing '}'", () => {
+  const result = interpretTuff("{ 5; }");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).not.toContain("missing '}'");
+  expect(result.error.what).toContain("expected a statement or '}'");
+});
+
+test('interpretTuff("let mut x = 0; { { x = 5; } x = x + 1; } x") => 6', () => {
+  expect(interpretTuff("let mut x = 0; { { x = 5; } x = x + 1; } x")).toEqual({ ok: true, value: 6 });
+});
+
+test("interpretTuff returns an error when block statements nest deeper than the limit", () => {
+  const result = interpretTuff("let mut x = 0; " + "{ x = 1; ".repeat(300) + "x" + " }".repeat(300));
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("nests deeper than");
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);
