@@ -190,6 +190,32 @@ test('interpretTuff("if (false) 1 else if (true) 2 else 3") => 2', () => {
   expect(interpretTuff("if (false) 1 else if (true) 2 else 3")).toEqual({ ok: true, value: 2 });
 });
 
+test('interpretTuff("if (true) 1 else 2 + 3") => 1', () => {
+  expect(interpretTuff("if (true) 1 else 2 + 3")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("if (false) 1 else 2 + 3") => 5', () => {
+  expect(interpretTuff("if (false) 1 else 2 + 3")).toEqual({ ok: true, value: 5 });
+});
+
+test('interpretTuff("1 + if (true) 1 else 2") => 2', () => {
+  expect(interpretTuff("1 + if (true) 1 else 2")).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff returns an error when an if has no else branch", () => {
+  const result = interpretTuff("if (true) 1");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("expected 'else'");
+});
+
+test("interpretTuff returns an error for a skipped branch that divides by zero", () => {
+  const result = interpretTuff("if (true) 1 else 1 / 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("division by zero");
+});
+
 test("interpretTuff returns an error when the if condition is an integer", () => {
   const result = interpretTuff("if (1) 1 else 2");
   expect(result.ok).toBe(false);
