@@ -174,6 +174,21 @@ test('interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { 
   expect(interpretTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y")).toEqual({ ok: true, value: 7 });
 });
 
+test("interpretTuff keeps the deepest calls and argument nesting within the limits", () => {
+  const countdown = (parens: number): string =>
+    `fn d(n : I32) : I32 => if (n == 0) 0 else d(n - 1); d(${"(".repeat(parens)}255${")".repeat(parens)})`;
+  expect(interpretTuff(countdown(250))).toEqual({ ok: true, value: 0 });
+  const result = interpretTuff(countdown(256));
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("limit");
+});
+
+test("interpretTuff makes this.NAME resolve the innermost binding, as NAME does", () => {
+  expect(interpretTuff("let x = 1; { let x = 2; this.x }")).toEqual({ ok: true, value: 2 });
+  expect(interpretTuff("let mut x = 1; { let mut x = 2; this.x = 3; }; this.x")).toEqual({ ok: true, value: 1 });
+});
+
 test('interpretTuff("let x = 1; this.x") => 1', () => {
   expect(interpretTuff("let x = 1; this.x")).toEqual({ ok: true, value: 1 });
 });
