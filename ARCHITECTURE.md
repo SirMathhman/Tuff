@@ -5,6 +5,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ## Definitions
 
 - **Source**: Tuff program text, always an untrusted string.
+- **Group**: a parenthesized `( ... )` or braced `{ ... }` sub-expression. Each opener closes only with its matching closer, and a mismatched closer is an error.
 - **Interpreter**: the pure function from source to an outcome. It performs no I/O.
 - **Outcome**: a `Result` whose success value is an exit code and whose failure value is a structured error.
 - **Exit code**: a safe integer (`Number.isSafeInteger`) result of a program. Negative values are allowed. Mapping to the operating system's status range is the CLI's job, not the interpreter's.
@@ -29,7 +30,7 @@ Tests live beside the module they cover, for example `interpreter.test.ts`. Each
 
 - Integer literals and arithmetic outside the safe integer range return `overflow`, but the evaluator still uses JavaScript numbers, so the result is exact only within 2^53.
 - No architecture-level tests exist for the dependency direction. Circular imports can appear unnoticed as the project grows.
-- The evaluator's `term` and `expression` call each other recursively, and `operand` receives the expression parser as a parameter. Parenthesis nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
+- The evaluator's `term` and `expression` call each other recursively, and `operand` receives the expression parser as a parameter. Group nesting, counting parentheses and braces together, is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
 
 ## Security Concerns
 
@@ -43,6 +44,7 @@ Tests live beside the module they cover, for example `interpreter.test.ts`. Each
 
 - Replace the direct tokenizer-and-evaluator with a parser that produces an AST.
 - Replace the recursive expression parsing with an explicit-stack or precedence-climbing loop, so the nesting cap is no longer needed.
+- Give grouping a single token kind that records its opener and closer, so each grouping rule is written once.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Add a dependency-direction check so the layer rules above are verified automatically.
 - Enforce the directory limit (at most 10 files and 10 subdirectories per folder) in the lint configuration.

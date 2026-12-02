@@ -52,7 +52,10 @@ function operand(cursor: Cursor, parseExpression: Parse): Result<number, TuffErr
     if (!inner.ok) return inner;
     const close = cursor.tokens[cursor.index];
     if (!isCloser(close, closer)) {
-      return invalidSource(close?.position ?? cursor.sourceLength, `Expected '${closer}'.`);
+      return invalidSource(
+        close?.position ?? cursor.sourceLength,
+        `Expected '${closer}' to close the group opened at position ${token.position}.`,
+      );
     }
     cursor.index++;
     return inner;

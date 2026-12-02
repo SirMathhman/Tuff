@@ -32,6 +32,19 @@ test("interpretTuff groups with braces", () => {
   expect(interpretTuff("(2 + 3}").ok).toBe(false);
 });
 
+test("interpretTuff points a mismatched closer back to its opener", () => {
+  expect(interpretTuff("{ 1 )")).toEqual({
+    ok: false,
+    error: { kind: "invalid-source", position: 4, message: "Expected '}' to close the group opened at position 0." },
+  });
+});
+
+test("interpretTuff accepts 1000 nested braces and rejects 1001", () => {
+  const nest = (n: number) => "{".repeat(n) + "1" + "}".repeat(n);
+  expect(interpretTuff(nest(1000))).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff(nest(1001)).ok).toBe(false);
+});
+
 test("interpretTuff returns an error instead of throwing on deep nesting", () => {
   const deep = "(".repeat(100000) + "1" + ")".repeat(100000);
   expect(interpretTuff(deep).ok).toBe(false);
