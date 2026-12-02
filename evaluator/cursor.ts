@@ -1,9 +1,20 @@
 import type { Token } from "../lexer/tokenize.ts";
 
+/** A reference to another binding, created by `&name` or `&mut name`. */
+export interface Reference {
+  /** The binding the reference points at. Reading through it sees later assignments. */
+  target: Binding;
+  /** Whether the reference was created with `&mut` and may be assigned through with `*name = ...;`. */
+  mutable: boolean;
+}
+
+/** What a binding holds: a number, or a reference to another binding. */
+export type Value = number | Reference;
+
 /** A value bound by a let declaration. */
 export interface Binding {
   /** The current value of the name. */
-  value: number;
+  value: Value;
   /** Whether the name may be assigned with `name = ...;`, which requires `let mut`. */
   mutable: boolean;
 }

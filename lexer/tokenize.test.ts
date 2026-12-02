@@ -8,7 +8,7 @@ test("tokenize reports the position of an unexpected character", () => {
       kind: "invalid-source",
       position: 2,
       message:
-        'Unexpected character "$". Only digits, letters, _, + - * /, =, ;, parentheses and braces are allowed.',
+        'Unexpected character "$". Only digits, letters, _, + - * /, =, ;, &, parentheses and braces are allowed.',
       fix: "Remove the character, or replace it with a permitted one.",
     },
   });

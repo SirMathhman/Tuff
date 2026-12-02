@@ -47,8 +47,63 @@ function identifierOperand(cursor: Cursor, token: IdentifierToken): Result<numbe
       `Declare it with "let ${token.name} = ...;" in this block or an enclosing one before using it.`,
     );
   }
+
+  if (typeof binding.value !== "number") {
+    return invalidSource(
+      token.position,
+      `Name "${token.name}" holds a reference, and a reference cannot be used as a number.`,
+      `Read the value it points to with *${token.name}.`,
+    );
+  }
   cursor.index++;
   return { ok: true, value: binding.value };
+}
+
+/**
+ * Reads the number that a reference points at, for `*name`.
+ * @param cursor The read position, at the `*`.
+ * @returns Ok with the referenced number, or Err if the name is not a reference to a number.
+ */
+function dereference(cursor: Cursor): Result<number, TuffError> {
+  cursor.index++;
+  const nameToken = cursor.tokens[cursor.index];
+
+  if (nameToken?.kind !== "identifier") {
+    return invalidSource(
+      nameToken?.position ?? cursor.sourceLength,
+      `Expected a reference name after "*", but found ${nameToken === undefined ? "the end of the source" : "something else"}.`,
+      'Write "*" followed by a name bound to a reference, such as *y.',
+    );
+  }
+  const binding = lookup(cursor.scopes, nameToken.name);
+
+  if (binding === undefined) {
+    return invalidSource(
+      nameToken.position,
+      `Name "${nameToken.name}" is not declared.`,
+      `Declare it with "let ${nameToken.name} = &x;" before dereferencing it.`,
+    );
+  }
+  const held = binding.value;
+
+  if (typeof held === "number") {
+    return invalidSource(
+      nameToken.position,
+      `Name "${nameToken.name}" holds a number, not a reference, so "*" has nothing to read.`,
+      `Remove the "*", or bind "${nameToken.name}" to a reference with let ${nameToken.name} = &x;.`,
+    );
+  }
+  const target = held.target.value;
+
+  if (typeof target !== "number") {
+    return invalidSource(
+      nameToken.position,
+      `Name "${nameToken.name}" refers to a reference, and only a number can be read here.`,
+      "Point the reference at a binding that holds a number.",
+    );
+  }
+  cursor.index++;
+  return { ok: true, value: target };
 }
 
 /**
@@ -100,6 +155,7 @@ function operand(cursor: Cursor, parseGroup: ParseGroup): Result<number, TuffErr
     return inner;
   }
 
+  if (token?.kind === "op" && token.op === "*") return dereference(cursor);
   if (token?.kind === "identifier") return identifierOperand(cursor, token);
   if (token?.kind === "let") return misplacedLet(token);
 

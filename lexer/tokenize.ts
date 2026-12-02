@@ -74,6 +74,13 @@ export interface SemicolonToken {
   /** Zero-based index of the semicolon. */
   position: number;
 }
+/** The ampersand that starts a reference. */
+export interface AmpersandToken {
+  /** Discriminant for ampersand tokens. */
+  kind: "ampersand";
+  /** Zero-based index of the ampersand. */
+  position: number;
+}
 /** A lexical token. */
 export type Token =
   | NumberToken
@@ -84,7 +91,8 @@ export type Token =
   | LetToken
   | MutToken
   | EqualsToken
-  | SemicolonToken;
+  | SemicolonToken
+  | AmpersandToken;
 
 /**
  * Splits Tuff source into tokens, skipping whitespace.
@@ -128,10 +136,13 @@ export function tokenize(source: string): Result<Token[], TuffError> {
     } else if (c === ";") {
       tokens.push({ kind: "semicolon", position: i });
       i++;
+    } else if (c === "&") {
+      tokens.push({ kind: "ampersand", position: i });
+      i++;
     } else {
       return invalidSource(
         i,
-        `Unexpected character "${c}". Only digits, letters, _, + - * /, =, ;, parentheses and braces are allowed.`,
+        `Unexpected character "${c}". Only digits, letters, _, + - * /, =, ;, &, parentheses and braces are allowed.`,
         "Remove the character, or replace it with a permitted one.",
       );
     }

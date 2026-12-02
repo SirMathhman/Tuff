@@ -138,3 +138,20 @@ test("interpretTuff assigns the innermost binding of a name", () => {
   expect(interpretTuff("let mut x = 0; x = 1;").ok).toBe(false);
   expect(interpretTuff("let mut = 1; 1").ok).toBe(false);
 });
+
+test("interpretTuff reads and writes through references", () => {
+  expect(interpretTuff("let x = 1; let y = &x; *y")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("let mut x = 1; let y = &x; x = 2; *y")).toEqual({ ok: true, value: 2 });
+  expect(interpretTuff("let mut x = 1; let y = &mut x; *y = 2; x")).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff rejects misuse of references", () => {
+  expect(interpretTuff("let x = 1; let y = &mut x;").ok).toBe(false);
+  expect(interpretTuff("let x = 1; let y = &x; *y = 2; x").ok).toBe(false);
+  expect(interpretTuff("let x = 1; let y = &x; y").ok).toBe(false);
+  expect(interpretTuff("let x = 1; *x").ok).toBe(false);
+  expect(interpretTuff("let x = 1; let y = &x; let z = &y; *z").ok).toBe(false);
+  expect(interpretTuff("let y = &z; y").ok).toBe(false);
+  expect(interpretTuff("let mut x = 1; let mut y = &x; y = 2; y").ok).toBe(false);
+  expect(interpretTuff("&x").ok).toBe(false);
+});
