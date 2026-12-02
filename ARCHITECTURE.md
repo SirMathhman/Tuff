@@ -17,7 +17,7 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 ## Structure
 
-Modules, with dependencies flowing only downward:
+Modules sit in `src/` by stage: `shared/`, `tokenize/`, `parse/`, `check/` and `evaluate/`. Dependencies flow only downward:
 
 - `result.ts`: the Result type and helpers. Depends on nothing.
 - `errors.ts`: the ProjectError type. Depends on nothing.
@@ -25,12 +25,12 @@ Modules, with dependencies flowing only downward:
 - `scope.ts`: Scope, Binding, Reference and name resolution. Depends on nothing.
 - `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result and scope modules.
 - `ast.ts`: the syntax tree types. Depends on the error and operations modules.
-- `typeState.ts`, `typeStatements.ts`, `typecheck.ts`: checker state, statement rules, and expression rules with the program check. It returns a TypeMap of the nodes that need a run-time range check. Depends on ast, operations, errors and result.
+- `typeState.ts`, `typeStatements.ts`, `typecheck.ts`: checker state, statement rules, and expression rules with the program check. It returns a TypeMap for run-time range checks. Depends on ast, operations, errors and result.
 - `parseState.ts`, `parseStatements.ts`, `parseExpressions.ts`, `parse.ts`: parser state, statement rules, expression rules, and the program entry. Syntax errors and checks that need no values. Depends on tokenize, operations, ast, errors and result.
 - `evalState.ts`, `evalStatements.ts`, `evaluate.ts`: evaluator state, statement rules, and expression rules with the program entry. Makes every value check. Depends on ast, operations, scope, errors and result.
 - `index.ts`: the public `interpretTuff` entry point. It runs tokenize, parseProgram, checkProgram and evaluateProgram in that order, stopping at the first error.
 
-Each rule module calls the expression rules through entry points held in its state, so no module imports one that imports it back. Parsing never runs a value, so a loop or while runs its body from the same tree on each pass, and the body is parsed once.
+Each rule module reaches expression rules through entry points in its state, so no module imports one that imports it back. Parsing runs no value, so loops run their body from the same tree.
 
 ## Potential Problems
 
@@ -68,7 +68,7 @@ Controls still required:
 - Decide whether references may point at booleans or at other references, both of which are rejected today.
 - Finish typed values: reference types (`*U8`), array types (`[U8; 2]`) and branch types. Annotations accept only the integer and Bool names so far.
 - Move the value types in scope.ts into a values module, the array updates in operations.ts into an arrays module, and make ast.ts depend on values rather than operations.
-- Move the modules into a src/ directory and split index.test.ts by feature, so no directory or test file grows large.
+- Split index.test.ts by feature, so the test file stays small.
 
 ## Performance
 

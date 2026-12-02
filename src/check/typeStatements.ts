@@ -1,7 +1,7 @@
-import type { ArrayNode, Expr, LoopBody, Stmt } from "./ast.ts";
-import type { ProjectError } from "./errors.ts";
-import { ok, type Result } from "./result.ts";
-import { bindName, inScope, lookup, typeError, type Checker, type Typed } from "./typeState.ts";
+import type { ArrayNode, Expr, LoopBody, Stmt } from "../shared/ast";
+import type { ProjectError } from "../shared/errors";
+import { ok, type Result } from "../shared/result";
+import { bindName, inScope, lookup, typeError, type Checker, type Typed } from "./typeState";
 
 export function checkExprs(c: Checker, nodes: readonly Expr[]): Result<void, ProjectError> {
   for (const node of nodes) {

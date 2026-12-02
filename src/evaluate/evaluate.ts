@@ -1,8 +1,8 @@
-import type { ArrayNode, Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "./ast.ts";
-import type { ProjectError } from "./errors.ts";
-import { additive, checkType, negate } from "./operations.ts";
-import { chainExited, inScope, spendStep, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState.ts";
-import { runStatements } from "./evalStatements.ts";
+import type { ArrayNode, Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
+import type { ProjectError } from "../shared/errors";
+import { additive, checkType, negate } from "../shared/operations";
+import { chainExited, inScope, spendStep, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
+import { runStatements } from "./evalStatements";
 import {
     compare,
     integerOperands,
@@ -14,8 +14,8 @@ import {
     requireIndex,
     requireInteger,
     type Operand
-} from "./operations.ts";
-import { andThen, err, map, ok, type Result } from "./result.ts";
+} from "../shared/operations";
+import { andThen, err, map, ok, type Result } from "../shared/result";
 import {
     findBinding,
     isArrayValue,
@@ -24,7 +24,7 @@ import {
     type ArrayValue,
     type Element,
     type Value
-} from "./scope.ts";
+} from "../shared/scope";
 
 // Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
 // Once it is spent, the next pass is reported as an error, so nested loops cannot multiply the work.

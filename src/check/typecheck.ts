@@ -2,12 +2,12 @@
 // Bool, a comparison, or a variable declared with an annotation or with a typed initializer. An untyped integer takes
 // the type it meets. The checker reports two typed values of different types, and a literal that does not fit. It records
 // the nodes whose values the evaluator must check at run time: arithmetic results and assignments to typed variables.
-import type { Expr, TypeMap, ValueBlock } from "./ast.ts";
-import type { ProjectError } from "./errors.ts";
-import { integerFits, type TypeName } from "./operations.ts";
-import { err, ok, type Result } from "./result.ts";
-import { inScope, lookup, typeError, type Checker, type Typed } from "./typeState.ts";
-import { checkExprs, checkLoopBody, checkStatements } from "./typeStatements.ts";
+import type { Expr, TypeMap, ValueBlock } from "../shared/ast";
+import type { ProjectError } from "../shared/errors";
+import { integerFits, type TypeName } from "../shared/operations";
+import { err, ok, type Result } from "../shared/result";
+import { inScope, lookup, typeError, type Checker, type Typed } from "./typeState";
+import { checkExprs, checkLoopBody, checkStatements } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 // The scopes mirror the evaluator's: one for the program, and one for each block, branch and loop pass.

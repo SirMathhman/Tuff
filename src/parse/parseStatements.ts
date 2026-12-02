@@ -1,9 +1,9 @@
-import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueBlock } from "./ast.ts";
-import type { ProjectError } from "./errors.ts";
-import { isTypeName, type TypeName } from "./operations.ts";
-import { advance, MAX_DEPTH, peek, type Parser } from "./parseState.ts";
-import { err, ok, type Result } from "./result.ts";
-import { describeToken, isIdentifier } from "./tokenize.ts";
+import type { ArrayNode, Expr, ReferenceNode, Stmt, ValueBlock } from "../shared/ast";
+import type { ProjectError } from "../shared/errors";
+import { isTypeName, type TypeName } from "../shared/operations";
+import { advance, MAX_DEPTH, peek, type Parser } from "./parseState";
+import { err, ok, type Result } from "../shared/result";
+import { describeToken, isIdentifier } from "../tokenize/tokenize";
 
 export function valueBody(p: Parser): Result<ValueBlock, ProjectError> {
   const list = statementList(p);

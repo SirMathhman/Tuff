@@ -1,6 +1,6 @@
-import type { ProjectError } from "./errors.ts";
-import { err, ok, type Result } from "./result.ts";
-import { isArrayValue, isReference, type ArrayValue, type Element, type Value } from "./scope.ts";
+import type { ProjectError } from "./errors";
+import { err, ok, type Result } from "./result";
+import { isArrayValue, isReference, type ArrayValue, type Element, type Value } from "./scope";
 
 // The value of an expression: an integer or a boolean. References are never expression values.
 // An integer is a number, or a BigInt when it lies beyond the safe range (only 64-bit literals reach it).

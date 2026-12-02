@@ -1,7 +1,7 @@
 // The syntax tree that parse.ts builds and evaluate.ts runs. Nodes hold no values: whether a name is
 // bound, or which kind a value has, is decided when the tree is evaluated.
-import type { ProjectError } from "./errors.ts";
-import type { Operand, TypeName } from "./operations.ts";
+import type { ProjectError } from "./errors";
+import type { Operand, TypeName } from "./operations";
 
 // An array literal. Each element is an expression or a nested array literal.
 export type ArrayNode = { readonly kind: "array"; readonly elements: readonly (ArrayNode | Expr)[] };

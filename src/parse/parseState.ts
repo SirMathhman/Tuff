@@ -1,6 +1,6 @@
-import type { ArrayNode, Expr } from "./ast.ts";
-import type { ProjectError } from "./errors.ts";
-import type { Result } from "./result.ts";
+import type { ArrayNode, Expr } from "../shared/ast";
+import type { ProjectError } from "../shared/errors";
+import type { Result } from "../shared/result";
 
 // Grammar (tokens are those of tokenize.ts: integers, identifiers, keywords and symbols):
 //   expr        := conjunction ('||' conjunction)*

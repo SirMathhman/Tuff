@@ -1,9 +1,9 @@
-import type { ArrayNode, Expr, ReferenceNode, Stmt } from "./ast.ts";
-import type { ProjectError } from "./errors.ts";
-import { chainExited, inScope, spendStep, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState.ts";
-import { checkType, kindName, replaceElement, replaceWhole, type Operand, type TypeName } from "./operations.ts";
-import { err, ok, type Result } from "./result.ts";
-import { findBinding, isArrayValue, isReference, type Element, type Reference, type Value } from "./scope.ts";
+import type { ArrayNode, Expr, ReferenceNode, Stmt } from "../shared/ast";
+import type { ProjectError } from "../shared/errors";
+import { chainExited, inScope, spendStep, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
+import { checkType, kindName, replaceElement, replaceWhole, type Operand, type TypeName } from "../shared/operations";
+import { err, ok, type Result } from "../shared/result";
+import { findBinding, isArrayValue, isReference, type Element, type Reference, type Value } from "../shared/scope";
 
 export function runStatements(e: Evaluator, statements: readonly Stmt[]): Result<void, ProjectError> {
   for (const statement of statements) {

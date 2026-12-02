@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { interpretTuff } from "./index.ts";
-import { MAX_SOURCE_LENGTH } from "./tokenize.ts";
+import { interpretTuff } from "./index";
+import { MAX_SOURCE_LENGTH } from "./tokenize/tokenize";
 
 test("interpretTuff interprets an integer literal", () => {
   expect(interpretTuff("1")).toEqual({ ok: true, value: 1 });

@@ -1,7 +1,7 @@
-import type { Expr, TypeMap } from "./ast.ts";
-import type { ProjectError } from "./errors.ts";
-import type { TypeName } from "./operations.ts";
-import { err, type Result } from "./result.ts";
+import type { Expr, TypeMap } from "../shared/ast";
+import type { ProjectError } from "../shared/errors";
+import type { TypeName } from "../shared/operations";
+import { err, type Result } from "../shared/result";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 export type Typed = TypeName | undefined;

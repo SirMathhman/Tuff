@@ -1,10 +1,10 @@
 {
   "name": "tuff",
-  "module": "index.ts",
+  "module": "src/index.ts",
   "type": "module",
   "private": true,
   "scripts": {
-    "lint": "eslint ."
+    "lint": "eslint . && bun scripts/check-layout.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
