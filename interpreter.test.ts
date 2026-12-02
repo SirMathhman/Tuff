@@ -155,3 +155,13 @@ test("interpretTuff rejects misuse of references", () => {
   expect(interpretTuff("let mut x = 1; let mut y = &x; y = 2; y").ok).toBe(false);
   expect(interpretTuff("&x").ok).toBe(false);
 });
+
+test("interpretTuff explains that & is only valid in a let declaration", () => {
+  const result = interpretTuff("&x");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.message).toContain("let");
+});
+
+test("interpretTuff keeps a reference bound to its target when a name is shadowed", () => {
+  expect(interpretTuff("let x = 1; let y = &x; { let x = 2; *y }")).toEqual({ ok: true, value: 1 });
+});

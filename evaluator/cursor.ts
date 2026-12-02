@@ -60,3 +60,18 @@ export function lookup(scopes: Scope[], name: string): Binding | undefined {
   }
   return undefined;
 }
+
+/**
+ * Describes the token found where a declared name was expected.
+ * @param token The token found, or undefined at the end of the source.
+ * @returns A phrase naming the token for an error message.
+ */
+export function describeFound(token: Token | undefined): string {
+  if (token === undefined) return "the end of the source";
+  if (token.kind === "let") return 'the keyword "let"';
+  if (token.kind === "mut") return 'the keyword "mut"';
+  if (token.kind === "equals") return 'the "="';
+  if (token.kind === "semicolon") return 'the ";"';
+  return "an operator, a number, or a bracket";
+}
+

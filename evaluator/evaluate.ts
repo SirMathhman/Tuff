@@ -1,8 +1,9 @@
 import { type Result } from "../core/result.ts";
 import { fail, invalidSource, overflow, type TuffError } from "../core/tuff-error.ts";
-import type { IdentifierToken, LetToken, Token } from "../lexer/tokenize.ts";
+import type { AmpersandToken, IdentifierToken, LetToken, Token } from "../lexer/tokenize.ts";
 import { block, program } from "./block.ts";
 import { type Cursor, isCloser, lookup } from "./cursor.ts";
+import { dereference } from "./reference.ts";
 
 /** Deepest allowed parenthesis nesting. Deeper input returns an error instead of exhausting the stack. */
 const MAX_NESTING = 1000;
@@ -60,53 +61,6 @@ function identifierOperand(cursor: Cursor, token: IdentifierToken): Result<numbe
 }
 
 /**
- * Reads the number that a reference points at, for `*name`.
- * @param cursor The read position, at the `*`.
- * @returns Ok with the referenced number, or Err if the name is not a reference to a number.
- */
-function dereference(cursor: Cursor): Result<number, TuffError> {
-  cursor.index++;
-  const nameToken = cursor.tokens[cursor.index];
-
-  if (nameToken?.kind !== "identifier") {
-    return invalidSource(
-      nameToken?.position ?? cursor.sourceLength,
-      `Expected a reference name after "*", but found ${nameToken === undefined ? "the end of the source" : "something else"}.`,
-      'Write "*" followed by a name bound to a reference, such as *y.',
-    );
-  }
-  const binding = lookup(cursor.scopes, nameToken.name);
-
-  if (binding === undefined) {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" is not declared.`,
-      `Declare it with "let ${nameToken.name} = &x;" before dereferencing it.`,
-    );
-  }
-  const held = binding.value;
-
-  if (typeof held === "number") {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" holds a number, not a reference, so "*" has nothing to read.`,
-      `Remove the "*", or bind "${nameToken.name}" to a reference with let ${nameToken.name} = &x;.`,
-    );
-  }
-  const target = held.target.value;
-
-  if (typeof target !== "number") {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" refers to a reference, and only a number can be read here.`,
-      "Point the reference at a binding that holds a number.",
-    );
-  }
-  cursor.index++;
-  return { ok: true, value: target };
-}
-
-/**
  * Reports a let keyword that appears where a value is expected.
  * @param token The let keyword token.
  * @returns A failed Result explaining where let is allowed.
@@ -116,6 +70,19 @@ function misplacedLet(token: LetToken): Result<number, TuffError> {
     token.position,
     '"let" starts a declaration, so it can only come at the start of a block or the program, not where a value is expected.',
     "Move the declaration to the start of a block or the program, such as { let x = 1; x }.",
+  );
+}
+
+/**
+ * Reports an ampersand that appears where a value is expected.
+ * @param token The ampersand token.
+ * @returns A failed Result explaining where references may appear.
+ */
+function misplacedAmpersand(token: AmpersandToken): Result<number, TuffError> {
+  return invalidSource(
+    token.position,
+    'The "&" starts a reference, which can only be declared with let.',
+    "Declare the reference with let r = &x; and read it with *r.",
   );
 }
 
@@ -158,6 +125,7 @@ function operand(cursor: Cursor, parseGroup: ParseGroup): Result<number, TuffErr
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
   if (token?.kind === "identifier") return identifierOperand(cursor, token);
   if (token?.kind === "let") return misplacedLet(token);
+  if (token?.kind === "ampersand") return misplacedAmpersand(token);
 
   if (token?.kind !== "number") {
     return invalidSource(

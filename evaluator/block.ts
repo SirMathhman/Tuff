@@ -1,24 +1,11 @@
 import { type Result } from "../core/result.ts";
 import { invalidSource, type TuffError } from "../core/tuff-error.ts";
 import type { IdentifierToken, Token } from "../lexer/tokenize.ts";
-import { isCloser, lookup, type Cursor, type Reference, type Scope, type Value } from "./cursor.ts";
+import { describeFound, isCloser, lookup, type Cursor, type Scope, type Value } from "./cursor.ts";
+import { reference, resolveReference } from "./reference.ts";
 
 /** Parses one expression. Passed in so block does not import the expression parser. */
 export type ParseExpression = (cursor: Cursor) => Result<number, TuffError>;
-
-/**
- * Describes the token found where a declared name was expected.
- * @param token The token found, or undefined at the end of the source.
- * @returns A phrase naming the token for an error message.
- */
-function describeFound(token: Token | undefined): string {
-  if (token === undefined) return "the end of the source";
-  if (token.kind === "let") return 'the keyword "let"';
-  if (token.kind === "mut") return 'the keyword "mut"';
-  if (token.kind === "equals") return 'the "="';
-  if (token.kind === "semicolon") return 'the ";"';
-  return "an operator, a number, or a bracket";
-}
 
 /**
  * Parses the value of a declaration or assignment and the semicolon that ends it.
@@ -49,46 +36,6 @@ function valueAndSemicolon<T>(
 
   cursor.index++;
   return value;
-}
-
-/**
- * Parses `&name` or `&mut name` into a reference to the named binding.
- * @param cursor The read position, at the ampersand.
- * @returns Ok with the reference, or Err describing the failure.
- */
-function reference(cursor: Cursor): Result<Reference, TuffError> {
-  cursor.index++;
-  const mutable = cursor.tokens[cursor.index]?.kind === "mut";
-  if (mutable) cursor.index++;
-  const nameToken = cursor.tokens[cursor.index];
-
-  if (nameToken?.kind !== "identifier") {
-    return invalidSource(
-      nameToken?.position ?? cursor.sourceLength,
-      `Expected a name after "&", but found ${describeFound(nameToken)}.`,
-      'Write "&" or "&mut" followed by a declared name, such as &x.',
-    );
-  }
-  const binding = lookup(cursor.scopes, nameToken.name);
-
-  if (binding === undefined) {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" is not declared.`,
-      `Declare it with "let ${nameToken.name} = ...;" before referencing it.`,
-    );
-  }
-
-  if (mutable && !binding.mutable) {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" is immutable, so it cannot be borrowed with &mut.`,
-      `Declare it with "let mut ${nameToken.name} = ...;" to allow &mut.`,
-    );
-  }
-
-  cursor.index++;
-  return { ok: true, value: { target: binding, mutable } };
 }
 
 /**
@@ -210,48 +157,16 @@ function assignment(cursor: Cursor, nameToken: IdentifierToken, parseExpression:
  */
 function dereferenceAssignment(cursor: Cursor, parseExpression: ParseExpression): Result<null, TuffError> {
   cursor.index++;
-  const nameToken = cursor.tokens[cursor.index];
+  const resolved = resolveReference(cursor, "write");
+  if (!resolved.ok) return resolved;
 
-  if (nameToken?.kind !== "identifier") {
-    return invalidSource(
-      nameToken?.position ?? cursor.sourceLength,
-      `Expected a reference name after "*", but found ${describeFound(nameToken)}.`,
-      'Write "*" followed by a name bound to a &mut reference, such as *y = 1;.',
-    );
-  }
-  const binding = lookup(cursor.scopes, nameToken.name);
-
-  if (binding === undefined) {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" is not declared.`,
-      `Declare it with "let ${nameToken.name} = &mut x;" before assigning through it.`,
-    );
-  }
-  const held = binding.value;
-
-  if (typeof held === "number") {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" holds a number, not a reference, so "*" has nothing to assign through.`,
-      `Assign to it directly, such as ${nameToken.name} = 1;, or bind it to a reference with let ${nameToken.name} = &mut x;.`,
-    );
-  }
-
-  if (!held.mutable) {
-    return invalidSource(
-      nameToken.position,
-      `Reference "${nameToken.name}" is shared (&), so it cannot be assigned through.`,
-      `Create it with &mut, such as let ${nameToken.name} = &mut x;, where x is declared with let mut.`,
-    );
-  }
-
+  const { token, reference: held } = resolved.value;
   cursor.index += 2;
   const value = valueAndSemicolon(
     cursor,
     parseExpression,
-    nameToken.name,
-    `End the assignment with ";", such as *${nameToken.name} = 1;.`,
+    token.name,
+    `End the assignment with ";", such as *${token.name} = 1;.`,
   );
   if (!value.ok) return value;
 
