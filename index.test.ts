@@ -244,6 +244,22 @@ test('interpretTuff("let mut n = 0; let r = loop { n = n + 1; let k = if (n == 2
   ).toEqual({ ok: true, value: 2 });
 });
 
+test('interpretTuff("let mut i = 0; let r = loop { i = i + 1; break i; }; r") => 1', () => {
+  expect(interpretTuff("let mut i = 0; let r = loop { i = i + 1; break i; }; r")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("let mut a = 0; let r = loop { a = a + 1; let q = loop { break 1; }; let z = if (a == 9999) { break 2; 0 } else 0; }; r") => 2', () => {
+  expect(
+    interpretTuff(
+      "let mut a = 0; let r = loop { a = a + 1; let q = loop { break 1; }; let z = if (a == 9999) { break 2; 0 } else 0; }; r",
+    ),
+  ).toEqual({ ok: true, value: 2 });
+});
+
+test('interpretTuff("let r = loop { let k = if (true) { break 1; 0 } else 0; }; r") => 1', () => {
+  expect(interpretTuff("let r = loop { let k = if (true) { break 1; 0 } else 0; }; r")).toEqual({ ok: true, value: 1 });
+});
+
 test("interpretTuff returns an error when a loop has no break", () => {
   const result = interpretTuff("loop { 1 }");
   expect(result.ok).toBe(false);
