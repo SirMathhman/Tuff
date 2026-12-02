@@ -76,6 +76,49 @@ test("interpretTuff returns an error when applying '!' to an integer", () => {
   expect(result.error.what).toContain("cannot apply '!' to the integer 1");
 });
 
+test('interpretTuff("let mut x = 1; let y = &mut x; let b = false && { *y = 5; true }; x") => 1', () => {
+  expect(interpretTuff("let mut x = 1; let y = &mut x; let b = false && { *y = 5; true }; x")).toEqual({
+    ok: true,
+    value: 1,
+  });
+});
+
+test('interpretTuff("let mut x = 1; let y = &mut x; let b = true && { *y = 5; true }; x") => 5', () => {
+  expect(interpretTuff("let mut x = 1; let y = &mut x; let b = true && { *y = 5; true }; x")).toEqual({
+    ok: true,
+    value: 5,
+  });
+});
+
+test('interpretTuff("let mut x = 1; let y = &mut x; let b = true || { *y = 5; true }; x") => 1', () => {
+  expect(interpretTuff("let mut x = 1; let y = &mut x; let b = true || { *y = 5; true }; x")).toEqual({
+    ok: true,
+    value: 1,
+  });
+});
+
+test('interpretTuff("let mut x = 1; let b = false && { x = 2; true }; x") => 1', () => {
+  expect(interpretTuff("let mut x = 1; let b = false && { x = 2; true }; x")).toEqual({ ok: true, value: 1 });
+});
+
+test("interpretTuff returns an error when applying '||' to an integer", () => {
+  const result = interpretTuff("1 || true");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot apply '||' to the integer 1");
+});
+
+test("interpretTuff returns an error for a skipped operand that applies '+' to a boolean", () => {
+  const result = interpretTuff("false && 1 + true");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot apply '+' to the boolean true");
+});
+
+test('interpretTuff("true || false && false") => 1', () => {
+  expect(interpretTuff("true || false && false")).toEqual({ ok: true, value: 1 });
+});
+
 test("interpretTuff returns an error when applying '+' to a boolean", () => {
   const result = interpretTuff("let x = true; x + 1");
   expect(result.ok).toBe(false);
