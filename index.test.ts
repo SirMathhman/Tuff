@@ -138,6 +138,46 @@ test("interpretTuff returns an error when comparing an integer with a boolean", 
   expect(result.error.what).toContain("cannot compare an integer with a boolean");
 });
 
+test("interpretTuff returns an error when a comparison is followed by ==", () => {
+  const result = interpretTuff("1 < 2 == true");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("unexpected token");
+});
+
+test("interpretTuff returns an error when ordering booleans", () => {
+  const result = interpretTuff("true < false");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot apply '<' to the boolean true");
+});
+
+test("interpretTuff returns an error when comparing an integer with a boolean using !=", () => {
+  const result = interpretTuff("1 != true");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot compare an integer with a boolean using '!='");
+});
+
+test('interpretTuff("let mut x = 1; x == 1") => 1', () => {
+  expect(interpretTuff("let mut x = 1; x == 1")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("-1 < 0") => 1', () => {
+  expect(interpretTuff("-1 < 0")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("1<2") => 1', () => {
+  expect(interpretTuff("1<2")).toEqual({ ok: true, value: 1 });
+});
+
+test("interpretTuff returns an error when a skipped operand compares an integer with a boolean", () => {
+  const result = interpretTuff("false && 1 == true");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot compare an integer with a boolean using '=='");
+});
+
 test("interpretTuff returns an error for chained comparisons", () => {
   expect(interpretTuff("1 < 2 < 3").ok).toBe(false);
 });
