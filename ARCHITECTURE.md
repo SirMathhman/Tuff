@@ -30,7 +30,6 @@ The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run 
 - **Reference lifetime**: references are safe only because a reference may target a visible name. Any feature that stores references past scope exit must re-check this.
 - **Eager evaluation**: because evaluation happens during parsing, a future construct such as a function or loop cannot be validated before it runs.
 - **Aliasing**: any number of `&mut` references may name one variable, and no exclusivity rule rejects them. Writes run sequentially, so this is safe today; a borrow rule is needed before any concurrency.
-- **Kind change**: assigning an integer to a reference variable, or a reference to an integer variable, is not yet rejected. The ideal rule forbids it (see Definitions).
 
 ## Security Concerns
 

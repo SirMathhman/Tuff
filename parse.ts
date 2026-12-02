@@ -321,6 +321,14 @@ function assignVariable(p: Parser, name: string, value: number): Result<void, Pr
       how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
     });
   }
+  if (typeof found.binding.value !== "number") {
+    return err({
+      what: `cannot assign an integer to reference ${JSON.stringify(name)}`,
+      where: "parse.ts: assignVariable",
+      why: "A reference variable holds a reference, and replacing it with an integer would change its kind; only the value it points at may change.",
+      how: `Write through it with '*${name} = <expression>;' instead, or declare a new integer variable.`,
+    });
+  }
   found.scope.bindings.set(name, { value, mutable: true });
   return ok(undefined);
 }

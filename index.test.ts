@@ -49,6 +49,63 @@ test('interpretTuff("let x = 1; let y = &x; *y") => 1', () => {
   expect(interpretTuff("let x = 1; let y = &x; *y")).toEqual({ ok: true, value: 1 });
 });
 
+test('interpretTuff("let mut x = 0; let y = &mut x; *y = 1; *y") => 1', () => {
+  expect(interpretTuff("let mut x = 0; let y = &mut x; *y = 1; *y")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("let mut x = 0; let y = &mut x; *y = 1; let z = &mut x; *z = 2; *y") => 2', () => {
+  expect(interpretTuff("let mut x = 0; let y = &mut x; *y = 1; let z = &mut x; *z = 2; *y")).toEqual({
+    ok: true,
+    value: 2,
+  });
+});
+
+test('interpretTuff("let mut x = 0; { let y = &mut x; *y = 3; 0 } + x") => 3', () => {
+  expect(interpretTuff("let mut x = 0; { let y = &mut x; *y = 3; 0 } + x")).toEqual({ ok: true, value: 3 });
+});
+
+test("interpretTuff returns an error when writing through a reference made with &", () => {
+  const result = interpretTuff("let x = 1; let y = &x; *y = 2; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("immutable reference");
+});
+
+test("interpretTuff returns an error when taking &mut of an immutable variable", () => {
+  const result = interpretTuff("let x = 1; let y = &mut x; 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("mutable reference to immutable variable");
+});
+
+test("interpretTuff returns an error when writing through * to an integer", () => {
+  const result = interpretTuff("let mut x = 0; *x = 1; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("not a reference");
+});
+
+test("interpretTuff returns an error when taking a reference to a reference", () => {
+  const result = interpretTuff("let mut x = 0; let y = &mut x; let z = &mut y; 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("which is itself a reference");
+});
+
+test("interpretTuff returns an error when a reference is used as a value", () => {
+  const result = interpretTuff("let mut x = 0; let y = &mut x; let mut z = y; z");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("used as a value");
+});
+
+test("interpretTuff returns an error when assigning an integer to a reference variable", () => {
+  const result = interpretTuff("let mut x = 0; let mut y = &mut x; y = 5; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("cannot assign an integer to reference");
+});
+
 test("interpretTuff returns an error when assigning to a variable declared without mut", () => {
   const result = interpretTuff("let x = 0; x = 1; x");
   expect(result.ok).toBe(false);
