@@ -10,12 +10,13 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 //   block  := '{' statements '}'
 //   statements := (binding | assignment)* expr
 //   binding    := 'let' 'mut'? IDENT '=' (reference | expr) ';'
-//   reference  := '&' IDENT
-//   assignment := IDENT '=' expr ';'
+//   reference  := '&' 'mut'? IDENT
+//   assignment := '*'? IDENT '=' expr ';'
 //   program := statements
 // A block opens a new scope; its bindings are visible only inside it.
 // Only a 'let mut' binding may be assigned to after its declaration.
 // A reference is live: '*y' reads the current value of the variable it points at.
+// Only a '&mut' reference may be written through, and its target must be a 'let mut' binding.
 
 // Factor nesting beyond this is reported as an error instead of exhausting the call stack.
 const MAX_DEPTH = 256;
@@ -171,12 +172,13 @@ function statements(p: Parser): Result<number, ProjectError> {
   return expr(p);
 }
 
-// True when the next tokens begin a statement: 'let', or an identifier followed by '='.
+// True when the next tokens begin a statement: 'let', or an identifier (optionally after '*') followed by '='.
 // An expression never contains '=', so this lookahead is unambiguous.
 function startsStatement(p: Parser): boolean {
-  const token = peek(p);
-  if (token === "let") return true;
-  return token !== undefined && isIdentifier(token) && p.tokens[p.position + 1] === "=";
+  if (peek(p) === "let") return true;
+  const offset = peek(p) === "*" ? 1 : 0;
+  const name = p.tokens[p.position + offset];
+  return name !== undefined && isIdentifier(name) && p.tokens[p.position + offset + 1] === "=";
 }
 
 // Parses 'let [mut] NAME = (reference | expr);' and adds the binding to the current block.
@@ -218,9 +220,11 @@ function binding(p: Parser): Result<void, ProjectError> {
   return ok(undefined);
 }
 
-// Parses '&NAME', which must be the whole value of a let binding.
+// Parses '&NAME' or '&mut NAME', which must be the whole value of a let binding.
 function reference(p: Parser): Result<Reference, ProjectError> {
   advance(p);
+  const mutable = peek(p) === "mut";
+  if (mutable) advance(p);
   const name = advance(p);
   if (name === undefined || !isIdentifier(name)) {
     return err({
@@ -242,17 +246,57 @@ function reference(p: Parser): Result<Reference, ProjectError> {
       how: "Take the reference to the integer variable itself, then read it with '*' where needed.",
     });
   }
-  return ok({ scope: found.scope, name });
+  if (mutable && !found.binding.mutable) {
+    return err({
+      what: `cannot take a mutable reference to immutable variable ${JSON.stringify(name)}`,
+      where: "parse.ts: reference",
+      why: "A '&mut' reference allows writes to the variable, so the variable must have been declared with 'let mut'.",
+      how: `Declare it with 'let mut ${name} = ...;' before taking '&mut ${name}', or use '&${name}' to read it only.`,
+    });
+  }
+  return ok({ scope: found.scope, name, mutable });
 }
 
-// Parses 'NAME = expr;' and stores the value in the nearest binding of NAME.
+// Parses 'NAME = expr;' or '*NAME = expr;' and stores the value in the variable it names.
 function assignment(p: Parser): Result<void, ProjectError> {
+  const throughReference = peek(p) === "*";
+  if (throughReference) advance(p);
   const name = advance(p) ?? "";
   advance(p);
   const value = expr(p);
   if (!value.ok) return value;
   const ended = endStatement(p, name);
   if (!ended.ok) return ended;
+  return throughReference ? assignThrough(p, name, value.value) : assignVariable(p, name, value.value);
+}
+
+// Writes through the reference NAME, which must be a '&mut' reference to a variable.
+function assignThrough(p: Parser, name: string, value: number): Result<void, ProjectError> {
+  const found = findBinding(p.scope, name);
+  if (found === undefined) return unknownVariable(name, "parse.ts: assignThrough");
+  const pointer = found.binding.value;
+  if (typeof pointer === "number") {
+    return err({
+      what: `cannot assign through '*' to ${JSON.stringify(name)}, which is not a reference`,
+      where: "parse.ts: assignThrough",
+      why: "'*' writes through a reference, and this variable holds an integer.",
+      how: `Assign to ${name} directly if it is declared with 'let mut', or declare it as 'let ${name} = &mut <variable>;'.`,
+    });
+  }
+  if (!pointer.mutable) {
+    return err({
+      what: `cannot assign through immutable reference ${JSON.stringify(name)}`,
+      where: "parse.ts: assignThrough",
+      why: "A reference made with '&' allows reading only, so writing through it would change a value the reference was not granted.",
+      how: `Declare the reference as 'let ${name} = &mut <variable>;' if it must write.`,
+    });
+  }
+  pointer.scope.bindings.set(pointer.name, { value, mutable: true });
+  return ok(undefined);
+}
+
+// Stores the value in the nearest binding of NAME, which must be declared 'let mut'.
+function assignVariable(p: Parser, name: string, value: number): Result<void, ProjectError> {
   const found = findBinding(p.scope, name);
   if (found === undefined) {
     return err({
@@ -270,7 +314,7 @@ function assignment(p: Parser): Result<void, ProjectError> {
       how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
     });
   }
-  found.scope.bindings.set(name, { value: value.value, mutable: true });
+  found.scope.bindings.set(name, { value, mutable: true });
   return ok(undefined);
 }
 

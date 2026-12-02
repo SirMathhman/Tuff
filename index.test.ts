@@ -41,6 +41,10 @@ test('interpretTuff("let mut x = 0; x = 1; x") => 1', () => {
   expect(interpretTuff("let mut x = 0; x = 1; x")).toEqual({ ok: true, value: 1 });
 });
 
+test('interpretTuff("let mut x = 0; let y = &mut x; *y = 1; x") => 1', () => {
+  expect(interpretTuff("let mut x = 0; let y = &mut x; *y = 1; x")).toEqual({ ok: true, value: 1 });
+});
+
 test('interpretTuff("let x = 1; let y = &x; *y") => 1', () => {
   expect(interpretTuff("let x = 1; let y = &x; *y")).toEqual({ ok: true, value: 1 });
 });

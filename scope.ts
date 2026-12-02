@@ -2,9 +2,11 @@
 // enclosing scope, so a name resolves to the innermost binding that declares it.
 
 // A reference names the scope and variable it points at, so reads see its current value.
+// A mutable reference ('&mut') also allows writes through it with '*NAME = expr;'.
 export type Reference = {
   readonly scope: Scope;
   readonly name: string;
+  readonly mutable: boolean;
 };
 
 export type Value = number | Reference;
