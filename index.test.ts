@@ -5,6 +5,17 @@ test("interpretTuff interprets an integer literal", () => {
   expect(interpretTuff("1")).toEqual({ ok: true, value: 1 });
 });
 
+test('interpretTuff("100U8") => 100', () => {
+  expect(interpretTuff("100U8")).toEqual({ ok: true, value: 100 });
+});
+
+test("interpretTuff returns an error when a U8 literal exceeds 255", () => {
+  const result = interpretTuff("256U8");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("does not fit in U8");
+});
+
 test('interpretTuff("1 + 2") => 3', () => {
   expect(interpretTuff("1 + 2")).toEqual({ ok: true, value: 3 });
 });

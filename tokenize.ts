@@ -8,7 +8,8 @@ const SYMBOLS = ["&&", "||", "<=", ">=", "==", "!=", "=>", "=", ";", ",", "(", "
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
 
-const tokenPattern = new RegExp(`\\s*(\\d+|[A-Za-z_]\\w*|${SYMBOLS.map(escapeRegex).join("|")})`, "y");
+// An integer may carry a 'U8' suffix attached with no space, as in '100U8'; the suffix is part of its token.
+const tokenPattern = new RegExp(`\\s*(\\d+U8|\\d+|[A-Za-z_]\\w*|${SYMBOLS.map(escapeRegex).join("|")})`, "y");
 
 export const isIdentifier = (token: string): boolean => /^[A-Za-z_]\w*$/.test(token) && !KEYWORDS.includes(token);
 

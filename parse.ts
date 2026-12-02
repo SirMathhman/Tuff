@@ -19,7 +19,7 @@ import {
 //   comparison  := sum (('<' | '<=' | '>' | '>=' | '==' | '!=') sum)?
 //   sum         := term (('+' | '-') term)*
 //   term        := factor (('*' | '/' | '%') factor)*
-//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
+//   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | INTEGER 'U8' | 'true' | 'false'
 //           | 'if' '(' expr ')' expr 'else' expr | 'loop' loopBody | 'match' matchBody
 //   matchBody := '(' expr ')' '{' ('case' pattern '=>' expr ';')* '}'
 //   pattern   := INTEGER | 'true' | 'false' | '_'   ('_' matches any value)
@@ -109,6 +109,19 @@ export function parseTokens(tokens: readonly string[]): Result<number, ProjectEr
 
 const peek = (p: Parser): string | undefined => p.tokens[p.position];
 const advance = (p: Parser): string | undefined => p.tokens[p.position++];
+
+// An integer literal: digits, optionally followed by the 'U8' suffix, which limits the value to 0..255.
+function integerLiteral(token: string): Result<number, ProjectError> {
+  if (!token.endsWith("U8")) return checkedInteger(Number(token));
+  const value = Number(token.slice(0, -2));
+  if (value <= 255) return ok(value);
+  return err({
+    what: `integer ${value} does not fit in U8`,
+    where: "parse.ts: integerLiteral",
+    why: "A U8 literal must be between 0 and 255, so a larger value cannot be stored in one byte.",
+    how: "Use a value from 0 to 255 before the U8 suffix, or drop the suffix.",
+  });
+}
 
 // Integers outside the safe range would lose precision or become Infinity, so they are errors.
 function checkedInteger(value: number): Result<number, ProjectError> {
@@ -348,8 +361,8 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
   if (token === "match") {
     return matchExpression(p);
   }
-  if (/^\d+$/.test(token)) {
-    return checkedInteger(Number(token));
+  if (/^\d+(U8)?$/.test(token)) {
+    return integerLiteral(token);
   }
   if (isIdentifier(token)) {
     return peek(p) === "[" ? indexRead(p, token) : lookup(p, token);
