@@ -69,6 +69,29 @@ test('interpretTuff("let mut x = 0; let b = false && { x = 1; true }; x") => 0',
   expect(interpretTuff("let mut x = 0; let b = false && { x = 1; true }; x")).toEqual({ ok: true, value: 0 });
 });
 
+test('interpretTuff("7 / 2") => 3', () => {
+  expect(interpretTuff("7 / 2")).toEqual({ ok: true, value: 3 });
+});
+
+test('interpretTuff("-7 / 2") => -3', () => {
+  expect(interpretTuff("-7 / 2")).toEqual({ ok: true, value: -3 });
+});
+
+test('interpretTuff("-7 % 3") => -1', () => {
+  expect(interpretTuff("-7 % 3")).toEqual({ ok: true, value: -1 });
+});
+
+test('interpretTuff("8 / 2 * 3") => 12', () => {
+  expect(interpretTuff("8 / 2 * 3")).toEqual({ ok: true, value: 12 });
+});
+
+test("interpretTuff returns an error when dividing by zero", () => {
+  const result = interpretTuff("1 / 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("division by zero");
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);

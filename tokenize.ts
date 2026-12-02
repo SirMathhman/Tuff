@@ -11,7 +11,7 @@ export const describeToken = (token: string | undefined): string =>
 
 // Splits the source into tokens; any other character is a failure.
 export function tokenize(source: string): Result<string[], ProjectError> {
-  const tokenPattern = /\s*(\d+|[A-Za-z_]\w*|&&|\|\||[=;(){}+*&!-])/y;
+  const tokenPattern = /\s*(\d+|[A-Za-z_]\w*|&&|\|\||[=;(){}+*/%&!-])/y;
   const tokens: string[] = [];
   let position = 0;
   while (position < source.length) {
@@ -24,7 +24,7 @@ export function tokenize(source: string): Result<string[], ProjectError> {
       return err({
         what: `unexpected character ${JSON.stringify(character)}`,
         where: "tokenize.ts: tokenize",
-        why: "Only integers, variable names, 'let', '=', ';', '+', '-', '*', '&', '!', '&&', '||', parentheses and braces are part of Tuff syntax, so this character cannot be parsed.",
+        why: "Only integers, variable names, 'let', '=', ';', '+', '-', '*', '/', '%', '&', '!', '&&', '||', parentheses and braces are part of Tuff syntax, so this character cannot be parsed.",
         how: "Remove the character or replace it with one of the supported tokens.",
       });
     }

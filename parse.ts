@@ -7,7 +7,7 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 //   expr        := conjunction ('||' conjunction)*
 //   conjunction := sum ('&&' sum)*
 //   sum         := term (('+' | '-') term)*
-//   term        := factor ('*' factor)*
+//   term        := factor (('*' | '/' | '%') factor)*
 //   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
 //   block  := '{' statements '}'
 //   statements := (binding | assignment)* expr
@@ -167,16 +167,34 @@ function sum(p: Parser): Result<Operand, ProjectError> {
 
 function term(p: Parser): Result<Operand, ProjectError> {
   let left = factor(p);
-  while (left.ok && peek(p) === "*") {
-    advance(p);
+  while (left.ok && (peek(p) === "*" || peek(p) === "/" || peek(p) === "%")) {
+    const operator = advance(p) ?? "";
     const right = factor(p);
     if (!right.ok) return right;
-    const operands = integerOperands(left.value, right.value, "*");
+    const operands = integerOperands(left.value, right.value, operator);
     if (!operands.ok) return operands;
     const [a, b] = operands.value;
-    left = checkedInteger(a * b);
+    left = multiplicative(a, b, operator);
   }
   return left;
+}
+
+// '*', '/' and '%'. Division truncates toward zero and '%' takes the sign of the dividend.
+function multiplicative(a: number, b: number, operator: string): Result<number, ProjectError> {
+  if (operator === "*") return checkedInteger(a * b);
+  if (b === 0) {
+    return err({
+      what: `division by zero in '${operator}' with ${a} ${operator} 0`,
+      where: "parse.ts: multiplicative",
+      why: "A quotient or remainder by zero has no value, so the result would be undefined.",
+      how: "Make the right-hand operand non-zero.",
+    });
+  }
+  // The remainder of safe integers is exact, so (a - remainder) / b is an exact quotient.
+  // Adding 0 turns a negative zero into zero.
+  const remainder = a % b;
+  if (operator === "%") return ok(remainder + 0);
+  return checkedInteger((a - remainder) / b + 0);
 }
 
 // Every nested factor (brackets, blocks, negations) counts toward MAX_DEPTH.
