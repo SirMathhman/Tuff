@@ -85,11 +85,11 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
         return evaluateExpr(e, node.block.result);
       });
     case "if":
-      return ifExpression(e, node.condition, node.then, node.otherwise);
+      return checkedNode(e, node, ifExpression(e, node.condition, node.then, node.otherwise));
     case "match":
-      return matchExpression(e, node.subject, node.cases);
+      return checkedNode(e, node, matchExpression(e, node.subject, node.cases));
     case "loop":
-      return loopExpression(e, node.body);
+      return checkedNode(e, node, loopExpression(e, node.body));
     case "missing":
       return err(node.error);
   }

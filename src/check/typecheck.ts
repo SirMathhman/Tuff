@@ -4,10 +4,9 @@
 // the nodes whose values the evaluator must check at run time: arithmetic results and assignments to typed variables.
 import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { integerFits } from "../shared/operations";
-import { err, ok, type Result } from "../shared/result";
-import { type TypeName } from "../shared/types";
-import { inScope, lookup, typeError, type Checker, type Typed } from "./typeState";
+import { ok, type Result } from "../shared/result";
+import { isArrayType, isRefType, type TypeName } from "../shared/types";
+import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, typeError, type Branch, type Checker, type Typed } from "./typeState";
 import { checkExprs, checkLoopBody, checkStatements } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
@@ -16,30 +15,12 @@ const COMPARISON_OPERATORS = new Set(["<", "<=", ">", ">=", "==", "!="]);
 
 // Checks the whole program and returns the types the evaluator needs, or the first static type error.
 export function checkProgram(program: ValueBlock): Result<TypeMap, ProjectError> {
-  const c: Checker = { scopes: [new Map()], types: new Map(), rules: { expr: checkExpr } };
+  const c: Checker = { scopes: [new Map()], types: new Map(), loops: [], rules: { expr: checkExpr } };
   const statements = checkStatements(c, program.statements);
   if (!statements.ok) return statements;
   const result = checkExpr(c, program.result);
   if (!result.ok) return result;
   return ok(c.types);
-}
-
-// An integer value, such as an untyped literal or a case pattern, must fit the type it meets. A Bool or no type is not checked here.
-function checkValueFits(value: number | bigint, type: TypeName | undefined, where: string): Result<void, ProjectError> {
-  if (type === undefined || type === "Bool" || integerFits(value, type)) return ok(undefined);
-  return err({
-    code: "range",
-    what: `integer ${value} does not fit in ${type}`,
-    where,
-    why: `An untyped integer takes the type of the value it meets, so it must fit ${type}.`,
-    how: `Use a value that fits ${type}, or give the other value a wider type.`,
-  });
-}
-
-// An untyped integer literal next to a typed value must fit that type.
-function checkLiteralFits(node: Expr, type: TypeName): Result<void, ProjectError> {
-  if (node.kind !== "literal" || typeof node.value === "boolean") return ok(undefined);
-  return checkValueFits(node.value, type, "typecheck.ts: checkLiteralFits");
 }
 
 // Joins the types of the two operands of an operator. Two different types are an error, and an untyped operand
@@ -80,7 +61,7 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
     case "variable":
       return ok(lookup(c, node.name));
     case "index":
-      return checkIndexRead(c, node.indexes);
+      return checkIndexRead(c, node.name, node.indexes);
     case "dereference":
       return checkDereference(c, node.name);
     case "unary":
@@ -92,11 +73,11 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
     case "block":
       return checkBlockExpr(c, node.block);
     case "if":
-      return checkIfExpr(c, node.condition, node.then, node.otherwise);
+      return checkRecorded(c, node, checkIfExpr(c, node.condition, node.then, node.otherwise));
     case "match":
-      return checkMatch(c, node.subject, node.cases);
+      return checkRecorded(c, node, checkMatch(c, node.subject, node.cases));
     case "loop":
-      return checkLoopExpr(c, node.body);
+      return checkRecorded(c, node, checkLoopExpr(c, node.body));
     case "missing":
       return ok(undefined);
   }
@@ -112,14 +93,28 @@ function checkLiteral(node: Extract<Expr, { kind: "literal" }>, expected: TypeNa
   return ok(node.suffix);
 }
 
-function checkIndexRead(c: Checker, indexes: readonly Expr[]): Result<Typed, ProjectError> {
+// An element read has the element type of the array it indexes, and an untyped array gives no type.
+function checkIndexRead(c: Checker, name: string, indexes: readonly Expr[]): Result<Typed, ProjectError> {
   const checked = checkExprs(c, indexes);
-  return checked.ok ? ok(undefined) : checked;
+  if (!checked.ok) return checked;
+  let type: Typed = lookup(c, name);
+  for (let depth = 0; depth < indexes.length; depth++) {
+    if (type === undefined || !isArrayType(type)) return ok(undefined);
+    type = type.element;
+  }
+  return ok(type);
+}
+
+// Records the type of a node whose value the evaluator checks at run time, when that type is known.
+function checkRecorded(c: Checker, node: Expr, result: Result<Typed, ProjectError>): Result<Typed, ProjectError> {
+  if (!result.ok || result.value === undefined) return result;
+  c.types.set(node, result.value);
+  return result;
 }
 
 function checkDereference(c: Checker, name: string): Result<Typed, ProjectError> {
   const pointer = lookup(c, name);
-  return ok(typeof pointer === "object" ? pointer.target : undefined);
+  return ok(pointer !== undefined && isRefType(pointer) ? pointer.target : undefined);
 }
 
 // A unary result is typed only for an integer operand, since a Bool or an untyped operand is checked at run time.
@@ -162,15 +157,28 @@ function checkBlockExpr(c: Checker, block: ValueBlock): Result<Typed, ProjectErr
   });
 }
 
+// The branches of an if are joined: they must share one type, and an untyped branch adopts the other's type.
 function checkIfExpr(c: Checker, condition: Expr, thenNode: Expr, otherwise: Expr): Result<Typed, ProjectError> {
-  const parts = checkExprs(c, [condition, thenNode, otherwise]);
-  return parts.ok ? ok(undefined) : parts;
+  const checked = checkExprs(c, [condition]);
+  if (!checked.ok) return checked;
+  const thenType = checkExpr(c, thenNode);
+  if (!thenType.ok) return thenType;
+  const elseType = checkExpr(c, otherwise);
+  if (!elseType.ok) return elseType;
+  return joinBranches(
+    [
+      { node: thenNode, type: thenType.value },
+      { node: otherwise, type: elseType.value },
+    ],
+    "branches of 'if'",
+  );
 }
 
 // A case pattern must fit the subject's type when that type is known; each case body is checked.
 function checkMatch(c: Checker, subjectNode: Expr, cases: readonly MatchCase[]): Result<Typed, ProjectError> {
   const subject = checkExpr(c, subjectNode);
   if (!subject.ok) return subject;
+  const bodies: Branch[] = [];
   for (const branch of cases) {
     if (branch.pattern !== "_" && typeof branch.pattern !== "boolean") {
       const fits = checkValueFits(branch.pattern, typeof subject.value === "string" ? subject.value : undefined, "typecheck.ts: checkExpr");
@@ -178,11 +186,16 @@ function checkMatch(c: Checker, subjectNode: Expr, cases: readonly MatchCase[]):
     }
     const body = checkExpr(c, branch.body);
     if (!body.ok) return body;
+    bodies.push({ node: branch.body, type: body.value });
   }
-  return ok(undefined);
+  return joinBranches(bodies, "cases of 'match'");
 }
 
+// A loop's type is the join of its breaks. Each loop collects its own breaks, so a nested loop does not take them.
 function checkLoopExpr(c: Checker, body: LoopBody): Result<Typed, ProjectError> {
+  c.loops.push([]);
   const checked = checkLoopBody(c, body);
-  return checked.ok ? ok(undefined) : checked;
+  const breaks = c.loops.pop() ?? [];
+  if (!checked.ok) return checked;
+  return joinBranches(breaks, "breaks of 'loop'");
 }

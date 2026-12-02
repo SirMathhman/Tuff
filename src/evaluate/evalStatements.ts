@@ -1,9 +1,9 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { checkType, copyCost, kindName, replaceElement, replaceWhole } from "../shared/operations";
+import { checkDefault, checkType, copyCost, kindName, replaceElement, replaceWhole } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
 import { findBinding, isArrayValue, isReference, type Element, type Reference, type Value } from "../shared/scope";
-import { type Operand, type Ty, type TypeName } from "../shared/types";
+import { type Operand, type Ty } from "../shared/types";
 import { chainExited, inScope, spendStep, spendSteps, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 
 export function runStatements(e: Evaluator, statements: readonly Stmt[]): Result<void, ProjectError> {
@@ -37,7 +37,7 @@ export function binding(
   mutable: boolean,
   annotation: Ty | undefined,
   init: ArrayNode | ReferenceNode | Expr,
-  defaulted: TypeName | undefined,
+  defaulted: Ty | undefined,
 ): Result<void, ProjectError> {
   const value = initialValue(e, init);
   if (!value.ok) return value;
@@ -45,10 +45,9 @@ export function binding(
     const fit = checkType(value.value, annotation, "evalStatements.ts: binding");
     if (!fit.ok) return fit;
   }
-  // An unannotated binding defaults to I32 only when it holds an integer; a boolean from an untyped expression passes.
-  const integer = typeof value.value === "number" || typeof value.value === "bigint";
-  if (annotation === undefined && defaulted !== undefined && integer) {
-    const fit = checkType(value.value, defaulted, "evalStatements.ts: binding");
+  // An unannotated binding takes its default type: its integers must fit it, and booleans and references pass.
+  if (annotation === undefined && defaulted !== undefined) {
+    const fit = checkDefault(value.value, defaulted, "evalStatements.ts: binding");
     if (!fit.ok) return fit;
   }
   e.scope.bindings.set(name, { value: value.value, mutable });
@@ -102,7 +101,7 @@ export function assignment(
   throughReference: boolean,
   indexNodes: readonly Expr[],
   valueNode: ArrayNode | Expr,
-  target: TypeName | undefined,
+  target: Ty | undefined,
 ): Result<void, ProjectError> {
   const indexes: Operand[] = [];
   for (const indexNode of indexNodes) {

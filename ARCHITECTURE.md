@@ -7,7 +7,7 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 - **Integer**: digits with an optional, range-checked suffix (`U8` to `I64`). Values beyond 2^53-1 are BigInts, which never mix with plain integers.
 - **Type**: a suffixed literal, a `Bool`, a comparison or a typed binding gives a type. An untyped integer takes the type it meets; types never mix.
 - **Binding**: a name, a `mutable` flag and a value. An annotation (`let x : U8 = ...`) is checked on every store. Unannotated integers default to I32. Only `let mut` is assignable.
-- **Array**: `[a, b]` has a static size and one element kind, and may nest; `a[i]` reads or writes a checked element.
+- **Array**: `[a, b]` has the type `[T; n]`, with its length in the type, and all elements share one type `T`; an annotation may write it. `a[i]` reads or writes a checked element of type `T`.
 - **Reference**: names a variable and reads its latest value. `&x` has type `*T` and `&mut x` has type `*mut T`; `*mut` permits `*y = expr;`. Only integers are targets.
 - **Operators**: `!`, `&&` and `||` take booleans and short-circuit. Comparisons take integers, `==` and `!=` take one kind, and nothing chains. `true` and `false` yield 1 and 0 as results.
 - **Branches**: `if` needs a boolean condition, a required `else` and one kind for both branches. `match` takes the first case whose pattern equals its subject; cases share one kind and cover every value.
@@ -67,7 +67,6 @@ Controls still required:
 - Allow expression statements.
 - Decide whether arbitrary-precision integers should replace the overflow error if it proves too restrictive.
 - Decide whether references may point at booleans, which are rejected only when read through '*', or at other references, which are rejected when taken.
-- Give every expression and annotation a static type, including array types (`[U8; 2]`) and branch types.
 - Move the value types in scope.ts and the type names in operations.ts into a values module that depends on nothing, make ast.ts depend on it rather than operations, and move the array updates into an arrays module.
 - Split index.test.ts by feature, so the test file stays small.
 

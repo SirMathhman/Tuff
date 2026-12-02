@@ -1,8 +1,8 @@
-import type { Expr, TypeMap } from "../shared/ast";
+import type { ArrayNode, Expr, TypeMap } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import type { } from "../shared/operations";
-import { err, type Result } from "../shared/result";
-import { type Ty, type TypeName } from "../shared/types";
+import { integerFits } from "../shared/operations";
+import { err, ok, type Result } from "../shared/result";
+import { sameTy, tyText, type Ty, type TypeName } from "../shared/types";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 export type Typed = Ty | undefined;
@@ -17,6 +17,8 @@ export type Binding = { readonly type: Typed; readonly defaulted: boolean };
 export type Checker = {
   readonly scopes: Map<string, Binding>[];
   readonly types: TypeMap;
+  // The values that flow out of each enclosing loop or while, so a loop's type is the join of its breaks.
+  readonly loops: Branch[][];
   readonly rules: { readonly expr: (c: Checker, node: Expr, expected?: TypeName) => Result<Typed, ProjectError> };
 };
 
@@ -45,4 +47,60 @@ export function bindName(c: Checker, name: string, type: Typed, defaulted = fals
 
 export function typeError(what: string, why: string, how: string): Result<never, ProjectError> {
   return err({ code: "type", what, where: "typecheck.ts: check", why, how });
+}
+
+// A value that flows into a joined result: the node it comes from, and its type.
+export type Branch = { readonly node: Expr | ArrayNode; readonly type: Typed };
+
+// An integer value, such as an untyped literal or a case pattern, must fit the type it meets. A Bool or no type is not checked here.
+export function checkValueFits(value: number | bigint, type: TypeName | undefined, where: string): Result<void, ProjectError> {
+  if (type === undefined || type === "Bool" || integerFits(value, type)) return ok(undefined);
+  return err({
+    code: "range",
+    what: `integer ${value} does not fit in ${type}`,
+    where,
+    why: `An untyped integer takes the type of the value it meets, so it must fit ${type}.`,
+    how: `Use a value that fits ${type}, or give the other value a wider type.`,
+  });
+}
+
+// An untyped integer literal next to a typed value must fit that type.
+export function checkLiteralFits(node: Expr | ArrayNode, type: TypeName): Result<void, ProjectError> {
+  if (node.kind !== "literal" || typeof node.value === "boolean") return ok(undefined);
+  return checkValueFits(node.value, type, "typecheck.ts: checkLiteralFits");
+}
+
+
+// Joins values that all flow into one result, such as the branches of an if or the breaks of a loop. Two different
+// scalar types are an error. A Bool, an array or a reference mixed with another type is left to the run time, and
+// an untyped branch adopts the common type once its literal (if any) is checked against it.
+export function joinBranches(branches: readonly Branch[], what: string): Result<Typed, ProjectError> {
+  let common: Ty | undefined;
+  for (const branch of branches) {
+    if (branch.type === undefined) continue;
+    if (common === undefined) {
+      common = branch.type;
+    } else if (!sameTy(common, branch.type)) {
+      if (typeof common === "string" && typeof branch.type === "string" && common !== "Bool" && branch.type !== "Bool") {
+        return err({
+          code: "type",
+          what: `the ${what} have different types ${tyText(common)} and ${tyText(branch.type)}`,
+          where: "typeState.ts: joinBranches",
+          why: "Values that flow into one result must share a type, so the result has one known type.",
+          how: `Make every value the type ${tyText(common)}, or convert one of them with a literal of the other type.`,
+        });
+      }
+      return ok(undefined);
+    }
+  }
+  if (common === undefined) return ok(undefined);
+  const untyped = branches.some((branch) => branch.type === undefined);
+  if (untyped && (typeof common !== "string" || common === "Bool")) return ok(undefined);
+  for (const branch of branches) {
+    if (branch.type === undefined && typeof common === "string") {
+      const fits = checkLiteralFits(branch.node, common);
+      if (!fits.ok) return fits;
+    }
+  }
+  return ok(common);
 }

@@ -379,8 +379,35 @@ export function startsStatementAt(p: Parser, index: number, nesting: number): bo
   return p.tokens[next] === "=";
 }
 
-// Parses the type after ':': a type name, or '*' or '*mut' before a type name for a reference.
-function typeAnnotation(p: Parser, name: string): Result<Ty, ProjectError> {
+// Parses the type after ':': a type name, a reference '*T' or '*mut T', or an array '[T; n]' of a type.
+function typeAnnotation(p: Parser, name: string, depth = 0): Result<Ty, ProjectError> {
+  if (depth >= MAX_DEPTH) {
+    return err({
+      code: "limit",
+      what: `type nests deeper than ${MAX_DEPTH} levels`,
+      where: "parseStatements.ts: typeAnnotation",
+      why: "Each array type nests one level deeper, and past this limit parsing would exhaust the call stack.",
+      how: "Reduce the nesting of array types.",
+    });
+  }
+  if (peek(p) === "[") {
+    advance(p);
+    const element = typeAnnotation(p, name, depth + 1);
+    if (!element.ok) return element;
+    const semicolon = advance(p);
+    const length = advance(p);
+    const closing = advance(p);
+    if (semicolon !== ";" || length === undefined || !/^\d+$/.test(length) || closing !== "]") {
+      return err({
+        code: "syntax",
+        what: `expected '; length]' after the element type of an array, found ${describeToken(semicolon)} ${describeToken(length)}`,
+        where: "parseStatements.ts: typeAnnotation",
+        why: "An array type gives its element type and its length, as [U8; 2].",
+        how: "Write the length as a plain integer after ';', then ']', e.g. let a : [U8; 2] = [1U8, 2U8];.",
+      });
+    }
+    return ok({ element: element.value, length: Number(length) });
+  }
   const reference = peek(p) === "*";
   if (reference) advance(p);
   const mutable = reference && peek(p) === "mut";

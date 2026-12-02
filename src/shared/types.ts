@@ -13,12 +13,26 @@ export const isTypeName = (text: string): text is TypeName => (TYPE_NAMES as rea
 // A reference type: '*T' for a shared reference, '*mut T' for a mutable one. Its target is a scalar type.
 export type RefType = { readonly target: TypeName; readonly mutable: boolean };
 
-// Any static type: a scalar name, or a reference type.
-export type Ty = TypeName | RefType;
+// An array type: its element type and its length. The length is part of the type.
+export type ArrayType = { readonly element: Ty; readonly length: number };
 
-export const tyText = (ty: Ty): string => (typeof ty === "string" ? ty : `*${ty.mutable ? "mut " : ""}${ty.target}`);
+// Any static type: a scalar name, a reference type, or an array type.
+export type Ty = TypeName | RefType | ArrayType;
+
+export const isRefType = (ty: Ty): ty is RefType => typeof ty === "object" && "target" in ty;
+export const isArrayType = (ty: Ty): ty is ArrayType => typeof ty === "object" && "element" in ty;
+
+export const tyText = (ty: Ty): string => {
+  if (typeof ty === "string") return ty;
+  if (isArrayType(ty)) return `[${tyText(ty.element)}; ${ty.length}]`;
+  return `*${ty.mutable ? "mut " : ""}${ty.target}`;
+};
 
 export const sameTy = (a: Ty, b: Ty): boolean => {
   if (typeof a === "string" || typeof b === "string") return a === b;
-  return a.target === b.target && a.mutable === b.mutable;
+  if (isArrayType(a) || isArrayType(b)) {
+    if (!isArrayType(a) || !isArrayType(b)) return false;
+    return a.length === b.length && sameTy(a.element, b.element);
+  }
+  return isRefType(a) && isRefType(b) && a.target === b.target && a.mutable === b.mutable;
 };

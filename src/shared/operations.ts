@@ -1,7 +1,7 @@
 import type { ProjectError } from "./errors";
 import { err, ok, type Result } from "./result";
 import { type ArrayValue, type Element, isArrayValue, isReference, type Value } from "./scope";
-import { type Operand, type Ty, tyText } from "./types";
+import { type ArrayType, isArrayType, isRefType, type Operand, type Ty, tyText } from "./types";
 
 // The value of an expression: an integer or a boolean. References are never expression values.
 // An integer is a number, or a BigInt when it lies beyond the safe range (only 64-bit literals reach it).
@@ -356,8 +356,41 @@ export function integerFits(value: Integer, suffix: string): boolean {
 }
 
 // A value stored in a variable of the given type: a Bool takes a boolean, and an integer type takes an integer in its range.
+// An array value fits an array type when its length matches and each element fits the element type.
+function checkArrayType(value: Value, type: ArrayType, where: string): Result<void, ProjectError> {
+  if (!isArrayValue(value) || value.length !== type.length) {
+    return err({
+      code: "type",
+      what: `cannot store ${kindName(value)} in a ${tyText(type)}`,
+      where,
+      why: "An array keeps its length and element type, so only an array of the same length and element type can be stored in it.",
+      how: `Store an array of length ${type.length}, or change the annotation.`,
+    });
+  }
+  for (const element of value) {
+    const fit = checkType(element, type.element, where);
+    if (!fit.ok) return fit;
+  }
+  return ok(undefined);
+}
+
+// A value of an unannotated binding, which defaults to the type given: its integers must fit it. Booleans and
+// references pass, since a binding with no known type may hold them.
+export function checkDefault(value: Value, type: Ty, where: string): Result<void, ProjectError> {
+  if (isArrayValue(value)) {
+    for (const element of value) {
+      const fit = checkDefault(element, type, where);
+      if (!fit.ok) return fit;
+    }
+    return ok(undefined);
+  }
+  if (typeof value === "boolean" || isReference(value)) return ok(undefined);
+  return checkType(value, type, where);
+}
+
 export function checkType(value: Value, type: Ty, where: string): Result<void, ProjectError> {
-  if (typeof type !== "string") {
+  if (isArrayType(type)) return checkArrayType(value, type, where);
+  if (isRefType(type)) {
     if (isReference(value) && value.mutable === type.mutable) return ok(undefined);
     return err({
       code: "type",

@@ -13,7 +13,7 @@ export type ReferenceNode = { readonly kind: "reference"; readonly name: string;
 export type MatchCase = { readonly pattern: Operand | "_"; readonly body: Expr };
 
 // The static type of each node that needs a runtime check: the arithmetic results and the assignments the checker typed.
-export type TypeMap = Map<object, TypeName>;
+export type TypeMap = Map<object, Ty>;
 
 export type Expr =
   | { readonly kind: "literal"; readonly value: Operand; readonly suffix: TypeName | undefined }

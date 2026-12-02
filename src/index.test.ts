@@ -136,6 +136,40 @@ test("interpretTuff returns a step-budget error when element writes copy a large
   expect(result.error.code).toBe("limit");
 });
 
+test('interpretTuff("let a : [U8; 2] = [1U8, 2U8]; a[1]") => 2', () => {
+  expect(interpretTuff("let a : [U8; 2] = [1U8, 2U8]; a[1]")).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff returns a type error when an annotated array has a different length", () => {
+  const result = interpretTuff("let a : [U8; 3] = [1U8, 2U8]; a[0]");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("[U8; 3]");
+});
+
+test("interpretTuff returns a range error when an element write does not fit the element type", () => {
+  const result = interpretTuff("let mut a : [U8; 2] = [1U8, 2U8]; a[0] = 300; a[0]");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("range");
+  expect(result.error.what).toContain("does not fit in U8");
+});
+
+test("interpretTuff returns a type error when array elements have different integer types", () => {
+  const result = interpretTuff("let a = [1U8, 2U16]; a[0]");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
+test("interpretTuff returns a type error when if branches have different integer types", () => {
+  const result = interpretTuff("let c = true; let x = if (c) 1U8 else 2U16; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
 test('interpretTuff("let mut x : U8 = 5U8; let y : *mut U8 = &mut x; *y = 7U8; x") => 7', () => {
   expect(interpretTuff("let mut x : U8 = 5U8; let y : *mut U8 = &mut x; *y = 7U8; x")).toEqual({ ok: true, value: 7 });
 });

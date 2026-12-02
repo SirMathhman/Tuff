@@ -1,9 +1,8 @@
 import type { ArrayNode, Expr, LoopBody, ReferenceNode, Stmt } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { } from "../shared/operations";
 import { ok, type Result } from "../shared/result";
-import { sameTy, tyText } from "../shared/types";
-import { bindName, inScope, lookup, lookupBinding, typeError, type Checker, type Typed } from "./typeState";
+import { isArrayType, isRefType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
+import { bindName, inScope, joinBranches, lookup, lookupBinding, typeError, type Branch, type Checker, type Typed } from "./typeState";
 
 // The type of '&x' or '&mut x': a reference to a variable of scalar type. A reference to anything else is untyped here.
 function referenceType(c: Checker, node: ReferenceNode): Typed {
@@ -19,12 +18,18 @@ export function checkExprs(c: Checker, nodes: readonly Expr[]): Result<void, Pro
   return ok(undefined);
 }
 
-export function checkArray(c: Checker, node: ArrayNode): Result<void, ProjectError> {
+// The type of an array literal: an array of its common element type and its length. Elements with no known type
+// adopt the type of the others, and an untyped array has no type here.
+export function checkArray(c: Checker, node: ArrayNode): Result<Typed, ProjectError> {
+  const elements: Branch[] = [];
   for (const element of node.elements) {
-    const result = element.kind === "array" ? checkArray(c, element) : c.rules.expr(c, element);
-    if (!result.ok) return result;
+    const type = element.kind === "array" ? checkArray(c, element) : c.rules.expr(c, element);
+    if (!type.ok) return type;
+    elements.push({ node: element, type: type.value });
   }
-  return ok(undefined);
+  const common = joinBranches(elements, "elements of the array");
+  if (!common.ok || common.value === undefined) return common;
+  return ok({ element: common.value, length: node.elements.length });
 }
 
 export function checkLoopBody(c: Checker, body: LoopBody): Result<void, ProjectError> {
@@ -62,14 +67,29 @@ export function checkStatement(c: Checker, statement: Stmt): Result<void, Projec
   }
 }
 
-// A binding takes the type of its annotation or of its initializer. An unannotated one with no known type is an I32,
-// and its run-time check then applies to integer values only.
+// The default type of an unannotated binding whose initializer has no known type: I32, or for an array, an array of
+// I32 elements with the same length (nested arrays default the same way).
+function defaultType(init: ArrayNode | Expr | ReferenceNode): Ty {
+  if (init.kind !== "array") return "I32";
+  return defaultArrayType(init);
+}
+
+function defaultArrayType(node: ArrayNode): ArrayType {
+  const nested = node.elements.filter((element): element is ArrayNode => element.kind === "array");
+  const first = nested[0];
+  const element: Ty = first !== undefined && nested.length === node.elements.length ? defaultArrayType(first) : "I32";
+  return { element, length: node.elements.length };
+}
+
+// A binding takes the type of its annotation or of its initializer. An unannotated one with no known type takes its
+// default type, and its run-time check then applies to integer values only.
 function checkLet(c: Checker, statement: Extract<Stmt, { kind: "let" }>): Result<void, ProjectError> {
   const init = statement.init;
-  let initType: Typed = undefined;
+  let initType: Typed;
   if (init.kind === "array") {
     const elements = checkArray(c, init);
     if (!elements.ok) return elements;
+    initType = elements.value;
   } else if (init.kind === "reference") {
     initType = referenceType(c, init);
   } else {
@@ -85,19 +105,20 @@ function checkLet(c: Checker, statement: Extract<Stmt, { kind: "let" }>): Result
       `Give the value type ${tyText(annotation)}, or change the annotation to ${tyText(initType)}.`,
     );
   }
-  const defaulted = annotation === undefined && initType === undefined && init.kind !== "array" && init.kind !== "reference";
+  const defaulted = annotation === undefined && initType === undefined && init.kind !== "reference";
   if (defaulted) c.types.set(statement, "I32");
-  bindName(c, statement.name, annotation ?? initType ?? (defaulted ? "I32" : undefined), defaulted);
+  bindName(c, statement.name, annotation ?? initType ?? (defaulted ? defaultType(init) : undefined), defaulted);
   return ok(undefined);
 }
 
 function checkAssign(c: Checker, statement: Extract<Stmt, { kind: "assign" }>): Result<void, ProjectError> {
   const indexes = checkExprs(c, statement.indexes);
   if (!indexes.ok) return indexes;
-  let valueType: Typed = undefined;
+  let valueType: Typed;
   if (statement.value.kind === "array") {
     const elements = checkArray(c, statement.value);
     if (!elements.ok) return elements;
+    valueType = elements.value;
   } else {
     const value = c.rules.expr(c, statement.value);
     if (!value.ok) return value;
@@ -113,16 +134,17 @@ function checkAssign(c: Checker, statement: Extract<Stmt, { kind: "assign" }>): 
       `Assign a value of type ${tyText(type)}, or declare a new variable of type ${tyText(valueType)}.`,
     );
   }
-  if (typeof type === "string") c.types.set(statement, type);
+  if (type !== undefined) c.types.set(statement, type);
   return ok(undefined);
 }
 
-// The type the assigned value must have: the target of a write through a '*mut' reference, or the type of a whole
-// variable. A write through a shared reference is an error here, and a defaulted variable takes a boolean at run time.
+// The type the assigned value must have: the target of a write through a '*mut' reference, the element type an
+// indexed write reaches, or the type of a whole variable. A write through a shared reference is an error here, and a
+// defaulted variable takes a boolean at run time.
 function assignTarget(c: Checker, statement: Extract<Stmt, { kind: "assign" }>, valueType: Typed): Result<Typed, ProjectError> {
   if (statement.throughReference) {
     const pointer = lookup(c, statement.name);
-    if (typeof pointer !== "object") return ok(undefined);
+    if (pointer === undefined || !isRefType(pointer)) return ok(undefined);
     if (!pointer.mutable) {
       return typeError(
         `cannot assign through immutable reference ${JSON.stringify(statement.name)}`,
@@ -132,16 +154,23 @@ function assignTarget(c: Checker, statement: Extract<Stmt, { kind: "assign" }>, 
     }
     return ok(pointer.target);
   }
-  if (statement.indexes.length !== 0) return ok(undefined);
   const found = lookupBinding(c, statement.name);
   if (found?.defaulted && valueType === "Bool") return ok(undefined);
-  return ok(typeof found?.type === "string" ? found.type : undefined);
+  let type: Typed = found?.type;
+  for (let depth = 0; depth < statement.indexes.length; depth++) {
+    if (type === undefined || !isArrayType(type)) return ok(undefined);
+    type = type.element;
+  }
+  return ok(type);
 }
 
+// A break's value flows out of the innermost loop, which collects it for the loop's type.
 function checkBreak(c: Checker, valueNode: Expr | undefined): Result<void, ProjectError> {
   if (valueNode === undefined) return ok(undefined);
   const value = c.rules.expr(c, valueNode);
-  return value.ok ? ok(undefined) : value;
+  if (!value.ok) return value;
+  c.loops[c.loops.length - 1]?.push({ node: valueNode, type: value.value });
+  return ok(undefined);
 }
 
 function checkIfStatement(c: Checker, conditionNode: Expr, thenNode: Stmt, elseNode: Stmt | undefined): Result<void, ProjectError> {
@@ -153,8 +182,12 @@ function checkIfStatement(c: Checker, conditionNode: Expr, thenNode: Stmt, elseN
   return inScope(c, () => checkStatement(c, elseNode));
 }
 
+// A while collects no break values, so a break inside it does not reach an enclosing loop.
 function checkWhile(c: Checker, conditionNode: Expr, body: Stmt): Result<void, ProjectError> {
   const condition = c.rules.expr(c, conditionNode);
   if (!condition.ok) return condition;
-  return inScope(c, () => checkStatement(c, body));
+  c.loops.push([]);
+  const checked = inScope(c, () => checkStatement(c, body));
+  c.loops.pop();
+  return checked;
 }
