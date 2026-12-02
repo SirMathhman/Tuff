@@ -1,10 +1,10 @@
 import type { ArrayNode, Expr, ReferenceNode, Stmt } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
-import { checkType, kindName, replaceElement, replaceWhole } from "../shared/operations";
+import { checkType, copyCost, kindName, replaceElement, replaceWhole } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
 import { findBinding, isArrayValue, isReference, type Element, type Reference, type Value } from "../shared/scope";
 import { type Operand, type Ty, type TypeName } from "../shared/types";
-import { chainExited, inScope, spendStep, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
+import { chainExited, inScope, spendStep, spendSteps, suppressed, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 
 export function runStatements(e: Evaluator, statements: readonly Stmt[]): Result<void, ProjectError> {
   for (const statement of statements) {
@@ -178,6 +178,10 @@ export function assignVariable(e: Evaluator, name: string, indexes: readonly Ope
       why: "A variable declared with 'let' keeps its first value, so assigning to it would change a value that was fixed.",
       how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
     });
+  }
+  if (indexes.length > 0) {
+    const charged = spendSteps(e, copyCost(found.binding.value, indexes));
+    if (!charged.ok) return charged;
   }
   const updated = indexes.length === 0
     ? replaceWhole(name, found.binding.value, value)

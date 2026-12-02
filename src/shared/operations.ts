@@ -285,6 +285,18 @@ export function updatePath(array: ArrayValue, path: readonly number[], value: El
   return ok([...array.slice(0, first), replacement, ...array.slice(first + 1)]);
 }
 
+// The array elements copied by a write through the given indexes: every array on the path is copied whole.
+export function copyCost(current: Value, indexes: readonly Operand[]): number {
+  let cost = 0;
+  let node: Value | undefined = current;
+  for (const index of indexes) {
+    if (node === undefined || !isArrayValue(node)) break;
+    cost += node.length;
+    node = typeof index === "number" ? node[index] : undefined;
+  }
+  return cost;
+}
+
 export function sameShape(a: Element, b: Element): boolean {
   if (!isArrayValue(a) || !isArrayValue(b)) return !isArrayValue(a) && !isArrayValue(b) && typeof a === typeof b;
   if (a.length !== b.length) return false;

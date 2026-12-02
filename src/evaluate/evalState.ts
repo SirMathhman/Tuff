@@ -75,8 +75,14 @@ export function chainExited(frame: LoopFrame | undefined): boolean {
 }
 
 // Counts one loop pass against the shared budget, which every loop and while statement draws on.
+// Counts one loop pass against the budget.
 export function spendStep(e: Evaluator): Result<void, ProjectError> {
-  if (e.steps >= MAX_LOOP_STEPS) {
+  return spendSteps(e, 1);
+}
+
+// Counts work against the budget shared by all loops: a loop pass counts one, and each array element copied or built counts one.
+export function spendSteps(e: Evaluator, count: number): Result<void, ProjectError> {
+  if (e.steps + count > MAX_LOOP_STEPS) {
     return err({
       code: "limit",
       what: `loop steps exceed the budget of ${MAX_LOOP_STEPS} passes for the whole program`,
@@ -85,7 +91,7 @@ export function spendStep(e: Evaluator): Result<void, ProjectError> {
       how: "Make the loops reach a break sooner, or reduce how many times they run.",
     });
   }
-  e.steps++;
+  e.steps += count;
   return ok(undefined);
 }
 

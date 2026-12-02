@@ -19,12 +19,12 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 Modules sit in `src/` by stage: `shared/`, `tokenize/`, `parse/`, `check/` and `evaluate/`. Dependencies flow only downward:
 
-- `result.ts`: the Result type and helpers. Depends on nothing.
-- `errors.ts`: the ProjectError type. Depends on nothing.
+- `result.ts`, `errors.ts`: the Result type and helpers, and the ProjectError type. Depend on nothing.
+- `types.ts`: type names, static types and Operand. Depends on nothing.
 - `tokenize.ts`: source text to tokens (integers, identifiers, keywords and symbols). Depends on the error and result modules.
 - `scope.ts`: Scope, Binding, Reference and name resolution. Depends on nothing.
 - `operations.ts`: pure checks and updates on integers, booleans and arrays, with no parser state. Depends on the error, result and scope modules.
-- `ast.ts`: the syntax tree types. Depends on the error and operations modules.
+- `ast.ts`: the syntax tree types. Depends on types and errors.
 - `typeState.ts`, `typeStatements.ts`, `typecheck.ts`: checker state, statement rules, and expression rules with the program check. It returns a TypeMap for run-time range checks. Depends on ast, operations, errors and result.
 - `parseState.ts`, `parseStatements.ts`, `parseExpressions.ts`, `parse.ts`: parser state, statement rules, expression rules, and the program entry. Syntax errors and checks that need no values. Depends on tokenize, operations, ast, errors and result.
 - `evalState.ts`, `evalStatements.ts`, `evaluate.ts`: evaluator state, statement rules, and expression rules with the program entry. Makes every value check. Depends on ast, operations, scope, errors and result.
@@ -75,7 +75,7 @@ Controls still required:
 
 - The tokenizer is linear in source length, using a sticky regular expression.
 - Each loop or while pass re-runs its body from the tree, so a loop costs passes times body length, and nested loops multiply.
-- Each element write copies its array, and each whole-array assignment checks shape, so one write costs time proportional to the array's length. The step budget counts passes, not this work, so a loop of writes over a large array is the first array risk.
+- Each element write copies its array, and each whole-array assignment checks shape, so one write costs time proportional to the array's length. The step budget counts element copies as well as passes, so a write costs as much budget as the arrays it copies.
 - Each block allocates a new Map, so deep nesting allocates one scope per level.
 - Each read of a reference goes straight to its target scope, so it costs one map lookup. Finding the reference's own name still walks the scope chain.
 - Statement lookahead reads precomputed bracket pairs, so each check costs time proportional to its nesting depth, not the source length.

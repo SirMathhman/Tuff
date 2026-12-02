@@ -21,7 +21,7 @@ import {
     type Value
 } from "../shared/scope";
 import { type Operand } from "../shared/types";
-import { chainExited, inScope, spendStep, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
+import { chainExited, inScope, spendStep, spendSteps, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
 import { runStatements } from "./evalStatements";
 
 // Every pass through a loop body, in any loop and at any nesting depth, uses one step of this shared budget.
@@ -280,6 +280,8 @@ function evaluateArray(e: Evaluator, node: ArrayNode): Result<ArrayValue, Projec
     }
     elements.push(value.value);
   }
+  const charged = spendSteps(e, elements.length);
+  if (!charged.ok) return charged;
   return ok(elements);
 }
 
