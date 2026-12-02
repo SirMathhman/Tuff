@@ -97,6 +97,30 @@ test("interpretTuff returns a range error when a typed sum leaves its type", () 
   expect(result.error.code).toBe("range");
 });
 
+test("interpretTuff type-checks a branch that is not run", () => {
+  const result = interpretTuff("let x : U8 = 1; let y : U16 = 2; if (false) { x + y } else 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+  expect(result.error.what).toContain("cannot apply '+' to U8 and U16");
+});
+
+test("interpretTuff returns a range error when a case pattern does not fit the subject's type", () => {
+  const result = interpretTuff("let x : U8 = 1; match (x) { case 300 => 0; case _ => 1; }");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("range");
+  expect(result.error.what).toContain("does not fit in U8");
+});
+
+test("interpretTuff returns a range error for an annotated literal that does not fit, before running", () => {
+  const result = interpretTuff("let x : U8 = 300; 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("range");
+  expect(result.error.where).toBe("typecheck.ts: checkLiteralFits");
+});
+
 test("interpretTuff returns a limit error when the source is longer than the cap", () => {
   const result = interpretTuff("1" + " ".repeat(MAX_SOURCE_LENGTH));
   expect(result.ok).toBe(false);
