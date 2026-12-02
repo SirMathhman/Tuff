@@ -5,7 +5,7 @@ Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out.
 ## Definitions
 
 - **Token**: integer, identifier, keyword (`let`, `mut`, `true`, `false`, `if`, `else`, `loop`, `break`, `while`), or punctuation.
-- **Scope**: one block's bindings and a link to the enclosing scope.
+- **Scope**: a block's bindings and a link to the enclosing scope.
 - **Binding**: value, `mutable` flag and fixed kind (integer, boolean or reference); only `let mut` bindings are assignable. As the result, `true` is 1 and `false` is 0.
 - **Reference**: names a variable, so reads see its latest value. `&mut` permits `*y = expr;`, `&` reads only; only integer variables are targets.
 - **Logical operator**: `!`, `&&`, `||` take booleans; `&&` and `||` short-circuit without assigning a skipped operand.
