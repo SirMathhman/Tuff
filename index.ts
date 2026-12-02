@@ -1,14 +1,17 @@
 import { andThen, err, map, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 
-// Grammar (tokens: integers, identifiers, 'let', '=', ';', '+', '-', '*', '(', ')', '{', '}'):
+// Grammar (tokens: integers, identifiers, 'let', 'mut', '=', ';', '+', '-', '*', '(', ')', '{', '}'):
 //   expr   := term (('+' | '-') term)*
 //   term   := factor ('*' factor)*
 //   factor := '-' factor | '(' expr ')' | block | IDENT | INTEGER
 //   block  := '{' statements '}'
-//   statements := ('let' IDENT '=' expr ';')* expr
+//   statements := (binding | assignment)* expr
+//   binding    := 'let' 'mut'? IDENT '=' expr ';'
+//   assignment := IDENT '=' expr ';'
 //   program := statements
 // A block opens a new scope; its bindings are visible only inside it.
+// Only a 'let mut' binding may be assigned to after its declaration.
 export function interpretTuff(tuffSource: string): Result<number, ProjectError> {
   const result = andThen(tokenize(tuffSource), (tokens) => parseTokens(tokens));
   if (!result.ok) {
@@ -20,7 +23,8 @@ export function interpretTuff(tuffSource: string): Result<number, ProjectError> 
   return ok(result.value);
 }
 
-const isIdentifier = (token: string): boolean => /^[A-Za-z_]\w*$/.test(token) && token !== "let";
+const isIdentifier = (token: string): boolean =>
+  /^[A-Za-z_]\w*$/.test(token) && token !== "let" && token !== "mut";
 
 // Shown in messages in place of a token that is missing from the source.
 const describeToken = (token: string | undefined): string =>
@@ -134,50 +138,103 @@ function parseTokens(tokens: string[]): Result<number, ProjectError> {
     return result;
   }
 
-  // Bindings followed by a final expression; shared by the program and blocks.
+  // Bindings and assignments followed by a final expression; shared by the program and blocks.
   function statements(): Result<number, ProjectError> {
-    while (peek() === "let") {
-      advance();
-      const name = advance();
-      if (name === undefined || !isIdentifier(name)) {
-        return err({
-          what: `expected a variable name after 'let', found ${describeToken(name)}`,
-          where: "index.ts: blockBody",
-          why: "A 'let' binding must introduce a name that is an identifier and is not a keyword.",
-          how: "Write 'let' followed by a name such as x, e.g. let x = 2;.",
-        });
-      }
-      const equals = advance();
-      if (equals !== "=") {
-        return err({
-          what: `expected '=' after 'let ${name}', found ${describeToken(equals)}`,
-          where: "index.ts: blockBody",
-          why: "A binding assigns its value with '=' placed directly after the name.",
-          how: `Write 'let ${name} = <expression>;'.`,
-        });
-      }
-      const value = expr();
-      if (!value.ok) return value;
-      const semicolon = advance();
-      if (semicolon !== ";") {
-        return err({
-          what: `expected ';' after the value of '${name}', found ${describeToken(semicolon)}`,
-          where: "index.ts: blockBody",
-          why: "Each binding must end with ';' so the next statement or the final expression is unambiguous.",
-          how: "Add ';' after the value expression.",
-        });
-      }
-      if (scope.bindings.has(name)) {
-        return err({
-          what: `variable ${JSON.stringify(name)} is already declared in this block`,
-          where: "index.ts: blockBody",
-          why: "Each name may be bound only once per block, so a second binding of the same name is ambiguous.",
-          how: "Rename one of the bindings or remove the duplicate; an inner block may shadow the name instead.",
-        });
-      }
-      scope.bindings.set(name, value.value);
+    while (startsStatement()) {
+      const result = peek() === "let" ? binding() : assignment();
+      if (!result.ok) return result;
     }
     return expr();
+  }
+
+  // True when the next tokens begin a statement: 'let', or an identifier followed by '='.
+  // An expression never contains '=', so this lookahead is unambiguous.
+  function startsStatement(): boolean {
+    const token = peek();
+    if (token === "let") return true;
+    return token !== undefined && isIdentifier(token) && tokens[position + 1] === "=";
+  }
+
+  // Parses 'let [mut] NAME = expr;' and adds the binding to the current block.
+  function binding(): Result<void, ProjectError> {
+    advance();
+    const mutable = peek() === "mut";
+    if (mutable) advance();
+    const name = advance();
+    if (name === undefined || !isIdentifier(name)) {
+      return err({
+        what: `expected a variable name after 'let', found ${describeToken(name)}`,
+        where: "index.ts: blockBody",
+        why: "A 'let' binding must introduce a name that is an identifier and is not a keyword.",
+        how: "Write 'let' followed by a name such as x, e.g. let x = 2;.",
+      });
+    }
+    const equals = advance();
+    if (equals !== "=") {
+      return err({
+        what: `expected '=' after 'let ${name}', found ${describeToken(equals)}`,
+        where: "index.ts: blockBody",
+        why: "A binding assigns its value with '=' placed directly after the name.",
+        how: `Write 'let ${name} = <expression>;'.`,
+      });
+    }
+    const value = expr();
+    if (!value.ok) return value;
+    const ended = endStatement(name);
+    if (!ended.ok) return ended;
+    if (scope.bindings.has(name)) {
+      return err({
+        what: `variable ${JSON.stringify(name)} is already declared in this block`,
+        where: "index.ts: blockBody",
+        why: "Each name may be bound only once per block, so a second binding of the same name is ambiguous.",
+        how: "Rename one of the bindings or remove the duplicate; an inner block may shadow the name instead.",
+      });
+    }
+    scope.bindings.set(name, { value: value.value, mutable });
+    return ok(undefined);
+  }
+
+  // Parses 'NAME = expr;' and stores the value in the nearest binding of NAME.
+  function assignment(): Result<void, ProjectError> {
+    const name = advance() ?? "";
+    advance();
+    const value = expr();
+    if (!value.ok) return value;
+    const ended = endStatement(name);
+    if (!ended.ok) return ended;
+    const found = findBinding(name);
+    if (found === undefined) {
+      return err({
+        what: `unknown variable ${JSON.stringify(name)}`,
+        where: "index.ts: assignment",
+        why: "Only a variable that has been declared with 'let mut' can be assigned, and no such binding exists.",
+        how: `Declare it first with 'let mut ${name} = <expression>;' in this block or an enclosing one.`,
+      });
+    }
+    if (!found.binding.mutable) {
+      return err({
+        what: `cannot assign to immutable variable ${JSON.stringify(name)}`,
+        where: "index.ts: assignment",
+        why: "A variable declared with 'let' keeps its first value, so assigning to it would change a value that was fixed.",
+        how: `Declare it with 'let mut ${name} = ...;' instead if it must change.`,
+      });
+    }
+    found.scope.bindings.set(name, { value: value.value, mutable: true });
+    return ok(undefined);
+  }
+
+  // Consumes the ';' that ends a binding or assignment of the given name.
+  function endStatement(name: string): Result<void, ProjectError> {
+    const semicolon = advance();
+    if (semicolon !== ";") {
+      return err({
+        what: `expected ';' after the value of '${name}', found ${describeToken(semicolon)}`,
+        where: "index.ts: blockBody",
+        why: "Each binding must end with ';' so the next statement or the final expression is unambiguous.",
+        how: "Add ';' after the value expression.",
+      });
+    }
+    return ok(undefined);
   }
 
   function blockBody(): Result<number, ProjectError> {
@@ -195,13 +252,20 @@ function parseTokens(tokens: string[]): Result<number, ProjectError> {
     return result;
   }
 
-  function lookup(name: string): Result<number, ProjectError> {
+  // Finds the innermost scope that binds the name, starting from the current block.
+  function findBinding(name: string): { scope: Scope; binding: Binding } | undefined {
     let current: Scope | undefined = scope;
     while (current !== undefined) {
-      const value = current.bindings.get(name);
-      if (value !== undefined) return ok(value);
+      const binding = current.bindings.get(name);
+      if (binding !== undefined) return { scope: current, binding };
       current = current.parent;
     }
+    return undefined;
+  }
+
+  function lookup(name: string): Result<number, ProjectError> {
+    const found = findBinding(name);
+    if (found !== undefined) return ok(found.binding.value);
     return err({
       what: `unknown variable ${JSON.stringify(name)}`,
       where: "index.ts: lookup",
@@ -224,7 +288,12 @@ function parseTokens(tokens: string[]): Result<number, ProjectError> {
   return result;
 }
 
+type Binding = {
+  readonly value: number;
+  readonly mutable: boolean;
+};
+
 type Scope = {
-  readonly bindings: Map<string, number>;
+  readonly bindings: Map<string, Binding>;
   readonly parent: Scope | undefined;
 };

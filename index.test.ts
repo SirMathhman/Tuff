@@ -37,6 +37,17 @@ test('interpretTuff("let y = { let x = 2 + 3; x } * 4; y") => 20', () => {
   expect(interpretTuff("let y = { let x = 2 + 3; x } * 4; y")).toEqual({ ok: true, value: 20 });
 });
 
+test('interpretTuff("let mut x = 0; x = 1; x") => 1', () => {
+  expect(interpretTuff("let mut x = 0; x = 1; x")).toEqual({ ok: true, value: 1 });
+});
+
+test("interpretTuff returns an error when assigning to a variable declared without mut", () => {
+  const result = interpretTuff("let x = 0; x = 1; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain('immutable variable "x"');
+});
+
 test("interpretTuff returns an error with what, where, why and how for unsupported source", () => {
   const result = interpretTuff("abc");
   expect(result.ok).toBe(false);
