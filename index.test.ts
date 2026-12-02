@@ -2,5 +2,19 @@ import { expect, test } from "bun:test";
 import { interpretTuff } from "./index.ts";
 
 test("interpretTuff interprets an integer literal", () => {
-  expect(interpretTuff("1")).toBe(1);
+  expect(interpretTuff("1")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("1 + 2") => 3', () => {
+  expect(interpretTuff("1 + 2")).toEqual({ ok: true, value: 3 });
+});
+
+test("interpretTuff returns an error with what, where, why and how for unsupported source", () => {
+  const result = interpretTuff("abc");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain('"abc"');
+  expect(result.error.where).toBe("index.ts: interpretTuff");
+  expect(result.error.why.length).toBeGreaterThan(0);
+  expect(result.error.how.length).toBeGreaterThan(0);
 });
