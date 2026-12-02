@@ -1,6 +1,6 @@
 # Tuff Architecture
 
-Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out. It performs no I/O and has no globals. Its only repetition is `loop`, which draws on one step budget for the whole program. The only inputs are the source string and the limits the interpreter enforces.
+Tuff is a small interpreter: source text in, `Result<number, ProjectError>` out. It performs no I/O and has no globals. Its only repetition is `loop` and `while`, which draw on one step budget for the whole program. The only inputs are the source string and the limits the interpreter enforces.
 
 ## Definitions
 
@@ -29,14 +29,14 @@ Modules, with dependencies flowing only downward:
 
 Grammar rules are mutually recursive. They reach one another through entry points held in the explicit parser state (tokens, position, nesting depth, current scope, the skipping flag, the innermost loop frame and the rule entry points), not through closure variables or module imports. A rule module therefore never imports a module that imports it back, and the grammar may be split across files.
 
-The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run it. Until then the parser evaluates as it reads. A loop is run by re-parsing its body from the saved position on each pass, which is the stopgap for the AST: when the AST exists, `evaluate.ts` walks the loop body once per pass and the body is parsed once.
+The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run it. Until then the parser evaluates as it reads. A loop or while is run by re-parsing its body from the saved position on each pass, which is the stopgap for the AST: when the AST exists, `evaluate.ts` walks the body once per pass and the body is parsed once.
 
 ## Potential Problems
 
 - **Reference lifetime**: references are safe only because a reference may target a visible name. Any feature that stores references past scope exit must re-check this.
 - **Eager evaluation**: evaluation happens during parsing, so a construct cannot be validated before it runs; loops re-check their body on every pass.
-- **Nested loop cost**: the step budget is shared by all loops, so nested loops cannot multiply the work beyond 100,000 passes in total.
-- **Statement-only breaks**: a `break` is a statement, so it cannot be an operand. It sits in a block, a loop body, an if-statement branch or a block expression.
+- **Nested loop cost**: the step budget is shared by all loops and whiles, so nesting cannot multiply the work beyond 100,000 passes in total.
+- **Statement-only breaks**: a `break` is a statement, so it cannot be an operand. It sits in a block, a loop or while body, an if-statement branch or a block expression.
 - **Short-circuit in the parser**: skipping is a parse-time flag, so the evaluation rules for `&&`, `||` and `if` live in `parse.ts`. They must move to `evaluate.ts` with the AST.
 - **Checked skipped code**: a skipped branch is still type-checked, so `if (true) 1 else 1 / 0` is an error. Skipping is not the same as not parsing.
 - **Aliasing**: any number of `&mut` references may name one variable, and no exclusivity rule rejects them. Writes run sequentially, so this is safe today; a borrow rule is needed before any concurrency.
@@ -44,7 +44,7 @@ The target is for `parse.ts` to emit an AST and a separate `evaluate.ts` to run 
 
 ## Security Concerns
 
-Source text is untrusted input from any caller. Today the only risk is resource use, since there is no I/O and no user-defined function. Loops are the first source of unbounded work.
+Source text is untrusted input from any caller. Today the only risk is resource use, since there is no I/O and no user-defined function. Loops and whiles are the first source of unbounded work.
 
 Controls in place:
 
@@ -67,7 +67,7 @@ Controls still required:
 ## Performance
 
 - The tokenizer is linear in source length, using a sticky regular expression.
-- Each loop pass re-parses the body, so a loop costs passes times body length, and nested loops multiply.
+- Each loop or while pass re-parses its body, so a loop costs passes times body length, and nested loops multiply.
 - Each block allocates a new Map, so deep nesting allocates one scope per level.
 - Each read of a reference walks the scope chain. This is cheap at current depths but grows with nesting.
 - Statement lookahead reads precomputed bracket pairs, so each check costs time proportional to its nesting depth, not the source length.
