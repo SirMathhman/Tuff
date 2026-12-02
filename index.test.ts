@@ -464,6 +464,47 @@ test("interpretTuff returns an error when an array is reassigned with another si
   expect(result.error.what).toContain("cannot assign an array to array");
 });
 
+test("interpretTuff returns an error when an array is reassigned with another shape", () => {
+  const result = interpretTuff("let mut a = [1, 2]; a = [1, 2, 3]; 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("another shape");
+});
+
+test("interpretTuff returns an error for an out-of-bounds write in skipped code", () => {
+  const result = interpretTuff("let mut a = [1]; if (false) a[5] = 1; a[0]");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("out of bounds");
+});
+
+test('interpretTuff("let mut a = [0]; let mut i = 0; while (i < 3) { a[0] = a[0] + 1; i = i + 1; } a[0]") => 3', () => {
+  expect(
+    interpretTuff("let mut a = [0]; let mut i = 0; while (i < 3) { a[0] = a[0] + 1; i = i + 1; } a[0]"),
+  ).toEqual({ ok: true, value: 3 });
+});
+
+test("interpretTuff returns an error when a nested array element is reassigned with another shape", () => {
+  const result = interpretTuff("let mut a = [[1, 2]]; a[0] = [3]; 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("another shape");
+});
+
+test("interpretTuff returns an error when writing an element of an immutable array", () => {
+  const result = interpretTuff("let a = [1, 2]; a[0] = 5; a[0]");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("immutable variable");
+});
+
+test("interpretTuff returns an error when an array is bound to another name", () => {
+  const result = interpretTuff("let a = [1]; let b = a; 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("used as a value");
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);
