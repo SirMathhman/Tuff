@@ -20,6 +20,12 @@ test("interpretTuff does not limit the exit code", () => {
   expect(interpretTuff("1 - 2")).toEqual({ ok: true, value: -1 });
 });
 
+test("interpretTuff groups with parentheses", () => {
+  expect(interpretTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
+  expect(interpretTuff("(1 + 2").ok).toBe(false);
+  expect(interpretTuff("1 + 2)").ok).toBe(false);
+});
+
 test("interpretTuff applies precedence and integer division", () => {
   expect(interpretTuff("2 + 3 * 4")).toEqual({ ok: true, value: 14 });
   expect(interpretTuff("7 / 2")).toEqual({ ok: true, value: 3 });

@@ -11,6 +11,17 @@ interface Cursor {
 
 function operand(cursor: Cursor): Result<number, TuffError> {
   const token = cursor.tokens[cursor.index];
+  if (token?.kind === "paren" && token.paren === "(") {
+    cursor.index++;
+    const inner = expression(cursor);
+    if (!inner.ok) return inner;
+    const close = cursor.tokens[cursor.index];
+    if (close?.kind !== "paren" || close.paren !== ")") {
+      return invalidSource(close?.position ?? cursor.sourceLength, "Expected ')'.");
+    }
+    cursor.index++;
+    return inner;
+  }
   if (token?.kind !== "number") {
     return invalidSource(token?.position ?? cursor.sourceLength, "Expected a number.");
   }

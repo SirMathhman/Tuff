@@ -13,8 +13,14 @@ export interface OpToken {
   op: "+" | "-" | "*" | "/";
   position: number;
 }
+/** A parenthesis used for grouping. */
+export interface ParenToken {
+  kind: "paren";
+  paren: "(" | ")";
+  position: number;
+}
 /** A lexical token. */
-export type Token = NumberToken | OpToken;
+export type Token = NumberToken | OpToken | ParenToken;
 
 /** Splits Tuff source into tokens, skipping whitespace. */
 export function tokenize(source: string): Result<Token[], TuffError> {
@@ -32,6 +38,9 @@ export function tokenize(source: string): Result<Token[], TuffError> {
       tokens.push({ kind: "number", value, position: start });
     } else if (c === "+" || c === "-" || c === "*" || c === "/") {
       tokens.push({ kind: "op", op: c, position: i });
+      i++;
+    } else if (c === "(" || c === ")") {
+      tokens.push({ kind: "paren", paren: c, position: i });
       i++;
     } else {
       return invalidSource(i, `Unexpected character "${c}".`);
