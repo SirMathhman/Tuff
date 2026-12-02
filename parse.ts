@@ -10,6 +10,7 @@ import { findBinding, newScope, type Reference, type Scope, type Value } from ".
 //   sum         := term (('+' | '-') term)*
 //   term        := factor (('*' | '/' | '%') factor)*
 //   factor := '-' factor | '!' factor | '*' IDENT | '(' expr ')' | block | IDENT | INTEGER | 'true' | 'false'
+//           | 'if' '(' expr ')' expr 'else' expr
 //   block  := '{' statements '}'
 //   statements := (binding | assignment)* expr
 //   binding    := 'let' 'mut'? IDENT '=' (reference | expr) ';'
@@ -297,6 +298,9 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
   if (token === "true" || token === "false") {
     return ok(token === "true");
   }
+  if (token === "if") {
+    return ifExpression(p);
+  }
   if (/^\d+$/.test(token)) {
     return checkedInteger(Number(token));
   }
@@ -309,6 +313,62 @@ function factorBody(p: Parser): Result<Operand, ProjectError> {
     why: "A value (an integer, a boolean, a variable, '-', '(' or '{') must appear here, and this token cannot start a value.",
     how: "Replace the token with an integer, 'true', 'false', a declared variable, or a grouped expression.",
   });
+}
+
+// Parses '(condition) then-expr else else-expr' after the 'if' keyword. The condition must be a boolean.
+// Only the taken branch is performed; the other is parsed and type-checked, as with '&&' and '||'.
+function ifExpression(p: Parser): Result<Operand, ProjectError> {
+  const opening = advance(p);
+  if (opening !== "(") {
+    return err({
+      what: `expected '(' after 'if', found ${describeToken(opening)}`,
+      where: "parse.ts: ifExpression",
+      why: "The condition of an if expression is written in parentheses, so where it ends is unambiguous.",
+      how: "Write 'if (' followed by a boolean condition and ')'.",
+    });
+  }
+  const condition = p.rules.expr(p);
+  if (!condition.ok) return condition;
+  const closing = advance(p);
+  if (closing !== ")") {
+    return err({
+      what: `missing ')' to close the condition of 'if', found ${describeToken(closing)}`,
+      where: "parse.ts: ifExpression",
+      why: "The condition is written in parentheses, so it must be closed before the branch begins.",
+      how: "Add ')' after the condition.",
+    });
+  }
+  const taken = condition.value;
+  if (typeof taken !== "boolean") {
+    return err({
+      what: `the condition of 'if' is the integer ${taken}, not a boolean`,
+      where: "parse.ts: ifExpression",
+      why: "An if chooses a branch by a boolean condition, and an integer has no truth value here.",
+      how: "Use a boolean condition, such as a comparison or a boolean variable.",
+    });
+  }
+  const thenBranch = withSkipping(p, !taken, p.rules.expr);
+  if (!thenBranch.ok) return thenBranch;
+  const elseKeyword = advance(p);
+  if (elseKeyword !== "else") {
+    return err({
+      what: `expected 'else' after the branch of 'if', found ${describeToken(elseKeyword)}`,
+      where: "parse.ts: ifExpression",
+      why: "An if expression must produce a value whichever way the condition goes, so it needs an else branch.",
+      how: "Add 'else' followed by the expression for the false case.",
+    });
+  }
+  const elseBranch = withSkipping(p, taken, p.rules.expr);
+  if (!elseBranch.ok) return elseBranch;
+  if (typeof thenBranch.value !== typeof elseBranch.value) {
+    return err({
+      what: `the branches of 'if' produce different kinds: ${kindName(thenBranch.value)} and ${kindName(elseBranch.value)}`,
+      where: "parse.ts: ifExpression",
+      why: "Both branches must produce the same kind, so the value of the if has one known kind.",
+      how: "Make both branches integers or both booleans.",
+    });
+  }
+  return ok(taken ? thenBranch.value : elseBranch.value);
 }
 
 // Runs a block in a fresh scope; the caller has already consumed '{'.

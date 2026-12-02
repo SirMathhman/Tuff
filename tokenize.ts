@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "./result.ts";
 import type { ProjectError } from "./errors.ts";
 
-const KEYWORDS = ["let", "mut", "true", "false"];
+const KEYWORDS = ["let", "mut", "true", "false", "if", "else"];
 
 // The single source of the symbol tokens. Longer symbols come first so that '==' is not read as '='.
 const SYMBOLS = ["&&", "||", "<=", ">=", "==", "!=", "=", ";", "(", ")", "{", "}", "+", "-", "*", "/", "%", "&", "!", "<", ">"];

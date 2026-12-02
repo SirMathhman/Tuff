@@ -182,6 +182,32 @@ test("interpretTuff returns an error for chained comparisons", () => {
   expect(interpretTuff("1 < 2 < 3").ok).toBe(false);
 });
 
+test('interpretTuff("if (true) 1 else 2") => 1', () => {
+  expect(interpretTuff("if (true) 1 else 2")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("if (false) 1 else if (true) 2 else 3") => 2', () => {
+  expect(interpretTuff("if (false) 1 else if (true) 2 else 3")).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff returns an error when the if condition is an integer", () => {
+  const result = interpretTuff("if (1) 1 else 2");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("not a boolean");
+});
+
+test("interpretTuff returns an error when the if branches produce different kinds", () => {
+  const result = interpretTuff("if (true) 1 else true");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("different kinds");
+});
+
+test('interpretTuff("let mut x = 0; let y = if (false) { x = 1; 1 } else 2; x") => 0', () => {
+  expect(interpretTuff("let mut x = 0; let y = if (false) { x = 1; 1 } else 2; x")).toEqual({ ok: true, value: 0 });
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);
