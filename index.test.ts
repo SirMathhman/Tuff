@@ -290,6 +290,14 @@ test("interpretTuff returns an error when nested loops together exceed the step 
   expect(result.error.what).toContain("exceed the budget");
 });
 
+test('interpretTuff("let mut x = 0; { x = 1; } x") => 1', () => {
+  expect(interpretTuff("let mut x = 0; { x = 1; } x")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("let x = 0; { let x = 1; }; x") => 0', () => {
+  expect(interpretTuff("let x = 0; { let x = 1; }; x")).toEqual({ ok: true, value: 0 });
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);

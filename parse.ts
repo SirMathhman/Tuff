@@ -532,20 +532,58 @@ function statements(p: Parser): Result<Operand, ProjectError> {
   return p.rules.expr(p);
 }
 
-// Zero or more statements, each of which is a binding, an assignment or a break.
+// Zero or more statements, each of which is a binding, an assignment, a break or a block statement.
 function statementList(p: Parser): Result<void, ProjectError> {
   while (startsStatement(p)) {
     const next = peek(p);
-    const result = next === "let" ? binding(p) : next === "break" ? breakStatement(p) : assignment(p);
+    const result =
+      next === "let" ? binding(p) : next === "break" ? breakStatement(p) : next === "{" ? blockStatement(p) : assignment(p);
     if (!result.ok) return result;
   }
   return ok(undefined);
 }
 
-// True when the next tokens begin a statement: 'let' or 'break', or an identifier (optionally after '*') followed by '='.
-// An expression never contains '=', so this lookahead is unambiguous.
+// A '{' starts a block statement when the token before its matching '}' is ';', so its body ends in a
+// statement and has no value. Otherwise the braces are a block expression, as in '{ 2 + 3 } * 4'.
+function isBlockStatement(p: Parser): boolean {
+  if (peek(p) !== "{") return false;
+  let depth = 0;
+  for (let i = p.position; i < p.tokens.length; i++) {
+    const token = p.tokens[i];
+    if (token === "{") depth++;
+    if (token === "}") {
+      depth--;
+      if (depth === 0) return p.tokens[i - 1] === ";";
+    }
+  }
+  return false;
+}
+
+// Parses '{ statements }' in a fresh scope, with an optional ';' after it. The block has no value.
+function blockStatement(p: Parser): Result<void, ProjectError> {
+  advance(p);
+  const outer = p.scope;
+  p.scope = newScope(outer);
+  const list = statementList(p);
+  p.scope = outer;
+  if (!list.ok) return list;
+  const closing = advance(p);
+  if (closing !== "}") {
+    return err({
+      what: `missing '}' to close the block statement, found ${describeToken(closing)}`,
+      where: "parse.ts: blockStatement",
+      why: "Every '{' must be matched by a '}' so the statements of the block are unambiguous.",
+      how: "Add '}' after the last statement of the block.",
+    });
+  }
+  if (peek(p) === ";") advance(p);
+  return ok(undefined);
+}
+
+// True when the next tokens begin a statement: 'let', 'break' or a block statement, or an identifier
+// (optionally after '*') followed by '='. An expression never contains '=', so this lookahead is unambiguous.
 function startsStatement(p: Parser): boolean {
-  if (peek(p) === "let" || peek(p) === "break") return true;
+  if (peek(p) === "let" || peek(p) === "break" || isBlockStatement(p)) return true;
   const offset = peek(p) === "*" ? 1 : 0;
   const name = p.tokens[p.position + offset];
   return name !== undefined && isIdentifier(name) && p.tokens[p.position + offset + 1] === "=";
