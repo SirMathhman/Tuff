@@ -19,7 +19,13 @@ export type ArrayType = { readonly element: Ty; readonly length: number };
 // A struct type: its name, and its fields in declaration order. Two structs are the same type only when they are the
 // same declaration, so the type is compared by identity.
 export type StructField = { readonly name: string; readonly type: Ty; readonly mutable: boolean };
-export type StructType = { readonly struct: string; readonly fields: readonly StructField[] };
+// A function's parameter types and return type. The return type is undefined until the body fixes it.
+export type FnSig = { readonly params: readonly Ty[]; returnType: Ty | undefined };
+
+// A function declared in the block of a struct's 'this': a member that 'value.NAME(args)' calls.
+export type StructMember = { readonly name: string; readonly sig: FnSig };
+
+export type StructType = { readonly struct: string; readonly fields: readonly StructField[]; readonly members: readonly StructMember[] };
 
 // A type named in an annotation, before the name is resolved to a struct declared in scope.
 export type NamedType = { readonly named: string };

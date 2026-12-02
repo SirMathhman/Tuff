@@ -63,7 +63,7 @@ export function binding(
 
 // The expressions whose value is a struct: a struct literal, a bare 'this', a field read, or a call whose result has fields read.
 function isStructNode(node: ValueNode): boolean {
-  return node.kind === "structLiteral" || node.kind === "field" || node.kind === "this" || node.kind === "if" || (node.kind === "call" && node.fields.length > 0);
+  return node.kind === "structLiteral" || node.kind === "field" || node.kind === "this" || node.kind === "if" || node.kind === "methodCall" || (node.kind === "call" && node.fields.length > 0);
 }
 
 export function initialValue(e: Evaluator, init: ArrayNode | ReferenceNode | Expr): Result<Value, ProjectError> {

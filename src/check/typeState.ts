@@ -3,7 +3,7 @@ import type { ProjectError } from "../shared/errors";
 import { integerFits } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
 import { resolveNames } from "../shared/resolve";
-import { isArrayType, isStructType, sameTy, tyText, type StructType, type Ty, type TypeName } from "../shared/types";
+import { isArrayType, isStructType, sameTy, tyText, type FnSig, type StructType, type Ty, type TypeName } from "../shared/types";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 export type Typed = Ty | undefined;
@@ -17,7 +17,7 @@ export type Binding = { readonly type: Typed; readonly defaulted: boolean };
 
 // A function as the checker sees it: its parameter types, and its return type, which is inferred from the body when the
 // declaration does not write one. The return type is undefined when it cannot be known statically.
-export type FnSig = { readonly params: readonly Ty[]; returnType: Typed };
+export type { FnSig } from "../shared/types";
 
 // A function whose body is being checked. When its return type names it, the struct is the one its first 'this' builds,
 // and every later 'this' in the body must have the same fields.

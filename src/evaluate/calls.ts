@@ -2,7 +2,7 @@ import type { ValueNode } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { checkType } from "../shared/operations";
 import { err, ok, type Result } from "../shared/result";
-import { findFunction, isReference, isWithin, newScope, type Element, type Value } from "../shared/scope";
+import { findFunction, isReference, isWithin, newScope, type Element, type FunctionDef, type StructValue, type Value } from "../shared/scope";
 import { isArrayType, isStructType, type Ty } from "../shared/types";
 import { MAX_CALL_DEPTH, spendStep, type Evaluator } from "./evalState";
 import { argumentValue, resolveType } from "./evalStatements";
@@ -50,6 +50,52 @@ export function callFunction(e: Evaluator, name: string, args: readonly ValueNod
     if (!value.ok) return value;
     values.push(value.value);
   }
+  return callValues(e, name, fn, values);
+}
+
+// A method call on a struct value: runs the member NAME, which is a function of the block that the value's 'this' came from.
+export function callMember(e: Evaluator, receiver: StructValue, name: string, args: readonly ValueNode[]): Result<Value, ProjectError> {
+  const member = receiver.type.members.find((candidate) => candidate.name === name);
+  if (member === undefined) {
+    return err({
+      code: "name",
+      what: `struct ${receiver.type.struct} has no function ${JSON.stringify(name)}`,
+      where: "evaluate.ts: callMember",
+      why: "A method call calls a function declared in the block of the struct's 'this'.",
+      how: "Call a function the struct declares.",
+    });
+  }
+  if (args.length !== member.sig.params.length) {
+    return err({
+      code: "type",
+      what: `the call to ${JSON.stringify(name)} gives ${args.length} arguments, but it takes ${member.sig.params.length}`,
+      where: "evaluate.ts: callMember",
+      why: "A call passes exactly one argument for each parameter of the function.",
+      how: `Pass ${member.sig.params.length} arguments.`,
+    });
+  }
+  const values: Value[] = [];
+  for (const arg of args) {
+    const value = argumentValue(e, arg);
+    if (!value.ok) return value;
+    values.push(value.value);
+  }
+  const fn = receiver.block?.functions.get(name);
+  if (fn !== undefined) return callValues(e, name, fn, values);
+  // A struct from a skipped call has no scope, and a skipped call runs nothing, so it stands in with the return type.
+  if (e.skipping) return skippedResult(name, member.sig.returnType, values);
+  return err({
+    code: "name",
+    what: `the function ${JSON.stringify(name)} of struct ${receiver.type.struct} is not in scope`,
+    where: "evaluate.ts: callMember",
+    why: "A struct made by 'this' keeps the block it came from, so its functions are in scope.",
+    how: "Check the program before evaluating it.",
+  });
+}
+
+// Runs a function on its evaluated arguments: a skipped call stands in, and a call that runs binds the parameters, runs
+// the body in a new scope, and checks the result.
+function callValues(e: Evaluator, name: string, fn: FunctionDef, values: Value[]): Result<Value, ProjectError> {
   // A call in a skipped operand, such as the untaken branch of an if, is not run: running it could recurse without end.
   // Its arguments were checked above, and it yields a stand-in of its return type.
   if (e.skipping) return skippedResult(name, fn.returnType, values);

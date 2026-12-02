@@ -4,9 +4,9 @@ Tuff is a small interpreter: source text in, `Result<number | bigint, ProjectErr
 
 ## Definitions
 
-Errors are `Result` values with a code, what, where, why and how; nothing throws.
+Errors are `Result` values: a code, what, where, why and how.
 
-- **Integer and type**: digits with an optional range-checked suffix (`U8` to `I64`). Suffixed literals, `Bool`s, comparisons and typed bindings are typed; an untyped integer takes the type it meets. Values beyond 2^53-1 are BigInts, never mixed with plain integers.
+- **Integer and type**: digits with an optional range-checked suffix (`U8` to `I64`). Suffixed literals, `Bool`s, comparisons and typed bindings are typed; an untyped integer takes the type it meets. Values beyond 2^53-1 are BigInts.
 - **Binding**: a name, value and `mutable` flag. Annotations are checked; unannotated integers are I32.
 - **Array**: `[a, b]` has type `[T; n]`; elements share one type.
 - **Reference**: `&x` is `*T`, `&mut x` is `*mut T`; only `*mut` permits `*y = expr;`.
@@ -14,7 +14,7 @@ Errors are `Result` values with a code, what, where, why and how; nothing throws
 - **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, and sees enclosing bindings at call time. Return type NAME is the struct its body's `this` builds.
 - **Loops**: `loop { body }` ends with `break value;`; breaks share a kind. `while` yields no value.
 - **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs hold values, never references.
-- **This**: a bare `this` is a struct of its block's bindings, named after its function. `this.NAME` is a plain `NAME`, calls included.
+- **This**: a bare `this` is a struct of its block's bindings, named after its function; the block's functions are its members, called as `value.NAME(args)`. `this.NAME` is a plain `NAME`.
 - **Block statement**: `{ statements }` has no value at statement start, and is an expression elsewhere.
 
 ## Structure

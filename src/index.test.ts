@@ -270,6 +270,10 @@ test('interpretTuff("fn Foo(n : I32) : Foo => { struct T { b : I32 } let t = T {
   expect(interpretTuff("fn Foo(n : I32) : Foo => { struct T { b : I32 } let t = T { b : 4 }; this } Foo(1).t.b")).toEqual({ ok: true, value: 4 });
 });
 
+test('interpretTuff("fn Foo() : Foo => { fn get() => 100; this } Foo().get()") => 100', () => {
+  expect(interpretTuff("fn Foo() : Foo => { fn get() => 100; this } Foo().get()")).toEqual({ ok: true, value: 100 });
+});
+
 test("interpretTuff assigns a whole struct from a literal", () => {
   expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
 });

@@ -496,5 +496,5 @@ export function replaceField(name: string, current: Value, fields: readonly stri
   if (!replacement.ok) return replacement;
   const fit = checkType(replacement.value, declared.type, "operations.ts: replaceField");
   if (!fit.ok) return fit;
-  return ok({ type: current.type, values: { ...current.values, [first]: replacement.value } });
+  return ok({ ...current, values: { ...current.values, [first]: replacement.value } });
 }

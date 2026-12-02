@@ -12,7 +12,10 @@ export type Reference = {
 };
 
 // A struct value: the struct type it was built from, and the value of each field.
-export type StructValue = { readonly type: StructType; readonly values: Readonly<Record<string, Value>> };
+// A struct's fields, and for a struct made by a bare 'this', the block it came from, whose functions are its members. The
+// block is not called 'scope', since a value with a scope is taken for a reference. A struct made by a skipped call has no
+// block, since a skipped call runs nothing.
+export type StructValue = { readonly type: StructType; readonly values: Readonly<Record<string, Value>>; readonly block?: Scope };
 
 // An element of a statically sized array: an integer, a boolean, a nested array or a struct.
 export type Element = number | bigint | boolean | readonly Element[] | StructValue;

@@ -24,7 +24,7 @@ export function checkStructDecl(c: Checker, statement: Extract<Stmt, { kind: "st
   // A declaration checked again, as in the second pass over a self-named body, keeps the object it already has, so that
   // the values that refer to it still have its identity.
   const earlier = c.types.get(statement);
-  const declared = earlier !== undefined && isStructType(earlier) ? earlier : { struct: statement.name, fields };
+  const declared = earlier !== undefined && isStructType(earlier) ? earlier : { struct: statement.name, fields, members: [] };
   bindStruct(c, statement.name, declared);
   // The evaluator adopts this declaration object, so both stages compare struct types by the same identity.
   c.types.set(statement, declared);

@@ -475,8 +475,25 @@ export function literalSuffix(token: string): TypeName | undefined {
   return suffix !== undefined && isTypeName(suffix) ? suffix : undefined;
 }
 
-// A call: 'NAME(ARG, ...)', where each argument is a reference, an array literal or an expression.
+// A call: 'NAME(ARGS)', optionally followed by fields. When the last field is itself called, 'NAME(ARGS).FIELD(ARGS)' is a
+// method call on the value the call yields.
 function callExpression(p: Parser, name: string): Result<Expr, ProjectError> {
+  const args = argumentList(p, name);
+  if (!args.ok) return args;
+  const fields = fieldNames(p);
+  if (!fields.ok) return fields;
+  const method = fields.value.at(-1);
+  if (method !== undefined && peek(p) === "(") {
+    const methodArgs = argumentList(p, method);
+    if (!methodArgs.ok) return methodArgs;
+    const receiver: Expr = { kind: "call", name, args: args.value, fields: fields.value.slice(0, -1) };
+    return ok({ kind: "methodCall", receiver, name: method, args: methodArgs.value });
+  }
+  return ok({ kind: "call", name, args: args.value, fields: fields.value });
+}
+
+// The arguments of a call, from its '(' to its ')'. Each argument is a reference, an array literal or an expression.
+function argumentList(p: Parser, name: string): Result<ValueNode[], ProjectError> {
   advance(p);
   const args: ValueNode[] = [];
   while (peek(p) !== ")") {
@@ -489,16 +506,14 @@ function callExpression(p: Parser, name: string): Result<Expr, ProjectError> {
       return err({
         code: "syntax",
         what: `expected ',' or ')' in the call to ${JSON.stringify(name)}, found ${describeToken(peek(p))}`,
-        where: "parseExpressions.ts: callExpression",
+        where: "parseExpressions.ts: argumentList",
         why: "Arguments are separated by commas and the call ends with ')'.",
         how: "Add ',' between arguments or ')' after the last one.",
       });
     }
   }
   advance(p);
-  const fields = fieldNames(p);
-  if (!fields.ok) return fields;
-  return ok({ kind: "call", name, args, fields: fields.value });
+  return ok(args);
 }
 
 // A variable, or a field of it: 'NAME(.FIELD)*'.

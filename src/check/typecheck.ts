@@ -5,9 +5,9 @@
 import type { Expr, LoopBody, MatchCase, TypeMap, ValueBlock } from "../shared/ast";
 import { unknownName, type ProjectError } from "../shared/errors";
 import { err, ok, type Result } from "../shared/result";
-import { holdsReference, isArrayType, isRefType, sameTy, type StructField, type StructType, type TypeName } from "../shared/types";
+import { holdsReference, isArrayType, isRefType, sameTy, type FnSig, type StructField, type StructType, type TypeName } from "../shared/types";
 import { checkLiteralFits, checkValueFits, inScope, joinBranches, lookup, lookupBinding, lookupFn, typeError, type Branch, type Checker, type Typed } from "./typeState";
-import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkStatements, checkStructLiteral, walkFieldTypes } from "./typeStatements";
+import { checkCall, checkExprs, checkFieldRead, checkLoopBody, checkMethodCall, checkStatements, checkStructLiteral, walkFieldTypes } from "./typeStatements";
 
 // The type of an expression: a known type, or undefined for an untyped integer or a value that is not typed.
 // The scopes mirror the evaluator's: one for the program, and one for each block, branch and loop pass.
@@ -85,6 +85,8 @@ function checkExpr(c: Checker, node: Expr, expected?: TypeName): Result<Typed, P
     }
     case "this":
       return checkThis(c, node);
+    case "methodCall":
+      return checkMethodCall(c, node.receiver, node.name, node.args);
     case "field":
       return checkFieldRead(c, node.name, node.fields);
     case "structLiteral":
@@ -136,14 +138,16 @@ function checkThis(c: Checker, node: Expr): Result<Typed, ProjectError> {
     }
     fields.push({ name, type: binding.type ?? "I32", mutable: false });
   }
+  // The functions declared in the block are the struct's members, so 'value.NAME(args)' can call them.
+  const members = [...(c.fnScopes[c.fnScopes.length - 1] ?? new Map<string, FnSig>()).entries()].map(([name, sig]) => ({ name, sig }));
   if (!frame.namesItself) {
-    const type: StructType = { struct: frame.name, fields };
+    const type: StructType = { struct: frame.name, fields, members };
     c.types.set(node, type);
     return ok(type);
   }
   // A function that returns its own name has one struct, so each 'this' in its body must have the first one's fields.
   if (frame.struct === undefined) {
-    frame.struct = { struct: frame.name, fields };
+    frame.struct = { struct: frame.name, fields, members };
   } else if (!sameFields(frame.struct.fields, fields)) {
     return typeError(
       `'this' in ${JSON.stringify(frame.name)} has different fields from an earlier 'this' in the same function`,

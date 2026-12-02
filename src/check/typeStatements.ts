@@ -310,6 +310,27 @@ export function checkCall(c: Checker, name: string, args: readonly ValueNode[]):
       how: `Declare the function with 'fn' before calling it.`,
     });
   }
+  return checkCallSig(c, name, sig, args);
+}
+
+// A method call 'RECEIVER.NAME(ARGS)': the receiver is a struct with a member NAME, and the call is checked as a call of it.
+export function checkMethodCall(c: Checker, receiver: Expr, name: string, args: readonly ValueNode[]): Result<Typed, ProjectError> {
+  const receiverType = c.rules.expr(c, receiver);
+  if (!receiverType.ok) return receiverType;
+  const type = receiverType.value;
+  if (type === undefined) return ok(undefined);
+  if (!isStructType(type)) {
+    return typeError(`${tyText(type)} has no functions, so ${JSON.stringify(name)} cannot be called`, "Only a struct declared by 'this' has member functions.", "Call a function of a struct value.");
+  }
+  const member = type.members.find((candidate) => candidate.name === name);
+  if (member === undefined) {
+    return typeError(`struct ${type.struct} has no function ${JSON.stringify(name)}`, "A method call calls a function declared in the block of the struct's 'this'.", "Call a function the struct declares.");
+  }
+  return checkCallSig(c, name, member.sig, args);
+}
+
+// Checks the arguments of a call against the parameters of a function, and yields the function's return type.
+export function checkCallSig(c: Checker, name: string, sig: FnSig, args: readonly ValueNode[]): Result<Typed, ProjectError> {
   if (args.length !== sig.params.length) {
     return typeError(
       `the call to ${JSON.stringify(name)} gives ${args.length} arguments, but it takes ${sig.params.length}`,

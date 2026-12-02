@@ -25,7 +25,7 @@ import { walkFields } from "../shared/fields";
 import { isStructType, type Operand } from "../shared/types";
 import { findStruct } from "../shared/scope";
 import { chainExited, inScope, spendStep, spendSteps, unknownVariable, withSkipping, type Evaluator, type LoopFrame } from "./evalState";
-import { callFunction } from "./calls";
+import { callFunction, callMember } from "./calls";
 import { argumentValue } from "./evalStatements";
 import { runStatements } from "./evalStatements";
 
@@ -96,8 +96,9 @@ function evaluateExpr(e: Evaluator, node: Expr): Result<Operand, ProjectError> {
       return checkedNode(e, node, matchExpression(e, node.subject, node.cases));
     case "loop":
       return checkedNode(e, node, loopExpression(e, node.body));
-    case "call": {
-      const value = node.fields.length === 0 ? e.rules.call(e, node.name, node.args) : e.rules.struct(e, node);
+    case "call":
+    case "methodCall": {
+      const value = node.kind === "call" && node.fields.length === 0 ? e.rules.call(e, node.name, node.args) : e.rules.struct(e, node);
       if (!value.ok) return value;
       if (typeof value.value === "object") {
         return err({
@@ -434,6 +435,7 @@ function structValueOf(e: Evaluator, node: ValueNode): Result<Value, ProjectErro
   if (node.kind === "field") return readField(e, node.name, node.fields);
   if (node.kind === "structLiteral") return buildStruct(e, node.name, node.fields);
   if (node.kind === "this") return thisValue(e, node);
+  if (node.kind === "methodCall") return methodCallValue(e, node);
   if (node.kind === "if") {
     // An if is checked against its recorded type like any other arithmetic or if result, so its struct is checked too.
     const chosen = ifExpression(e, node.condition, node.then, node.otherwise, (branchNode) => argumentValue(e, branchNode));
@@ -519,7 +521,23 @@ function thisValue(e: Evaluator, node: Expr): Result<Value, ProjectError> {
     if (!fit.ok) return fit;
     values[field.name] = binding.value;
   }
-  return ok({ type, values });
+  return ok({ type, values, block: e.scope });
+}
+
+// A method call: the receiver yields a struct, and the member of that name runs in the block the struct came from.
+function methodCallValue(e: Evaluator, node: Extract<Expr, { kind: "methodCall" }>): Result<Value, ProjectError> {
+  const receiver = structValueOf(e, node.receiver);
+  if (!receiver.ok) return receiver;
+  if (!isStructValue(receiver.value)) {
+    return err({
+      code: "type",
+      what: `cannot call ${JSON.stringify(node.name)} on ${kindName(receiver.value)}`,
+      where: "evaluate.ts: methodCallValue",
+      why: "Only a struct made by 'this' has member functions.",
+      how: "Call a member of a struct made by 'this'.",
+    });
+  }
+  return callMember(e, receiver.value, node.name, node.args);
 }
 
 // Builds a struct from its name and the value of each field, given in any order. Each value is checked against the
