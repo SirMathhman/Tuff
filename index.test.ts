@@ -94,3 +94,20 @@ test("every error has a kind, a position, a message and a fix", () => {
     expect(result.error.fix.length).toBeGreaterThan(0);
   }
 });
+
+test("interpretTuff binds let names inside braces", () => {
+  expect(interpretTuff("{ let x = 2 + 3; x } * 4")).toEqual({ ok: true, value: 20 });
+  expect(interpretTuff("{ let x = 1; { x } }")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("{ let x = 1; { let x = 2; x } }")).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff rejects invalid let declarations and undeclared names", () => {
+  expect(interpretTuff("let x = 1; x").ok).toBe(false);
+  expect(interpretTuff("{ y }").ok).toBe(false);
+  expect(interpretTuff("{ let x = 2; }").ok).toBe(false);
+  expect(interpretTuff("{ let x = 1; let x = 2; x }").ok).toBe(false);
+  expect(interpretTuff("{ 1; 2 }").ok).toBe(false);
+  expect(interpretTuff("{ let = 1; 1 }").ok).toBe(false);
+  expect(interpretTuff("{ let x 1; x }").ok).toBe(false);
+  expect(interpretTuff("{ let x = 1 x }").ok).toBe(false);
+});

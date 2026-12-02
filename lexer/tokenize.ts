@@ -37,8 +37,46 @@ export interface BraceToken {
   /** Zero-based index of the brace. */
   position: number;
 }
+/** A name that a let declaration binds or an expression refers to. */
+export interface IdentifierToken {
+  /** Discriminant for identifier tokens. */
+  kind: "identifier";
+  /** The name as written in the source. */
+  name: string;
+  /** Zero-based index where the name starts. */
+  position: number;
+}
+/** The reserved word that starts a declaration. */
+export interface LetToken {
+  /** Discriminant for let tokens. */
+  kind: "let";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+/** The equals sign that separates a declared name from its value. */
+export interface EqualsToken {
+  /** Discriminant for equals tokens. */
+  kind: "equals";
+  /** Zero-based index of the equals sign. */
+  position: number;
+}
+/** The semicolon that ends a declaration. */
+export interface SemicolonToken {
+  /** Discriminant for semicolon tokens. */
+  kind: "semicolon";
+  /** Zero-based index of the semicolon. */
+  position: number;
+}
 /** A lexical token. */
-export type Token = NumberToken | OpToken | ParenToken | BraceToken;
+export type Token =
+  | NumberToken
+  | OpToken
+  | ParenToken
+  | BraceToken
+  | IdentifierToken
+  | LetToken
+  | EqualsToken
+  | SemicolonToken;
 
 /**
  * Splits Tuff source into tokens, skipping whitespace.
@@ -60,6 +98,11 @@ export function tokenize(source: string): Result<Token[], TuffError> {
       const value = Number(source.slice(start, i));
       if (!Number.isSafeInteger(value)) return overflow(start, "The number literal");
       tokens.push({ kind: "number", value, position: start });
+    } else if (/[A-Za-z_]/.test(c)) {
+      const start = i;
+      while (i < source.length && /[A-Za-z0-9_]/.test(source[i] ?? "")) i++;
+      const name = source.slice(start, i);
+      tokens.push(name === "let" ? { kind: "let", position: start } : { kind: "identifier", name, position: start });
     } else if (c === "+" || c === "-" || c === "*" || c === "/") {
       tokens.push({ kind: "op", op: c, position: i });
       i++;
@@ -69,10 +112,16 @@ export function tokenize(source: string): Result<Token[], TuffError> {
     } else if (c === "{" || c === "}") {
       tokens.push({ kind: "brace", brace: c, position: i });
       i++;
+    } else if (c === "=") {
+      tokens.push({ kind: "equals", position: i });
+      i++;
+    } else if (c === ";") {
+      tokens.push({ kind: "semicolon", position: i });
+      i++;
     } else {
       return invalidSource(
         i,
-        `Unexpected character "${c}". Only digits, + - * /, parentheses and braces are allowed.`,
+        `Unexpected character "${c}". Only digits, letters, _, + - * /, =, ;, parentheses and braces are allowed.`,
         "Remove the character, or replace it with a permitted one.",
       );
     }
