@@ -73,3 +73,24 @@ test("interpretTuff returns overflow outside the safe integer range", () => {
   expect(interpretTuff("1000000000 * 1000000000 * 1000000000").ok).toBe(false);
   expect(interpretTuff("9".repeat(400)).ok).toBe(false);
 });
+
+test("interpretTuff overflow message names the operation and its operands", () => {
+  expect(interpretTuff("9007199254740991 + 1")).toMatchObject({
+    ok: false,
+    error: { kind: "overflow", position: 17, message: expect.stringContaining("9007199254740991 + 1") },
+  });
+});
+
+test("every error has a kind, a position, a message and a fix", () => {
+  const bad = ["", "1a", "(1", "{1)", ")", "1 1", "1 / 0", "9".repeat(400), "9007199254740991 + 1"];
+
+  for (const source of bad) {
+    const result = interpretTuff(source);
+    expect(result.ok).toBe(false);
+    if (result.ok) continue;
+    expect(typeof result.error.kind).toBe("string");
+    expect(Number.isInteger(result.error.position)).toBe(true);
+    expect(result.error.message.length).toBeGreaterThan(0);
+    expect(result.error.fix.length).toBeGreaterThan(0);
+  }
+});

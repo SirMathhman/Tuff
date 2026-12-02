@@ -48,15 +48,17 @@ export type Token = NumberToken | OpToken | ParenToken | BraceToken;
 export function tokenize(source: string): Result<Token[], TuffError> {
   const tokens: Token[] = [];
   let i = 0;
+
   while (i < source.length) {
     const c = source[i] ?? "";
+
     if (/\s/.test(c)) {
       i++;
     } else if (/\d/.test(c)) {
       const start = i;
       while (i < source.length && /\d/.test(source[i] ?? "")) i++;
       const value = Number(source.slice(start, i));
-      if (!Number.isSafeInteger(value)) return overflow(start);
+      if (!Number.isSafeInteger(value)) return overflow(start, "The number literal");
       tokens.push({ kind: "number", value, position: start });
     } else if (c === "+" || c === "-" || c === "*" || c === "/") {
       tokens.push({ kind: "op", op: c, position: i });

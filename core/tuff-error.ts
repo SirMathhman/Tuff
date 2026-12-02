@@ -50,13 +50,14 @@ export function invalidSource(position: number, message: string, fix: string): E
 /**
  * Builds an overflow failure.
  * @param position Zero-based source index of the overflowing value.
+ * @param subject What overflowed, such as the operation with its operands.
  * @returns A failed Result describing the overflow.
  */
-export function overflow(position: number): Err<TuffError> {
+export function overflow(position: number, subject: string): Err<TuffError> {
   return fail({
     kind: "overflow",
     position,
-    message: "Value is outside the safe integer range (-(2^53 - 1) to 2^53 - 1).",
+    message: `${subject} is outside the safe integer range (-(2^53 - 1) to 2^53 - 1).`,
     fix: "Use smaller numbers, or split the calculation so every intermediate result stays in that range.",
   });
 }

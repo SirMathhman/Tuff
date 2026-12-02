@@ -9,8 +9,9 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Interpreter**: the pure function from source to an outcome. It performs no I/O.
 - **Outcome**: a `Result` whose success value is an exit code and whose failure value is a structured error.
 - **Exit code**: a safe integer (`Number.isSafeInteger`) result of a program. Negative values are allowed. Mapping to the operating system's status range is the CLI's job, not the interpreter's.
-- **Structured error**: a discriminated union with a `kind` tag, a source position, and a message. It answers what failed, where, why, and how to fix it.
+- **Structured error**: a discriminated union with a `kind` tag, a source `position`, a `message` that says what failed and why, and a `fix` that says how the source can be changed to resolve it.
 - **Invariant**: the interpreter never throws. Every failure is a returned `Err`.
+- **Invariant**: every structured error has all four parts (kind, position, message, fix), and its message names the context, such as the offending token or operands.
 - **Invariant**: an exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
 - **Invariant**: the core has no dependency on Bun, the filesystem, or the process environment.
 
