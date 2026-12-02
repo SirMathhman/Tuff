@@ -134,7 +134,7 @@ function requireBoolean(value: Operand, operator: string): Result<boolean, Proje
 }
 
 // Runs a rule with the skipping flag set when the operand is short-circuited; the flag is restored afterwards.
-function withSkipping(p: Parser, skip: boolean, rule: (p: Parser) => Result<Operand, ProjectError>): Result<Operand, ProjectError> {
+function withSkipping<T>(p: Parser, skip: boolean, rule: (p: Parser) => Result<T, ProjectError>): Result<T, ProjectError> {
   const previous = p.skipping;
   p.skipping = previous || skip;
   const result = rule(p);
@@ -532,21 +532,103 @@ function statements(p: Parser): Result<Operand, ProjectError> {
   return p.rules.expr(p);
 }
 
-// Zero or more statements, each of which is a binding, an assignment, a break or a block statement.
+// Zero or more statements.
 function statementList(p: Parser): Result<void, ProjectError> {
   while (startsStatement(p)) {
-    const next = peek(p);
-    const result =
-      next === "let" ? binding(p) : next === "break" ? breakStatement(p) : next === "{" ? blockStatement(p) : assignment(p);
+    const result = statement(p);
     if (!result.ok) return result;
   }
   return ok(undefined);
 }
 
-// A '{' starts a block statement when its body ends in a statement, so the block has no value.
-// Otherwise the braces are a block expression, as in '{ 2 + 3 } * 4'.
-function isBlockStatement(p: Parser): boolean {
-  return peek(p) === "{" && endsInStatement(p.tokens, p.position);
+// One statement: a binding, an assignment, a break, a block statement or an if statement.
+function statement(p: Parser): Result<void, ProjectError> {
+  const next = peek(p);
+  if (next === "let") return binding(p);
+  if (next === "break") return breakStatement(p);
+  if (next === "{") return blockStatement(p);
+  if (next === "if") return ifStatement(p);
+  return assignment(p);
+}
+
+// Parses 'if (condition) statement [else statement]'. The condition must be a boolean. Only the taken
+// branch is performed; the other is checked. A statement has no value, so 'else' is optional here.
+function ifStatement(p: Parser): Result<void, ProjectError> {
+  advance(p);
+  const opening = advance(p);
+  if (opening !== "(") {
+    return err({
+      what: `expected '(' after 'if', found ${describeToken(opening)}`,
+      where: "parse.ts: ifStatement",
+      why: "The condition of an if is written in parentheses, so where it ends is unambiguous.",
+      how: "Write 'if (' followed by a boolean condition and ')'.",
+    });
+  }
+  const condition = p.rules.expr(p);
+  if (!condition.ok) return condition;
+  const closing = advance(p);
+  if (closing !== ")") {
+    return err({
+      what: `missing ')' to close the condition of 'if', found ${describeToken(closing)}`,
+      where: "parse.ts: ifStatement",
+      why: "The condition is written in parentheses, so it must be closed before the branch begins.",
+      how: "Add ')' after the condition.",
+    });
+  }
+  const taken = condition.value;
+  if (typeof taken !== "boolean") {
+    return err({
+      what: `the condition of 'if' is the integer ${taken}, not a boolean`,
+      where: "parse.ts: ifStatement",
+      why: "An if chooses a branch by a boolean condition, and an integer has no truth value here.",
+      how: "Use a boolean condition, such as a comparison or a boolean variable.",
+    });
+  }
+  const thenBranch = withSkipping(p, !taken, branchStatement);
+  if (!thenBranch.ok) return thenBranch;
+  if (peek(p) !== "else") return ok(undefined);
+  advance(p);
+  return withSkipping(p, taken, branchStatement);
+}
+
+// One statement as the branch of an if, in its own scope.
+function branchStatement(p: Parser): Result<void, ProjectError> {
+  if (!startsStatement(p)) {
+    return err({
+      what: `expected a statement in a branch of 'if', found ${describeToken(peek(p))}`,
+      where: "parse.ts: branchStatement",
+      why: "A branch of an if statement is one statement: a binding, an assignment, a break, a block or another if.",
+      how: "Write one statement in the branch, or wrap several in braces.",
+    });
+  }
+  const outer = p.scope;
+  p.scope = newScope(outer);
+  const result = statement(p);
+  p.scope = outer;
+  return result;
+}
+
+// Index of the ')' that closes the '(' at 'open', or undefined when it is never closed.
+function matchingParen(tokens: readonly string[], open: number): number | undefined {
+  let depth = 0;
+  for (let i = open; i < tokens.length; i++) {
+    if (tokens[i] === "(") depth++;
+    if (tokens[i] === ")") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return undefined;
+}
+
+// An 'if' at statement start is an if statement when its then-branch begins a statement. Otherwise it
+// is an if expression, as in 'if (true) 1 else 2'.
+function isIfStatementAt(tokens: readonly string[], index: number, nesting: number): boolean {
+  const opening = index + 1;
+  if (tokens[opening] !== "(") return false;
+  const closing = matchingParen(tokens, opening);
+  if (closing === undefined) return false;
+  return startsStatementAt(tokens, closing + 1, nesting + 1);
 }
 
 // True when the body of the block opened at 'open' ends in ';', or ends in a nested block statement.
@@ -624,13 +706,22 @@ function blockStatement(p: Parser): Result<void, ProjectError> {
   return ok(undefined);
 }
 
-// True when the next tokens begin a statement: 'let', 'break' or a block statement, or an identifier
-// (optionally after '*') followed by '='. An expression never contains '=', so this lookahead is unambiguous.
+// True when the next tokens begin a statement.
 function startsStatement(p: Parser): boolean {
-  if (peek(p) === "let" || peek(p) === "break" || isBlockStatement(p)) return true;
-  const offset = peek(p) === "*" ? 1 : 0;
-  const name = p.tokens[p.position + offset];
-  return name !== undefined && isIdentifier(name) && p.tokens[p.position + offset + 1] === "=";
+  return startsStatementAt(p.tokens, p.position, 0);
+}
+
+// True when a statement begins at 'index': 'let' or 'break', a block whose body ends in a statement, an
+// if whose then-branch is a statement, or an identifier (optionally after '*') followed by '='.
+// An expression never contains '=', so the identifier case is unambiguous. 'nesting' bounds the if lookahead.
+function startsStatementAt(tokens: readonly string[], index: number, nesting: number): boolean {
+  const token = tokens[index];
+  if (token === "let" || token === "break") return true;
+  if (token === "{") return endsInStatement(tokens, index);
+  if (token === "if") return nesting < MAX_DEPTH && isIfStatementAt(tokens, index, nesting);
+  const offset = token === "*" ? 1 : 0;
+  const name = tokens[index + offset];
+  return name !== undefined && isIdentifier(name) && tokens[index + offset + 1] === "=";
 }
 
 // Parses 'let [mut] NAME = (reference | expr);' and adds the binding to the current block.

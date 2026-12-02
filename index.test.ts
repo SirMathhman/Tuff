@@ -325,6 +325,28 @@ test("interpretTuff returns an error when block statements nest deeper than the 
   expect(result.error.what).toContain("nests deeper than");
 });
 
+test('interpretTuff("let mut x = 0; if (true) { x = 1; } x") => 1', () => {
+  expect(interpretTuff("let mut x = 0; if (true) { x = 1; } x")).toEqual({ ok: true, value: 1 });
+});
+
+test('interpretTuff("let mut x = 0; if (false) x = 1; else x = 2; x") => 2', () => {
+  expect(interpretTuff("let mut x = 0; if (false) x = 1; else x = 2; x")).toEqual({ ok: true, value: 2 });
+});
+
+test('interpretTuff("let mut n = 0; let r = loop { n = n + 1; if (n == 3) break n; }; r") => 3', () => {
+  expect(interpretTuff("let mut n = 0; let r = loop { n = n + 1; if (n == 3) break n; }; r")).toEqual({
+    ok: true,
+    value: 3,
+  });
+});
+
+test("interpretTuff returns an error when an if statement's condition is an integer", () => {
+  const result = interpretTuff("let mut x = 0; if (1) x = 1; x");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.what).toContain("not a boolean");
+});
+
 test("interpretTuff returns an error when applying '!' to an integer", () => {
   const result = interpretTuff("!1");
   expect(result.ok).toBe(false);
