@@ -6,8 +6,8 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Source**: Tuff program text, always an untrusted string.
 - **Interpreter**: the pure function from source to an outcome. It performs no I/O.
-- **Outcome**: a `Result` whose success value is an exit code in the range 0 to 255 and whose failure value is a structured error.
-- **Exit code**: the value returned to the operating system. Values outside 0 to 255 are invalid, not wrapped.
+- **Outcome**: a `Result` whose success value is an exit code and whose failure value is a structured error.
+- **Exit code**: the integer result of a program. No range is enforced yet, so negative and large values are allowed.
 - **Structured error**: a discriminated union with a `kind` tag, a source position, and a message. It answers what failed, where, why, and how to fix it.
 - **Invariant**: the interpreter never throws. Every failure is a returned `Err`.
 - **Invariant**: the core has no dependency on Bun, the filesystem, or the process environment.
@@ -26,7 +26,7 @@ Tests live beside the module they cover, for example `interpreter.test.ts`. Each
 
 ## Potential Problems
 
-- `Number()` accepts very large integers. Values above 255 are rejected, but the check is a single comparison, not a full validation of the input.
+- `Number()` accepts very large integers, and integer arithmetic can lose precision beyond 2^53.
 - The entry point and the library share `index.ts`, so importing the interpreter pulls in CLI concerns.
 - No architecture-level tests exist for the dependency direction. Circular imports can appear unnoticed as the project grows.
 
@@ -40,7 +40,7 @@ Tests live beside the module they cover, for example `interpreter.test.ts`. Each
 
 ## Future Work
 
-- Replace the digit-only check with a real lexer and parser that produce an AST.
+- Replace the direct tokenizer-and-evaluator with a parser that produces an AST.
 - Split the entry point from the library so `interpreter.ts` has no process dependencies.
 - Add a dependency-direction check so the layer rules above are verified automatically.
 
