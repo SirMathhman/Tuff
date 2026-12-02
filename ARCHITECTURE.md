@@ -9,6 +9,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Source**: Tuff program text, always an untrusted string.
 - **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block.
 - **Block**: a braced group holding zero or more `let` declarations followed by one final expression, which gives the block its value.
+- **Program**: the whole source. It has the shape of a block without braces: zero or more `let` declarations, then a final expression that gives the program its value.
 - **Scope**: the names declared by one block. A nested block sees the names of enclosing blocks and may shadow them.
 - **Interpreter**: the pure function from source to an outcome. It performs no I/O.
 - **Outcome**: a `Result` whose success value is an exit code and whose failure value is a structured error.
@@ -35,7 +36,7 @@ The layers form a strict, acyclic dependency direction:
 - `interpreter.ts`: composes lexer and evaluator into `interpretTuff(source: string): Result<number, TuffError>`, where the success value is an exit code.
 - `index.ts`: package entry point that re-exports the interpreter. No CLI exists yet; a future `cli/` would map results to process exit codes and stderr output.
 
-Tests live beside the module they cover, for example `interpreter.test.ts`. Each file stays small. ESLint warns on file and function size; directory size is not yet enforced.
+Tests live beside the module they cover, such as `lexer/tokenize.test.ts`. Interpreter-level tests belong in `interpreter.test.ts`, not the root `index.test.ts`. Each file stays small. ESLint warns on file and function size; directory size is not yet enforced.
 
 ## Potential Problems
 

@@ -7,6 +7,19 @@ import { isCloser, type Cursor, type Scope } from "./cursor.ts";
 export type ParseExpression = (cursor: Cursor) => Result<number, TuffError>;
 
 /**
+ * Describes the token found where a declared name was expected.
+ * @param token The token found, or undefined at the end of the source.
+ * @returns A phrase naming the token for an error message.
+ */
+function describeFound(token: Token | undefined): string {
+  if (token === undefined) return "the end of the source";
+  if (token.kind === "let") return 'the keyword "let"';
+  if (token.kind === "equals") return 'the "="';
+  if (token.kind === "semicolon") return 'the ";"';
+  return "an operator, a number, or a bracket";
+}
+
+/**
  * Parses one let declaration and binds its name in the scope.
  * @param cursor The read position, at the let keyword.
  * @param scope The scope that receives the name.
@@ -20,7 +33,7 @@ function declaration(cursor: Cursor, scope: Scope, parseExpression: ParseExpress
   if (nameToken?.kind !== "identifier") {
     return invalidSource(
       nameToken?.position ?? cursor.sourceLength,
-      'Expected a name after "let", but found an operator, a number, a bracket, or the end of the source.',
+      `Expected a name after "let", but found ${describeFound(nameToken)}.`,
       'Write a name made of letters, digits and underscores, not starting with a digit, between "let" and "=".',
     );
   }
