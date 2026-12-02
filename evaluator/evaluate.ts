@@ -13,7 +13,10 @@ interface Cursor {
   depth: number;
 }
 
-function operand(cursor: Cursor): Result<number, TuffError> {
+/** Parses one expression starting at the cursor. Passed in so operand does not import the expression parser. */
+type Parse = (cursor: Cursor) => Result<number, TuffError>;
+
+function operand(cursor: Cursor, parseExpression: Parse): Result<number, TuffError> {
   const token = cursor.tokens[cursor.index];
   if (token?.kind === "paren" && token.paren === "(") {
     if (cursor.depth >= MAX_NESTING) {
@@ -21,7 +24,7 @@ function operand(cursor: Cursor): Result<number, TuffError> {
     }
     cursor.index++;
     cursor.depth++;
-    const inner = expression(cursor);
+    const inner = parseExpression(cursor);
     cursor.depth--;
     if (!inner.ok) return inner;
     const close = cursor.tokens[cursor.index];
@@ -38,8 +41,8 @@ function operand(cursor: Cursor): Result<number, TuffError> {
   return { ok: true, value: token.value };
 }
 
-function term(cursor: Cursor): Result<number, TuffError> {
-  const first = operand(cursor);
+function term(cursor: Cursor, parseExpression: Parse): Result<number, TuffError> {
+  const first = operand(cursor, parseExpression);
   if (!first.ok) return first;
   let value = first.value;
   for (;;) {
@@ -48,7 +51,7 @@ function term(cursor: Cursor): Result<number, TuffError> {
       return { ok: true, value };
     }
     cursor.index++;
-    const right = operand(cursor);
+    const right = operand(cursor, parseExpression);
     if (!right.ok) return right;
     if (token.op === "/" && right.value === 0) {
       return fail({ kind: "division-by-zero", position: token.position, message: "Division by zero." });
@@ -60,7 +63,7 @@ function term(cursor: Cursor): Result<number, TuffError> {
 }
 
 function expression(cursor: Cursor): Result<number, TuffError> {
-  const first = term(cursor);
+  const first = term(cursor, expression);
   if (!first.ok) return first;
   let value = first.value;
   for (;;) {
@@ -69,7 +72,7 @@ function expression(cursor: Cursor): Result<number, TuffError> {
       return { ok: true, value };
     }
     cursor.index++;
-    const right = term(cursor);
+    const right = term(cursor, expression);
     if (!right.ok) return right;
     const next = token.op === "+" ? value + right.value : value - right.value;
     if (!Number.isSafeInteger(next)) return overflow(token.position);

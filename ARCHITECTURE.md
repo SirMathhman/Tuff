@@ -29,7 +29,7 @@ Tests live beside the module they cover, for example `interpreter.test.ts`. Each
 
 - Integer literals and arithmetic outside the safe integer range return `overflow`, but the evaluator still uses JavaScript numbers, so the result is exact only within 2^53.
 - No architecture-level tests exist for the dependency direction. Circular imports can appear unnoticed as the project grows.
-- The evaluator's `operand`, `term`, and `expression` call each other recursively. This mutual recursion cannot be split across files without circular imports, and parenthesis nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
+- The evaluator's `term` and `expression` call each other recursively, and `operand` receives the expression parser as a parameter. Parenthesis nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
 
 ## Security Concerns
 
@@ -42,7 +42,7 @@ Tests live beside the module they cover, for example `interpreter.test.ts`. Each
 ## Future Work
 
 - Replace the direct tokenizer-and-evaluator with a parser that produces an AST.
-- Remove the mutual recursion in expression parsing: use an explicit-stack or precedence-climbing loop, or pass the sub-parser in as a parameter, so each parser function can live in its own file.
+- Replace the recursive expression parsing with an explicit-stack or precedence-climbing loop, so the nesting cap is no longer needed.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Add a dependency-direction check so the layer rules above are verified automatically.
 - Enforce the directory limit (at most 10 files and 10 subdirectories per folder) in the lint configuration.

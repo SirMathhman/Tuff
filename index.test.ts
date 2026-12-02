@@ -31,6 +31,12 @@ test("interpretTuff returns an error instead of throwing on deep nesting", () =>
   expect(interpretTuff(deep).ok).toBe(false);
 });
 
+test("interpretTuff accepts 1000 nested parentheses and rejects 1001", () => {
+  const nest = (n: number) => "(".repeat(n) + "1" + ")".repeat(n);
+  expect(interpretTuff(nest(1000))).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff(nest(1001)).ok).toBe(false);
+});
+
 test("interpretTuff applies precedence and integer division", () => {
   expect(interpretTuff("2 + 3 * 4")).toEqual({ ok: true, value: 14 });
   expect(interpretTuff("7 / 2")).toEqual({ ok: true, value: 3 });
