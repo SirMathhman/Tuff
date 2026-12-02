@@ -21,7 +21,23 @@ export type { FnSig } from "../shared/types";
 
 // A function whose body is being checked. When its return type names it, the struct is the one its first 'this' builds,
 // and every later 'this' in the body must have the same fields.
-export type FnFrame = { readonly name: string; readonly namesItself: boolean; struct: StructType | undefined };
+// 'depth' is the number of scopes that enclose the body, so a scope below it is outside the function.
+export type FnFrame = { readonly name: string; readonly namesItself: boolean; struct: StructType | undefined; readonly depth: number; readonly sig: FnSig };
+
+// Records that the innermost function writes the scope at 'index', when that scope is outside the function's body.
+export function noteOuterWrite(c: Checker, index: number): void {
+  const frame = c.fnFrames[c.fnFrames.length - 1];
+  if (frame === undefined || index >= frame.depth) return;
+  frame.sig.writesOuter = Math.min(frame.sig.writesOuter ?? index, index);
+}
+
+// The index of the innermost scope that declares the name, if any.
+export function scopeIndexOf(c: Checker, name: string): number | undefined {
+  for (let index = c.scopes.length - 1; index >= 0; index--) {
+    if (c.scopes[index]?.has(name)) return index;
+  }
+  return undefined;
+}
 
 export type Checker = {
   readonly scopes: Map<string, Binding>[];

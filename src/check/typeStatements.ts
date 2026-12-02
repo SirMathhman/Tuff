@@ -4,7 +4,7 @@ import { walkFields } from "../shared/fields";
 import { err, ok, type Result } from "../shared/result";
 import { isArrayType, isNamedType, isRefType, isStructType, sameTy, tyText, type ArrayType, type Ty } from "../shared/types";
 import { checkStructDecl } from "./typeStructs";
-import { bindFn, bindName, inScope, joinBranches, kindMismatch, lookup, lookupBinding, lookupFn, resolveTy, lookupStruct, typeError, type Branch, type Checker, type FnFrame, type FnSig, type Typed } from "./typeState";
+import { bindFn, bindName, inScope, joinBranches, kindMismatch, lookup, lookupBinding, lookupFn, noteOuterWrite, resolveTy, lookupStruct, scopeIndexOf, typeError, type Branch, type Checker, type FnFrame, type FnSig, type Typed } from "./typeState";
 
 // The type of '&x' or '&mut x': a reference to a variable of scalar type. A reference to anything else is untyped here.
 function referenceType(c: Checker, node: ReferenceNode): Typed {
@@ -125,6 +125,12 @@ function checkLet(c: Checker, statement: Extract<Stmt, { kind: "let" }>): Result
 function checkAssign(c: Checker, statement: Extract<Stmt, { kind: "assign" }>): Result<void, ProjectError> {
   const indexes = checkExprs(c, statement.indexes);
   if (!indexes.ok) return indexes;
+  // A write through a reference may reach any scope, so it counts as a write to the outermost one.
+  if (statement.throughReference) noteOuterWrite(c, 0);
+  else {
+    const index = scopeIndexOf(c, statement.name);
+    if (index !== undefined) noteOuterWrite(c, index);
+  }
   let valueType: Typed;
   if (statement.value.kind === "array") {
     const elements = checkArray(c, statement.value);
@@ -249,7 +255,7 @@ function checkFn(c: Checker, statement: Extract<Stmt, { kind: "fn" }>): Result<v
   }
   const sig: FnSig = { params, returnType: annotation };
   bindFn(c, statement.name, sig);
-  const frame: FnFrame = { name: statement.name, namesItself, struct: undefined };
+  const frame: FnFrame = { name: statement.name, namesItself, struct: undefined, depth: c.scopes.length, sig };
   const checkBody = (): Result<Typed, ProjectError> => {
     c.fnFrames.push(frame);
     const result = inScope(c, (): Result<Typed, ProjectError> => {
@@ -331,6 +337,8 @@ export function checkMethodCall(c: Checker, receiver: Expr, name: string, args: 
 
 // Checks the arguments of a call against the parameters of a function, and yields the function's return type.
 export function checkCallSig(c: Checker, name: string, sig: FnSig, args: readonly ValueNode[]): Result<Typed, ProjectError> {
+  // A call writes whatever the function writes outside itself, so the caller writes it too.
+  if (sig.writesOuter !== undefined) noteOuterWrite(c, sig.writesOuter);
   if (args.length !== sig.params.length) {
     return typeError(
       `the call to ${JSON.stringify(name)} gives ${args.length} arguments, but it takes ${sig.params.length}`,

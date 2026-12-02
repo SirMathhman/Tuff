@@ -13,8 +13,8 @@ Errors are `Result` values: a code, what, where, why and how.
 - **Operators and branches**: `!`, `&&`, `||` take booleans and short-circuit; comparisons take integers. `if` needs a boolean condition and a matching `else`. `match` takes the first matching case and is exhaustive.
 - **Function**: `fn NAME(p : T, ...) [: T] => value;` may call itself, not later functions, and sees enclosing bindings at call time. Return type NAME is the struct the body's `this` builds.
 - **Loops**: `loop` ends with `break value;`; breaks share a kind. `while` yields no value.
-- **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs hold values, never references; a bare-`this` struct also keeps its live block.
-- **This**: a bare `this` is a struct of its block's bindings, named after its function; the block's functions are members, called as `value.NAME(ARGS)`. `this.NAME` is a plain `NAME`.
+- **Struct**: `struct NAME { [mut] f : T, ... }` declares fields; `NAME { f : v }` builds one; `s.f = v` writes only when `f` and `s` are `mut`. Structs hold values, never references.
+- **This**: a bare `this` is a struct of its block's bindings, named after its function; the block's functions are members that may read the block but not write it, called as `value.NAME(ARGS)`. `this.NAME` is a plain `NAME`.
 - **Block statement**: `{ statements }` is a statement at statement start, and an expression elsewhere.
 
 ## Structure
@@ -40,7 +40,7 @@ Within a stage, each statement and expression module reaches the other through e
 - **Short-circuit in evaluation**: skipped operands, branches and calls perform no writes, breaks or calls, but are still value-checked: `if (true) 1 else 1 / 0` fails.
 - **Aliasing**: many `&mut` references may name one variable, with no exclusivity rule; writes are sequential, so a borrow rule is needed before concurrency.
 - **Syntactic statement lookahead**: a token scan decides whether `if` or `{` starts a statement, so it must agree with the parser. A dangling `else` binds to the nearest `if`.
-- **Struct identity and members**: the checker's declaration object is the one the evaluator binds, so struct types match by identity. A self-named body takes its members from its first `this`, so a later `this` may lack one and fail at run time.
+- **Struct identity and members**: the checker's declaration object is the one the evaluator binds, so struct types match by identity. A struct's members read its block live, so the checker rejects any member that writes outside itself.
 - **Field paths**: a field cannot follow an index, a reference to a struct cannot be read or written, and a struct cannot contain itself.
 
 ## Security Concerns

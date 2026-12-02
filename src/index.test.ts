@@ -274,6 +274,35 @@ test('interpretTuff("fn Foo() : Foo => { fn get() => 100; this } Foo().get()") =
   expect(interpretTuff("fn Foo() : Foo => { fn get() => 100; this } Foo().get()")).toEqual({ ok: true, value: 100 });
 });
 
+test('interpretTuff("fn Foo() : Foo => { let k = 7; fn get() => k; this } let s = Foo(); s.get()") => 7', () => {
+  expect(interpretTuff("fn Foo() : Foo => { let k = 7; fn get() => k; this } let s = Foo(); s.get()")).toEqual({ ok: true, value: 7 });
+});
+
+test('interpretTuff("fn Bar() : Bar => { fn g() => 2; this } fn Foo() : Foo => { let b = Bar(); this } Foo().b.g()") => 2', () => {
+  expect(interpretTuff("fn Bar() : Bar => { fn g() => 2; this } fn Foo() : Foo => { let b = Bar(); this } Foo().b.g()")).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff rejects a self-named body whose this values have different functions", () => {
+  const result = interpretTuff("fn Foo(n : I32) : Foo => { if (n > 0) { fn a() => 1; this } else this } Foo(0).a()");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
+test("interpretTuff rejects a member call with an argument the member does not take", () => {
+  const result = interpretTuff("fn Foo() : Foo => { fn get() => 5; this } Foo().get(true)");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
+test("interpretTuff rejects a member that writes a binding outside itself", () => {
+  const result = interpretTuff("fn Foo() : Foo => { let mut n = 1; fn bump() => { n = n + 1; n }; this } 0");
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error.code).toBe("type");
+});
+
 test("interpretTuff assigns a whole struct from a literal", () => {
   expect(interpretTuff("struct P { x : I32 } let mut p : P = P { x : 1 }; p = P { x : 4 }; p.x")).toEqual({ ok: true, value: 4 });
 });

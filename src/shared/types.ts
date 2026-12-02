@@ -20,7 +20,8 @@ export type ArrayType = { readonly element: Ty; readonly length: number };
 // same declaration, so the type is compared by identity.
 export type StructField = { readonly name: string; readonly type: Ty; readonly mutable: boolean };
 // A function's parameter types and return type. The return type is undefined until the body fixes it.
-export type FnSig = { readonly params: readonly Ty[]; returnType: Ty | undefined };
+// 'writesOuter' is the outermost scope the function writes, when that scope is outside the function's own body.
+export type FnSig = { readonly params: readonly Ty[]; returnType: Ty | undefined; writesOuter?: number };
 
 // A function declared in the block of a struct's 'this': a member that 'value.NAME(args)' calls.
 export type StructMember = { readonly name: string; readonly sig: FnSig };

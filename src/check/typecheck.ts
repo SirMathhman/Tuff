@@ -140,6 +140,15 @@ function checkThis(c: Checker, node: Expr): Result<Typed, ProjectError> {
   }
   // The functions declared in the block are the struct's members, so 'value.NAME(args)' can call them.
   const members = [...(c.fnScopes[c.fnScopes.length - 1] ?? new Map<string, FnSig>()).entries()].map(([name, sig]) => ({ name, sig }));
+  // A struct keeps copies of its block's values, so a member may read the block but not write outside itself.
+  const writer = members.find((member) => member.sig.writesOuter !== undefined);
+  if (writer !== undefined) {
+    return typeError(
+      `the function ${JSON.stringify(writer.name)} writes a binding outside itself, so it cannot be a member of a struct`,
+      "A struct keeps copies of its block's values, so a member that writes outside itself would change state the struct does not show.",
+      "Remove the assignment from the function, or keep the value in a binding of the function itself.",
+    );
+  }
   if (!frame.namesItself) {
     const type: StructType = { struct: frame.name, fields, members };
     c.types.set(node, type);
