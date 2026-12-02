@@ -9,6 +9,18 @@ test('interpretTuff("100U8") => 100', () => {
   expect(interpretTuff("100U8")).toEqual({ ok: true, value: 100 });
 });
 
+test('interpretTuff("255U8") => 255', () => {
+  expect(interpretTuff("255U8")).toEqual({ ok: true, value: 255 });
+});
+
+test('interpretTuff("0U8") => 0', () => {
+  expect(interpretTuff("0U8")).toEqual({ ok: true, value: 0 });
+});
+
+test("interpretTuff returns an error when a U8 suffix is separated from its integer", () => {
+  expect(interpretTuff("1 U8").ok).toBe(false);
+});
+
 test("interpretTuff returns an error when a U8 literal exceeds 255", () => {
   const result = interpretTuff("256U8");
   expect(result.ok).toBe(false);

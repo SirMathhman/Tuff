@@ -24,6 +24,9 @@ export default tseslint.config(
           message: "Use a Result instead.",
         },
       ],
+      "max-lines": ["warn", 1500],
+      "max-lines-per-function": ["warn", 150],
+      complexity: ["warn", 25],
     },
   },
 );
