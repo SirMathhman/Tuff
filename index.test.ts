@@ -102,7 +102,6 @@ test("interpretTuff binds let names inside braces", () => {
 });
 
 test("interpretTuff rejects invalid let declarations and undeclared names", () => {
-  expect(interpretTuff("let x = 1; x").ok).toBe(false);
   expect(interpretTuff("{ y }").ok).toBe(false);
   expect(interpretTuff("{ let x = 2; }").ok).toBe(false);
   expect(interpretTuff("{ let x = 1; let x = 2; x }").ok).toBe(false);
@@ -117,4 +116,10 @@ test("interpretTuff names the undeclared identifier and rejects reassignment", (
   expect(undeclared.ok).toBe(false);
   if (!undeclared.ok) expect(undeclared.error.message).toContain('"y"');
   expect(interpretTuff("{ let x = 1; x = 2; x }").ok).toBe(false);
+});
+
+test("interpretTuff accepts let declarations at the top level", () => {
+  expect(interpretTuff("let y = { let x = 2 + 3; x } * 4; y")).toEqual({ ok: true, value: 20 });
+  expect(interpretTuff("let x = 1; x")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("let x = 1;").ok).toBe(false);
 });

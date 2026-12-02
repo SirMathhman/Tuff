@@ -22,7 +22,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - A name is bound once per block, is never reassigned, and must be declared before it is used.
-- `let` appears only inside a block. A block must end with an expression, so a block without a value is an error.
+- A block or the whole program is zero or more `let` declarations followed by a final expression. A body without a final expression is an error.
 - The core has no dependency on Bun, the filesystem, or the process environment.
 
 ## Structure
@@ -31,7 +31,7 @@ The layers form a strict, acyclic dependency direction:
 
 - `core/`: types (`Result`, error union) and the pure constructors that build them. Imports nothing from the project.
 - `lexer/`: turns source text into tokens, including names, `let`, `=` and `;`. Depends on `core/`. A parser that builds an AST is not written yet.
-- `evaluator/`: evaluates tokens to an exit code in a single pass, tracking a stack of block scopes as it goes. `evaluate.ts` parses expressions, `block.ts` parses blocks and `let` declarations, and `cursor.ts` holds the shared read position and scopes. `block.ts` receives the expression parser as a parameter, so the files stay acyclic. Depends on `core/` and the lexer's token types. There is no AST.
+- `evaluator/`: evaluates tokens to an exit code in a single pass, tracking a stack of block scopes as it goes. `evaluate.ts` parses expressions, `block.ts` parses blocks and the program with their `let` declarations, and `cursor.ts` holds the shared read position and scopes. `block.ts` receives the expression parser as a parameter, so the files stay acyclic. Depends on `core/` and the lexer's token types. There is no AST.
 - `interpreter.ts`: composes lexer and evaluator into `interpretTuff(source: string): Result<number, TuffError>`, where the success value is an exit code.
 - `index.ts`: package entry point that re-exports the interpreter. No CLI exists yet; a future `cli/` would map results to process exit codes and stderr output.
 

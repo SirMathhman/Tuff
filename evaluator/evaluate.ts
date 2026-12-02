@@ -1,7 +1,7 @@
 import { type Result } from "../core/result.ts";
 import { fail, invalidSource, overflow, type TuffError } from "../core/tuff-error.ts";
 import type { IdentifierToken, LetToken, Token } from "../lexer/tokenize.ts";
-import { block } from "./block.ts";
+import { block, program } from "./block.ts";
 import { type Cursor, isCloser, lookup } from "./cursor.ts";
 
 /** Deepest allowed parenthesis nesting. Deeper input returns an error instead of exhausting the stack. */
@@ -59,8 +59,8 @@ function identifierOperand(cursor: Cursor, token: IdentifierToken): Result<numbe
 function misplacedLet(token: LetToken): Result<number, TuffError> {
   return invalidSource(
     token.position,
-    '"let" can only appear inside braces, where it declares a name for the expression that follows it.',
-    "Wrap the declaration and the expression that uses it in braces, such as { let x = 1; x }.",
+    '"let" starts a declaration, so it can only come at the start of a block or the program, not where a value is expected.',
+    "Move the declaration to the start of a block or the program, such as { let x = 1; x }.",
   );
 }
 
@@ -183,7 +183,7 @@ function expression(cursor: Cursor): Result<number, TuffError> {
  */
 export function evaluate(tokens: Token[], sourceLength: number): Result<number, TuffError> {
   const cursor: Cursor = { tokens, index: 0, sourceLength, depth: 0, scopes: [] };
-  const result = expression(cursor);
+  const result = program(cursor, expression);
   if (!result.ok) return result;
   const leftover = tokens[cursor.index];
   if (leftover) return invalidSource(

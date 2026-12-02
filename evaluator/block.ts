@@ -1,14 +1,15 @@
 import { type Result } from "../core/result.ts";
 import { invalidSource, type TuffError } from "../core/tuff-error.ts";
+import type { Token } from "../lexer/tokenize.ts";
 import { isCloser, type Cursor, type Scope } from "./cursor.ts";
 
 /** Parses one expression. Passed in so block does not import the expression parser. */
 export type ParseExpression = (cursor: Cursor) => Result<number, TuffError>;
 
 /**
- * Parses one let declaration and binds its name in the block's scope.
+ * Parses one let declaration and binds its name in the scope.
  * @param cursor The read position, at the let keyword.
- * @param scope The block's scope, which receives the name.
+ * @param scope The scope that receives the name.
  * @param parseExpression Parses the declared value.
  * @returns Ok when the declaration is valid, or Err describing the failure.
  */
@@ -63,12 +64,18 @@ function declaration(cursor: Cursor, scope: Scope, parseExpression: ParseExpress
 }
 
 /**
- * Parses a braced block: zero or more let declarations, then a final expression that gives the block its value.
- * @param cursor The read position, just past the opening brace.
+ * Parses a body: zero or more let declarations, then a final expression that gives the body its value.
+ * The body runs in a new scope that is popped once its final expression has parsed.
+ * @param cursor The read position, at the first item of the body.
  * @param parseExpression Parses declared values and the final expression.
+ * @param atEnd Reports whether a token ends the body: the closing brace of a block, or the end of the source.
  * @returns Ok with the final expression's value, or Err describing the failure.
  */
-export function block(cursor: Cursor, parseExpression: ParseExpression): Result<number, TuffError> {
+function body(
+  cursor: Cursor,
+  parseExpression: ParseExpression,
+  atEnd: (token: Token | undefined) => boolean,
+): Result<number, TuffError> {
   const scope: Scope = new Map();
   cursor.scopes.push(scope);
 
@@ -79,11 +86,11 @@ export function block(cursor: Cursor, parseExpression: ParseExpression): Result<
 
   const next = cursor.tokens[cursor.index];
 
-  if (isCloser(next, "}")) {
+  if (atEnd(next)) {
     return invalidSource(
       next?.position ?? cursor.sourceLength,
-      "This block ends without a final expression, so it has no value.",
-      "Add an expression as the block's last item, such as a number or a name declared with let.",
+      "This body ends without a final expression, so it has no value.",
+      "Add an expression as the last item, such as a number or a name declared with let.",
     );
   }
 
@@ -96,9 +103,29 @@ export function block(cursor: Cursor, parseExpression: ParseExpression): Result<
   if (after?.kind === "semicolon") {
     return invalidSource(
       after.position,
-      'A block allows only let declarations before its final expression, so ";" cannot follow an expression here.',
+      'Only let declarations may come before the final expression, so ";" cannot follow an expression here.',
       'Remove the expression, or declare it with "let name = ...;".',
     );
   }
   return result;
+}
+
+/**
+ * Parses a braced block: zero or more let declarations, then a final expression that gives the block its value.
+ * @param cursor The read position, just past the opening brace.
+ * @param parseExpression Parses declared values and the final expression.
+ * @returns Ok with the final expression's value, or Err describing the failure.
+ */
+export function block(cursor: Cursor, parseExpression: ParseExpression): Result<number, TuffError> {
+  return body(cursor, parseExpression, (token) => isCloser(token, "}"));
+}
+
+/**
+ * Parses a whole program: zero or more let declarations, then a final expression that gives the program its value.
+ * @param cursor The read position, at the start of the source.
+ * @param parseExpression Parses declared values and the final expression.
+ * @returns Ok with the final expression's value, or Err describing the failure.
+ */
+export function program(cursor: Cursor, parseExpression: ParseExpression): Result<number, TuffError> {
+  return body(cursor, parseExpression, (token) => token === undefined);
 }
