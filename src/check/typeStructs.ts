@@ -1,7 +1,7 @@
 import type { Stmt } from "../shared/ast";
 import type { ProjectError } from "../shared/errors";
 import { ok, type Result } from "../shared/result";
-import { holdsReference, type StructField } from "../shared/types";
+import { holdsReference, isStructType, type StructField } from "../shared/types";
 import { bindStruct, resolveTy, typeError, type Checker } from "./typeState";
 
 // A struct declaration: each field's type resolves to a struct declared before this one, and the struct then binds its
@@ -21,7 +21,10 @@ export function checkStructDecl(c: Checker, statement: Extract<Stmt, { kind: "st
     }
     fields.push({ name: field.name, type: type.value, mutable: field.mutable });
   }
-  const declared = { struct: statement.name, fields };
+  // A declaration checked again, as in the second pass over a self-named body, keeps the object it already has, so that
+  // the values that refer to it still have its identity.
+  const earlier = c.types.get(statement);
+  const declared = earlier !== undefined && isStructType(earlier) ? earlier : { struct: statement.name, fields };
   bindStruct(c, statement.name, declared);
   // The evaluator adopts this declaration object, so both stages compare struct types by the same identity.
   c.types.set(statement, declared);
