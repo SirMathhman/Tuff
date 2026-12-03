@@ -8,7 +8,8 @@ import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignme
 import { nestingError } from "./errors.ts";
 import { ifShape, startsBlockStatement } from "./lookahead/shape.ts";
 import { annotation } from "./types/annotation";
-import { indexAssignment, opensIndex, startsIndexAssignment } from "./collection/array";
+import { startsPlaceAssignment, placeAssignment } from "./collection/access";
+import { structDeclaration } from "./collection/struct";
 
 /** The `let`, optional `mut`, name, and name position at the start of a declaration. */
 interface DeclarationHead {
@@ -103,8 +104,9 @@ export function startsStatement(cursor: Cursor): boolean {
   const next = cursor.tokens[cursor.index + 1];
 
   if (token?.kind === "identifier") {
-    return next?.kind === "equals" || next?.kind === "compoundAssign" || startsIndexAssignment(cursor.tokens, cursor.index);
+    return next?.kind === "equals" || next?.kind === "compoundAssign" || startsPlaceAssignment(cursor.tokens, cursor.index);
   }
+  if (token?.kind === "struct") return true;
 
   if (token?.kind === "op" && token.op === "*" && next?.kind === "identifier") {
     return cursor.tokens[cursor.index + 2]?.kind === "equals";
@@ -125,8 +127,11 @@ export function statement(cursor: Cursor, parseExpression: ParseExpression): Res
   const token = cursor.tokens[cursor.index];
 
   if (token?.kind === "identifier") {
-    return opensIndex(cursor.tokens, cursor.index) ? indexAssignment(cursor, token, parseExpression) : assignment(cursor, token, parseExpression);
+    return startsPlaceAssignment(cursor.tokens, cursor.index)
+      ? placeAssignment(cursor, token, parseExpression)
+      : assignment(cursor, token, parseExpression);
   }
+  if (token?.kind === "struct") return structDeclaration(cursor);
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
   if (token?.kind === "if") return ifStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));

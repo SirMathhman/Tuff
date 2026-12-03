@@ -1,0 +1,107 @@
+import { type Result } from "../../core/result.ts";
+import { type TuffError } from "../../core/tuff-error.ts";
+import { declaredOf, type TypeAnnotation } from "../ast/annotation.ts";
+import type { Expr, FieldDeclaration, LetStatement, StructLiteralExpr } from "../ast/ast.ts";
+import { copyOf, defect, heldValue } from "./aggregate.ts";
+import { arrayValueOf, type Evaluate } from "./array.ts";
+import { isArray, isDefinition, isStruct, lookup, type Definition, type Env, type StructValue, type Value } from "./env.ts";
+import { annotatedValue } from "./operators.ts";
+
+/**
+ * Finds the struct declaration that a name refers to.
+ * @param name The struct's name.
+ * @param position Zero-based source index of the literal.
+ * @param env The blocks being evaluated.
+ * @returns Ok with the declaration, or Err if the name is not a struct declared in the blocks.
+ */
+function definitionOf(name: string, position: number, env: Env): Result<Definition, TuffError> {
+  const binding = lookup(env, name);
+
+  if (binding === undefined || !isDefinition(binding.value)) {
+    return defect(position, `Name "${name}" is not a struct when a literal of it is evaluated.`, `Declare struct ${name} before the literal.`);
+  }
+  return { ok: true, value: binding.value };
+}
+
+/**
+ * Evaluates a field that holds a struct: a literal of that struct, or a copy of a struct that a name or field holds.
+ * @param value The value given.
+ * @param position Zero-based source index of the field's initialiser.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates the literal's fields.
+ * @returns Ok with the struct value, or Err describing the failure.
+ */
+function nestedStruct(value: Expr, position: number, env: Env, evaluate: Evaluate): Result<Value, TuffError> {
+  if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate);
+
+  const held = heldValue(value, position, env);
+  if (!held.ok) return held;
+  if (!isStruct(held.value)) return defect(position, "A struct field is given a value that is not a struct.", "Check the struct declaration.");
+  return { ok: true, value: copyOf(held.value) };
+}
+
+/**
+ * Evaluates one field of a struct literal to the value the field stores, converted to the field's declared type.
+ * @param declaration The field as declared.
+ * @param value The value given.
+ * @param position Zero-based source index of the initialiser.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates scalar and element values.
+ * @returns Ok with the stored value, or Err describing the failure.
+ */
+function fieldValue(declaration: FieldDeclaration, value: Expr, position: number, env: Env, evaluate: Evaluate): Result<Value, TuffError> {
+  const annotation: TypeAnnotation = declaration.annotation;
+  if (annotation.length !== undefined) return arrayValueOf(value, annotation, position, env, evaluate);
+  if (declaredOf(annotation.name) === undefined) return nestedStruct(value, position, env, evaluate);
+
+  const scalar = evaluate(value);
+  if (!scalar.ok) return scalar;
+  return annotatedValue(annotation, scalar.value, position);
+}
+
+/**
+ * Evaluates a struct literal: each field's value, converted to the field's declared type, in the struct's declared fields.
+ * @param expr The struct literal.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates each field's value.
+ * @returns Ok with the struct, or Err describing the failure.
+ */
+export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: Evaluate): Result<StructValue, TuffError> {
+  const definition = definitionOf(expr.name, expr.position, env);
+  if (!definition.ok) return definition;
+
+  const fields = new Map<string, Value>();
+
+  for (const init of expr.fields) {
+    const declaration = definition.value.fields.find((field) => field.name === init.name);
+
+    if (declaration === undefined) {
+      return defect(init.position, `The struct ${expr.name} has no field "${init.name}".`, "Declare the field, or remove it from the literal.");
+    }
+    const value = fieldValue(declaration, init.value, init.position, env, evaluate);
+    if (!value.ok) return value;
+    fields.set(init.name, value.value);
+  }
+  return { ok: true, value: { kind: "struct", name: expr.name, fields } };
+}
+
+/**
+ * Evaluates the value of a let declaration that is an aggregate: an array or struct literal, or a copy of an array or struct that a
+ * name or field holds. A scalar value gives undefined, so the caller evaluates it as a scalar.
+ * @param statement The let statement.
+ * @param value The declared value, which is not a reference.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates the elements and fields of a literal.
+ * @returns Ok with the aggregate, or undefined for a scalar, or Err describing the failure.
+ */
+export function aggregateDeclaration(statement: LetStatement, value: Expr, env: Env, evaluate: Evaluate): Result<Value | undefined, TuffError> {
+  if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate);
+  if (value.kind === "array") return arrayValueOf(value, statement.annotation, statement.position, env, evaluate);
+  if (value.kind !== "name" && value.kind !== "field") return { ok: true, value: undefined };
+
+  const held = heldValue(value, statement.position, env);
+  if (!held.ok) return held;
+  if (isArray(held.value)) return arrayValueOf(value, statement.annotation, statement.position, env, evaluate);
+  if (isStruct(held.value)) return { ok: true, value: copyOf(held.value) };
+  return { ok: true, value: undefined };
+}

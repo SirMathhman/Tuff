@@ -1,6 +1,6 @@
 import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
-import type { AmpersandToken, IdentifierToken, LetToken, NotToken, OpToken, Token } from "../../../lexer/tokens";
+import type { AmpersandToken, LetToken, NotToken, OpToken, Token } from "../../../lexer/tokens";
 import type { Expr } from "../../ast/ast";
 import { numOf } from "../../ast/numeric";
 import { block } from "./block";
@@ -8,7 +8,9 @@ import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression
 import { ifOperand } from "./conditional";
 import { matchOperand } from "../match/match";
 import { nestingError } from "../errors";
-import { arrayOperand, indexOperand, opensIndex } from "../collection/array";
+import { arrayOperand } from "../collection/array";
+import { accessChain } from "../collection/access";
+import { startsStructLiteral, structLiteral } from "../collection/struct";
 import { dereference } from "./reference";
 
 /**
@@ -65,17 +67,6 @@ export function groupOperand(cursor: Cursor, token: Token, closer: ")" | "}", pa
   }
   cursor.index++;
   return inner;
-}
-
-/**
- * Parses a name read as a value. Whether the name is declared is checked later.
- * @param cursor The read position, at the name.
- * @param token The identifier token being read.
- * @returns Ok with the name expression.
- */
-export function nameOperand(cursor: Cursor, token: IdentifierToken): Result<Expr, TuffError> {
-  cursor.index++;
-  return { ok: true, value: { kind: "name", name: token.name, position: token.position } };
 }
 
 /**
@@ -148,7 +139,10 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "not") return negation(cursor, token, parseExpression);
   if (token?.kind === "op" && token.op === "-") return negate(cursor, token, parseExpression);
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
-  if (token?.kind === "identifier") return opensIndex(cursor.tokens, cursor.index) ? indexOperand(cursor, token, parseExpression) : nameOperand(cursor, token);
+
+  if (token?.kind === "identifier") {
+    return startsStructLiteral(cursor.tokens, cursor.index) ? structLiteral(cursor, token, parseExpression) : accessChain(cursor, token, parseExpression);
+  }
   if (token?.kind === "bracket" && token.bracket === "[") return arrayOperand(cursor, token, parseExpression);
   if (token?.kind === "if") return ifOperand(cursor, token, parseExpression);
   if (token?.kind === "match") return matchOperand(cursor, token, parseExpression);

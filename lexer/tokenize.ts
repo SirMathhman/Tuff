@@ -103,6 +103,7 @@ function scanWord(source: string, start: number): Scan {
     : name === "else" ? { kind: "else", position: start }
     : name === "while" ? { kind: "while", position: start }
     : name === "match" ? { kind: "match", position: start }
+    : name === "struct" ? { kind: "struct", position: start }
     : name === "case" ? { kind: "case", position: start }
     : name === "true" || name === "false" ? { kind: "bool", value: name === "true", position: start }
     : { kind: "identifier", name, position: start };
@@ -145,5 +146,6 @@ function singleCharToken(c: string, position: number): Token | undefined {
   if (c === "[" || c === "]") return { kind: "bracket", bracket: c, position };
   if (c === ",") return { kind: "comma", position };
   if (c === "&") return { kind: "ampersand", position };
+  if (c === ".") return { kind: "dot", position };
   return undefined;
 }

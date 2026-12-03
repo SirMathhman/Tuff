@@ -1,4 +1,4 @@
-import type { Scalar } from "../ast/ast.ts";
+import type { FieldDeclaration, Scalar } from "../ast/ast.ts";
 
 /** A reference to another binding, created by `&name` or `&mut name`. */
 export interface Reference {
@@ -18,8 +18,28 @@ export interface ArrayValue {
   elements: Scalar[];
 }
 
-/** What a binding holds: a scalar, an array, or a reference to another binding. */
-export type Value = Scalar | ArrayValue | Reference;
+/** A struct held by a binding: its name, and the value of each field. */
+export interface StructValue {
+  /** Discriminant for structs. */
+  kind: "struct";
+  /** The struct's name. */
+  name: string;
+  /** The field values, keyed by field name. Field assignment replaces one of them. */
+  fields: Map<string, Value>;
+}
+
+/** A struct declared in a block. Its name is bound to it so that literals can give their fields their declared types. */
+export interface Definition {
+  /** Discriminant for struct declarations. */
+  kind: "definition";
+  /** The struct's name. */
+  name: string;
+  /** The fields as declared, with their types. */
+  fields: FieldDeclaration[];
+}
+
+/** What a binding holds: a scalar, an array, a struct, a reference to another binding, or a struct declaration. */
+export type Value = Scalar | ArrayValue | StructValue | Reference | Definition;
 
 /** A value bound by a let declaration, at evaluation time. */
 export interface Binding {
@@ -49,6 +69,33 @@ export function isReference(value: Value): value is Reference {
  */
 export function isArray(value: Value): value is ArrayValue {
   return typeof value === "object" && "kind" in value && value.kind === "array";
+}
+
+/**
+ * Reports whether a held value is a struct.
+ * @param value The value to check.
+ * @returns True if the value is a struct.
+ */
+export function isStruct(value: Value): value is StructValue {
+  return typeof value === "object" && "kind" in value && value.kind === "struct";
+}
+
+/**
+ * Reports whether a held value is a struct declaration.
+ * @param value The value to check.
+ * @returns True if the value is a struct declaration.
+ */
+export function isDefinition(value: Value): value is Definition {
+  return typeof value === "object" && "kind" in value && value.kind === "definition";
+}
+
+/**
+ * Reports whether a held value is a scalar, a number or a boolean, rather than an array, struct, reference or declaration.
+ * @param value The value to check.
+ * @returns True if the value is a scalar.
+ */
+export function isScalarValue(value: Value): value is Scalar {
+  return typeof value === "boolean" || !("kind" in value);
 }
 
 /**

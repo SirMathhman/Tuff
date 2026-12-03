@@ -1,7 +1,8 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import type { Scalar } from "../ast/ast.ts";
-import { isArray, isReference, type Env, lookup, type Value } from "./env.ts";
+import type { NameExpr, Scalar } from "../ast/ast.ts";
+import { structAsScalar } from "./aggregate.ts";
+import { isArray, isReference, isScalarValue, type Env, lookup, type Value } from "./env.ts";
 import { arrayAsScalar } from "./array.ts";
 import { convertTo } from "./operators.ts";
 
@@ -18,6 +19,30 @@ export function missingName(position: number, name: string): Result<never, TuffE
     why: "The validator checks that every name is declared before it is used, so the binding should exist here.",
     fix: `Declare "${name}" with let in this block or an enclosing one before using it.`,
   });
+}
+
+/**
+ * Evaluates a name read as a value. A name that holds an array or a struct, or a reference, is not a single value.
+ * @param expr The name read.
+ * @param env The blocks being evaluated.
+ * @returns Ok with the scalar, or Err describing the failure.
+ */
+export function nameValue(expr: NameExpr, env: Env): Result<Scalar, TuffError> {
+  const binding = lookup(env, expr.name);
+  if (binding === undefined) return missingName(expr.position, expr.name);
+
+  if (isReference(binding.value)) {
+    return internalError(expr.position, {
+      message: `Name "${expr.name}" holds a reference, and a reference cannot be used as a value.`,
+      context: `the name "${expr.name}" at position ${expr.position}`,
+      why: "A reference is an alias, not a value, so it cannot be combined with other values.",
+      fix: `Read the value it points to with *${expr.name}.`,
+    });
+  }
+
+  if (isArray(binding.value)) return arrayAsScalar(expr.position, `Name "${expr.name}"`);
+  if (!isScalarValue(binding.value)) return structAsScalar(expr.position, `Name "${expr.name}"`);
+  return { ok: true, value: binding.value };
 }
 
 /**
@@ -51,6 +76,7 @@ export function dereferenceValue(name: string, position: number, env: Env): Resu
       fix: "Point the reference at a binding that holds a value.",
     });
   }
+  if (!isScalarValue(target)) return structAsScalar(position, `The reference "${name}" points at a struct`);
   return { ok: true, value: target };
 }
 
@@ -62,7 +88,7 @@ export function dereferenceValue(name: string, position: number, env: Env): Resu
  * @returns Ok with the value to store, or Err if it is outside the binding's range.
  */
 export function conformed(current: Value, value: Scalar, position: number): Result<Scalar, TuffError> {
-  if (isReference(current) || isArray(current) || typeof current === "boolean" || typeof value === "boolean") return { ok: true, value };
+  if (!isScalarValue(current) || typeof current === "boolean" || typeof value === "boolean") return { ok: true, value };
   return convertTo(value, current.type, position);
 }
 

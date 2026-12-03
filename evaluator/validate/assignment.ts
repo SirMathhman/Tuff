@@ -4,7 +4,6 @@ import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../
 import { commonType } from "../ast/numeric.ts";
 import { noSharedType } from "./errors.ts";
 import {
-  isArrayType,
   lookupStatic,
   typeName,
   type CheckExpr,
@@ -15,7 +14,7 @@ import {
   type Type,
   type ValueType,
 } from "./scope.ts";
-import { arrayAsValue } from "./errors.ts";
+import { aggregateAsValue } from "./collection/errors.ts";
 
 /**
  * Finds the binding that a `&name` or `&mut name` points at, and checks that a mutable reference names a let mut.
@@ -54,7 +53,7 @@ export function referenceTarget(ref: RefExpr, scopes: Scopes): Result<StaticBind
  * @returns True if the value may be stored.
  */
 export function storable(target: Type, value: ValueType): boolean {
-  if (isArrayType(target)) return false;
+  if (typeof target === "object") return false;
   if (target === "boolean" || value === "boolean") return target === value;
   return value === target || value === "Int";
 }
@@ -123,7 +122,7 @@ function addedOperand(value: Expr): Expr {
  * @returns Ok if the assignment is valid, or Err describing the failure.
  */
 function checkCompound(statement: AssignStatement, binding: ScalarBinding, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
-  if (isArrayType(binding.type)) return arrayAsValue(statement.position);
+  if (typeof binding.type === "object") return aggregateAsValue(binding.type, statement.position);
   if (binding.type === "boolean") return compoundOfBoolean(statement);
   const operand = check(addedOperand(statement.value), scopes);
   if (!operand.ok) return operand;

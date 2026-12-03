@@ -16,7 +16,11 @@ export function childExprs(expr: Expr): Expr[] {
     case "array":
       return expr.elements;
     case "index":
-      return [expr.index];
+      return [expr.base, expr.index];
+    case "field":
+      return [expr.base];
+    case "structLiteral":
+      return expr.fields.map((init) => init.value);
     case "not":
     case "negate":
       return [expr.operand];
@@ -60,9 +64,11 @@ function statementInto(statement: Statement, out: Expr[]): void {
     case "assignThrough":
       expressionInto(statement.value, out);
       return;
-    case "assignIndex":
-      expressionInto(statement.index, out);
+    case "assignPlace":
+      expressionInto(statement.target, out);
       expressionInto(statement.value, out);
+      return;
+    case "struct":
       return;
     case "block":
       for (const inner of statement.statements) statementInto(inner, out);

@@ -17,8 +17,26 @@ export interface ArrayType {
   length: number;
 }
 
-/** The type of any value that a name can hold: a scalar, or an array. */
-export type Type = ValueType | ArrayType;
+/** One field of a struct type: its type, and whether the declaration marked it mut. */
+export interface StructField {
+  /** The type of the field. */
+  type: Type;
+  /** Whether the field may be assigned, which also requires the struct's name to be let mut. */
+  mutable: boolean;
+}
+
+/** The type of a struct: its name, and its fields by name. */
+export interface StructType {
+  /** Discriminant for struct types. */
+  kind: "struct";
+  /** The name the struct was declared with. */
+  name: string;
+  /** The fields, keyed by name. */
+  fields: Map<string, StructField>;
+}
+
+/** The type of any value that a name can hold: a scalar, an array or a struct. */
+export type Type = ValueType | ArrayType | StructType;
 
 /**
  * Reports whether a type is an array type.
@@ -26,7 +44,16 @@ export type Type = ValueType | ArrayType;
  * @returns True for an array type.
  */
 export function isArrayType(type: Type): type is ArrayType {
-  return typeof type === "object";
+  return typeof type === "object" && type.kind === "array";
+}
+
+/**
+ * Reports whether a type is a struct type.
+ * @param type The type.
+ * @returns True for a struct type.
+ */
+export function isStructType(type: Type): type is StructType {
+  return typeof type === "object" && type.kind === "struct";
 }
 
 /**
@@ -39,33 +66,35 @@ export function valueTypeOf(type: DeclaredType): ValueType {
 }
 
 /**
- * Names the kind of a value for an error message: boolean, number for any number type, or array.
+ * Names the kind of a value for an error message: boolean, number for any number type, array or struct.
  * @param type The value's type.
- * @returns "boolean", "number" or "array".
+ * @returns "boolean", "number", "array" or "struct".
  */
-export function kindOf(type: Type): "boolean" | "number" | "array" {
+export function kindOf(type: Type): "boolean" | "number" | "array" | "struct" {
   if (isArrayType(type)) return "array";
+  if (isStructType(type)) return "struct";
   return type === "boolean" ? "boolean" : "number";
 }
 
 /**
- * Names a type for an error message: boolean, number for Int, the suffix name of a fixed-width type, or an array type.
+ * Names a type for an error message: boolean, number for Int, the suffix name of a fixed-width type, an array type, or a struct's name.
  * @param type The type.
  * @returns The name shown to the user.
  */
 export function typeName(type: Type): string {
   if (isArrayType(type)) return `[${typeName(type.element)}; ${type.length}]`;
+  if (isStructType(type)) return type.name;
   if (type === "boolean") return "boolean";
   return type === "Int" ? "number" : type;
 }
 
-/** A name bound to a scalar of a fixed type. */
+/** A name bound to a value of a fixed type: a scalar, an array or a struct. */
 export interface ScalarBinding {
-  /** Discriminant for scalar names. */
+  /** Discriminant for value names. */
   kind: "scalar";
   /** Whether the name may be assigned, which requires let mut. */
   mutable: boolean;
-  /** The type fixed by the declaration: a scalar, or an array. */
+  /** The type fixed by the declaration. */
   type: Type;
 }
 
@@ -81,28 +110,54 @@ export interface ReferenceBinding {
   target: StaticBinding;
 }
 
-/** A name as the validator sees it: a scalar of a fixed type, or a reference to another name. */
+/** A name as the validator sees it when it holds a value: a value of a fixed type, or a reference to another name. */
 export type StaticBinding = ScalarBinding | ReferenceBinding;
 
+/** A struct declared in a block. Its name is a type, not a value, so only literals and annotations use it. */
+export interface DefinitionBinding {
+  /** Discriminant for struct declarations. */
+  kind: "definition";
+  /** The struct's type. */
+  type: StructType;
+}
+
+/** Any name declared in a block: a value, a reference or a struct type. */
+export type StaticEntry = StaticBinding | DefinitionBinding;
+
 /** Names declared by one block, keyed by name. */
-export type StaticScope = Map<string, StaticBinding>;
+export type StaticScope = Map<string, StaticEntry>;
 
 /** The blocks enclosing a node, outermost first. */
 export type Scopes = StaticScope[];
 
-/** Checks an expression in its scopes and returns the type it produces. */
+/** Checks an expression in its scopes and returns the scalar type it produces. */
 export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffError>;
 
 /**
- * Finds the static binding for a name, searching from the innermost block outward.
+ * Finds the value binding for a name, searching from the innermost block outward. A struct declared under the name is not a
+ * value, so finding one gives no binding.
  * @param scopes The enclosing blocks, outermost first.
  * @param name The name to look up.
- * @returns The binding, or undefined if no enclosing block declares the name.
+ * @returns The binding, or undefined if no enclosing block declares a value under the name.
  */
 export function lookupStatic(scopes: Scopes, name: string): StaticBinding | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
-    const binding = scopes[i]?.get(name);
-    if (binding !== undefined) return binding;
+    const entry = scopes[i]?.get(name);
+    if (entry !== undefined) return entry.kind === "definition" ? undefined : entry;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the struct type declared under a name, searching from the innermost block outward.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param name The name to look up.
+ * @returns The struct type, or undefined if the innermost declaration of the name is not a struct.
+ */
+export function lookupDefinition(scopes: Scopes, name: string): StructType | undefined {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const entry = scopes[i]?.get(name);
+    if (entry !== undefined) return entry.kind === "definition" ? entry.type : undefined;
   }
   return undefined;
 }

@@ -41,6 +41,15 @@ export function describeFound(token: Token | undefined): string {
   if (token === undefined) return "the end of the source";
 
   switch (token.kind) {
+    case "let":
+    case "mut":
+    case "if":
+    case "else":
+    case "while":
+    case "match":
+    case "struct":
+    case "case":
+      return `the keyword "${token.kind}"`;
     case "number":
       return "a number";
     case "op":
@@ -52,20 +61,8 @@ export function describeFound(token: Token | undefined): string {
       return "a bracket";
     case "identifier":
       return `the name "${token.name}"`;
-    case "let":
-      return 'the keyword "let"';
-    case "mut":
-      return 'the keyword "mut"';
-    case "if":
-      return 'the keyword "if"';
-    case "else":
-      return 'the keyword "else"';
-    case "while":
-      return 'the keyword "while"';
-    case "match":
-      return 'the keyword "match"';
-    case "case":
-      return 'the keyword "case"';
+    case "dot":
+      return 'the "."';
     case "arrow":
       return 'the "=>"';
     case "bool":

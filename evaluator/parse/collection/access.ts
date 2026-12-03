@@ -1,0 +1,169 @@
+import { type Result } from "../../../core/result.ts";
+import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
+import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
+import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, NameExpr, Statement } from "../../ast/ast.ts";
+import { valueAndSemicolon } from "../assignment.ts";
+import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../cursor.ts";
+import { nestingError } from "../errors.ts";
+
+/**
+ * Reports whether the token at an index is of a given bracket kind.
+ * @param tokens The tokens.
+ * @param index Index of the token to check.
+ * @param bracket The bracket character.
+ * @returns True if that token is the bracket.
+ */
+function isBracket(tokens: Token[], index: number, bracket: "[" | "]"): boolean {
+  const token = tokens[index];
+  return token?.kind === "bracket" && token.bracket === bracket;
+}
+
+/**
+ * Finds the index just past the accessor that starts at an index: a field, `.name`, or an element, `[index]`.
+ * @param tokens The tokens.
+ * @param index Index of the accessor's first token.
+ * @returns The index after the accessor, or undefined if no accessor starts there.
+ */
+function accessorEnd(tokens: Token[], index: number): number | undefined {
+  if (tokens[index]?.kind === "dot" && tokens[index + 1]?.kind === "identifier") return index + 2;
+  if (!isBracket(tokens, index, "[")) return undefined;
+
+  let depth = 0;
+
+  for (let i = index; i < tokens.length; i++) {
+    if (isBracket(tokens, i, "[")) depth++;
+    if (isBracket(tokens, i, "]")) depth--;
+    if (depth === 0) return i + 1;
+  }
+  return undefined;
+}
+
+/**
+ * Reports whether a statement that starts with a name is an assignment to one of its fields or elements, `name.field = ...`
+ * or `name[index] = ...`: at least one accessor, then `=`.
+ * @param tokens The tokens.
+ * @param index Index of the name's token.
+ * @returns True if the statement assigns to a field or element.
+ */
+export function startsPlaceAssignment(tokens: Token[], index: number): boolean {
+  let next = index + 1;
+  let accessors = 0;
+
+  for (let end = accessorEnd(tokens, next); end !== undefined; end = accessorEnd(tokens, next)) {
+    next = end;
+    accessors++;
+  }
+  return accessors > 0 && tokens[next]?.kind === "equals";
+}
+
+/**
+ * Parses the accessors that follow a name: `.field` reads a field, and `[index]` reads an element.
+ * @param cursor The read position, at the name.
+ * @param token The name's token.
+ * @param parseExpression Parses each index.
+ * @returns Ok with the name, or the chain of reads built on it, or Err describing the failure.
+ */
+export function accessChain(cursor: Cursor, token: IdentifierToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
+  const base: NameExpr = { kind: "name", name: token.name, position: token.position };
+  cursor.index++;
+  let expr: Expr = base;
+
+  while (cursor.tokens[cursor.index]?.kind === "dot" || isBracket(cursor.tokens, cursor.index, "[")) {
+    const next = accessor(cursor, expr, parseExpression);
+    if (!next.ok) return next;
+    expr = next.value;
+  }
+  return { ok: true, value: expr };
+}
+
+/**
+ * Parses one accessor applied to an expression, `.field` or `[index]`.
+ * @param cursor The read position, at the dot or the opening bracket.
+ * @param base The expression the accessor applies to.
+ * @param parseExpression Parses an index.
+ * @returns Ok with the field or element read, or Err describing the failure.
+ */
+function accessor(cursor: Cursor, base: Expr, parseExpression: ParseExpression): Result<Expr, TuffError> {
+  const token = cursor.tokens[cursor.index];
+  if (token?.kind === "dot") return fieldAccessor(cursor, base, token.position);
+  return indexAccessor(cursor, base, parseExpression);
+}
+
+/**
+ * Parses `.name` after an expression.
+ * @param cursor The read position, at the dot.
+ * @param base The struct expression.
+ * @param dot Zero-based source index of the dot.
+ * @returns Ok with the field read, or Err if no name follows the dot.
+ */
+function fieldAccessor(cursor: Cursor, base: Expr, dot: number): Result<Expr, TuffError> {
+  const nameToken = cursor.tokens[cursor.index + 1];
+
+  if (nameToken?.kind !== "identifier") {
+    return invalidSource(nameToken?.position ?? dot, {
+      message: 'Expected a field name after ".".',
+      context: `${describeFound(nameToken)} where a field name should follow the dot at position ${dot}`,
+      why: "A dot reads a field of a struct, and a field is named by an identifier.",
+      fix: "Write the field's name after the dot, such as pt.x.",
+    });
+  }
+  cursor.index += 2;
+  const field: FieldExpr = { kind: "field", base, name: nameToken.name, position: dot };
+  return { ok: true, value: field };
+}
+
+/**
+ * Parses `[index]` after an expression.
+ * @param cursor The read position, at the opening bracket.
+ * @param base The array expression.
+ * @param parseExpression Parses the index.
+ * @returns Ok with the element read, or Err describing the failure.
+ */
+function indexAccessor(cursor: Cursor, base: Expr, parseExpression: ParseExpression): Result<Expr, TuffError> {
+  const open = cursor.tokens[cursor.index];
+  if (cursor.depth >= MAX_NESTING || open === undefined) return nestingError(open?.position ?? cursor.sourceLength);
+  cursor.index++;
+  cursor.depth++;
+  const index = parseExpression(cursor);
+  cursor.depth--;
+  if (!index.ok) return index;
+
+  if (!isBracket(cursor.tokens, cursor.index, "]")) {
+    return invalidSource(cursor.tokens[cursor.index]?.position ?? cursor.sourceLength, {
+      message: `Expected "]" to close the index opened at position ${open.position}.`,
+      context: `${describeFound(cursor.tokens[cursor.index])} where "]" should close the index`,
+      why: "An index is enclosed in square brackets, so the closing bracket is required after it.",
+      fix: 'Write "]" after the index, such as a[0].',
+    });
+  }
+  cursor.index++;
+  const element: IndexExpr = { kind: "index", base, index: index.value, position: open.position };
+  return { ok: true, value: element };
+}
+
+/**
+ * Parses one assignment to a field or element, `name.field = value;` or `name[index] = value;`.
+ * @param cursor The read position, at the name.
+ * @param token The name's token.
+ * @param parseExpression Parses indexes and the assigned value.
+ * @returns Ok with the statement, or Err describing the failure.
+ */
+export function placeAssignment(cursor: Cursor, token: IdentifierToken, parseExpression: ParseExpression): Result<Statement, TuffError> {
+  const target = accessChain(cursor, token, parseExpression);
+  if (!target.ok) return target;
+
+  if (target.value.kind !== "field" && target.value.kind !== "index") {
+    return invalidSource(token.position, {
+      message: `"${token.name}" is not a field or an element, so it cannot be assigned like one.`,
+      context: `the assignment at position ${token.position}`,
+      why: "Only a field or an element of a struct or array can be assigned through a place like this.",
+      fix: `Assign to "${token.name}" directly, such as ${token.name} = 1;.`,
+    });
+  }
+
+  cursor.index++;
+  const value = valueAndSemicolon(cursor, parseExpression, token.name, `End the assignment with ";", such as ${token.name}.x = 1;.`);
+  if (!value.ok) return value;
+  const statement: AssignPlaceStatement = { kind: "assignPlace", target: target.value, value: value.value, position: token.position };
+  return { ok: true, value: statement };
+}

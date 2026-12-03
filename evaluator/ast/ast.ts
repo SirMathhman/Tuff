@@ -1,9 +1,9 @@
 import type { CompareOp } from "../../lexer/tokens.ts";
+import type { TypeAnnotation } from "./annotation.ts";
+import type { DerefExpr, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration } from "./atoms.ts";
 
 export type { CompareOp };
-
-import type { Num } from "./numeric.ts";
-import type { TypeAnnotation } from "./annotation.ts";
+export type { DerefExpr, FieldDeclaration, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration } from "./atoms.ts";
 
 /** An array literal, `[a, b, c]`, whose elements are expressions of one type. */
 export interface ArrayExpr {
@@ -15,20 +15,51 @@ export interface ArrayExpr {
   position: number;
 }
 
-/** A read of one element of an array name, `name[index]`. */
+/** A read of one element of an array, `base[index]`. */
 export interface IndexExpr {
   /** Discriminant for element reads. */
   kind: "index";
-  /** The array name. */
-  name: string;
+  /** The array: a name, a field, or another element read. */
+  base: Expr;
   /** The index expression. */
   index: Expr;
-  /** Zero-based source index of the array name. */
+  /** Zero-based source index of the opening bracket. */
   position: number;
 }
 
-/** A plain value: a number, which carries its type, or a boolean. */
-export type Scalar = Num | boolean;
+/** A read of one field of a struct, `base.name`. */
+export interface FieldExpr {
+  /** Discriminant for field reads. */
+  kind: "field";
+  /** The struct: a name or another field read. */
+  base: Expr;
+  /** The field's name. */
+  name: string;
+  /** Zero-based source index of the dot. */
+  position: number;
+}
+
+/** One field given in a struct literal, with its value. */
+export interface FieldInit {
+  /** The field's name. */
+  name: string;
+  /** The value given to the field. */
+  value: Expr;
+  /** Zero-based source index of the field's name. */
+  position: number;
+}
+
+/** A struct literal, `Name { field : value, ... }`, which gives every field of the struct once. */
+export interface StructLiteralExpr {
+  /** Discriminant for struct literals. */
+  kind: "structLiteral";
+  /** The struct's name. */
+  name: string;
+  /** The fields given, in the order written. */
+  fields: FieldInit[];
+  /** Zero-based source index of the struct's name. */
+  position: number;
+}
 
 /** The operator joining one link of a chain. */
 export type LinkOp = "+" | "-" | "*" | "/" | "&&" | "||";
@@ -43,16 +74,6 @@ export interface Link {
   operand: Expr;
 }
 
-/** A number or boolean literal. */
-export interface LiteralExpr {
-  /** Discriminant for literals. */
-  kind: "literal";
-  /** The literal's value. */
-  value: Scalar;
-  /** Zero-based source index of the literal. */
-  position: number;
-}
-
 /** A negation of a number, `-operand`, which keeps the operand's type. */
 export interface NegateExpr {
   /** Discriminant for negations of numbers. */
@@ -60,26 +81,6 @@ export interface NegateExpr {
   /** The negated operand. */
   operand: Expr;
   /** Zero-based source index of the minus sign. */
-  position: number;
-}
-
-/** A read of a name bound to a scalar. */
-export interface NameExpr {
-  /** Discriminant for name reads. */
-  kind: "name";
-  /** The name read. */
-  name: string;
-  /** Zero-based source index of the name. */
-  position: number;
-}
-
-/** A read of the scalar that a reference points at, `*name`. */
-export interface DerefExpr {
-  /** Discriminant for dereferences. */
-  kind: "deref";
-  /** The name holding the reference. */
-  name: string;
-  /** Zero-based source index of the name. */
   position: number;
 }
 
@@ -176,19 +177,9 @@ export type Expr =
   | IfExpr
   | MatchExpr
   | ArrayExpr
-  | IndexExpr;
-
-/** A `&name` or `&mut name` value in a let declaration. */
-export interface RefExpr {
-  /** Discriminant for reference values. */
-  kind: "ref";
-  /** The name the reference points at. */
-  name: string;
-  /** Whether the reference was created with `&mut`. */
-  mutable: boolean;
-  /** Zero-based source index of the ampersand. */
-  position: number;
-}
+  | IndexExpr
+  | FieldExpr
+  | StructLiteralExpr;
 
 /** A let declaration binding a name to a value or a reference. */
 export interface LetStatement {
@@ -234,6 +225,18 @@ export interface AssignThroughStatement {
   position: number;
 }
 
+/** An assignment to one element or field of a let mut value, `target = value;`. */
+export interface AssignPlaceStatement {
+  /** Discriminant for assignments to elements and fields. */
+  kind: "assignPlace";
+  /** The element or field written. */
+  target: IndexExpr | FieldExpr;
+  /** The assigned value. */
+  value: Expr;
+  /** Zero-based source index of the target's first name. */
+  position: number;
+}
+
 /** A braced block used as a statement. It runs its statements in its own scope and produces no value. */
 export interface BlockStatement {
   /** Discriminant for block statements. */
@@ -271,24 +274,15 @@ export interface WhileStatement {
 }
 
 /** One statement of a body. */
-/** An assignment to one element of a let mut array, `name[index] = value;`. */
-export interface AssignIndexStatement {
-  /** Discriminant for element assignments. */
-  kind: "assignIndex";
-  /** The array name. */
-  name: string;
-  /** The index expression. */
-  index: Expr;
-  /** The assigned value. */
-  value: Expr;
-  /** Zero-based source index of the array name. */
-  position: number;
-}
-
-/**
- *
- */
-export type Statement = LetStatement | AssignStatement | AssignThroughStatement | AssignIndexStatement | BlockStatement | IfStatement | WhileStatement;
+export type Statement =
+  | LetStatement
+  | AssignStatement
+  | AssignThroughStatement
+  | AssignPlaceStatement
+  | StructDeclaration
+  | BlockStatement
+  | IfStatement
+  | WhileStatement;
 
 /** Statements followed by the final expression that gives the body its value. */
 export interface Body {

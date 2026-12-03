@@ -173,6 +173,22 @@ export interface WhileToken {
 export type CompareOp = "==" | "!=" | "<" | "<=" | ">" | ">=";
 
 /** The keyword that starts a match expression. */
+export interface StructToken {
+  /** Discriminant for struct tokens. */
+  kind: "struct";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+/** The dot that reads a field of a struct. */
+export interface DotToken {
+  /** Discriminant for dot tokens. */
+  kind: "dot";
+  /** Zero-based index of the dot. */
+  position: number;
+}
+/**
+ *
+ */
 export interface MatchToken {
   /** Discriminant for match tokens. */
   kind: "match";
@@ -240,6 +256,8 @@ export type Token =
   | ElseToken
   | WhileToken
   | MatchToken
+  | StructToken
+  | DotToken
   | CaseToken
   | ArrowToken;
 

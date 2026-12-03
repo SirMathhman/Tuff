@@ -1,0 +1,89 @@
+import { type Result } from "../../core/result.ts";
+import { type TuffError } from "../../core/tuff-error.ts";
+import type { AssignPlaceStatement, FieldExpr, IndexExpr, Scalar } from "../ast/ast.ts";
+import { defect, structOf } from "./aggregate.ts";
+import { arrayOf, slotOf, storedScalar, type Evaluate } from "./array.ts";
+import { type Env, isScalarValue } from "./env.ts";
+
+/**
+ * Evaluates a field read, `base.name`, which must hold a scalar: an array or struct field is not a single value.
+ * @param expr The field read.
+ * @param env The blocks being evaluated.
+ * @returns Ok with the field's value, or Err if the field is not a scalar.
+ */
+export function fieldRead(expr: FieldExpr, env: Env): Result<Scalar, TuffError> {
+  const holder = structOf(expr.base, expr.position, env);
+  if (!holder.ok) return holder;
+
+  const value = holder.value.fields.get(expr.name);
+
+  if (value === undefined || !isScalarValue(value)) {
+    return defect(expr.position, `The field "${expr.name}" does not hold a single value.`, "Read the field's own fields, or one of its elements.");
+  }
+  return { ok: true, value };
+}
+
+/**
+ * Stores a scalar in a field of a struct held by a name or field chain, converting it to the field's type.
+ * @param statement The assignment.
+ * @param target The field assigned.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates the assigned value.
+ * @returns Ok when the field is stored, or Err describing the failure.
+ */
+function assignField(statement: AssignPlaceStatement, target: FieldExpr, env: Env, evaluate: Evaluate): Result<null, TuffError> {
+  const holder = structOf(target.base, statement.position, env);
+  if (!holder.ok) return holder;
+  const value = evaluate(statement.value);
+  if (!value.ok) return value;
+
+  const current = holder.value.fields.get(target.name);
+
+  if (current === undefined || !isScalarValue(current)) {
+    return defect(statement.position, `The field "${target.name}" does not hold a single value.`, "Check the struct declaration.");
+  }
+  const stored = storedScalar(current, value.value, statement.position);
+  if (!stored.ok) return stored;
+  holder.value.fields.set(target.name, stored.value);
+  return { ok: true, value: null };
+}
+
+/**
+ * Stores a scalar in an element of an array held by a name or field chain, converting it to the element's type.
+ * @param statement The assignment.
+ * @param target The element written.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates the index and the assigned value.
+ * @returns Ok when the element is stored, or Err if the index is outside the array.
+ */
+function assignElement(statement: AssignPlaceStatement, target: IndexExpr, env: Env, evaluate: Evaluate): Result<null, TuffError> {
+  const array = arrayOf(target.base, statement.position, env);
+  if (!array.ok) return array;
+  const index = evaluate(target.index);
+  if (!index.ok) return index;
+  const value = evaluate(statement.value);
+  if (!value.ok) return value;
+
+  const slot = slotOf(array.value, index.value, statement.position);
+  if (!slot.ok) return slot;
+  const current = array.value.elements[slot.value];
+  if (current === undefined) return defect(statement.position, "The index selects no element.", "Check the array's length.");
+
+  const stored = storedScalar(current, value.value, statement.position);
+  if (!stored.ok) return stored;
+  array.value.elements[slot.value] = stored.value;
+  return { ok: true, value: null };
+}
+
+/**
+ * Runs an assignment to a field or an element, `place = value;`. The validator has checked that the place is mutable.
+ * @param statement The assignment.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates the indexes and the assigned value.
+ * @returns Ok when the place is stored, or Err describing the failure.
+ */
+export function assignPlace(statement: AssignPlaceStatement, env: Env, evaluate: Evaluate): Result<null, TuffError> {
+  const target = statement.target;
+  if (target.kind === "field") return assignField(statement, target, env, evaluate);
+  return assignElement(statement, target, env, evaluate);
+}

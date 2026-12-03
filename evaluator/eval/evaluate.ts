@@ -1,12 +1,15 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, LetStatement, MatchExpr, NegateExpr, NotExpr, Scalar, Statement } from "../ast/ast.ts";
-import { arrayAsScalar, arrayDeclaration, elementRead, elementWrite, isArrayValue, type Evaluate } from "./array.ts";
-import { type Env, isArray, isReference, lookup, type Scope } from "./env.ts";
+import { arrayAsScalar, elementRead, type Evaluate } from "./array.ts";
+import { structAsScalar } from "./aggregate.ts";
+import { type Env, isReference, lookup, type Scope } from "./env.ts";
 import { applyLink, booleanOf, compareScalars, negateValue, sameScalar, annotatedValue } from "./operators.ts";
+import { assignPlace, fieldRead } from "./place.ts";
+import { aggregateDeclaration } from "./struct.ts";
 import { type RunState } from "./budget.ts";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
-import { conformed, dereferenceValue, missingName } from "./store.ts";
+import { conformed, dereferenceValue, missingName, nameValue } from "./store.ts";
 
 /**
  * Evaluates a chain of operands joined by operators of one level, left to right.
@@ -108,24 +111,14 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
     case "literal":
       return { ok: true, value: expr.value };
 
-    case "name": {
-      const binding = lookup(env, expr.name);
-      if (binding === undefined) return missingName(expr.position, expr.name);
-
-      if (isReference(binding.value)) {
-        return internalError(expr.position, {
-          message: `Name "${expr.name}" holds a reference, and a reference cannot be used as a value.`,
-          context: `the name "${expr.name}" at position ${expr.position}`,
-          why: "A reference is an alias, not a value, so it cannot be combined with other values.",
-          fix: `Read the value it points to with *${expr.name}.`,
-        });
-      }
-
-      if (isArray(binding.value)) return arrayAsScalar(expr.position, `Name "${expr.name}"`);
-      return { ok: true, value: binding.value };
-    }
+    case "name":
+      return nameValue(expr, env);
     case "index":
       return elementRead(expr, env, evaluatorOf(env, run));
+    case "field":
+      return fieldRead(expr, env);
+    case "structLiteral":
+      return structAsScalar(expr.position, "The struct literal");
     case "deref":
       return dereferenceValue(expr.name, expr.position, env);
 
@@ -182,15 +175,17 @@ function declare(statement: LetStatement, env: Env, scope: Scope, run: RunState)
     return { ok: true, value: null };
   }
 
-  if (isArrayValue(statement.value, env)) {
-    const array = arrayDeclaration(statement, statement.value, env, evaluatorOf(env, run));
-    if (!array.ok) return array;
-    scope.set(statement.name, { value: array.value });
+  const aggregate = aggregateDeclaration(statement, statement.value, env, evaluatorOf(env, run));
+  if (!aggregate.ok) return aggregate;
+
+  if (aggregate.value !== undefined) {
+    scope.set(statement.name, { value: aggregate.value });
     return { ok: true, value: null };
   }
+
   const value = evaluateExpr(statement.value, env, run);
   if (!value.ok) return value;
-  const declared = annotatedValue(statement, value.value);
+  const declared = annotatedValue(statement.annotation, value.value, statement.position);
   if (!declared.ok) return declared;
   scope.set(statement.name, { value: declared.value });
   return { ok: true, value: null };
@@ -209,7 +204,12 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
   if (statement.kind === "if") return executeIf(statement, env, run, steps);
   if (statement.kind === "while") return executeWhile(statement, env, run, steps);
 
-  if (statement.kind === "assignIndex") return elementWrite(statement, env, evaluatorOf(env, run));
+  if (statement.kind === "assignPlace") return assignPlace(statement, env, evaluatorOf(env, run));
+
+  if (statement.kind === "struct") {
+    scope.set(statement.name, { value: { kind: "definition", name: statement.name, fields: statement.fields } });
+    return { ok: true, value: null };
+  }
 
   if (statement.kind === "let") return declare(statement, env, scope, run);
 

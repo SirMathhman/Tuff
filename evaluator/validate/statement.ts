@@ -1,11 +1,13 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { BlockStatement, Body, Expr, IfStatement, LetStatement, Statement, WhileStatement } from "../ast/ast.ts";
-import { checkAssignIndex } from "./collection/array";
+import { checkAssignPlace } from "./collection/place";
+import { checkStructDeclaration } from "./collection/struct";
 import { checkAssign, checkAssignThrough, referenceTarget } from "./assignment.ts";
-import { declaredType } from "./types/declaration";
+import { declaredType } from "./types/value";
 import { annotatedReference } from "./errors.ts";
 import { kindOf, withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./scope.ts";
+import { alreadyDeclared } from "./collection/errors.ts";
 
 /**
  * Checks the condition of an `if` or `while`: it must be a boolean.
@@ -46,14 +48,7 @@ export function checkCondition(
  * @returns Ok after binding the name, or Err describing the failure.
  */
 function checkLet(statement: LetStatement, scope: StaticScope, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
-  if (scope.has(statement.name)) {
-    return invalidSource(statement.namePosition, {
-      message: `Name "${statement.name}" is already declared in this block.`,
-      context: `the second declaration of "${statement.name}"`,
-      why: "A block binds each name once, so a second let would make the first one unreachable.",
-      fix: "Rename one of the declarations, or remove the duplicate.",
-    });
-  }
+  if (scope.has(statement.name)) return alreadyDeclared(statement.name, statement.namePosition);
 
   if (statement.value.kind === "ref") {
     if (statement.annotation !== undefined) return annotatedReference(statement.name, statement.annotation.position);
@@ -135,8 +130,10 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
       return checkAssign(statement, scopes, check);
     case "assignThrough":
       return checkAssignThrough(statement, scopes, check);
-    case "assignIndex":
-      return checkAssignIndex(statement, scopes, check);
+    case "assignPlace":
+      return checkAssignPlace(statement, scopes, check);
+    case "struct":
+      return checkStructDeclaration(statement, scope, scopes);
     case "block":
       return checkBlockStatement(statement, scopes, check);
     case "if":
