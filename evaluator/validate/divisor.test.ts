@@ -36,3 +36,8 @@ test("the literal division check skips references and leaves a non-literal zero 
 test("the literal division check reaches a let inside an untaken if branch", () => {
   expectLiteralDivision("let mut x = 0; if (false) { let z = 1 / 0; x = 1; } else { x = 1; } x");
 });
+
+test("the literal division check reaches a while body that never runs", () => {
+  expectLiteralDivision("let mut x = 0; while (false) { x += 1 / 0; } x");
+  expectLiteralDivision("let mut x = 0; while (false) { let z = 1 / 0; x += 1; } x");
+});
