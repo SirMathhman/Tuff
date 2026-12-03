@@ -1,0 +1,14 @@
+import { expect, test } from "bun:test";
+import { interpretTuffModules } from "../interpreter.ts";
+
+test("this.lib.x does not read a module, since a module is imported rather than declared by the body", () => {
+  const result = interpretTuffModules(["main"], { main: "this.lib.x", lib: "out let x = 100;" });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("invalid-source");
+});
+
+test("this.lib.x does not read a module imported only by an enclosing block", () => {
+  const result = interpretTuffModules(["main"], { main: "{ this.lib.x }", lib: "out let x = 100;" });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("invalid-source");
+});

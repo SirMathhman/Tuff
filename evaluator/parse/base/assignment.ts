@@ -47,7 +47,7 @@ export function valueAndSemicolon<T>(
 function addedTo(nameToken: IdentifierToken, operator: number, operand: Expr): Expr {
   return {
     kind: "chain",
-    first: { kind: "name", name: nameToken.name, position: nameToken.position },
+    first: { kind: "name", name: nameToken.name, position: nameToken.position, scope: "visible" },
     links: [{ op: "+", position: operator, operand }],
   };
 }

@@ -1,5 +1,6 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
+import { visibleScopes } from "../../ast/atoms";
 import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, NameExpr } from "../../ast/ast";
 import { notStorable, storable } from "../base/assignment";
 import { aggregateAssignment, fieldOfNonStruct, immutableField, immutableName, referenceAsPlace, undeclaredName, unknownField } from "../base/collection-errors";
@@ -25,10 +26,11 @@ export function describePlace(expr: Expr): string {
 /**
  * Finds the type of a name read as a place: the type its declaration fixes.
  * @param expr The name.
- * @param scopes The enclosing blocks.
+ * @param outer The enclosing blocks, of which a this read sees only the innermost.
  * @returns Ok with the type, or Err if the name is undeclared or holds a reference.
  */
-function namePlace(expr: NameExpr, scopes: Scopes): Result<Type, TuffError> {
+function namePlace(expr: NameExpr, outer: Scopes): Result<Type, TuffError> {
+  const scopes = visibleScopes(outer, expr.scope);
   if (lookupModule(scopes, expr.name) !== undefined) return moduleAsValue(expr.name, expr.position);
   const binding = lookupStatic(scopes, expr.name);
   if (binding === undefined) return undeclaredName(expr.name, expr.position);
@@ -43,7 +45,7 @@ function namePlace(expr: NameExpr, scopes: Scopes): Result<Type, TuffError> {
  * @returns The module, or undefined if the base is not a name bound to a module.
  */
 function moduleOf(expr: FieldExpr, scopes: Scopes): ModuleBinding | undefined {
-  return expr.base.kind === "name" ? lookupModule(scopes, expr.base.name) : undefined;
+  return expr.base.kind === "name" ? lookupModule(visibleScopes(scopes, expr.base.scope), expr.base.name) : undefined;
 }
 
 /**

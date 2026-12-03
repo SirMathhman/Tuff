@@ -12,6 +12,7 @@ import type {
 } from "../ast/ast.ts";
 import { fits, rangeOf } from "../ast/numeric.ts";
 import { aggregateAsValue, notInBlock, scalarType, undeclaredName } from "./base/collection-errors";
+import { visibleScopes } from "../ast/atoms";
 import { enumTypeAsValue } from "./base/enum-errors";
 import { moduleAsValue } from "./base/module-errors";
 import { arrayAsValue, literalOutOfRange } from "./base/errors";
@@ -47,8 +48,8 @@ function literalType(expr: LiteralExpr): Result<ValueType, TuffError> {
  * @returns Ok with the name's type, or Err if the name is undeclared or holds a reference.
  */
 function nameType(expr: NameExpr, outer: Scopes): Result<ValueType, TuffError> {
-  const scopes = expr.local === true ? outer.slice(-1) : outer;
-  if (expr.local === true && scopes[0]?.has(expr.name) !== true) return notInBlock(expr.name, expr.position);
+  const scopes = visibleScopes(outer, expr.scope);
+  if (expr.scope === "innermost" && scopes[0]?.has(expr.name) !== true) return notInBlock(expr.name, expr.position);
   const struct = lookupDefinition(scopes, expr.name);
   if (struct !== undefined) return aggregateAsValue(struct, expr.position);
   if (lookupEnum(scopes, expr.name) !== undefined) return enumTypeAsValue(expr.name, expr.position);

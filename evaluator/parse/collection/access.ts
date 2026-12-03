@@ -64,7 +64,7 @@ export function startsPlaceAssignment(tokens: Token[], index: number): boolean {
  * @returns Ok with the name, or the chain of reads built on it, or Err describing the failure.
  */
 export function accessChain(cursor: Cursor, token: IdentifierToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
-  const base: NameExpr = { kind: "name", name: token.name, position: token.position };
+  const base: NameExpr = { kind: "name", name: token.name, position: token.position, scope: "visible" };
   cursor.index++;
   return chainFrom(cursor, base, parseExpression);
 }
@@ -120,7 +120,7 @@ export function localChain(cursor: Cursor, token: ThisToken, parseExpression: Pa
     });
   }
   cursor.index += 3;
-  const base: NameExpr = { kind: "name", name: nameToken.name, position: nameToken.position, local: true };
+  const base: NameExpr = { kind: "name", name: nameToken.name, position: nameToken.position, scope: "innermost" };
   return chainFrom(cursor, base, parseExpression);
 }
 
@@ -140,7 +140,7 @@ export function modulePathChain(cursor: Cursor, token: IdentifierToken, parseExp
     if (name?.kind === "identifier") names.push(name.name);
     cursor.index += 2;
   }
-  const base: NameExpr = { kind: "name", name: names.join("/"), position: token.position };
+  const base: NameExpr = { kind: "name", name: names.join("/"), position: token.position, scope: "visible" };
   return chainFrom(cursor, base, parseExpression);
 }
 
