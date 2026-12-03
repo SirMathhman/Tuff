@@ -31,8 +31,13 @@ export interface OverflowError extends SourceError {
   /** Discriminant for values outside the safe integer range. */
   kind: "overflow";
 }
+/** A state that validation should have ruled out, so the interpreter itself is wrong, not the source. */
+export interface InternalError extends SourceError {
+  /** Discriminant for interpreter defects. */
+  kind: "internal";
+}
 /** A structured interpretation failure. */
-export type TuffError = InvalidSourceError | DivisionByZeroError | OverflowError;
+export type TuffError = InvalidSourceError | DivisionByZeroError | OverflowError | InternalError;
 
 /**
  * Wraps a TuffError in a failed Result.
@@ -51,6 +56,16 @@ export function fail(error: TuffError): Err<TuffError> {
  */
 export function invalidSource(position: number, parts: ErrorParts): Err<TuffError> {
   return fail({ kind: "invalid-source", position, ...parts });
+}
+
+/**
+ * Builds an internal failure for a state that validation should have ruled out.
+ * @param position Zero-based source index of the node that reached the state.
+ * @param parts The four parts of the error.
+ * @returns A failed Result describing the interpreter defect.
+ */
+export function internalError(position: number, parts: ErrorParts): Err<TuffError> {
+  return fail({ kind: "internal", position, ...parts });
 }
 
 /**

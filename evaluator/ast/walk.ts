@@ -1,6 +1,32 @@
 import type { Body, Expr, Statement } from "./ast.ts";
 
 /**
+ * Lists the expressions directly inside an expression, in source order. A block contributes none here,
+ * because its contents are statements; expressionInto walks those.
+ * @param expr The expression whose children are listed.
+ * @returns The direct child expressions.
+ */
+export function childExprs(expr: Expr): Expr[] {
+  switch (expr.kind) {
+    case "literal":
+    case "name":
+    case "deref":
+    case "block":
+      return [];
+    case "not":
+      return [expr.operand];
+    case "chain":
+      return [expr.first, ...expr.links.map((link) => link.operand)];
+    case "compare":
+      return [expr.left, expr.right];
+    case "if":
+      return [expr.condition, expr.then, expr.otherwise];
+    case "match":
+      return [expr.scrutinee, ...expr.cases.map((matchCase) => matchCase.body)];
+  }
+}
+
+/**
  * Adds an expression, then every expression nested inside it, to a list in source order.
  * @param expr The expression to add.
  * @param out The list that receives the expressions.
@@ -8,35 +34,11 @@ import type { Body, Expr, Statement } from "./ast.ts";
 function expressionInto(expr: Expr, out: Expr[]): void {
   out.push(expr);
 
-  switch (expr.kind) {
-    case "literal":
-    case "name":
-    case "deref":
-      return;
-    case "not":
-      expressionInto(expr.operand, out);
-      return;
-    case "chain":
-      expressionInto(expr.first, out);
-      for (const link of expr.links) expressionInto(link.operand, out);
-      return;
-    case "compare":
-      expressionInto(expr.left, out);
-      expressionInto(expr.right, out);
-      return;
-    case "block":
-      bodyInto(expr.body, out);
-      return;
-    case "if":
-      expressionInto(expr.condition, out);
-      expressionInto(expr.then, out);
-      expressionInto(expr.otherwise, out);
-      return;
-    case "match":
-      expressionInto(expr.scrutinee, out);
-      for (const matchCase of expr.cases) expressionInto(matchCase.body, out);
-      return;
+  if (expr.kind === "block") {
+    bodyInto(expr.body, out);
+    return;
   }
+  for (const child of childExprs(expr)) expressionInto(child, out);
 }
 
 /**

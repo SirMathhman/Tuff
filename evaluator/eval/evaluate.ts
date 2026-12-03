@@ -1,5 +1,5 @@
 import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
+import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { Body, ChainExpr, Expr, IfExpr, MatchExpr, Scalar, Statement } from "../ast/ast.ts";
 import { type Env, isReference, lookup, type Scope } from "./env.ts";
 import { applyLink, booleanOf, compareScalars } from "./operators.ts";
@@ -7,16 +7,16 @@ import { type RunState } from "./budget.ts";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
 
 /**
- * Reports a name with no binding at evaluation time. The parser checks every name, so this means the AST is inconsistent.
+ * Reports a name with no binding at evaluation time. The validator checks every name, so this means the AST is inconsistent.
  * @param position Zero-based source index of the name.
  * @param name The name that could not be found.
  * @returns A failed Result describing the missing name.
  */
 function missingName(position: number, name: string): Result<never, TuffError> {
-  return invalidSource(position, {
+  return internalError(position, {
     message: `Name "${name}" has no binding when the expression is evaluated.`,
     context: `the name "${name}" at position ${position}`,
-    why: "The parser checks that every name is declared before it is used, so the binding should exist here.",
+    why: "The validator checks that every name is declared before it is used, so the binding should exist here.",
     fix: `Declare "${name}" with let in this block or an enclosing one before using it.`,
   });
 }
@@ -33,7 +33,7 @@ function dereferenceValue(name: string, position: number, env: Env): Result<Scal
   if (binding === undefined) return missingName(position, name);
 
   if (!isReference(binding.value)) {
-    return invalidSource(position, {
+    return internalError(position, {
       message: `Name "${name}" does not hold a reference, so "*" has nothing to read.`,
       context: `the "*" applied to "${name}" at position ${position}`,
       why: "Only a name bound to a reference can be dereferenced.",
@@ -43,7 +43,7 @@ function dereferenceValue(name: string, position: number, env: Env): Result<Scal
   const target = binding.value.target.value;
 
   if (isReference(target)) {
-    return invalidSource(position, {
+    return internalError(position, {
       message: `Name "${name}" refers to a reference, and only a value can be read here.`,
       context: `the "*" applied to "${name}" at position ${position}`,
       why: "A reference points at a value, and a reference to a reference cannot be read as a value.",
@@ -103,10 +103,10 @@ function matchValue(expr: MatchExpr, env: Env, run: RunState): Result<Scalar, Tu
   const chosen = expr.cases.find((c) => c.pattern === "_" || c.pattern === scrutinee.value);
 
   if (chosen === undefined) {
-    return invalidSource(expr.position, {
+    return internalError(expr.position, {
       message: "No case of the match matches the value.",
       context: `the match at position ${expr.position}`,
-      why: "The parser requires a _ case, or both boolean cases, so every value should match; this means the AST is inconsistent.",
+      why: "The validator requires a _ case, or both boolean cases, so every value should match; this means the AST is inconsistent.",
       fix: "Add a case with _ to the match.",
     });
   }
@@ -130,7 +130,7 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
       if (binding === undefined) return missingName(expr.position, expr.name);
 
       if (isReference(binding.value)) {
-        return invalidSource(expr.position, {
+        return internalError(expr.position, {
           message: `Name "${expr.name}" holds a reference, and a reference cannot be used as a value.`,
           context: `the name "${expr.name}" at position ${expr.position}`,
           why: "A reference is an alias, not a value, so it cannot be combined with other values.",
@@ -206,7 +206,7 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
   }
 
   if (!isReference(binding.value)) {
-    return invalidSource(statement.position, {
+    return internalError(statement.position, {
       message: `Name "${statement.name}" does not hold a reference, so "*" has nothing to assign through.`,
       context: `the assignment "*${statement.name} = ..." at position ${statement.position}`,
       why: "Only a name bound to a reference can be assigned through with *.",

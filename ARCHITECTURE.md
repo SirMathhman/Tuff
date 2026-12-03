@@ -26,7 +26,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Body**: zero or more statements followed by one final expression, which gives the body its value. A block expression is a body in braces. The program is a body without braces.
 - **Scope**: the bindings declared by one body. A nested body sees enclosing names and may shadow them. An assignment updates the innermost binding of its name.
-- **AST**: the tree of typed expressions, statements and bodies that parsing produces. Evaluation reads the AST, never tokens.
+- **AST**: the tree of expressions, statements and bodies that parsing produces. Validation computes types over it without changing it, and evaluation reads the AST, never tokens.
 
 ### Operators
 
@@ -40,20 +40,21 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Match**: `match (value) { case pattern => body; ... }`, an expression whose value is the body of the first case whose pattern equals the value, or of the `_` case. The value is a scalar, and only the chosen body is evaluated. A match is never a statement, so `match (...) { ... };` at statement position is an error.
 - **Pattern**: a literal of the value's own type, or `_`, which matches any value.
-- **Coverage**: a match parses only when it has a `_` case, or when a boolean value has both a `true` case and a `false` case. Every case body must produce the same type.
+- **Coverage**: a match is valid only when it has a `_` case, or when a boolean value has both a `true` case and a `false` case. Every case body must produce the same type.
 
 ## Invariants
 
 ### Pipeline
 
-- Source is tokenized, parsed into an AST with every type and name checked, validated, and only then evaluated. Validation and evaluation never see tokens.
-- Validation visits every expression through the one walk in `evaluator/ast/walk.ts`, so a new node kind is added there and nowhere else.
-- Validation rejects a division by the literal `0` on every path, including an untaken `if` branch, an untaken `match` case, a `while` body that never runs, and an unreached block. Only that check runs before evaluation.
+- Source is tokenized, parsed into a syntax-only AST, validated, and only then evaluated. Validation and evaluation never see tokens.
+- The division check and every other pass that visits all expressions go through the one walk in `evaluator/ast/walk.ts`. The semantic checker keeps its own switch over node kinds, so a new kind is added to both.
+- Validation runs two passes before evaluation: the semantic checks in source order, then the literal division check. The literal division check rejects a division by the literal `0` on every path, including an untaken `if` branch, an untaken `match` case, a `while` body that never runs, and an unreached block.
 - Any other division by zero is lazy: it fails only when evaluation reaches it, so an untaken branch never fails for it.
-- Name and reference checks during evaluation are defensive fallbacks. Reaching one means the parser has a bug, not that the user wrote bad source.
+- Name and reference checks during evaluation are defensive fallbacks. Reaching one returns an `internal` error, which means validation has a gap, not that the user wrote bad source.
 
 ### Typing
 
+- Validation computes each expression's type in source order. The parser never assigns a type.
 - A binding's type is the type of its declaration, and it never changes. An assignment, or `*name = ...;`, must supply a value of that type.
 - Arithmetic and ordering take numbers. `&&`, `||` and `!` take booleans. Equality takes two values of the same type.
 - A reference is never a scalar. `*` reads exactly one level, so a reference to a reference cannot be read as a scalar.
@@ -90,13 +91,17 @@ The layers form one acyclic dependency direction, from the bottom up:
 
 - `core/`: `Result`, the structured error union, and its constructors. Imports nothing from the project.
 - `lexer/`: turns source text into tokens. The token types live in `lexer/tokens.ts`, and `tokenize.ts` holds only the scanner. Imports `core/`.
-- `evaluator/ast/`: the node types shared by parsing and evaluation, and `walk.ts`, the one traversal. Imports `lexer/` types only.
-- `evaluator/parse/`: turns tokens into a checked AST, one module per grammar level. Features with several files get a folder, such as `match/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
-- `evaluator/validate/`: checks a parsed AST before evaluation, such as rejecting a literal division by zero. Visits every node on every path. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/eval/`.
-- `evaluator/eval/`: turns an AST into a scalar, with the runtime environment, operators and the loop budget. `control.ts` holds the block, if and while runners and reaches the evaluators only through the `Steps` interface. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/validate/`.
+- `evaluator/ast/`: the node types shared by parsing, validation and evaluation, and `walk.ts`, the one traversal. Imports `lexer/` types only.
+- `evaluator/parse/`: turns tokens into an AST, checking only syntax and the shape rules that choose a node kind, one module per grammar level. Features with several files get a folder, such as `match/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
+- `evaluator/validate/`: checks a parsed AST before evaluation: names, mutability, references, types, match coverage and literal division by zero. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/eval/`.
+- `evaluator/eval/`: turns a validated AST into a scalar, with the runtime environment, operators and the loop budget. `control.ts` holds the block, if and while runners and reaches the evaluators only through the `Steps` interface. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/validate/`.
 - `interpreter.ts`: composes the stages in order: tokenize, parse, validate, evaluate. `index.ts` re-exports it. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
-Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, and `control.ts` receives the evaluators through `Steps`. Files stay under 300 lines, functions under 50, and folders hold at most 10 files and 10 subdirectories.
+Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` receives the evaluators through `Steps`.
+
+### Limits
+
+Files stay under 300 lines, functions under 50, and folders hold at most 10 files and 10 subdirectories. ESLint enforces the line and function limits, and the structure check enforces the folder limits and import cycles.
 
 ### Tests
 
@@ -107,13 +112,11 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Integer literals and arithmetic are exact only within 2^53, because the evaluator uses JavaScript numbers.
 - New layers and import rules must be added to `architecture.test.ts`, or they go unchecked.
 - Expression and block parsing recurse. Nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
-- Block scopes are not popped on failure. Harmless while errors end the run; fix before adding recovery.
 - Aliasing is unchecked: several `&mut` references to one binding may coexist, and a plain assignment changes a value under any live reference.
 - Both operands of `&&` and `||` are always evaluated, which is safe only while expressions have no side effects.
-- Evaluation's defensive checks report a parser bug as a user-facing invalid-source error, which misleads the reader.
 - A block's or if's statement role depends on a token before its closing brace, and for an if on both branches, so a stray `;` silently changes meaning. Each decision rescans matching braces at every statement start. Precompute them once per parse.
-- Static errors (parse errors and literal divisions by zero) win over run-time errors, even when a run-time error comes earlier in the source. A source with both reports only the static one.
-- Validation must visit every node kind, or divisions in that node go unchecked. Division by zero is also checked at run time, so the two checks can disagree if constant folding runs before validation. Keep folding out of the parser.
+- Static errors (parse, semantic and literal division errors) win over run-time errors, even when a run-time error comes earlier in the source.
+- The semantic checker and the division check each visit every node kind, so a new node kind must be handled in both places, or its divisions go unchecked. Division by zero is also checked at run time, so the two checks can disagree if constant folding runs before validation. Keep folding out of the parser.
 
 ## Security Concerns
 
@@ -134,10 +137,11 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Make integer division exact for every safe integer: compute the remainder first, then divide it out, so no rounding happens.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
+- Let the semantic checker take each node's children from `childExprs` in `walk.ts`, so each node kind's children are listed once.
 
 ## Performance
 
 - Parsing: a recursive-descent parser can overflow the stack on deeply nested input. Keep the depth limit until the parser is iterative.
 - Evaluation: one run-wide budget of 1,000,000 loop-body runs stops every while. The scope allocated for each iteration should be profiled before it is optimized.
-- Validation: one linear walk of the AST before evaluation. Keep it to a single pass.
+- Validation: two linear passes over the AST before evaluation, the semantic checks and the division check. Keep each pass linear, and merge them only if a profiler shows the second pass costs time.
 - Startup: Bun starts quickly, so the CLI is unlikely to be a bottleneck. Measure with a profiler before optimizing.
