@@ -60,6 +60,56 @@ export function negatedBoolean(position: number): Result<never, TuffError> {
 }
 
 /**
+ * Reports a plain integer that a declaration's annotation cannot hold, such as 300 under U8.
+ * @param position Zero-based source index of the declaration.
+ * @param value The integer's value.
+ * @param type The annotated type.
+ * @param min The smallest value the type holds.
+ * @param max The largest value the type holds.
+ * @returns A failed Result describing the value.
+ */
+export function annotatedOutOfRange(position: number, value: number, type: NumType, min: number, max: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `The value ${value} is outside the range of ${type}, which holds ${min} to ${max}.`,
+    context: `the declaration at position ${position}`,
+    why: `The declared type ${type} must hold the value of the declaration, from ${min} to ${max}.`,
+    fix: `Write a value from ${min} to ${max}, or declare the name with a wider type.`,
+  });
+}
+
+/**
+ * Reports a reference declared with a type annotation, which a reference cannot have because it is not a value.
+ * @param name The declared name.
+ * @param position Zero-based source index of the annotation's type.
+ * @returns A failed Result describing the declaration.
+ */
+export function annotatedReference(name: string, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `"${name}" is a reference, and a reference cannot have a type annotation.`,
+    context: `the type annotation of "${name}" at position ${position}`,
+    why: "A reference is an alias for another name, so it has no type of its own to annotate.",
+    fix: "Remove the annotation, or annotate a declaration that holds a value.",
+  });
+}
+
+/**
+ * Reports a declaration whose value has a type that the annotation does not hold.
+ * @param name The declared name.
+ * @param annotated The type written after the colon.
+ * @param found The type of the value.
+ * @param position Zero-based source index of the declaration.
+ * @returns A failed Result describing the mismatch.
+ */
+export function annotationMismatch(name: string, annotated: ValueType, found: ValueType, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `"${name}" is declared as ${typeName(annotated)}, but its value is ${typeName(found)}.`,
+    context: `the declaration of "${name}" at position ${position}`,
+    why: "A declaration's value must be of its annotated type, or of a number type whose range the annotated type holds.",
+    fix: `Give the value the type ${typeName(annotated)}, or change the annotation to a type that holds ${typeName(found)}.`,
+  });
+}
+
+/**
  * Reports a literal whose value lies outside its suffix's range.
  * @param position Zero-based source index of the literal.
  * @param value The literal's value.

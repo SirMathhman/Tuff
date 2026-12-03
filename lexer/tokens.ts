@@ -193,6 +193,13 @@ export interface ArrowToken {
   /** Zero-based index of the equals sign. */
   position: number;
 }
+/** The colon that introduces a type annotation on a declaration. */
+export interface ColonToken {
+  /** Discriminant for colon tokens. */
+  kind: "colon";
+  /** Zero-based index of the colon. */
+  position: number;
+}
 /** A lexical token. */
 export type Token =
   | NumberToken
@@ -205,6 +212,7 @@ export type Token =
   | MutToken
   | EqualsToken
   | SemicolonToken
+  | ColonToken
   | AmpersandToken
   | BoolToken
   | CompareToken

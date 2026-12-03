@@ -2,7 +2,7 @@ import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, MatchExpr, NegateExpr, Scalar, Statement } from "../ast/ast.ts";
 import { type Env, isReference, lookup, type Scope, type Value } from "./env.ts";
-import { applyLink, booleanOf, compareScalars, convertTo, negateValue, sameScalar } from "./operators.ts";
+import { applyLink, booleanOf, compareScalars, convertTo, negateValue, sameScalar, annotatedValue } from "./operators.ts";
 import { type RunState } from "./budget.ts";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
 
@@ -229,7 +229,9 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
     }
     const value = evaluateExpr(statement.value, env, run);
     if (!value.ok) return value;
-    scope.set(statement.name, { value: value.value });
+    const declared = annotatedValue(statement, value.value);
+    if (!declared.ok) return declared;
+    scope.set(statement.name, { value: declared.value });
     return { ok: true, value: null };
   }
 

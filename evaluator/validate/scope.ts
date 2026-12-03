@@ -1,10 +1,19 @@
 import type { Result } from "../../core/result.ts";
 import type { TuffError } from "../../core/tuff-error.ts";
-import type { Expr } from "../ast/ast.ts";
+import type { DeclaredType, Expr } from "../ast/ast.ts";
 import type { NumType } from "../ast/numeric.ts";
 
 /** The type of a value: a boolean, or a number type. */
 export type ValueType = "boolean" | NumType;
+
+/**
+ * Gives the value type that a declared type stands for: Bool is boolean, and a number type is itself.
+ * @param type The type written in an annotation.
+ * @returns The matching value type.
+ */
+export function valueTypeOf(type: DeclaredType): ValueType {
+  return type === "Bool" ? "boolean" : type;
+}
 
 /**
  * Names the kind of a value for an error message: boolean, or number for any number type.

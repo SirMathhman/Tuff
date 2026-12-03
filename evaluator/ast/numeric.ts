@@ -3,6 +3,9 @@ import type { NumberToken, NumSuffix } from "../../lexer/tokens.ts";
 /** A number's type: plain Int, or a fixed-width signed or unsigned integer named by its suffix. */
 export type NumType = "Int" | NumSuffix;
 
+/** The name of every number type, as written in source. */
+export const NUM_TYPE_NAMES: readonly NumType[] = ["Int", "U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"];
+
 /** The inclusive bounds of a type. */
 export interface NumRange {
   /** The smallest value the type holds. */
@@ -45,6 +48,15 @@ export function rangeOf(type: NumType): NumRange {
 }
 
 /**
+ * Reports whether a name is a number type.
+ * @param name The name as written in source.
+ * @returns True if the name is one of the number types.
+ */
+export function isNumType(name: string): name is NumType {
+  return (NUM_TYPE_NAMES as readonly string[]).includes(name);
+}
+
+/**
  * Reports whether a value lies within a type's bounds.
  * @param type The type.
  * @param value The value to check.
@@ -79,7 +91,7 @@ export function commonType(a: NumType, b: NumType): NumType | undefined {
  * @param inner The type whose values must fit.
  * @returns True if every value of inner is within outer.
  */
-function contains(outer: NumType, inner: NumType): boolean {
+export function contains(outer: NumType, inner: NumType): boolean {
   const a = rangeOf(outer);
   const b = rangeOf(inner);
   return a.min <= b.min && a.max >= b.max;

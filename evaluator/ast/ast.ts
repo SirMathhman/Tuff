@@ -2,7 +2,18 @@ import type { CompareOp } from "../../lexer/tokens.ts";
 
 export type { CompareOp };
 
-import type { Num } from "./numeric.ts";
+import type { Num, NumType } from "./numeric.ts";
+
+/** A type a declaration may name after its colon: a number type, or Bool for booleans. */
+export type DeclaredType = NumType | "Bool";
+
+/** The type written after the colon of a declaration, and where it was written. */
+export interface TypeAnnotation {
+  /** The type the declaration names. */
+  type: DeclaredType;
+  /** Zero-based source index of the type's name. */
+  position: number;
+}
 
 export type { Num, NumType } from "./numeric.ts";
 
@@ -181,6 +192,8 @@ export interface LetStatement {
   position: number;
   /** Zero-based source index of the declared name. */
   namePosition: number;
+  /** The type written after the name's colon, if any. */
+  annotation?: TypeAnnotation;
 }
 
 /** An assignment to a let mut name. */

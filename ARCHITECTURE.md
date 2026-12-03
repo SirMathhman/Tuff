@@ -19,6 +19,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Number type**: `Int`, the default, or a fixed-width type named by a literal's suffix, as in `100U8`: `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. Each type has an inclusive range. `Int` holds the safe integers. The 64-bit types keep their full ranges, which decide widening and literal checks, but a value beyond the safe integers is an error, so in practice they hold only those.
 - **Widening**: two numbers of different types combine at the narrowest fixed-width type that holds both ranges. `Int` adopts the other operand's type. If no type holds both, the expression is a static error.
 - **Assignment**: an assignment keeps the declared type of its name. An `Int` converts to that type when its value fits, and any other type must match exactly.
+- **Annotation**: `let name : Type = value;` gives the name the written type, which is a number type or `Bool`. A plain integer literal, with any minus signs before it, takes the type and must fit it, or it is a static error. Any other `Int` value converts to the type at run time, and overflow there is a run-time error. Another number type must have a range that the annotated type holds, or it is a static error. `Bool` accepts only booleans. A reference cannot be annotated.
 - **Overflow**: a result, or a conversion, outside its type's range is a run-time error. A literal outside its suffix's range is a static error.
 - **Negation**: `-x` keeps the type of `x`, and it binds tighter than any binary operator.
 
@@ -64,7 +65,8 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - Validation computes each expression's type in source order. The parser never assigns a type.
 - A binding's type is the type of its declaration, and it never changes. An assignment, or `*name = ...;`, must supply a value of that type, or an `Int` that converts to it.
-- Each number's type is decided by validation from its literals and operators. Evaluation computes values in the type it is given and never chooses one.
+- Each number's type is decided by validation from its literals, operators and annotations. Evaluation computes values in the type it is given and never chooses one.
+- The parser checks that the name after a colon is a declared type, so an unknown type name is a syntax error. Validation then checks the annotation against the value.
 - Arithmetic and ordering take numbers. `&&`, `||` and `!` take booleans. Equality takes two values of the same kind.
 - A reference is never a scalar. `*` reads exactly one level, so a reference to a reference cannot be read as a scalar.
 - A match's patterns must have a common type with the scrutinee, and a pattern after `_`, or a repeated literal, is an error.

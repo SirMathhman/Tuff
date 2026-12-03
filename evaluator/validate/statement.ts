@@ -1,8 +1,10 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, Body, Expr, IfStatement, LetStatement, Statement, WhileStatement } from "../ast/ast.ts";
+import type { BlockStatement, Body, Expr, IfStatement, LetStatement, RefExpr, Statement, WhileStatement } from "../ast/ast.ts";
+import { contains, fits, rangeOf } from "../ast/numeric.ts";
 import { checkAssign, checkAssignThrough, referenceTarget } from "./assignment.ts";
-import { kindOf, withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./scope.ts";
+import { annotatedOutOfRange, annotatedReference, annotationMismatch } from "./errors.ts";
+import { kindOf, valueTypeOf, withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./scope.ts";
 
 /**
  * Checks the condition of an `if` or `while`: it must be a boolean.
@@ -35,6 +37,54 @@ export function checkCondition(
 }
 
 /**
+ * Reads the integer that a plain integer expression denotes: an Int literal, with any minus signs written before it.
+ * @param expr The expression.
+ * @returns The integer, or undefined if the expression is not a plain integer.
+ */
+function plainInteger(expr: Expr | RefExpr): number | undefined {
+  if (expr.kind === "negate") {
+    const inner = plainInteger(expr.operand);
+    return inner === undefined ? undefined : 0 - inner;
+  }
+  if (expr.kind !== "literal" || typeof expr.value === "boolean" || expr.value.type !== "Int") return undefined;
+  return expr.value.value;
+}
+
+/**
+ * Finds the type a declared name takes. Without an annotation it is the value's type. With one, a plain integer takes the
+ * annotated type, and otherwise the value's type must be the annotated type, or a number type whose range the annotated
+ * type holds.
+ * @param statement The let statement.
+ * @param found The type of the declared value.
+ * @returns Ok with the name's type, or Err if the value does not fit the annotation.
+ */
+function declaredType(statement: LetStatement, found: ValueType): Result<ValueType, TuffError> {
+  if (statement.annotation === undefined) return { ok: true, value: found };
+  const annotated = valueTypeOf(statement.annotation.type);
+  const plain = plainInteger(statement.value);
+
+  if (plain !== undefined && annotated !== "boolean" && !fits(annotated, plain)) {
+    const range = rangeOf(annotated);
+    return annotatedOutOfRange(statement.position, plain, annotated, range.min, range.max);
+  }
+  if (accepts(annotated, found)) return { ok: true, value: annotated };
+  return annotationMismatch(statement.name, annotated, found, statement.position);
+}
+
+/**
+ * Reports whether a value of one type may be declared with an annotated type, before any run-time conversion. The types
+ * must be equal, or both numbers with the annotated range holding the value's range; an Int adopts any number type.
+ * @param annotated The annotated type.
+ * @param found The type of the value.
+ * @returns True if the declaration is allowed.
+ */
+function accepts(annotated: ValueType, found: ValueType): boolean {
+  if (annotated === found) return true;
+  if (annotated === "boolean" || found === "boolean") return false;
+  return found === "Int" || contains(annotated, found);
+}
+
+/**
  * Checks a let declaration: its name must be new in the block, and its value must check.
  * @param statement The let statement.
  * @param scope The block that receives the name.
@@ -53,6 +103,7 @@ function checkLet(statement: LetStatement, scope: StaticScope, scopes: Scopes, c
   }
 
   if (statement.value.kind === "ref") {
+    if (statement.annotation !== undefined) return annotatedReference(statement.name, statement.annotation.position);
     const target = referenceTarget(statement.value, scopes);
     if (!target.ok) return target;
     scope.set(statement.name, {
@@ -66,7 +117,9 @@ function checkLet(statement: LetStatement, scope: StaticScope, scopes: Scopes, c
 
   const value = check(statement.value, scopes);
   if (!value.ok) return value;
-  scope.set(statement.name, { kind: "scalar", mutable: statement.mutable, type: value.value });
+  const type = declaredType(statement, value.value);
+  if (!type.ok) return type;
+  scope.set(statement.name, { kind: "scalar", mutable: statement.mutable, type: type.value });
   return { ok: true, value: null };
 }
 

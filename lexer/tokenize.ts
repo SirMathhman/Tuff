@@ -141,6 +141,7 @@ function singleCharToken(c: string, position: number): Token | undefined {
   if (c === "!") return { kind: "not", position };
   if (c === "=") return { kind: "equals", position };
   if (c === ";") return { kind: "semicolon", position };
+  if (c === ":") return { kind: "colon", position };
   if (c === "&") return { kind: "ampersand", position };
   return undefined;
 }

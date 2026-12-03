@@ -26,6 +26,42 @@ test("interpretTuff rejects two number types that no type holds together", () =>
   expect(interpretTuff("1U64 + 1I64")).toMatchObject({ ok: false, error: { kind: "invalid-source", position: 5 } });
 });
 
+test("interpretTuff gives an annotated let its declared type", () => {
+  expect(interpretTuff("let x : U8 = 100U8; x")).toEqual({ ok: true, value: 100 });
+});
+
+test("interpretTuff gives a plain integer the annotated type", () => {
+  expect(interpretTuff("let x : U8 = 100; x + 255")).toMatchObject({ ok: false, error: { kind: "overflow" } });
+  expect(interpretTuff("let x : I8 = -128; x")).toEqual({ ok: true, value: -128 });
+});
+
+test("interpretTuff rejects a plain integer outside the annotated type's range", () => {
+  expect(interpretTuff("let x : U8 = 300; x")).toMatchObject({ ok: false, error: { kind: "invalid-source", position: 0 } });
+});
+
+test("interpretTuff converts a non-literal Int to the annotated type at run time", () => {
+  expect(interpretTuff("let x : U8 = 1 - 1 + 255; x")).toEqual({ ok: true, value: 255 });
+  expect(interpretTuff("let x : U8 = 1 - 1 + 256; x")).toMatchObject({ ok: false, error: { kind: "overflow" } });
+});
+
+test("interpretTuff widens a value into a wider annotated type", () => {
+  expect(interpretTuff("let x : U16 = 100U8; x")).toEqual({ ok: true, value: 100 });
+});
+
+test("interpretTuff rejects a value whose type the annotation does not hold", () => {
+  expect(interpretTuff("let x : U8 = 1I8; x")).toMatchObject({ ok: false, error: { kind: "invalid-source", position: 0 } });
+  expect(interpretTuff("let x : U8 = true; x")).toMatchObject({ ok: false, error: { kind: "invalid-source", position: 0 } });
+});
+
+test("interpretTuff gives a Bool annotation to a boolean value", () => {
+  expect(interpretTuff("let b : Bool = true; b")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("let b : Bool = 1; b")).toMatchObject({ ok: false, error: { kind: "invalid-source" } });
+});
+
+test("interpretTuff rejects an annotation that is not a type", () => {
+  expect(interpretTuff("let x : Foo = 1; x")).toMatchObject({ ok: false, error: { kind: "invalid-source", position: 8 } });
+});
+
 test("interpretTuff rejects a negative literal outside the range of an unsigned type", () => {
   expect(interpretTuff("-100U8")).toMatchObject({ ok: false, error: { kind: "invalid-source", position: 1 } });
 });

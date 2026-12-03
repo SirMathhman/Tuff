@@ -76,6 +76,8 @@ export function describeFound(token: Token | undefined): string {
       return 'the "+="';
     case "semicolon":
       return 'the ";"';
+    case "colon":
+      return 'the ":"';
     case "ampersand":
       return 'the "&"';
     case "not":

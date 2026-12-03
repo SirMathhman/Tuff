@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { divisionByZero, internalError, invalidSource, outOfRange, overflow, type TuffError } from "../../core/tuff-error.ts";
-import type { CompareOp, Link, Scalar } from "../ast/ast.ts";
+import type { CompareOp, LetStatement, Link, Scalar } from "../ast/ast.ts";
 import { commonType, fits, rangeOf, type Num, type NumType } from "../ast/numeric.ts";
 
 /**
@@ -193,3 +193,16 @@ export function sameScalar(left: Scalar, right: Scalar): boolean {
   if (commonType(left.type, right.type) === undefined) return false;
   return left.value === right.value;
 }
+
+/**
+ * Converts a declared value to the number type its annotation names, so a plain integer takes that type.
+ * @param statement The let statement.
+ * @param value The value being declared.
+ * @returns Ok with the value to bind, or Err if it is outside the annotated type's range.
+ */
+export function annotatedValue(statement: LetStatement, value: Scalar): Result<Scalar, TuffError> {
+  const annotation = statement.annotation;
+  if (annotation === undefined || typeof value === "boolean" || annotation.type === "Bool") return { ok: true, value };
+  return convertTo(value, annotation.type, statement.position);
+}
+
