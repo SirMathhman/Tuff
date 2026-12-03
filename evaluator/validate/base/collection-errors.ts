@@ -1,6 +1,7 @@
 import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import { arrayAsValue } from "./errors";
+import { missingModule } from "./module-errors";
 import { isArrayType, isStructType, kindOf, typeName, type ArrayType, type StructType, type Type, type ValueType } from "./scope";
 
 /**
@@ -25,6 +26,7 @@ export function alreadyDeclared(name: string, position: number): Result<never, T
  * @returns A failed Result describing the undeclared name.
  */
 export function undeclaredName(name: string, position: number): Result<never, TuffError> {
+  if (name.includes("/")) return missingModule(name, position);
   return invalidSource(position, {
     message: `Name "${name}" is not declared.`,
     context: `the name "${name}" at position ${position}`,

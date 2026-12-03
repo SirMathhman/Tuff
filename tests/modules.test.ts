@@ -80,3 +80,20 @@ test("interpretTuffModules rejects a module that reads itself as a cycle", () =>
 test("interpretTuffModules reads an export of a nested module with module::path.name", () => {
   expect(interpretTuffModules(["main", "foo"], { "main/foo": "lib::bar.x", "lib/bar": "out let x = 100;" })).toEqual({ ok: true, value: 100 });
 });
+
+test("interpretTuffModules names a missing nested module by its path, not its key", () => {
+  const result = interpretTuffModules(["main"], { main: "lib::bar.x" });
+  expect(result.ok).toBe(false);
+
+  if (!result.ok) {
+    expect(result.error.kind).toBe("module");
+    expect(result.error.context).toContain("lib::bar");
+    expect(result.error.context).not.toContain("lib/bar");
+  }
+});
+
+test("interpretTuffModules writes no slash in an error about a path that is not a module", () => {
+  const result = interpretTuffModules(["main"], { main: "enum Color { Red } Color::Red.x" });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(JSON.stringify(result.error)).not.toContain("/");
+});

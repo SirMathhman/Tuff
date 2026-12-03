@@ -81,7 +81,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Module**: a named Tuff source, held by the caller in a map from key to source. A module's key is its path, its names joined with `/`. A name contains no `/`, so each path has exactly one key.
 - **Entry**: a list of one or more names. The first names a top-level module, and each further name names a module nested in the one before. Interpretation starts at that module, and runs only the modules that it reads.
-- **Empty entry**: an empty list names no module, and so does a path whose key the map does not hold. Both are `module` errors.
+- **Empty entry**: an empty list names no module, and so does a path whose key the map does not hold. A read of such a key is also a `module` error, and it spells the path as `lib::bar`, never as the key `lib/bar`.
 - **Export**: `out let name = value;` at the top level of a module makes a number, boolean or enum value readable from other modules. `out` must come directly before `let`, so a nested declaration cannot be exported.
 - **Module read**: `name.field` reads the export `field` of the module keyed `name`, and `outer::inner.field` reads the export of the nested module keyed `outer/inner`. A module runs once, after the modules it reads. Only a read that resolves to a module in scope loads that module, so a struct or let of the same name shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
 
@@ -142,7 +142,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic or a conversion that leaves its type's range returns `Err` with kind `overflow`, and no value is ever rounded to fit.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
-- Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors. An error inside a module names that module in its context, as well as the position.
+- Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors. A read of a missing module, such as `lib::bar.x`, is one of these. An error inside a module names that module in its context, as well as the position.
 
 ### Boundaries
 
@@ -200,7 +200,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Static errors win over run-time errors, even when a run-time error comes earlier in the source.
 - The semantic checker and the division check each visit every node kind, so a new kind must be handled in both or its divisions go unchecked. Keep constant folding out of the parser.
 - A struct literal is recognized only when a field name follows the brace, so an empty struct cannot be built, and the error reported for `Name {}` is misleading.
-- An error inside an imported module gives a position in that module's source and does not name the module. A name followed by a dot loads the module of that name even when a local declaration shadows it.
+- An error's position inside an imported module refers to that module's source, and the module is named in the context only. A `::` path followed by a dot is always read as a module, since no local declaration can hide it. A variant such as `Color::Red` followed by a dot is reported as a missing module, `Color::Red`.
 
 ## Security Concerns
 
@@ -221,6 +221,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
 - Move the shared `sharedEnum` helper from `validate/types/operator.ts` into `validate/base/`, where `match.ts` and the operator checks can both import it.
 - Export structs, enums, arrays and functions from a module.
+- Carry a module path in the AST as a list of segments, not as one name joined with `/`, so messages print `lib::bar` and the validator never sees a synthetic name.
 
 ### Functions
 
