@@ -41,3 +41,19 @@ test("an array alias may not be the element type of an array", () => {
     expect(result.error.message).toContain("cannot be the element type");
   }
 });
+
+test("an alias of an enum names the enum in a match pattern", () => {
+  expect(interpretTuff("enum Color { Red, Blue } type C = Color; match (Color::Blue) { case C::Red => 1; case C::Blue => 2; }")).toEqual({ ok: true, value: 2 });
+});
+
+test("an alias of a number type gives a struct field its type", () => {
+  expect(interpretTuff("type N = I32; struct P { x : N } let p : P = P { x : 1 }; p.x")).toEqual({ ok: true, value: 1 });
+});
+
+test("a struct declared in an inner block hides an alias of the same name", () => {
+  expect(interpretTuff("type T = I32; { struct T { x : I32 } let p : T = T { x : 1 }; p.x }")).toEqual({ ok: true, value: 1 });
+});
+
+test("a let declared in an inner block hides an alias of the same name", () => {
+  expect(interpretTuff("type T = I32; { let T = 3; T }")).toEqual({ ok: true, value: 3 });
+});

@@ -2,12 +2,15 @@ import { type Result } from "../../core/result.ts";
 import { type TuffError } from "../../core/tuff-error.ts";
 import type { TypeAnnotation } from "../ast/annotation.ts";
 import type { Body, Expr, FunctionDeclaration, LetStatement, Statement } from "../ast/ast.ts";
-import type { FunctionParam } from "../ast/atoms.ts";
+import { isVariantValue, type FunctionParam } from "../ast/atoms.ts";
 import { childExprs } from "../ast/walk.ts";
 import { aliasConflict, arrayAliasAsElement } from "./errors.ts";
 
-/** The aliases of each enclosing block, outermost first, each mapped to the type it stands for. */
-type Scopes = Map<string, TypeAnnotation>[];
+/**
+ * The names bound in each enclosing block, outermost first. An alias maps to the type it stands for; any other name binding maps to
+ * undefined, which hides an alias of the same name in outer blocks.
+ */
+type Scopes = Map<string, TypeAnnotation | undefined>[];
 
 /** Something with an optional type annotation, which an alias use may sit in. */
 interface Annotated {
@@ -33,12 +36,11 @@ function each<T>(items: T[], visit: (item: T) => Result<null, TuffError>): Resul
  * Finds the alias a name stands for in the innermost block that declares it.
  * @param scopes The enclosing blocks, outermost first.
  * @param name The name to look up.
- * @returns The type the alias stands for, or undefined if no enclosing block declares the name as an alias.
+ * @returns The type the alias stands for, or undefined if the innermost block that binds the name does not bind an alias.
  */
 function lookupAlias(scopes: Scopes, name: string): TypeAnnotation | undefined {
   for (const scope of [...scopes].reverse()) {
-    const found = scope.get(name);
-    if (found !== undefined) return found;
+    if (scope.has(name)) return scope.get(name);
   }
   return undefined;
 }
@@ -107,6 +109,13 @@ function resolveOwnNames(expr: Expr, scopes: Scopes): Result<null, TuffError> {
       expr.target = type.value;
       return { ok: true, value: null };
     }
+    case "match":
+      for (const matchCase of expr.cases) {
+        if (matchCase.pattern !== "_" && isVariantValue(matchCase.pattern)) {
+          matchCase.pattern.enum = aliasedName(matchCase.pattern.enum, scopes);
+        }
+      }
+      return { ok: true, value: null };
     default:
       return { ok: true, value: null };
   }
@@ -171,7 +180,7 @@ function checkAliasNames(statements: Statement[]): Result<null, TuffError> {
  * @param scopes The enclosing blocks and the block itself, outermost first.
  * @returns Ok if every alias target resolves, or Err describing the failure.
  */
-function declareAliases(statements: Statement[], scope: Map<string, TypeAnnotation>, scopes: Scopes): Result<null, TuffError> {
+function declareAliases(statements: Statement[], scope: Map<string, TypeAnnotation | undefined>, scopes: Scopes): Result<null, TuffError> {
   for (const statement of statements) {
     if (statement.kind !== "typeAlias") continue;
     const target = resolvedType(statement.target, scopes);
@@ -259,10 +268,15 @@ function resolveStatement(statement: Statement, scopes: Scopes): Result<null, Tu
  * @returns Ok if every alias use is resolved, or Err describing the failure.
  */
 function resolveBlock(statements: Statement[], result: Expr | undefined, scopes: Scopes): Result<null, TuffError> {
-  const scope = new Map<string, TypeAnnotation>();
+  const scope = new Map<string, TypeAnnotation | undefined>();
   const inner: Scopes = [...scopes, scope];
   const checked = checkAliasNames(statements);
   if (!checked.ok) return checked;
+
+  for (const statement of statements) {
+    const name = boundName(statement);
+    if (name !== undefined && statement.kind !== "typeAlias") scope.set(name, undefined);
+  }
   const declared = declareAliases(statements, scope, inner);
   if (!declared.ok) return declared;
   const resolved = each(statements, (statement) => resolveStatement(statement, inner));

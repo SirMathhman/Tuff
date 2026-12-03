@@ -89,7 +89,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Type aliases
 
 - **Alias**: `type Name = Type;` gives a declared type a second name, and the target may be any declared type, including an array type. The alias is the same type as its target, so `x is Name` behaves like `x is Target`.
-- **Scope**: an alias is visible in the block that declares it and the blocks inside it. It shares that block's namespace with lets, structs, enums and functions, so a second declaration of the name there is an error.
+- **Scope**: an alias is visible in the block that declares it and the blocks inside it. It shares that block's namespace with lets, structs, enums and functions, so a second declaration of the name there is an error. A declaration of the same name in an inner block, such as a struct, let, enum or function, hides the alias inside that block, so the alias is never applied to a name the inner block binds.
 
 ## Invariants
 
