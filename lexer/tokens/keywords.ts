@@ -95,3 +95,11 @@ export interface IsToken {
   /** Zero-based index where the keyword starts. */
   position: number;
 }
+
+/** The keyword that starts a type alias declaration, as in type Foo = I32;. */
+export interface TypeToken {
+  /** Discriminant for type tokens. */
+  kind: "type";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}

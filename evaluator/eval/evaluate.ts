@@ -209,7 +209,7 @@ export function execute(statement: Statement, env: Env, scope: Scope, run: RunSt
     scope.set(statement.name, { value: { kind: "definition", name: statement.name, fields: statement.fields } });
     return { ok: true, value: null };
   }
-  if (statement.kind === "enum") return { ok: true, value: null };
+  if (statement.kind === "enum" || statement.kind === "typeAlias") return { ok: true, value: null };
 
   if (statement.kind === "let") return declare(statement, env, scope, run);
 

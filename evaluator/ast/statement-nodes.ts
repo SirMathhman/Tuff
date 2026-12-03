@@ -111,6 +111,20 @@ export interface WhileNode<E, B> {
   position: number;
 }
 
+/** A type alias, `type Name = Type;`, which gives a declared type a second name in its block. */
+export interface TypeAliasNode {
+  /** Discriminant for type aliases. */
+  kind: "typeAlias";
+  /** The alias's name. */
+  name: string;
+  /** The type the name stands for, which later passes replace at each use. */
+  target: TypeAnnotation;
+  /** Zero-based source index of the type keyword. */
+  position: number;
+  /** Zero-based source index of the alias's name. */
+  namePosition: number;
+}
+
 /** Statements followed by the final expression that gives the body its value. */
 export interface BodyNode<E, S> {
   /** The statements, in source order. */

@@ -75,6 +75,7 @@ function statementInto(statement: Statement, out: Expr[]): void {
       return;
     case "struct":
     case "enum":
+    case "typeAlias":
       return;
     case "fn":
       expressionInto(statement.body, out);

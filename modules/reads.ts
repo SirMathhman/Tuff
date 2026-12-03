@@ -52,6 +52,8 @@ function statementReads(statement: Statement, scope: Set<string>, modules: Recor
     case "enum":
       scope.add(statement.name);
       return;
+    case "typeAlias":
+      return;
 
     case "fn": {
       scope.add(statement.name);

@@ -1,3 +1,4 @@
+import { resolveAliases } from "./evaluator/alias/resolve.ts";
 import { exitCodeOf } from "./evaluator/eval/enum.ts";
 import { evaluateProgram } from "./evaluator/eval/evaluate.ts";
 import { parseProgram } from "./evaluator/parse/program.ts";
@@ -18,6 +19,8 @@ export function interpretTuff(tuffSource: string): Result<number, TuffError> {
   if (!tokens.ok) return tokens;
   const program = parseProgram(tokens.value, tuffSource.length);
   if (!program.ok) return program;
+  const resolved = resolveAliases(program.value);
+  if (!resolved.ok) return resolved;
   const valid = validateProgram(program.value);
   if (!valid.ok) return valid;
   return evaluateProgram(program.value);

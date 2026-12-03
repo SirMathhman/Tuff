@@ -3,6 +3,7 @@ import { fail, type TuffError } from "../core/tuff-error.ts";
 import type { Operand } from "../evaluator/ast/ast.ts";
 import { evaluateModule, type ModuleRun } from "../evaluator/eval/module.ts";
 import { type Scope } from "../evaluator/eval/runtime/env.ts";
+import { resolveAliases } from "../evaluator/alias/resolve.ts";
 import { parseModule } from "../evaluator/parse/program.ts";
 import { type StaticScope, type ValueType } from "../evaluator/validate/base/scope.ts";
 import { validateModule } from "../evaluator/validate/program.ts";
@@ -68,6 +69,8 @@ export function loadModule(name: string, modules: Record<string, string>, path: 
   if (!tokens.ok) return inModule(name, tokens);
   const body = parseModule(tokens.value, source.length);
   if (!body.ok) return inModule(name, body);
+  const resolved = resolveAliases(body.value);
+  if (!resolved.ok) return inModule(name, resolved);
 
   const chain = [...path, name];
   const imports: StaticScope = new Map();

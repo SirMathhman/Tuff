@@ -86,12 +86,18 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Export**: `out let name = value;` at the top level of a module makes a number, boolean or enum value readable from other modules. `out` must come directly before `let`, so a nested declaration cannot be exported.
 - **Module read**: `name.field` reads the export `field` of the module keyed `name`, and `outer::inner.field` reads the export of the nested module keyed `outer/inner`. A module runs once, after the modules it reads. Only a read that resolves to a module in scope loads that module, so a struct or let of the same name shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
 
+### Type aliases
+
+- **Alias**: `type Name = Type;` gives a declared type a second name, and the target may be any declared type, including an array type. The alias is the same type as its target, so `x is Name` behaves like `x is Target`.
+- **Scope**: an alias is visible in the block that declares it and the blocks inside it. It shares that block's namespace with lets, structs, enums and functions, so a second declaration of the name there is an error.
+
 ## Invariants
 
 ### Pipeline
 
 - Source is tokenized, parsed into a syntax-only AST, validated, and only then evaluated. Validation and evaluation never see tokens.
 - A module's reads are collected from its AST after parsing and before validation. No loader scans tokens to find them.
+- Type aliases are resolved in place right after parsing, before validation, so the later passes see only declared type names.
 - The division check and every other pass that visits all expressions go through the one walk in `evaluator/ast/walk.ts`. The semantic checker keeps its own switch over node kinds, so a new kind is added to both.
 - Validation runs two passes before evaluation: the semantic checks in source order, then the literal division check. The literal division check rejects a division by the literal `0` on every path, including an untaken `if` branch, an untaken `match` case, a `while` body that never runs, and an unreached block.
 - Any other division by zero is lazy: it fails only when evaluation reaches it, so an untaken branch never fails for it.
@@ -173,6 +179,10 @@ Declarations parse in `parse/collection/enum.ts`. Validation sits in `validate/c
 ### Modules
 
 Module runs sit in `eval/module.ts`, which gives the exports their values. Module validation sits in `validate/program.ts`, with its errors in `validate/base/module-errors.ts`. The loader that runs modules in dependency order, reading their imports from the AST, is in `modules/load.ts`.
+
+### Type aliases
+
+Declarations parse in `parse/collection/alias.ts`. The resolution pass sits in `evaluator/alias/resolve.ts`, with its errors in `evaluator/alias/errors.ts`, and runs on each program and module after parsing. It replaces each annotation, struct literal name, variant's enum name and `is` target that names an alias, so validation and evaluation never see an alias name.
 
 ### Syntax tree
 

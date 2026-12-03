@@ -35,7 +35,7 @@ function referenceMarker(cursor: Cursor): "shared" | "mutable" | undefined {
  * @param cursor The read position, after any reference marker.
  * @returns Ok with the annotation, or Err if the type written is malformed.
  */
-function valueType(cursor: Cursor): Result<TypeAnnotation, TuffError> {
+export function valueType(cursor: Cursor): Result<TypeAnnotation, TuffError> {
   if (cursor.tokens[cursor.index]?.kind === "bracket") return arrayAnnotation(cursor);
 
   const typeToken = cursor.tokens[cursor.index];

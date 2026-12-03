@@ -9,6 +9,7 @@ import type {
     FunctionNode,
     IfStatementNode,
     LetNode,
+    TypeAliasNode,
     WhileNode,
 } from "./statement-nodes.ts";
 
@@ -88,6 +89,8 @@ export type BlockStatement = BlockStatementNode<Statement>;
 export type IfStatement = IfStatementNode<Expr, BlockStatement>;
 /** A while loop. */
 export type WhileStatement = WhileNode<Expr, BlockStatement>;
+/** A type alias, `type Name = Type;`. */
+export type TypeAliasStatement = TypeAliasNode;
 
 /** One statement of a body. */
 export type Statement =
@@ -100,7 +103,8 @@ export type Statement =
   | FunctionDeclaration
   | BlockStatement
   | IfStatement
-  | WhileStatement;
+  | WhileStatement
+  | TypeAliasStatement;
 
 /** Statements followed by the final expression that gives the body its value. */
 export type Body = BodyNode<Expr, Statement>;

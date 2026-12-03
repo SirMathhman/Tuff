@@ -6,6 +6,7 @@ import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression
 import { nestingError } from "../base/errors";
 import { reference } from "../base/reference";
 import { placeAssignment, startsPlaceAssignment } from "../collection/access";
+import { typeAliasDeclaration } from "../collection/alias";
 import { enumDeclaration } from "../collection/enum";
 import { structDeclaration } from "../collection/struct";
 import { ifShape, startsBlockStatement } from "../lookahead/shape";
@@ -109,7 +110,7 @@ export function startsStatement(cursor: Cursor): boolean {
   if (token?.kind === "identifier") {
     return next?.kind === "equals" || next?.kind === "compoundAssign" || startsPlaceAssignment(cursor.tokens, cursor.index);
   }
-  if (token?.kind === "struct" || token?.kind === "fn" || token?.kind === "enum") return true;
+  if (token?.kind === "struct" || token?.kind === "fn" || token?.kind === "enum" || token?.kind === "type") return true;
 
   if (token?.kind === "op" && token.op === "*" && next?.kind === "identifier") {
     return cursor.tokens[cursor.index + 2]?.kind === "equals";
@@ -136,6 +137,7 @@ export function statement(cursor: Cursor, parseExpression: ParseExpression): Res
   }
   if (token?.kind === "struct") return structDeclaration(cursor);
   if (token?.kind === "enum") return enumDeclaration(cursor);
+  if (token?.kind === "type") return typeAliasDeclaration(cursor);
   if (token?.kind === "fn") return functionDeclaration(cursor, parseExpression);
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);

@@ -121,6 +121,8 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
       return checkStructDeclaration(statement, scope, scopes);
     case "enum":
       return checkEnumDeclaration(statement, scope);
+    case "typeAlias":
+      return { ok: true, value: null };
     case "fn":
       return checkFunctionDeclaration(statement, scope, scopes, check);
     case "block":

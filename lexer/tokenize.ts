@@ -109,6 +109,7 @@ function scanWord(source: string, start: number): Scan {
     : name === "enum" ? { kind: "enum", position: start }
     : name === "out" ? { kind: "out", position: start }
     : name === "is" ? { kind: "is", position: start }
+    : name === "type" ? { kind: "type", position: start }
     : name === "true" || name === "false" ? { kind: "bool", value: name === "true", position: start }
     : { kind: "identifier", name, position: start };
   return { token, next: i };
