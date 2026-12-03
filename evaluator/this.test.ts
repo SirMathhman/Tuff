@@ -83,3 +83,13 @@ test("a record cannot be used as a single value", () => {
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.kind).toBe("invalid-source");
 });
+
+test("a field read on a call's result names the call in its error, not a hidden name", () => {
+  const result = interpretTuff("fn g(x : I32) : I32 => x + 1; g(g(1)).x");
+  expect(result.ok).toBe(false);
+
+  if (!result.ok) {
+    expect(result.error.message).toContain('"g()"');
+    expect(result.error.message).not.toContain("#call");
+  }
+});

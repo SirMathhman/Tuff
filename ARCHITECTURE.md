@@ -152,6 +152,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
 - Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors. A read of a missing module, such as `lib::bar.x`, is one of these. An error inside a module names that module in its context, as well as the position.
+- Errors never show a hidden name such as `#call`; they name the source expression instead.
 
 ### Boundaries
 
@@ -168,7 +169,7 @@ The layers form one acyclic dependency direction, bottom up:
 - `evaluator/ast/`: node types, declared types in `annotation.ts`, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
 - `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
-- `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
+- `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `operations.ts` holds the operator and conditional expressions; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
 - `modules/`: loads an entry and the modules it reads, once each, in dependency order, and rejects cycles. Imports `evaluator/`, `lexer/` and `core/`.
 - `interpreter.ts`: composes the phases and exposes `interpretTuff` and `interpretTuffModules`. A future `cli/` maps results to exit codes.
 

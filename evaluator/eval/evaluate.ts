@@ -1,7 +1,8 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, LetStatement, MatchExpr, NegateExpr, NotExpr, Operand, Statement } from "../ast/ast.ts";
+import type { Body, Expr, LetStatement, Operand, Statement } from "../ast/ast.ts";
 import { type RunState } from "./budget.ts";
+import { chainValue, conditionalValue, matchValue, comparedValue, negatedValue, notValue } from "./operations.ts";
 import { structAsScalar } from "./collection/aggregate";
 import { arrayAsScalar, elementRead } from "./collection/array";
 import { assignPlace, fieldRead } from "./collection/place";
@@ -11,96 +12,7 @@ import { isValue } from "./is.ts";
 import { exitCodeOf, variantOf } from "./enum.ts";
 import { callScalar, storedValue, type Evaluators } from "./function.ts";
 import { isReference, lookup, type Env, type Evaluate, type Scope } from "./runtime/env";
-import { applyLink, booleanOf, compareScalars, negateValue, sameScalar } from "./runtime/operators";
 import { conformed, dereferenceValue, missingName, nameValue } from "./store.ts";
-
-/**
- * Evaluates a chain of operands joined by operators of one level, left to right.
- * @param expr The chain: a first operand and the links that follow it.
- * @param env The blocks being evaluated.
- * @param run The loop budget shared by the run.
- * @returns Ok with the folded value, or Err describing the failure.
- */
-function chainValue(expr: ChainExpr, env: Env, run: RunState): Result<Operand, TuffError> {
-  const first = evaluateExpr(expr.first, env, run);
-  if (!first.ok) return first;
-  let value = first.value;
-
-  for (const link of expr.links) {
-    const right = evaluateExpr(link.operand, env, run);
-    if (!right.ok) return right;
-    const next = applyLink(value, right.value, link);
-    if (!next.ok) return next;
-    value = next.value;
-  }
-  return { ok: true, value };
-}
-
-/**
- * Evaluates a conditional: its condition, then only the branch the condition selects.
- * @param expr The conditional.
- * @param env The blocks being evaluated.
- * @param run The loop budget shared by the run.
- * @returns Ok with the selected branch's value, or Err describing the failure.
- */
-function conditionalValue(expr: IfExpr, env: Env, run: RunState): Result<Operand, TuffError> {
-  const condition = evaluateExpr(expr.condition, env, run);
-  if (!condition.ok) return condition;
-  const selected = booleanOf(condition.value, expr.position, "if");
-  if (!selected.ok) return selected;
-  return evaluateExpr(selected.value ? expr.then : expr.otherwise, env, run);
-}
-
-/**
- * Evaluates a match: its scrutinee, then only the body of the first case whose pattern matches.
- * @param expr The match expression.
- * @param env The blocks being evaluated.
- * @param run The loop budget shared by the run.
- * @returns Ok with the chosen body's value, or Err describing the failure.
- */
-function matchValue(expr: MatchExpr, env: Env, run: RunState): Result<Operand, TuffError> {
-  const scrutinee = evaluateExpr(expr.scrutinee, env, run);
-  if (!scrutinee.ok) return scrutinee;
-  const chosen = expr.cases.find((c) => c.pattern === "_" || sameScalar(c.pattern, scrutinee.value));
-
-  if (chosen === undefined) {
-    return internalError(expr.position, {
-      message: "No case of the match matches the value.",
-      context: `the match at position ${expr.position}`,
-      why: "The validator requires a _ case, or both boolean cases, so every value should match; this means the AST is inconsistent.",
-      fix: "Add a case with _ to the match.",
-    });
-  }
-  return evaluateExpr(chosen.body, env, run);
-}
-
-/**
- * Evaluates a comparison: both operands, then the comparison itself.
- * @param expr The comparison.
- * @param env The blocks being evaluated, outermost first.
- * @param run The loop budget shared by the run.
- * @returns Ok with the boolean, or Err describing the failure.
- */
-function comparedValue(expr: CompareExpr, env: Env, run: RunState): Result<Operand, TuffError> {
-  const left = evaluateExpr(expr.left, env, run);
-  if (!left.ok) return left;
-  const right = evaluateExpr(expr.right, env, run);
-  if (!right.ok) return right;
-  return compareScalars(left.value, right.value, expr.op, expr.position);
-}
-
-/**
- * Evaluates a negation of a number, which keeps the operand's type.
- * @param expr The negation.
- * @param env The blocks being evaluated, outermost first.
- * @param run The loop budget shared by the run.
- * @returns Ok with the negated value, or Err if it is outside the operand's range.
- */
-function negatedValue(expr: NegateExpr, env: Env, run: RunState): Result<Operand, TuffError> {
-  const inner = evaluateExpr(expr.operand, env, run);
-  if (!inner.ok) return inner;
-  return negateValue(inner.value, expr.position);
-}
 
 /**
  * Evaluates one expression. A conditional evaluates only the branch that its condition selects.
@@ -132,42 +44,27 @@ export function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operan
       return dereferenceValue(expr.name, expr.position, env);
 
     case "negate":
-      return negatedValue(expr, env, run);
+      return negatedValue(expr, evaluatorOf(env, run));
 
     case "not":
-      return notValue(expr, env, run);
+      return notValue(expr, evaluatorOf(env, run));
     case "chain":
-      return chainValue(expr, env, run);
+      return chainValue(expr, evaluatorOf(env, run));
 
     case "is":
       return isValue(expr, (operand) => evaluateExpr(operand, env, run));
     case "compare":
-      return comparedValue(expr, env, run);
+      return comparedValue(expr, evaluatorOf(env, run));
     case "block":
       return evaluateBody(expr.body, env, run);
 
     case "if":
-      return conditionalValue(expr, env, run);
+      return conditionalValue(expr, evaluatorOf(env, run));
     case "match":
-      return matchValue(expr, env, run);
+      return matchValue(expr, evaluatorOf(env, run));
     case "array":
       return arrayAsScalar(expr.position, "The array literal");
   }
-}
-
-/**
- * Evaluates a logical negation of a boolean.
- * @param expr The negation.
- * @param env The blocks being evaluated, outermost first.
- * @param run The loop budget shared by the run.
- * @returns Ok with the negated boolean, or Err if the operand is not a boolean.
- */
-function notValue(expr: NotExpr, env: Env, run: RunState): Result<Operand, TuffError> {
-  const inner = evaluateExpr(expr.operand, env, run);
-  if (!inner.ok) return inner;
-  const boolean = booleanOf(inner.value, expr.position, "!");
-  if (!boolean.ok) return boolean;
-  return { ok: true, value: !boolean.value };
 }
 
 /**

@@ -139,12 +139,10 @@ export function localChain(cursor: Cursor, token: ThisToken, parseExpression: Pa
   return chainFrom(cursor, base, parseExpression);
 }
 
-/** The hidden name that a call followed by accessors is bound to while the accessors read it. A user cannot write it. */
-const CALL_RESULT = "#call";
-
 /**
  * Parses a call and any accessors that follow it. A call with accessors, such as Wrapper().x, becomes a block that binds the call's
- * result to a hidden name and then reads the accessors from that name. A call without accessors is the call itself.
+ * result to a hidden name and then reads the accessors from that name. The hidden name is the call's own text, such as Wrapper(), which
+ * no declared name can equal and which reads naturally in an error. A call without accessors is the call itself.
  * @param cursor The read position, at the called name's token.
  * @param nameToken The called name's token.
  * @param parseExpression Parses each argument and index.
@@ -156,10 +154,11 @@ export function callChain(cursor: Cursor, nameToken: IdentifierToken, parseExpre
   if (!call.ok) return call;
   if (cursor.tokens[cursor.index]?.kind !== "dot" && !isBracket(cursor.tokens, cursor.index, "[")) return call;
 
-  const base: NameExpr = { kind: "name", name: CALL_RESULT, position: nameToken.position, scope: "visible" };
+  const hidden = `${nameToken.name}()`;
+  const base: NameExpr = { kind: "name", name: hidden, position: nameToken.position, scope: "visible" };
   const read = chainFrom(cursor, base, parseExpression);
   if (!read.ok) return read;
-  const bound: LetStatement = { kind: "let", name: CALL_RESULT, value: call.value, mutable: false, exported: false, position: nameToken.position, namePosition: nameToken.position };
+  const bound: LetStatement = { kind: "let", name: hidden, value: call.value, mutable: false, exported: false, position: nameToken.position, namePosition: nameToken.position };
   return { ok: true, value: { kind: "block", body: { statements: [bound], result: read.value } } };
 }
 
