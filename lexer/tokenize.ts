@@ -67,6 +67,15 @@ export interface EqualsToken {
   /** Zero-based index of the equals sign. */
   position: number;
 }
+/** The `+=` that adds a value to a let mut name. */
+export interface CompoundAssignToken {
+  /** Discriminant for compound assignment tokens. */
+  kind: "compoundAssign";
+  /** The operator the assignment applies, which is always addition. */
+  op: "+";
+  /** Zero-based index of the plus sign. */
+  position: number;
+}
 /** The semicolon that ends a declaration. */
 export interface SemicolonToken {
   /** Discriminant for semicolon tokens. */
@@ -135,6 +144,7 @@ export interface ElseToken {
 export type Token =
   | NumberToken
   | OpToken
+  | CompoundAssignToken
   | ParenToken
   | BraceToken
   | IdentifierToken
@@ -260,6 +270,7 @@ function twoCharToken(source: string, i: number): Scan | undefined {
     return { token: { kind: "compare", op: pair, position: i }, next: i + 2 };
   }
   if (pair === "&&" || pair === "||") return { token: { kind: "logic", op: pair, position: i }, next: i + 2 };
+  if (pair === "+=") return { token: { kind: "compoundAssign", op: "+", position: i }, next: i + 2 };
   return undefined;
 }
 

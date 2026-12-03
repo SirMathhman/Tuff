@@ -269,3 +269,21 @@ test("interpretTuff rejects an if statement whose branches mix a statement block
     },
   });
 });
+
+test("interpretTuff adds a value to a let mut number with +=", () => {
+  expect(interpretTuff("let mut x = 1; x += 2; x")).toEqual({ ok: true, value: 3 });
+});
+
+test("interpretTuff rejects += on a boolean", () => {
+  expect(interpretTuff("let mut b = true; b += 1; b")).toEqual({
+    ok: false,
+    error: {
+      kind: "invalid-source",
+      position: 18,
+      message: 'Name "b" holds a boolean, so "+=" cannot add to it.',
+      context: 'the "+=" on "b" at position 18',
+      why: '"+=" adds a number to the name, and a boolean is not a number.',
+      fix: 'Assign a boolean with "b = ...;", or use "+=" only on a name that holds a number.',
+    },
+  });
+});

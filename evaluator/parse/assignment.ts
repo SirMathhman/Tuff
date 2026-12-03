@@ -1,8 +1,8 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import { type IdentifierToken } from "../../lexer/tokenize.ts";
-import type { Statement } from "../ast/ast.ts";
-import { describeFound, lookupStatic, type Cursor, type ParseExpression } from "./cursor.ts";
+import type { Expr, Statement } from "../ast/ast.ts";
+import { describeFound, lookupStatic, type Cursor, type ParseExpression, type Typed } from "./cursor.ts";
 import { resolveReference } from "./reference.ts";
 
 
@@ -75,13 +75,11 @@ export function assignment(cursor: Cursor, nameToken: IdentifierToken, parseExpr
     });
   }
 
-  cursor.index += 2;
-  const value = valueAndSemicolon(
-    cursor,
-    parseExpression,
-    nameToken.name,
-    `End the assignment with ";", such as ${nameToken.name} = 1;.`,
-  );
+  if (cursor.tokens[cursor.index + 1]?.kind === "compoundAssign" && binding.type !== "number") {
+    return compoundOfBoolean(nameToken);
+  }
+
+  const value = assignedValue(cursor, nameToken, parseExpression);
   if (!value.ok) return value;
 
   if (binding.type !== value.value.type) {
@@ -93,6 +91,58 @@ export function assignment(cursor: Cursor, nameToken: IdentifierToken, parseExpr
     });
   }
   return { ok: true, value: { kind: "assign", name: nameToken.name, value: value.value.expr, position: nameToken.position } };
+}
+
+/**
+ * Parses the `=` or `+=` and the value of an assignment. A `+=` yields the expression `name + value`.
+ * @param cursor The read position, at the name.
+ * @param nameToken The identifier being assigned.
+ * @param parseExpression Parses the assigned value.
+ * @returns Ok with the typed value, or Err describing the failure.
+ */
+function assignedValue(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+  const compound = cursor.tokens[cursor.index + 1]?.kind === "compoundAssign";
+  const operator = cursor.tokens[cursor.index + 1]?.position ?? nameToken.position;
+  cursor.index += 2;
+  const value = valueAndSemicolon(
+    cursor,
+    parseExpression,
+    nameToken.name,
+    compound
+      ? `End the "+=" with ";", such as ${nameToken.name} += 1;.`
+      : `End the assignment with ";", such as ${nameToken.name} = 1;.`,
+  );
+  if (!value.ok || !compound) return value;
+  return { ok: true, value: { expr: addedTo(nameToken, operator, value.value.expr), type: value.value.type } };
+}
+
+/**
+ * Builds the expression `name + operand` that a `+=` assigns, so the assignment reads the name's current value.
+ * @param nameToken The name being added to.
+ * @param operator Zero-based source index of the plus sign.
+ * @param operand The value added.
+ * @returns The chain expression.
+ */
+function addedTo(nameToken: IdentifierToken, operator: number, operand: Expr): Expr {
+  return {
+    kind: "chain",
+    first: { kind: "name", name: nameToken.name, position: nameToken.position },
+    links: [{ op: "+", position: operator, operand }],
+  };
+}
+
+/**
+ * Reports `+=` on a name that holds a boolean, since only numbers can be added to.
+ * @param nameToken The name that holds the boolean.
+ * @returns A failed Result describing the error.
+ */
+function compoundOfBoolean(nameToken: IdentifierToken): Result<never, TuffError> {
+  return invalidSource(nameToken.position, {
+    message: `Name "${nameToken.name}" holds a boolean, so "+=" cannot add to it.`,
+    context: `the "+=" on "${nameToken.name}" at position ${nameToken.position}`,
+    why: '"+=" adds a number to the name, and a boolean is not a number.',
+    fix: `Assign a boolean with "${nameToken.name} = ...;", or use "+=" only on a name that holds a number.`,
+  });
 }
 
 /**

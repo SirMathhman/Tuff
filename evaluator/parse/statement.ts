@@ -161,7 +161,7 @@ export function startsStatement(cursor: Cursor): boolean {
   const token = cursor.tokens[cursor.index];
   if (token?.kind === "let") return true;
   const next = cursor.tokens[cursor.index + 1];
-  if (token?.kind === "identifier") return next?.kind === "equals";
+  if (token?.kind === "identifier") return next?.kind === "equals" || next?.kind === "compoundAssign";
 
   if (token?.kind === "op" && token.op === "*" && next?.kind === "identifier") {
     return cursor.tokens[cursor.index + 2]?.kind === "equals";

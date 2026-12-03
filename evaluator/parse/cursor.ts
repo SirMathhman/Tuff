@@ -119,6 +119,8 @@ export function describeFound(token: Token | undefined): string {
       return `the keyword "${token.value}"`;
     case "equals":
       return 'the "="';
+    case "compoundAssign":
+      return 'the "+="';
     case "semicolon":
       return 'the ";"';
     case "ampersand":
