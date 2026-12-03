@@ -16,9 +16,10 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 ### Statements and scopes
 
-- **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block.
-- **Statement**: a `let` declaration, an assignment `name = ...;` to a `let mut` binding, or an assignment `*name = ...;` through a `&mut` reference.
-- **Body**: zero or more statements followed by one final expression, which gives the body its value. A block is a body in braces. The program is a body without braces.
+- **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block used as an expression.
+- **Statement**: a `let` declaration, an assignment `name = ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, or a block statement.
+- **Block statement**: a braced `{ ... }` at statement position that holds only statements. It runs in its own scope and produces no value. Its closing brace comes right after a `;`, or after a nested block statement that ends the same way.
+- **Body**: zero or more statements followed by one final expression, which gives the body its value. A block expression is a body in braces. The program is a body without braces.
 - **Scope**: the bindings declared by one body. A nested body sees enclosing names and may shadow them. An assignment updates the innermost binding of its name.
 - **AST**: the tree of typed expressions, statements and bodies that parsing produces. Evaluation reads the AST, never tokens.
 
@@ -47,6 +48,9 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - A name is bound once per body and must be declared before use. Only a `let mut` binding can be assigned with `name = ...;`, and a name holding a reference is never replaced by a scalar that way.
 - A body is zero or more statements followed by a final expression. A body without one is an error.
+- A block statement has no final expression, so an expression inside it is an error. A brace at statement position that does not end with `;` is a block expression instead.
+- A block statement opens its own scope, which is popped when the block ends. Its declarations are not visible after it.
+- The statement-or-expression decision looks only at the tokens before the matching closing brace. It never depends on what follows that brace.
 - A reference names a declared binding in the same or an enclosing body, so it never outlives its target. `&` and `&mut` take a declared name only.
 - `*name = ...;` is valid only when `name` holds a `&mut` reference to a binding that holds a scalar.
 
@@ -84,6 +88,9 @@ Only `parse/` recurses across files, and only through an expression parser passe
 - Aliasing is unchecked: several `&mut` references to one binding may coexist, and a plain assignment changes a value under any live reference.
 - Both operands of `&&` and `||` are always evaluated. This is safe only while expressions have no side effects, so it must be revisited before any expression can assign or call.
 - Evaluation's defensive checks report a parser bug as a user-facing invalid-source error, which misleads the reader.
+- A block's statement or expression role is decided by one token before its closing brace, so a stray `;` silently changes the meaning of a block.
+- Block classification scans ahead to the matching brace at each statement start, so nested blocks cost repeated scans. Precompute the brace matches once per parse.
+- Evaluation's scope push and pop skip the pop when a statement fails. Harmless while errors end evaluation, but it blocks error recovery.
 
 ## Security Concerns
 
@@ -97,6 +104,7 @@ Only `parse/` recurses across files, and only through an expression parser passe
 
 - Replace the recursive expression parsing with precedence climbing, so the nesting cap is no longer needed.
 - Give grouping a single token kind that records its opener and closer, so each grouping rule is written once.
+- Parse bodies, program and block statements through one shared body parser, and run block and body scopes through one evaluator helper.
 - Decide whether aliasing needs rules, such as one `&mut` per binding at a time, and add them if so.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Make integer division exact for every safe integer: compute the remainder first, then divide it out, so no rounding happens.

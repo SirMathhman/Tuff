@@ -1,8 +1,11 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
+import type { Token } from "../../lexer/tokenize.ts";
 import type { Statement } from "../ast/ast.ts";
 import {
   describeFound,
+  isCloser,
+  MAX_NESTING,
   type Cursor,
   type ParseExpression,
   type StaticScope,
@@ -10,6 +13,7 @@ import {
 } from "./cursor.ts";
 import { reference, type ParsedReference } from "./reference.ts";
 import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
+import { nestingError } from "./errors.ts";
 
 /** A declared value that is a scalar expression. */
 interface ScalarDeclared {
@@ -159,6 +163,7 @@ export function startsStatement(cursor: Cursor): boolean {
   if (token?.kind === "op" && token.op === "*" && next?.kind === "identifier") {
     return cursor.tokens[cursor.index + 2]?.kind === "equals";
   }
+  if (token?.kind === "brace" && token.brace === "{") return startsBlockStatement(cursor);
   return false;
 }
 
@@ -173,5 +178,110 @@ export function statement(cursor: Cursor, scope: StaticScope, parseExpression: P
   const token = cursor.tokens[cursor.index];
   if (token?.kind === "identifier") return assignment(cursor, token, parseExpression);
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
+  if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
   return declaration(cursor, scope, parseExpression);
+}
+
+/**
+ * Finds the brace that closes the brace opened at an index.
+ * @param tokens The tokens being parsed.
+ * @param open Index of the opening brace.
+ * @returns The index of the matching closing brace, or undefined if the source never closes it.
+ */
+function closingBraceOf(tokens: Token[], open: number): number | undefined {
+  let depth = 0;
+
+  for (let i = open; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token?.kind !== "brace") continue;
+
+    if (token.brace === "{") depth++;
+    else {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Reports whether a block ends with a statement: a semicolon comes right before its closing brace,
+ * or the block ends with a nested block that does.
+ * @param tokens The tokens being parsed.
+ * @param close Index of the block's closing brace.
+ * @returns True if the block ends as a statement.
+ */
+function endsAsStatement(tokens: Token[], close: number): boolean {
+  const before = tokens[close - 1];
+  if (before?.kind === "semicolon") return true;
+  if (before?.kind === "brace" && before.brace === "}") return endsAsStatement(tokens, close - 1);
+  return false;
+}
+
+/**
+ * Reports whether the brace at the cursor opens a block statement rather than a block expression.
+ * @param cursor The read position, at the opening brace.
+ * @returns True if the block ends as a statement.
+ */
+function startsBlockStatement(cursor: Cursor): boolean {
+  const close = closingBraceOf(cursor.tokens, cursor.index);
+  return close !== undefined && endsAsStatement(cursor.tokens, close);
+}
+
+/**
+ * Parses the statements at the start of a body, stopping at the first token that cannot start a statement.
+ * Shared by blocks, bodies of blocks and the program, so each has one definition of a statement run.
+ * @param cursor The read position, at the first item of the body.
+ * @param scope The body's scope, which receives declared names.
+ * @param parseExpression Parses declared, assigned and trailing values.
+ * @returns Ok with the statements in source order, or Err describing the failure.
+ */
+export function parseStatements(
+  cursor: Cursor,
+  scope: StaticScope,
+  parseExpression: ParseExpression,
+): Result<Statement[], TuffError> {
+  const statements: Statement[] = [];
+
+  while (startsStatement(cursor)) {
+    const done = statement(cursor, scope, parseExpression);
+    if (!done.ok) return done;
+    statements.push(done.value);
+  }
+  return { ok: true, value: statements };
+}
+
+/**
+ * Parses a block statement: braces around statements only. It runs in its own scope and produces no value.
+ * @param cursor The read position, at the opening brace.
+ * @param parseExpression Parses declared, assigned and trailing values.
+ * @returns Ok with the block statement, or Err describing the failure.
+ */
+function blockStatement(cursor: Cursor, parseExpression: ParseExpression): Result<Statement, TuffError> {
+  const open = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
+  if (cursor.depth >= MAX_NESTING) return nestingError(open);
+  cursor.index++;
+  cursor.depth++;
+  const scope: StaticScope = new Map();
+  cursor.scopes.push(scope);
+
+  const parsed = parseStatements(cursor, scope, parseExpression);
+  if (!parsed.ok) return parsed;
+  const statements = parsed.value;
+
+  if (!isCloser(cursor.tokens[cursor.index], "}")) {
+    const last = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
+    const trailing = parseExpression(cursor);
+    if (!trailing.ok) return trailing;
+    return invalidSource(last, {
+      message: "A block that is a statement ends with an expression.",
+      context: `the expression at position ${last}`,
+      why: "A block used as a statement produces no value, so a final expression inside it would have nowhere to go.",
+      fix: 'Remove the expression, or declare it with "let name = ...;" inside the block.',
+    });
+  }
+  cursor.index++;
+  cursor.depth--;
+  cursor.scopes.pop();
+  return { ok: true, value: { kind: "block", statements, position: open } };
 }

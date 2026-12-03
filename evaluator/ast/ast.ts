@@ -159,8 +159,18 @@ export interface AssignThroughStatement {
   position: number;
 }
 
+/** A braced block used as a statement. It runs its statements in its own scope and produces no value. */
+export interface BlockStatement {
+  /** Discriminant for block statements. */
+  kind: "block";
+  /** The statements, in source order. */
+  statements: Statement[];
+  /** Zero-based source index of the opening brace. */
+  position: number;
+}
+
 /** One statement of a body. */
-export type Statement = LetStatement | AssignStatement | AssignThroughStatement;
+export type Statement = LetStatement | AssignStatement | AssignThroughStatement | BlockStatement;
 
 /** Statements followed by the final expression that gives the body its value. */
 export interface Body {

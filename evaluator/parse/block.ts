@@ -1,9 +1,9 @@
 import { type Result } from "../../core/result";
 import { invalidSource, type TuffError } from "../../core/tuff-error";
 import type { Token } from "../../lexer/tokenize";
-import type { Body, Statement } from "../ast/ast.ts";
+import type { Body } from "../ast/ast.ts";
 import { describeFound, isCloser, type Cursor, type ParseExpression, type StaticScope, type ValueType } from "./cursor.ts";
-import { startsStatement, statement } from "./statement";
+import { parseStatements } from "./statement.ts";
 
 /** A parsed body and the type of its final expression. */
 export interface ParsedBody {
@@ -29,13 +29,9 @@ function body(
   const scope: StaticScope = new Map();
   cursor.scopes.push(scope);
 
-  const statements: Statement[] = [];
-
-  while (startsStatement(cursor)) {
-    const done = statement(cursor, scope, parseExpression);
-    if (!done.ok) return done;
-    statements.push(done.value);
-  }
+  const parsed = parseStatements(cursor, scope, parseExpression);
+  if (!parsed.ok) return parsed;
+  const statements = parsed.value;
 
   const next = cursor.tokens[cursor.index];
 

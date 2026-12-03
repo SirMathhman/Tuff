@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { Body, ChainExpr, Expr, IfExpr, Scalar, Statement } from "../ast/ast.ts";
+import type { BlockStatement, Body, ChainExpr, Expr, IfExpr, Scalar, Statement } from "../ast/ast.ts";
 import { type Env, isReference, lookup, type Scope } from "./env.ts";
 import { applyLink, booleanOf, compareScalars } from "./operators.ts";
 
@@ -140,6 +140,24 @@ function evaluateExpr(expr: Expr, env: Env): Result<Scalar, TuffError> {
 }
 
 /**
+ * Runs a block statement: its statements in a new scope, with no value.
+ * @param statement The block statement.
+ * @param env The blocks being evaluated, outermost first.
+ * @returns Ok when the block ran, or Err describing the failure.
+ */
+function executeBlock(statement: BlockStatement, env: Env): Result<null, TuffError> {
+  const scope: Scope = new Map();
+  env.push(scope);
+
+  for (const inner of statement.statements) {
+    const done = execute(inner, env, scope);
+    if (!done.ok) return done;
+  }
+  env.pop();
+  return { ok: true, value: null };
+}
+
+/**
  * Runs one statement in the innermost block.
  * @param statement The statement to run.
  * @param env The blocks being evaluated, outermost first.
@@ -147,6 +165,8 @@ function evaluateExpr(expr: Expr, env: Env): Result<Scalar, TuffError> {
  * @returns Ok when the statement ran, or Err describing the failure.
  */
 function execute(statement: Statement, env: Env, scope: Scope): Result<null, TuffError> {
+  if (statement.kind === "block") return executeBlock(statement, env);
+
   if (statement.kind === "let") {
     if (statement.value.kind === "ref") {
       const target = lookup(env, statement.value.name);

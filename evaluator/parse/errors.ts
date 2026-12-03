@@ -1,13 +1,13 @@
-import { type Result } from "../../core/result.ts";
+import { type Err, type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import { type Typed, type ValueType } from "./cursor.ts";
+import { type ValueType } from "./cursor.ts";
 
 /**
  * Builds the error for input nested deeper than MAX_NESTING.
  * @param position Zero-based source index of the opener that exceeds the limit.
  * @returns A failed Result explaining the nesting limit.
  */
-export function nestingError(position: number): Result<Typed, TuffError> {
+export function nestingError(position: number): Err<TuffError> {
   return invalidSource(position, {
     message: "Groups and conditionals are nested more than 1,000 levels deep.",
     context: `the opener at position ${position}`,

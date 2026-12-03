@@ -227,3 +227,26 @@ test("interpretTuff rejects a conditional with a non-boolean condition, mismatch
   expect(interpretTuff("if (true) 1 else true").ok).toBe(false);
   expect(interpretTuff("if (true) 1").ok).toBe(false);
 });
+
+test("interpretTuff runs a braced statement that has no value", () => {
+  expect(interpretTuff("let mut x = 0; { x = 1; } x")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("let mut x = 0; {{{ x = 1; }}} x")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("let mut x = 0; { x = 1; 5 } x").ok).toBe(false);
+  expect(interpretTuff("{ 1; }")).toEqual({
+    ok: false,
+    error: {
+      kind: "invalid-source",
+      position: 2,
+      message: "A block that is a statement ends with an expression.",
+      context: "the expression at position 2",
+      why: "A block used as a statement produces no value, so a final expression inside it would have nowhere to go.",
+      fix: 'Remove the expression, or declare it with "let name = ...;" inside the block.',
+    },
+  });
+  expect(interpretTuff("let x = 1; { let x = 2; } x")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("let mut x = 1; { x = 2; } x")).toEqual({ ok: true, value: 2 });
+  expect(interpretTuff("let mut x = 0; let y = if (true) { { x = 1; } 2 } else 3; x")).toEqual({ ok: true, value: 1 });
+  const nested = (n: number) => "let mut x = 0; " + "{".repeat(n) + "x = 1;" + "}".repeat(n) + " x";
+  expect(interpretTuff(nested(1000))).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff(nested(1001)).ok).toBe(false);
+});
