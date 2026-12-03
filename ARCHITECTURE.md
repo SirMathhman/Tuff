@@ -47,6 +47,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Logic**: `&&`, `||`, and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so an error on either side is reported.
 - **Arithmetic**: `+ - * /` require numbers that have a common type, and the result has that type. Division truncates toward zero. A divisor that is the literal `0` is rejected before evaluation. Any other zero divisor is a run-time error.
 - **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both the name and the value must be numbers. A boolean name is an error. It is the only compound operator so far.
+- **Type test**: `value is Name` is a boolean at the comparison level, and it does not chain. The operand is a number or a boolean, and Name is a number type or Bool. A number is true when it lies within the range of Name, a boolean is true when Name is Bool, and any other pairing is false.
 
 ### Matches
 

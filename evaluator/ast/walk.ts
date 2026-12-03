@@ -27,6 +27,8 @@ export function childExprs(expr: Expr): Expr[] {
     case "not":
     case "negate":
       return [expr.operand];
+    case "is":
+      return [expr.operand];
     case "chain":
       return [expr.first, ...expr.links.map((link) => link.operand)];
     case "compare":

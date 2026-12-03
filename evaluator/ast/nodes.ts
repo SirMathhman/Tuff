@@ -1,5 +1,6 @@
 import type { CompareOp } from "../../lexer/tokens.ts";
 import type { Operand } from "./atoms.ts";
+import type { TypeAnnotation } from "./annotation.ts";
 
 /** An array literal, `[a, b, c]`, whose elements are expressions of one type. */
 export interface ArrayNode<E> {
@@ -170,4 +171,16 @@ export interface MatchNode<E> {
   position: number;
   /** Zero-based source index of the closing brace. */
   closing: number;
+}
+
+/** A test of a value against a number type or Bool, `operand is Name`. */
+export interface IsNode<E> {
+  /** Discriminant for type tests. */
+  kind: "is";
+  /** The value tested. */
+  operand: E;
+  /** The type name written after is. */
+  target: TypeAnnotation;
+  /** Zero-based source index of the is keyword. */
+  position: number;
 }

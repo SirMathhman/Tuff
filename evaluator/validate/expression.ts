@@ -22,6 +22,7 @@ import { callType, structLiteralType } from "./collection/value";
 import { checkMatch } from "./match.ts";
 import { checkBody } from "./statement.ts";
 import { chainType, compareType, ifType, negateType, notType } from "./types/operator";
+import { isType } from "./types/is";
 
 /**
  * Finds the type of a literal, and checks that a suffixed literal holds a value its type can store.
@@ -159,6 +160,8 @@ export function checkExpr(expr: Expr, scopes: Scopes): Result<ValueType, TuffErr
       return negateType(expr, scopes, checkExpr);
     case "chain":
       return chainType(expr, scopes, checkExpr);
+    case "is":
+      return isType(expr, scopes, checkExpr);
     case "compare":
       return compareType(expr, scopes, checkExpr);
     case "block":

@@ -1,8 +1,9 @@
 import { type Result } from "../../core/result.ts";
-import { type TuffError } from "../../core/tuff-error.ts";
+import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { LogicToken, OpToken, Token } from "../../lexer/tokens.ts";
+import type { IsToken } from "../../lexer/is-token.ts";
 import type { Expr, Link } from "../ast/ast.ts";
-import { type Cursor } from "./base/cursor";
+import { describeFound, type Cursor } from "./base/cursor";
 import { operand } from "./operands/operand";
 
 /** Returns the operator token if it belongs to one precedence level, or undefined. */
@@ -74,6 +75,7 @@ export function comparison(cursor: Cursor): Result<Expr, TuffError> {
   if (!left.ok) return left;
 
   const token = cursor.tokens[cursor.index];
+  if (token?.kind === "is") return isTest(cursor, left.value, token);
   if (token?.kind !== "compare") return left;
   cursor.index++;
 
@@ -83,6 +85,29 @@ export function comparison(cursor: Cursor): Result<Expr, TuffError> {
     ok: true,
     value: { kind: "compare", left: left.value, op: token.op, right: right.value, position: token.position },
   };
+}
+
+/**
+ * Parses a type test, `operand is Name`, after the operand on its left. A type test does not chain with comparisons.
+ * @param cursor The read position, at the is keyword.
+ * @param operand The value tested.
+ * @param token The is keyword's token.
+ * @returns Ok with the type test, or Err if no type name follows the keyword.
+ */
+function isTest(cursor: Cursor, operand: Expr, token: IsToken): Result<Expr, TuffError> {
+  cursor.index++;
+  const name = cursor.tokens[cursor.index];
+
+  if (name?.kind !== "identifier") {
+    return invalidSource(name?.position ?? cursor.sourceLength, {
+      message: 'Expected a type name after "is".',
+      context: `${describeFound(name)} where a type name should follow "is"`,
+      why: '"is" tests a value against a number type or Bool, so one of those type names must follow it.',
+      fix: "Write a type name after is, such as I32 or Bool.",
+    });
+  }
+  cursor.index++;
+  return { ok: true, value: { kind: "is", operand, target: { name: name.name, position: name.position }, position: token.position } };
 }
 
 /**

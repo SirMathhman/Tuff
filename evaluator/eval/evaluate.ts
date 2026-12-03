@@ -7,6 +7,7 @@ import { arrayAsScalar, elementRead } from "./collection/array";
 import { assignPlace, fieldRead } from "./collection/place";
 import { aggregateDeclaration } from "./collection/struct";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
+import { isValue } from "./is.ts";
 import { exitCodeOf, variantOf } from "./enum.ts";
 import { callScalar, storedValue, type Evaluators } from "./function.ts";
 import { isReference, lookup, type Env, type Evaluate, type Scope } from "./runtime/env";
@@ -136,6 +137,8 @@ export function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operan
     case "chain":
       return chainValue(expr, env, run);
 
+    case "is":
+      return isValue(expr, (operand) => evaluateExpr(operand, env, run));
     case "compare":
       return comparedValue(expr, env, run);
     case "block":

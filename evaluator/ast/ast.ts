@@ -1,5 +1,5 @@
 import type { DerefExpr, EnumDeclaration, LiteralExpr, NameExpr, RefExpr, StructDeclaration, VariantExpr } from "./atoms.ts";
-import type { ArrayNode, BlockNode, CallNode, ChainNode, CompareNode, FieldInitNode, FieldNode, IfNode, IndexNode, LinkNode, MatchCaseNode, MatchNode, NegateNode, NotNode, StructLiteralNode } from "./nodes.ts";
+import type { ArrayNode, BlockNode, CallNode, ChainNode, CompareNode, FieldInitNode, FieldNode, IfNode, IndexNode, IsNode, LinkNode, MatchCaseNode, MatchNode, NegateNode, NotNode, StructLiteralNode } from "./nodes.ts";
 import type {
     AssignNode,
     AssignPlaceNode,
@@ -49,6 +49,9 @@ export type MatchCase = MatchCaseNode<Expr>;
 /** A match on a scalar. */
 export type MatchExpr = MatchNode<Expr>;
 
+/** A type test, `operand is Name`. */
+export type IsExpr = IsNode<Expr>;
+
 /** A parsed expression. The parser has checked its types, so evaluation only computes values. */
 export type Expr =
   | LiteralExpr
@@ -66,7 +69,8 @@ export type Expr =
   | FieldExpr
   | StructLiteralExpr
   | CallExpr
-  | VariantExpr;
+  | VariantExpr
+  | IsExpr;
 
 /** A let declaration binding a name to a value or a reference. */
 export type LetStatement = LetNode<Expr | RefExpr>;

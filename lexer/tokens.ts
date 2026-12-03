@@ -1,3 +1,4 @@
+import type { IsToken } from "./is-token.ts";
 
 /** A decimal integer literal. */
 /** The type suffix a number literal may carry, such as the U8 in 100U8. */
@@ -292,4 +293,5 @@ export type Token =
   | ArrowToken
   | EnumToken
   | OutToken
+  | IsToken
   | DoubleColonToken;
