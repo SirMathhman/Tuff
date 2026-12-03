@@ -2,7 +2,7 @@ import { type Result } from "../../../core/result";
 import { internalError, type TuffError } from "../../../core/tuff-error";
 import { RECORD_NAME } from "../../ast/atoms";
 import type { Expr, FieldExpr, Operand } from "../../ast/ast";
-import { isArray, isModule, isScalarValue, isStruct, lookup, type Env, type ModuleValue, type Scope, type StructValue, type Value } from "../runtime/env";
+import { isArray, isFunction, isModule, isScalarValue, isStruct, lookup, type Env, type FunctionValue, type ModuleValue, type Scope, type StructValue, type Value } from "../runtime/env";
 
 /**
  * Reports a state that the validator should have ruled out, so the interpreter itself is wrong.
@@ -78,10 +78,13 @@ export function recordValue(env: Env): StructValue {
   const innermost: Scope = env[env.length - 1] ?? new Map();
   const fields = new Map<string, Value>();
 
+  const functions = new Map<string, FunctionValue>();
+
   for (const [name, binding] of innermost) {
     if (isScalarValue(binding.value) || isArray(binding.value) || isStruct(binding.value)) fields.set(name, copyOf(binding.value));
+    if (isFunction(binding.value)) functions.set(name, binding.value);
   }
-  return { kind: "struct", name: RECORD_NAME, fields };
+  return { kind: "struct", name: RECORD_NAME, fields, functions };
 }
 
 /**
@@ -116,7 +119,7 @@ export function exportRead(expr: FieldExpr, module: ModuleValue): Result<Operand
 export function copyOf(value: Value): Value {
   if (isStruct(value)) {
     const fields = new Map<string, Value>([...value.fields].map(([name, field]): [string, Value] => [name, copyOf(field)]));
-    return { kind: "struct", name: value.name, fields };
+    return { kind: "struct", name: value.name, fields, functions: value.functions };
   }
   if (isArray(value)) return { kind: "array", elements: [...value.elements] };
   return value;

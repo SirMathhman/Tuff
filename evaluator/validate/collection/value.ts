@@ -24,6 +24,7 @@ import {
     sameType,
     type ArrayType,
     type CheckExpr,
+    type FunctionBinding,
     type Scopes,
     type SignatureType,
     type StaticBinding,
@@ -35,7 +36,7 @@ import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { inferredArray } from "./array";
 import { placeType } from "./place";
 import { thisScopes } from "../base/this-scope";
-import { recursiveInferred } from "../base/function-errors";
+import { noMethod, recursiveInferred } from "../base/function-errors";
 import { isPending } from "../base/pending";
 import { recordType } from "../base/this-scope";
 
@@ -232,6 +233,19 @@ function referenceFits(param: SignatureType, target: Type): boolean {
 }
 
 /**
+ * Finds the function that a call names: a function in scope for a plain call, or a function of the record for a method call.
+ * @param expr The call.
+ * @param scopes The enclosing blocks.
+ * @returns The function, or undefined if the call names no function.
+ */
+function calleeOf(expr: CallExpr, scopes: Scopes): FunctionBinding | undefined {
+  if (expr.receiver === undefined) return lookupFunction(thisScopes(scopes, expr.scope), expr.name);
+  const record = lookupStatic(scopes, expr.receiver.name);
+  if (record?.kind !== "scalar" || !isStructType(record.type)) return undefined;
+  return record.type.functions?.get(expr.name);
+}
+
+/**
  * Checks a call: the name must be a declared function, the arguments must match its parameters in number and kind, and the
  * result is the function's result type.
  * @param expr The call.
@@ -240,9 +254,10 @@ function referenceFits(param: SignatureType, target: Type): boolean {
  * @returns Ok with the call's result, or Err describing the first failure.
  */
 export function checkCall(expr: CallExpr, scopes: Scopes, check: CheckExpr): Result<CallResult, TuffError> {
-  const callee = lookupFunction(thisScopes(scopes, expr.scope), expr.name);
+  const callee = calleeOf(expr, scopes);
 
   if (callee === undefined) {
+    if (expr.receiver !== undefined) return noMethod(expr.name, expr.receiver.name, expr.position);
     if (isPending(scopes, expr.name)) return recursiveInferred(expr.name, expr.position);
     return lookupStatic(scopes, expr.name) === undefined ? undeclaredName(expr.name, expr.position) : notAFunction(expr.name, expr.position);
   }

@@ -15,7 +15,7 @@ import { aggregateAsValue, scalarType, undeclaredName } from "./base/collection-
 import { enumTypeAsValue } from "./base/enum-errors";
 import { moduleAsValue } from "./base/module-errors";
 import { arrayAsValue, literalOutOfRange } from "./base/errors";
-import { kindOf, lookupDefinition, lookupEnum, lookupModule, lookupStatic, type Scopes, type ValueType } from "./base/scope";
+import { lookupDefinition, lookupEnum, lookupModule, lookupStatic, type Scopes, type ValueType } from "./base/scope";
 import { variantType } from "./collection/enum";
 import { placeType } from "./collection/place";
 import { callType, structLiteralType } from "./collection/value";
@@ -25,6 +25,7 @@ import { chainType, compareType, ifType, negateType, notType } from "./types/ope
 import { isType } from "./types/is";
 import { thisScopes } from "./base/this-scope";
 import { recordType } from "./base/this-scope";
+import { kindOf } from "./types/describe";
 
 /**
  * Finds the type of a literal, and checks that a suffixed literal holds a value its type can store.

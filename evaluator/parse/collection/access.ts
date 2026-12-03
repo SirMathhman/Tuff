@@ -1,9 +1,8 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { IdentifierToken, ThisToken, Token } from "../../../lexer/tokens.ts";
-import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, LetStatement, NameExpr, Statement, ThisExpr } from "../../ast/ast.ts";
+import type { Expr, FieldExpr, IndexExpr, LetStatement, NameExpr, ThisExpr } from "../../ast/ast.ts";
 import type { NameScope } from "../../ast/atoms.ts";
-import { valueAndSemicolon } from "../base/assignment";
 import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
 import { callOperand, startsCall } from "./call";
@@ -15,47 +14,9 @@ import { callOperand, startsCall } from "./call";
  * @param bracket The bracket character.
  * @returns True if that token is the bracket.
  */
-function isBracket(tokens: Token[], index: number, bracket: "[" | "]"): boolean {
+export function isBracket(tokens: Token[], index: number, bracket: "[" | "]"): boolean {
   const token = tokens[index];
   return token?.kind === "bracket" && token.bracket === bracket;
-}
-
-/**
- * Finds the index just past the accessor that starts at an index: a field, `.name`, or an element, `[index]`.
- * @param tokens The tokens.
- * @param index Index of the accessor's first token.
- * @returns The index after the accessor, or undefined if no accessor starts there.
- */
-function accessorEnd(tokens: Token[], index: number): number | undefined {
-  if (tokens[index]?.kind === "dot" && tokens[index + 1]?.kind === "identifier") return index + 2;
-  if (!isBracket(tokens, index, "[")) return undefined;
-
-  let depth = 0;
-
-  for (let i = index; i < tokens.length; i++) {
-    if (isBracket(tokens, i, "[")) depth++;
-    if (isBracket(tokens, i, "]")) depth--;
-    if (depth === 0) return i + 1;
-  }
-  return undefined;
-}
-
-/**
- * Reports whether a statement that starts with a name is an assignment to one of its fields or elements, `name.field = ...`
- * or `name[index] = ...`: at least one accessor, then `=`.
- * @param tokens The tokens.
- * @param index Index of the name's token.
- * @returns True if the statement assigns to a field or element.
- */
-export function startsPlaceAssignment(tokens: Token[], index: number): boolean {
-  let next = index + 1;
-  let accessors = 0;
-
-  for (let end = accessorEnd(tokens, next); end !== undefined; end = accessorEnd(tokens, next)) {
-    next = end;
-    accessors++;
-  }
-  return accessors > 0 && (tokens[next]?.kind === "equals" || tokens[next]?.kind === "compoundAssign");
 }
 
 /**
@@ -140,6 +101,25 @@ export function localChain(cursor: Cursor, token: ThisToken, parseExpression: Pa
 }
 
 /**
+ * Parses a method call that follows a call, `.name(...)`, which calls a function of the record the call returned.
+ * @param cursor The read position, just past the call.
+ * @param receiver The hidden name that the record is bound to.
+ * @param parseExpression Parses each argument.
+ * @returns Ok with the method call, or undefined if no method call follows, or Err describing the failure.
+ */
+function methodCall(cursor: Cursor, receiver: NameExpr, parseExpression: ParseExpression): Result<Expr | undefined, TuffError> {
+  const dot = cursor.tokens[cursor.index];
+  const nameToken = cursor.tokens[cursor.index + 1];
+  if (dot?.kind !== "dot" || nameToken?.kind !== "identifier" || !startsCall(cursor.tokens, cursor.index + 1)) return { ok: true, value: undefined };
+
+  cursor.index++;
+  const invoked = callOperand(cursor, nameToken, parseExpression, "visible");
+  if (!invoked.ok) return invoked;
+  if (invoked.value.kind !== "call") return invoked;
+  return { ok: true, value: { ...invoked.value, receiver } };
+}
+
+/**
  * Parses a call and any accessors that follow it. A call with accessors, such as Wrapper().x, becomes a block that binds the call's
  * result to a hidden name and then reads the accessors from that name. The hidden name is the call's own text, such as Wrapper(), which
  * no declared name can equal and which reads naturally in an error. A call without accessors is the call itself.
@@ -152,11 +132,14 @@ export function localChain(cursor: Cursor, token: ThisToken, parseExpression: Pa
 export function callChain(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression, scope: NameScope): Result<Expr, TuffError> {
   const call = callOperand(cursor, nameToken, parseExpression, scope);
   if (!call.ok) return call;
-  if (cursor.tokens[cursor.index]?.kind !== "dot" && !isBracket(cursor.tokens, cursor.index, "[")) return call;
-
   const hidden = `${nameToken.name}()`;
-  const base: NameExpr = { kind: "name", name: hidden, position: nameToken.position, scope: "visible" };
-  const read = chainFrom(cursor, base, parseExpression);
+  const receiver: NameExpr = { kind: "name", name: hidden, position: nameToken.position, scope: "visible" };
+  const method = methodCall(cursor, receiver, parseExpression);
+  if (!method.ok) return method;
+
+  const accessed = method.value !== undefined || cursor.tokens[cursor.index]?.kind === "dot" || isBracket(cursor.tokens, cursor.index, "[");
+  if (!accessed) return call;
+  const read = chainFrom(cursor, method.value ?? receiver, parseExpression);
   if (!read.ok) return read;
   const bound: LetStatement = { kind: "let", name: hidden, value: call.value, mutable: false, exported: false, position: nameToken.position, namePosition: nameToken.position };
   return { ok: true, value: { kind: "block", body: { statements: [bound], result: read.value } } };
@@ -245,42 +228,4 @@ function indexAccessor(cursor: Cursor, base: Expr, parseExpression: ParseExpress
   cursor.index++;
   const element: IndexExpr = { kind: "index", base, index: index.value, position: open.position };
   return { ok: true, value: element };
-}
-
-/**
- * Parses one assignment to a field or element, `name.field = value;` or `name[index] = value;`.
- * @param cursor The read position, at the name.
- * @param token The name's token.
- * @param parseExpression Parses indexes and the assigned value.
- * @returns Ok with the statement, or Err describing the failure.
- */
-export function placeAssignment(cursor: Cursor, token: IdentifierToken, parseExpression: ParseExpression): Result<Statement, TuffError> {
-  const target = accessChain(cursor, token, parseExpression);
-  if (!target.ok) return target;
-
-  if (target.value.kind !== "field" && target.value.kind !== "index") {
-    return invalidSource(token.position, {
-      message: `"${token.name}" is not a field or an element, so it cannot be assigned like one.`,
-      context: `the assignment at position ${token.position}`,
-      why: "Only a field or an element of a struct or array can be assigned through a place like this.",
-      fix: `Assign to "${token.name}" directly, such as ${token.name} = 1;.`,
-    });
-  }
-
-  const operator = cursor.tokens[cursor.index];
-
-  if (operator?.kind === "compoundAssign") {
-    return invalidSource(operator.position, {
-      message: `"+=" works only on a name, but this assignment is to a field or an element.`,
-      context: `the "+=" at position ${operator.position}`,
-      why: "A compound assignment adds to a name that holds a number, and fields and elements are assigned with = only.",
-      fix: `Write the sum with =, such as ${token.name}.x = ${token.name}.x + 1;.`,
-    });
-  }
-
-  cursor.index++;
-  const value = valueAndSemicolon(cursor, parseExpression, token.name, `End the assignment with ";", such as ${token.name}.x = 1;.`);
-  if (!value.ok) return value;
-  const statement: AssignPlaceStatement = { kind: "assignPlace", target: target.value, value: value.value, position: token.position };
-  return { ok: true, value: statement };
 }

@@ -2,7 +2,8 @@ import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import { arrayAsValue } from "./errors";
 import { missingModule } from "./module-errors";
-import { isArrayType, isStructType, kindOf, typeName, type ArrayType, type StructType, type Type, type ValueType } from "./scope";
+import { isArrayType, isStructType, type ArrayType, type StructType, type Type, type ValueType } from "./scope";
+import { kindOf, typeName } from "../types/describe";
 
 /**
  * Reports a declaration of a name that the block already declares.

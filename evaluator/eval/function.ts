@@ -4,7 +4,7 @@ import type { TypeAnnotation } from "../ast/annotation.ts";
 import type { Body, CallArg, CallExpr, Expr, FunctionDeclaration, FunctionParam, Operand } from "../ast/ast.ts";
 import { callBudgetExhausted, callDepthExceeded, MAX_CALL_DEPTH, MAX_ITERATIONS, type RunState } from "./budget.ts";
 import { recordValue } from "./collection/aggregate";
-import { isFunction, isReference, isScalarValue, lookup, type Env, type Scope, type Value } from "./runtime/env";
+import { isFunction, isReference, isScalarValue, isStruct, lookup, type Env, type FunctionValue, type Scope, type Value } from "./runtime/env";
 import { annotatedValue } from "./runtime/operators";
 
 /** The evaluators a call needs from the rest of the interpreter, so this module does not import the evaluator that imports it. */
@@ -116,6 +116,21 @@ function resultOf(declaration: FunctionDeclaration, env: Env, run: RunState, eva
 }
 
 /**
+ * Finds the function that a call names: a function in the blocks, or a function of the record for a method call.
+ * @param expr The call.
+ * @param env The caller's blocks.
+ * @returns The function, or undefined if the call names no function.
+ */
+function calleeOf(expr: CallExpr, env: Env): FunctionValue | undefined {
+  if (expr.receiver === undefined) {
+    const binding = lookup(env, expr.name);
+    return binding !== undefined && isFunction(binding.value) ? binding.value : undefined;
+  }
+  const record = lookup(env, expr.receiver.name)?.value;
+  return record !== undefined && isStruct(record) ? record.functions?.get(expr.name) : undefined;
+}
+
+/**
  * Calls a declared function: each argument is stored in its parameter, then the body is evaluated in the blocks the function captured.
  * @param expr The call.
  * @param env The caller's blocks.
@@ -124,13 +139,13 @@ function resultOf(declaration: FunctionDeclaration, env: Env, run: RunState, eva
  * @returns Ok with the function's result, or Err describing the failure.
  */
 export function callFunction(expr: CallExpr, env: Env, run: RunState, evaluators: Evaluators): Result<Value, TuffError> {
-  const binding = lookup(env, expr.name);
-  if (binding === undefined || !isFunction(binding.value)) return callDefect(expr.position, `Name "${expr.name}" is not a function when it is called.`);
+  const callee = calleeOf(expr, env);
+  if (callee === undefined) return callDefect(expr.position, `Name "${expr.name}" is not a function when it is called.`);
   if (run.depth >= MAX_CALL_DEPTH) return callDepthExceeded(expr.position, expr.name);
   if (run.iterations >= MAX_ITERATIONS) return callBudgetExhausted(expr.position, expr.name);
   run.iterations++;
 
-  const declaration = binding.value.declaration;
+  const declaration = callee.declaration;
   const scope: Scope = new Map();
 
   for (const [index, param] of declaration.params.entries()) {
@@ -142,7 +157,7 @@ export function callFunction(expr: CallExpr, env: Env, run: RunState, evaluators
   }
 
   run.depth++;
-  const result = resultOf(declaration, [...binding.value.captured, scope], run, evaluators);
+  const result = resultOf(declaration, [...callee.captured, scope], run, evaluators);
   run.depth--;
   return result;
 }

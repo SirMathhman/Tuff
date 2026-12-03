@@ -93,3 +93,17 @@ test("a field read on a call's result names the call in its error, not a hidden 
     expect(result.error.message).not.toContain("#call");
   }
 });
+
+test("a function declared in a block is called through the record it returns", () => {
+  expect(interpretTuff("fn Container() => { fn get() => 1; this }; Container().get()")).toEqual({ ok: true, value: 1 });
+});
+
+test("a function called through the record reads the block's lets", () => {
+  expect(interpretTuff("fn Container() => { let x = 1; fn get() => x; this }; Container().get()")).toEqual({ ok: true, value: 1 });
+});
+
+test("a method call names a function that the record does not declare", () => {
+  const result = interpretTuff("fn Container() => { fn get() => 1; this }; Container().missing()");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.message).toContain('has no function "missing"');
+});

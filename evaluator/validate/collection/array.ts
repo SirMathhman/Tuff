@@ -4,8 +4,9 @@ import type { ArrayExpr, Expr } from "../../ast/ast";
 import { commonType } from "../../ast/numeric";
 import { enumArray } from "../base/enum-errors";
 import { emptyArray, indexNotNumber, indexOutOfRange, mixedArray, noSharedType } from "../base/errors";
-import { isEnumType, kindOf, type ArrayType, type CheckExpr, type ScalarType, type Scopes } from "../base/scope";
+import { isEnumType, type ArrayType, type CheckExpr, type ScalarType, type Scopes } from "../base/scope";
 import { literalNumber } from "../types/integer";
+import { kindOf } from "../types/describe";
 
 /**
  * Checks an index against an array's length: it must be a number, and a literal index must lie within the array.

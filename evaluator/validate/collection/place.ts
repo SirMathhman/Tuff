@@ -20,6 +20,7 @@ export function describePlace(expr: Expr): string {
   if (expr.kind === "name") return expr.name;
   if (expr.kind === "field") return `${describePlace(expr.base)}.${expr.name}`;
   if (expr.kind === "index") return `${describePlace(expr.base)}[...]`;
+  if (expr.kind === "call") return `${expr.name}()`;
   return "value";
 }
 

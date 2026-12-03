@@ -5,7 +5,8 @@ import { commonType, fits, rangeOf } from "../../ast/numeric.ts";
 import { checkCondition } from "../base/condition.ts";
 import { differentEnums, enumOperator } from "../base/enum-errors";
 import { literalOutOfRange, negatedBoolean, noSharedType, typeMismatch } from "../base/errors";
-import { isEnumType, kindOf, sameType, typeName, type Scopes, type ValueType } from "../base/scope";
+import { isEnumType, sameType, type Scopes, type ValueType } from "../base/scope";
+import { kindOf, typeName } from "./describe";
 
 /**
  * Gives the type that two values share when one of them is an enum value: the same enum, or an error naming the two enums.

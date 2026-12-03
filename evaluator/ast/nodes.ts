@@ -1,5 +1,5 @@
 import type { CompareOp } from "../../lexer/tokens.ts";
-import type { NameScope, Operand } from "./atoms.ts";
+import type { NameExpr, NameScope, Operand } from "./atoms.ts";
 import type { TypeAnnotation } from "./annotation.ts";
 
 /** An array literal, `[a, b, c]`, whose elements are expressions of one type. */
@@ -70,6 +70,8 @@ export interface CallNode<A> {
   position: number;
   /** How the name is written, which decides whether a module read is filtered out. */
   scope: NameScope;
+  /** For a method call, `record.name(...)`, the name of the record whose function is called. Absent for a plain call. */
+  receiver?: NameExpr;
 }
 
 /** The operator joining one link of a chain. */

@@ -1,6 +1,7 @@
 import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
-import { typeName, type Type } from "./scope";
+import { type Type } from "./scope";
+import { typeName } from "../types/describe";
 
 /**
  * Reports a reference argument whose name holds a type that the reference parameter does not accept.
@@ -201,5 +202,21 @@ export function returnMutability(name: string, position: number): Result<never, 
     context: `the body of "${name}" at position ${position}`,
     why: "A function cannot give more write access than it was given.",
     fix: "Take the parameter as &mut, or return a shared reference (&).",
+  });
+}
+
+/**
+ * Reports a method call whose record has no function of that name, so there is nothing to call.
+ * @param name The method's name.
+ * @param receiver The name of the record the method is called on, as written in the source.
+ * @param position Zero-based source index of the method's name.
+ * @returns A failed Result describing the missing function.
+ */
+export function noMethod(name: string, receiver: string, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `"${receiver}" has no function "${name}", so it cannot be called.`,
+    context: `the call to "${name}" at position ${position}`,
+    why: "A method call reaches a function that the block the record comes from declares, and this block declares no function of that name.",
+    fix: `Declare "${name}" with fn ${name}(...) : Type => expression; in that block, or remove the call.`,
   });
 }

@@ -5,7 +5,7 @@ import { assignment, dereferenceAssignment, valueAndSemicolon } from "../base/as
 import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
 import { reference } from "../base/reference";
-import { placeAssignment, startsPlaceAssignment } from "../collection/access";
+import { } from "../collection/access";
 import { typeAliasDeclaration } from "../collection/alias";
 import { enumDeclaration } from "../collection/enum";
 import { structDeclaration } from "../collection/struct";
@@ -13,6 +13,7 @@ import { ifShape, startsBlockStatement } from "../lookahead/shape";
 import { annotation } from "../types/annotation";
 import { ifStatement, whileStatement } from "./conditional";
 import { functionDeclaration } from "./function";
+import { placeAssignment, startsPlaceAssignment } from "../collection/assign-place";
 
 /** The `let`, optional `mut`, name, and name position at the start of a declaration. */
 interface DeclarationHead {

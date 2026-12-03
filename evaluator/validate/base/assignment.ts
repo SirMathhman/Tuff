@@ -9,7 +9,6 @@ import {
     isEnumType,
     lookupStatic,
     sameType,
-    typeName,
     type CheckExpr,
     type ReferenceBinding,
     type ScalarBinding,
@@ -18,6 +17,7 @@ import {
     type Type,
     type ValueType,
 } from "./scope";
+import { typeName } from "../types/describe";
 
 /**
  * Finds the binding that a `&name` or `&mut name` points at, and checks that a mutable reference names a let mut.

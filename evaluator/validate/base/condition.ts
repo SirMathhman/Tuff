@@ -1,7 +1,8 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { Expr } from "../../ast/ast.ts";
-import { kindOf, type CheckExpr, type Scopes } from "./scope";
+import { type CheckExpr, type Scopes } from "./scope";
+import { kindOf } from "../types/describe";
 
 /**
  * Checks the condition of an `if` or `while`: it must be a boolean.

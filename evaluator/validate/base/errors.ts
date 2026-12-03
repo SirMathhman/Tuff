@@ -1,7 +1,8 @@
 import { type Result } from "../../../core/result";
 import { invalidSource, outOfBoundsParts, type TuffError } from "../../../core/tuff-error";
 import type { NumType } from "../../ast/numeric";
-import { kindOf, typeName, type Type, type ValueType } from "./scope";
+import { type Type, type ValueType } from "./scope";
+import { kindOf, typeName } from "../types/describe";
 
 /**
  * Reports an operand whose kind does not match what its operator requires.

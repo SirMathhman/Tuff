@@ -38,7 +38,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Body**: zero or more statements followed by one final expression, which gives the body its value. A block expression is a body in braces. The program is a body without braces.
 - **Scope**: the bindings declared by one body. A nested body sees enclosing names and may shadow them. An assignment updates the innermost binding of its name.
-- **This read**: `this.name` reads a name in scope, as `name` does, from the nearest enclosing body that declares it. A module is imported, not declared by a body, so `this.lib` is an error. Bare `this` is a record of the values the innermost block declares, with each name as a field. A nested block's record holds only its own names. `this` is a reserved word, so it cannot name a declaration.
+- **This read**: `this.name` reads a name in scope, as `name` does, from the nearest enclosing body that declares it. A module is imported, not declared by a body, so `this.lib` is an error. Bare `this` is a record of the values and functions the innermost block declares, with each value as a field and each function as a method. A nested block's record holds only its own names. `this` is a reserved word, so it cannot name a declaration.
 - **AST**: the tree of expressions, statements and bodies that parsing produces. Validation computes types over it without changing it, and evaluation reads the AST, never tokens.
 
 ### Operators
@@ -77,7 +77,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Function**: `fn name(params) : Type => expression;` is a statement that binds the name to the function in its block. Its body is one expression that may name its parameters and any name visible where the function is declared.
 - **Parameter**: `name : Type` receives a copy. `name : &Type` shares the caller's binding, and `name : &mut Type` lets the body write through `*name`.
 - **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`. The `: Type` may be left out for a value, in which case the type is that of the body, which is checked before the function is bound. A reference result must be declared.
-- **Call**: `name(arg, ...)` gives one argument per parameter, in order. `this.name(arg, ...)` is the same call, made on a name in scope. Recursion is allowed, except for a function with an inferred result, whose type is not yet known inside its own body.
+- **Call**: `name(arg, ...)` gives one argument per parameter, in order. `this.name(arg, ...)` is the same call, made on a name in scope. `call(...).name(arg, ...)` calls a function of the record that the call returns, and reading `.name` without a call is an error. Recursion is allowed, except for a function with an inferred result, whose type is not yet known inside its own body.
 
 ### Modules
 

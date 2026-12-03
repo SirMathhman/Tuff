@@ -5,8 +5,9 @@ import { isVariantValue } from "../ast/atoms.ts";
 import { commonType, fits, rangeOf, type Num } from "../ast/numeric.ts";
 import { patternOfOtherEnum, uncoveredVariants, unknownEnum, unknownVariant } from "./base/enum-errors";
 import { literalOutOfRange, noSharedType } from "./base/errors";
-import { isEnumType, kindOf, lookupEnum, type CheckExpr, type Scopes, type ValueType } from "./base/scope";
+import { isEnumType, lookupEnum, type CheckExpr, type Scopes, type ValueType } from "./base/scope";
 import { sharedEnum } from "./types/operator";
+import { kindOf } from "./types/describe";
 
 /**
  * Reports the type of a pattern's literal.
