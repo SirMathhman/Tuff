@@ -42,3 +42,17 @@ test("interpretTuff stops a call that nests too deeply", () => {
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.message).toContain("nests more than");
 });
+
+test("a function without a result type takes the type of its body", () => {
+  expect(interpretTuff("fn get() => 1; this.get()")).toEqual({ ok: true, value: 1 });
+});
+
+test("a function without a result type is called with its parameters", () => {
+  expect(interpretTuff("fn double(n : I32) => n + n; double(4)")).toEqual({ ok: true, value: 8 });
+});
+
+test("a function without a result type may not call itself, since its type is not known yet", () => {
+  const result = interpretTuff("fn f(n : I32) => f(n); f(1)");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("invalid-source");
+});

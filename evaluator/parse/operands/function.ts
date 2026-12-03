@@ -151,13 +151,18 @@ export function functionDeclaration(cursor: Cursor, parseExpression: ParseExpres
   const params = parameterSection(cursor, name);
   if (!params.ok) return params;
 
-  const returnType = requiredAnnotation(cursor, name, "Write a colon and the result type after the parameters, such as : I32.");
-  if (!returnType.ok) return returnType;
+  let returnType: TypeAnnotation | undefined;
+
+  if (cursor.tokens[cursor.index]?.kind !== "arrow") {
+    const declared = requiredAnnotation(cursor, name, "Write a colon and the result type after the parameters, such as : I32.");
+    if (!declared.ok) return declared;
+    returnType = declared.value;
+  }
 
   const body = bodySection(cursor, name, parseExpression);
   if (!body.ok) return body;
   return {
     ok: true,
-    value: { kind: "fn", name, params: params.value, returnType: returnType.value, body: body.value, position: keyword },
+    value: { kind: "fn", name, params: params.value, returnType, body: body.value, position: keyword },
   };
 }

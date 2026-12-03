@@ -67,8 +67,8 @@ export interface FunctionNode<E> {
   name: string;
   /** The parameters, in order. */
   params: FunctionParam[];
-  /** The type the body must give, which may be a reference type. */
-  returnType: TypeAnnotation;
+  /** The type the body must give, which may be a reference type. Absent when the result type is inferred from the body. */
+  returnType?: TypeAnnotation;
   /** The expression the function gives. It may name the parameters and any name visible where the function is declared. */
   body: E;
   /** Zero-based source index of the fn keyword. */

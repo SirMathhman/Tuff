@@ -213,9 +213,12 @@ function resolveLet(statement: LetStatement, scopes: Scopes): Result<null, TuffE
 function resolveFunction(statement: FunctionDeclaration, scopes: Scopes): Result<null, TuffError> {
   const params = each<FunctionParam>(statement.params, (param) => resolveAnnotation(param, scopes));
   if (!params.ok) return params;
-  const returned = resolvedType(statement.returnType, scopes);
-  if (!returned.ok) return returned;
-  statement.returnType = returned.value;
+
+  if (statement.returnType !== undefined) {
+    const returned = resolvedType(statement.returnType, scopes);
+    if (!returned.ok) return returned;
+    statement.returnType = returned.value;
+  }
   return resolveExpr(statement.body, scopes);
 }
 

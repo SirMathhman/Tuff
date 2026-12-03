@@ -76,7 +76,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Function**: `fn name(params) : Type => expression;` is a statement that binds the name to the function in its block. Its body is one expression that may name its parameters and any name visible where the function is declared.
 - **Parameter**: `name : Type` receives a copy. `name : &Type` shares the caller's binding, and `name : &mut Type` lets the body write through `*name`.
-- **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`.
+- **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`. The `: Type` may be left out for a value, in which case the type is that of the body, which is checked before the function is bound. A reference result must be declared.
 - **Call**: `name(arg, ...)` gives one argument per parameter, in order. Recursion is allowed.
 
 ### Modules

@@ -28,7 +28,7 @@ function signatureType(name: string, annotation: TypeAnnotation, scopes: Scopes)
  * @returns The index of that parameter, or undefined if the result is not a reference or the body names no parameter.
  */
 function resultParamOf(statement: FunctionDeclaration): number | undefined {
-  if (statement.returnType.reference === undefined || statement.body.kind !== "name") return undefined;
+  if (statement.returnType?.reference === undefined || statement.body.kind !== "name") return undefined;
   const name = statement.body.name;
   const index = statement.params.findIndex((param) => param.name === name);
   return index < 0 ? undefined : index;
@@ -62,6 +62,32 @@ function checkReferenceBody(statement: FunctionDeclaration, result: SignatureTyp
 }
 
 /**
+ * Checks a function whose result type is inferred from its body. The body is checked before the function is bound, so a call of the
+ * function inside its own body is not a name in scope and is rejected.
+ * @param statement The function declaration.
+ * @param params The parameters' types.
+ * @param paramScope The block holding the parameters, which the body sees.
+ * @param scope The block that receives the function's name.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param check Checks the body.
+ * @returns Ok after binding the name, or Err describing the failure in the body.
+ */
+function checkInferredBody(
+  statement: FunctionDeclaration,
+  params: SignatureType[],
+  paramScope: StaticScope,
+  scope: StaticScope,
+  scopes: Scopes,
+  check: CheckExpr,
+): Result<null, TuffError> {
+  const inferred = check(statement.body, [...scopes, paramScope]);
+  if (!inferred.ok) return inferred;
+  const result: SignatureType = { name: statement.name, type: inferred.value, reference: undefined };
+  scope.set(statement.name, { kind: "function", params, result, resultParam: undefined });
+  return { ok: true, value: null };
+}
+
+/**
  * Checks a function declaration: its parameter and result types, and its body, which must give the result type. The name is bound
  * before the body is checked, so the body may call the function itself.
  * @param statement The function declaration.
@@ -80,19 +106,20 @@ export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: 
     if (!type.ok) return type;
     params.push(type.value);
   }
-  const result = signatureType(statement.name, statement.returnType, scopes);
-  if (!result.ok) return result;
-
-  const resultParam = resultParamOf(statement);
-  const callable: FunctionBinding = { kind: "function", params, result: result.value, resultParam };
-  scope.set(statement.name, callable);
-
   const paramScope: StaticScope = new Map();
 
   for (const [index, param] of params.entries()) {
     if (paramScope.has(param.name)) return alreadyDeclared(param.name, statement.params[index]?.position ?? statement.position);
     paramScope.set(param.name, parameterBinding(param));
   }
+  if (statement.returnType === undefined) return checkInferredBody(statement, params, paramScope, scope, scopes, check);
+
+  const result = signatureType(statement.name, statement.returnType, scopes);
+  if (!result.ok) return result;
+
+  const resultParam = resultParamOf(statement);
+  const callable: FunctionBinding = { kind: "function", params, result: result.value, resultParam };
+  scope.set(statement.name, callable);
 
   if (result.value.reference !== undefined) return checkReferenceBody(statement, result.value, params, resultParam);
   const fitted = fitValue(statement.name, statement.position, result.value.type, statement.body, [...scopes, paramScope], check);

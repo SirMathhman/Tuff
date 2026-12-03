@@ -96,7 +96,7 @@ function argumentValue(param: FunctionParam, arg: CallArg, position: number, env
  * @returns Ok with the result, or Err describing the failure.
  */
 function resultOf(declaration: FunctionDeclaration, env: Env, run: RunState, evaluators: Evaluators): Result<Value, TuffError> {
-  if (declaration.returnType.reference === undefined) {
+  if (declaration.returnType?.reference === undefined) {
     return storedValue(declaration.body, declaration.returnType, declaration.position, env, run, evaluators);
   }
 

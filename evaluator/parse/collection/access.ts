@@ -5,6 +5,7 @@ import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, NameExpr, Statem
 import { valueAndSemicolon } from "../base/assignment";
 import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
+import { callOperand, startsCall } from "./call";
 
 /**
  * Reports whether the token at an index is of a given bracket kind.
@@ -118,6 +119,11 @@ export function localChain(cursor: Cursor, token: ThisToken, parseExpression: Pa
       why: '"this" reads a name declared in the current block, so it must be followed by a dot and that name.',
       fix: 'Write the name after the dot, such as this.x.',
     });
+  }
+
+  if (startsCall(cursor.tokens, cursor.index + 2)) {
+    cursor.index += 2;
+    return callOperand(cursor, nameToken, parseExpression);
   }
   cursor.index += 3;
   const base: NameExpr = { kind: "name", name: nameToken.name, position: nameToken.position, scope: "this" };
