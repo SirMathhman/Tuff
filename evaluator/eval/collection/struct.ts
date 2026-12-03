@@ -2,8 +2,8 @@ import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type TypeAnnotation } from "../../ast/annotation";
 import type { Expr, FieldDeclaration, StructLiteralExpr } from "../../ast/ast";
-import { isArray, isDefinition, isStruct, lookup, type Definition, type Env, type Evaluate, type StructValue, type Value } from "../env";
-import { annotatedValue } from "../operators";
+import { isArray, isDefinition, isStruct, lookup, type Definition, type Env, type Evaluate, type StructValue, type Value } from "../runtime/env";
+import { annotatedValue } from "../runtime/operators";
 import { copyOf, defect, heldValue } from "./aggregate";
 import { arrayValueOf } from "./array";
 

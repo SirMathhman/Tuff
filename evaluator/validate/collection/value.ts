@@ -1,7 +1,20 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { CallArg, CallExpr, Expr, LetStatement, StructLiteralExpr } from "../../ast/ast";
-import { annotationMismatch, arrayLengthMismatch, emptyArray } from "../errors";
+import { referenceTarget } from "../base/assignment";
+import { duplicateField, missingFields, undeclaredName, unknownField } from "../base/collection-errors";
+import { annotationMismatch, arrayLengthMismatch, emptyArray } from "../base/errors";
+import {
+    arityMismatch,
+    notAFunction,
+    referenceAnnotationOnValue,
+    referenceArgumentMissing,
+    referenceResultAsValue,
+    referenceToReference,
+    referenceTypeMismatch,
+    sharedArgumentForMutable,
+    valueArgumentReference,
+} from "../base/function-errors";
 import {
     isArrayType,
     isStructType,
@@ -16,23 +29,10 @@ import {
     type StaticBinding,
     type StructType,
     type Type,
-} from "../scope";
-import { referenceTarget } from "../assignment";
-import {
-    arityMismatch,
-    notAFunction,
-    referenceAnnotationOnValue,
-    referenceArgumentMissing,
-    referenceResultAsValue,
-    referenceToReference,
-    referenceTypeMismatch,
-    sharedArgumentForMutable,
-    valueArgumentReference,
-} from "../function-errors";
+} from "../base/scope";
 import { unknownType } from "../types/errors";
 import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { inferredArray } from "./array";
-import { duplicateField, missingFields, undeclaredName, unknownField } from "./errors";
 import { placeType } from "./place";
 
 /**

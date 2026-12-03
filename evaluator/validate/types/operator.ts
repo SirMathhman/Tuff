@@ -2,9 +2,9 @@ import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { ChainExpr, CompareExpr, Expr, IfExpr, LinkOp, LiteralExpr, NegateExpr, NotExpr } from "../../ast/ast.ts";
 import { commonType, fits, rangeOf } from "../../ast/numeric.ts";
-import { literalOutOfRange, negatedBoolean, noSharedType, typeMismatch } from "../errors.ts";
-import { kindOf, type Scopes, type ValueType } from "../scope.ts";
-import { checkCondition } from "../statement.ts";
+import { checkCondition } from "../base/condition.ts";
+import { literalOutOfRange, negatedBoolean, noSharedType, typeMismatch } from "../base/errors";
+import { kindOf, type Scopes, type ValueType } from "../base/scope";
 
 /**
  * Reports the type that an operator gives two operands: booleans for && and ||, and a shared number type for arithmetic.

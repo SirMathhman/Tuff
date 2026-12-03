@@ -1,7 +1,7 @@
-import { type Result } from "../../../core/result.ts";
-import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
-import { arrayAsValue } from "../errors";
-import { isArrayType, isStructType, kindOf, typeName, type ArrayType, type StructType, type Type, type ValueType } from "../scope.ts";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import { arrayAsValue } from "./errors";
+import { isArrayType, isStructType, kindOf, typeName, type ArrayType, type StructType, type Type, type ValueType } from "./scope";
 
 /**
  * Reports a declaration of a name that the block already declares.

@@ -1,6 +1,6 @@
-import { type Result } from "../../core/result.ts";
-import { type TuffError } from "../../core/tuff-error.ts";
-import type { Expr, FieldDeclaration, FunctionDeclaration, Scalar } from "../ast/ast.ts";
+import { type Result } from "../../../core/result";
+import { type TuffError } from "../../../core/tuff-error";
+import type { Expr, FieldDeclaration, FunctionDeclaration, Scalar } from "../../ast/ast";
 
 /** A reference to another binding, created by `&name` or `&mut name`. */
 export interface Reference {

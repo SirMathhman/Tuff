@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 /** Most files, and most subdirectories, that one folder may hold. */
 const FOLDER_LIMIT = 10;
@@ -93,58 +93,122 @@ function importsOf(file: string, source: string): string[] {
 }
 
 /**
- * Finds one import cycle among the TypeScript files, if any exists.
- * @param files The absolute paths of all TypeScript files.
- * @returns The files on a cycle, in import order and repeating the first, or undefined if the graph is acyclic.
+ * Finds one cycle in a directed graph, if any exists.
+ * @param edges Each node mapped to the nodes it points at. A node missing from the map points at nothing.
+ * @returns The nodes on a cycle, in order and repeating the first, or undefined if the graph is acyclic.
  */
-function findCycle(files: string[]): string[] | undefined {
-  const edges = new Map<string, string[]>();
-  for (const file of files) edges.set(file, importsOf(file, readFileSync(file, "utf8")));
-
+function findCycle(edges: Map<string, string[]>): string[] | undefined {
   const done = new Set<string>();
   const onStack: string[] = [];
 
   /**
    * Depth-first search that returns the first cycle it reaches.
-   * @param file The file being visited.
-   * @returns The cycle found beneath this file, or undefined.
+   * @param node The node being visited.
+   * @returns The cycle found beneath this node, or undefined.
    */
-  function visit(file: string): string[] | undefined {
-    const index = onStack.indexOf(file);
-    if (index !== -1) return [...onStack.slice(index), file];
-    if (done.has(file)) return undefined;
+  function visit(node: string): string[] | undefined {
+    const index = onStack.indexOf(node);
+    if (index !== -1) return [...onStack.slice(index), node];
+    if (done.has(node)) return undefined;
 
-    onStack.push(file);
+    onStack.push(node);
 
-    for (const next of edges.get(file) ?? []) {
+    for (const next of edges.get(node) ?? []) {
       const cycle = visit(next);
       if (cycle !== undefined) return cycle;
     }
     onStack.pop();
-    done.add(file);
+    done.add(node);
     return undefined;
   }
 
-  for (const file of files) {
-    const cycle = visit(file);
+  for (const node of edges.keys()) {
+    const cycle = visit(node);
     if (cycle !== undefined) return cycle;
   }
   return undefined;
 }
 
 /**
- * Checks the project layout: no import cycles, and no folder over the file or subfolder limit.
+ * Maps every TypeScript file under the root to the files it imports.
+ * @param root The project root.
+ * @returns The file import graph, keyed by absolute path.
+ */
+function fileEdges(root: string): Map<string, string[]> {
+  const edges = new Map<string, string[]>();
+  for (const file of tsFilesUnder(root)) edges.set(file, importsOf(file, readFileSync(file, "utf8")));
+  return edges;
+}
+
+/**
+ * Names a folder by its path from the root, with forward slashes; the root itself is ".".
+ * @param root The project root.
+ * @param folder The folder's absolute path.
+ * @returns The folder's name.
+ */
+function folderName(root: string, folder: string): string {
+  return relative(root, folder).split(sep).join("/") || ".";
+}
+
+/**
+ * Derives the folder graph from the file graph: a folder points at another when a file in it imports a file in the other.
+ * @param root The project root.
+ * @param files The file import graph.
+ * @returns The folder import graph, without edges from a folder to itself.
+ */
+function folderEdges(root: string, files: Map<string, string[]>): Map<string, string[]> {
+  const edges = new Map<string, string[]>();
+
+  for (const [file, targets] of files) {
+    const from = folderName(root, dirname(file));
+
+    for (const target of targets) {
+      const to = folderName(root, dirname(target));
+      if (from === to) continue;
+      const list = edges.get(from) ?? [];
+      if (!list.includes(to)) list.push(to);
+      edges.set(from, list);
+    }
+  }
+  return edges;
+}
+
+/**
+ * Finds one import cycle among the TypeScript files, if any exists.
+ * @param root The project root.
+ * @returns The files on a cycle, in import order and repeating the first, as project-relative paths, or undefined if none.
+ */
+export function fileCycle(root: string): string[] | undefined {
+  return findCycle(fileEdges(root))?.map((file) => relative(root, file).split(sep).join("/"));
+}
+
+/**
+ * Finds one cycle among the folders, where a folder depends on another when a file in it imports a file in the other.
+ * @param root The project root.
+ * @returns The folders on a cycle, in order and repeating the first, or undefined if the folders form no cycle.
+ */
+export function folderCycle(root: string): string[] | undefined {
+  return findCycle(folderEdges(root, fileEdges(root)));
+}
+
+/**
+ * Checks the project layout: no import cycles between files or between folders, and no folder over the file or subfolder limit.
  * Prints every problem and sets a failing exit code if there is one.
  */
 function main(): void {
   const root = resolve(import.meta.dir, "..");
   const problems = folderProblems(root);
 
-  const cycle = findCycle(tsFilesUnder(root));
+  const cycle = fileCycle(root);
 
   if (cycle !== undefined) {
-    const chain = cycle.map((file) => relative(root, file).replaceAll("\\", "/")).join(" -> ");
-    problems.push(`Import cycle: ${chain}. Break it by moving the shared code to a module both sides can import.`);
+    problems.push(`Import cycle: ${cycle.join(" -> ")}. Break it by moving the shared code to a module both sides can import.`);
+  }
+
+  const folders = folderCycle(root);
+
+  if (folders !== undefined) {
+    problems.push(`Folder cycle: ${folders.join(" -> ")}. Move the code that both folders share into a folder that neither of them depends on.`);
   }
 
   if (problems.length === 0) {
@@ -155,4 +219,4 @@ function main(): void {
   process.exitCode = 1;
 }
 
-main();
+if (import.meta.main) main();

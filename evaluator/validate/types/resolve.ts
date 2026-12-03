@@ -3,8 +3,8 @@ import { type TuffError } from "../../../core/tuff-error";
 import type { TypeAnnotation } from "../../ast/annotation";
 import type { Expr } from "../../ast/ast";
 import { contains, fits, isNumType, rangeOf } from "../../ast/numeric";
-import { annotatedOutOfRange, annotationMismatch } from "../errors";
-import { lookupDefinition, type ArrayType, type Scopes, type Type, type ValueType } from "../scope";
+import { annotatedOutOfRange, annotationMismatch } from "../base/errors";
+import { lookupDefinition, type ArrayType, type Scopes, type Type, type ValueType } from "../base/scope";
 import { arrayOfStruct, unknownType } from "./errors";
 import { plainInteger } from "./integer";
 

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileCycle, folderCycle } from "../scripts/check-structure.ts";
 
 /** The layers that may import from each layer, with a layer always allowed to import itself. */
 const ALLOWED = new Map<string, string[]>([
@@ -67,4 +68,9 @@ test("each layer imports only from the layers it may depend on", () => {
     }
   }
   expect(violations).toEqual([]);
+});
+
+test("the files and the folders they sit in form no import cycle", () => {
+  expect(fileCycle(ROOT)).toBeUndefined();
+  expect(folderCycle(ROOT)).toBeUndefined();
 });

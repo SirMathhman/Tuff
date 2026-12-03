@@ -1,5 +1,5 @@
-import { type Err } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
+import { type Err } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
 
 /**
  * Builds the error for input nested deeper than MAX_NESTING.

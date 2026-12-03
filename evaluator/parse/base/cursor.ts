@@ -1,7 +1,7 @@
-import type { Token } from "../../lexer/tokens.ts";
-import { type Result } from "../../core/result.ts";
-import { type TuffError } from "../../core/tuff-error.ts";
-import type { Expr } from "../ast/ast.ts";
+import { type Result } from "../../../core/result";
+import { type TuffError } from "../../../core/tuff-error";
+import type { Token } from "../../../lexer/tokens";
+import type { Expr } from "../../ast/ast";
 
 /** Read position over the token list. */
 export interface Cursor {

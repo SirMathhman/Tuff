@@ -31,6 +31,12 @@ test("interpretTuff reports a call with the wrong number of arguments", () => {
   expect(result.ok).toBe(false);
 });
 
+test("interpretTuff stops calls that together exceed the work budget", () => {
+  const result = interpretTuff("fn f(n : I32) : I32 => if (n <= 1) 1 else f(n - 1) + f(n - 1); f(60)");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.message).toContain("budget");
+});
+
 test("interpretTuff stops a call that nests too deeply", () => {
   const result = interpretTuff("fn forever(n : I32) : I32 => forever(n); forever(1)");
   expect(result.ok).toBe(false);

@@ -1,7 +1,7 @@
 import { type Result } from "../../core/result.ts";
 import { divisionByZero, type TuffError } from "../../core/tuff-error.ts";
-import { expressionsOf } from "../ast/walk.ts";
 import type { Body } from "../ast/ast.ts";
+import { expressionsOf } from "../ast/walk.ts";
 
 /**
  * Validates a parsed program before it runs. A division by a literal zero is rejected even when its code is never run,

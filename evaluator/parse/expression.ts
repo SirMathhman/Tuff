@@ -2,7 +2,7 @@ import { type Result } from "../../core/result.ts";
 import { type TuffError } from "../../core/tuff-error.ts";
 import type { LogicToken, OpToken, Token } from "../../lexer/tokens.ts";
 import type { Expr, Link } from "../ast/ast.ts";
-import { type Cursor } from "./cursor.ts";
+import { type Cursor } from "./base/cursor";
 import { operand } from "./operands/operand";
 
 /** Returns the operator token if it belongs to one precedence level, or undefined. */

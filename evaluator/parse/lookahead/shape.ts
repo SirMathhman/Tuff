@@ -1,5 +1,5 @@
 import type { Token } from "../../../lexer/tokens.ts";
-import type { Cursor } from "../cursor.ts";
+import type { Cursor } from "../base/cursor";
 
 /** How an `if` at statement position is parsed: as a statement, as an expression, or as an error when its branches differ. */
 export type IfShape = "statement" | "mixed" | "elseIf" | "expression";

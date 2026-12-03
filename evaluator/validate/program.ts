@@ -1,9 +1,9 @@
 import { type Result } from "../../core/result.ts";
 import { type TuffError } from "../../core/tuff-error.ts";
 import type { Body } from "../ast/ast.ts";
-import { checkBody } from "./statement.ts";
-import { checkExpr } from "./expression.ts";
 import { validateDivisors } from "./divisor.ts";
+import { checkExpr } from "./expression.ts";
+import { checkBody } from "./statement.ts";
 
 /**
  * Validates a parsed program before it runs: names, mutability, references and types are checked first, in source order,

@@ -2,9 +2,9 @@ import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
 import type { Expr, FieldDeclaration, FieldInit, StructDeclaration, StructLiteralExpr } from "../../ast/ast.ts";
+import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
+import { nestingError } from "../base/errors";
 import { annotation } from "../types/annotation.ts";
-import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../cursor.ts";
-import { nestingError } from "../errors.ts";
 
 /**
  * Reports whether the token at an index is a brace of the given character.

@@ -2,9 +2,9 @@ import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { Token } from "../../lexer/tokens.ts";
 import type { Body } from "../ast/ast.ts";
-import { program } from "./operands/block";
-import { type Cursor } from "./cursor.ts";
+import { type Cursor } from "./base/cursor";
 import { expression } from "./expression.ts";
+import { program } from "./operands/block";
 
 /**
  * Parses a whole program into a body, and rejects any tokens that follow the final expression.

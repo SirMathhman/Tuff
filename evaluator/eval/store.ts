@@ -3,8 +3,8 @@ import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { NameExpr, Scalar } from "../ast/ast.ts";
 import { structAsScalar } from "./collection/aggregate";
 import { arrayAsScalar } from "./collection/array";
-import { isArray, isReference, isScalarValue, lookup, type Env, type Value } from "./env.ts";
-import { convertTo } from "./operators.ts";
+import { isArray, isReference, isScalarValue, lookup, type Env, type Value } from "./runtime/env";
+import { convertTo } from "./runtime/operators";
 
 /**
  * Reports a name with no binding at evaluation time. The validator checks every name, so this means the AST is inconsistent.

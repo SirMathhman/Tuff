@@ -7,10 +7,9 @@ import { arrayAsScalar, elementRead } from "./collection/array";
 import { assignPlace, fieldRead } from "./collection/place";
 import { aggregateDeclaration } from "./collection/struct";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
-import { type Evaluate } from "./env";
-import { type Env, isReference, lookup, type Scope } from "./env.ts";
-import { applyLink, booleanOf, compareScalars, negateValue, sameScalar } from "./operators.ts";
 import { callScalar, storedValue, type Evaluators } from "./function.ts";
+import { isReference, lookup, type Env, type Evaluate, type Scope } from "./runtime/env";
+import { applyLink, booleanOf, compareScalars, negateValue, sameScalar } from "./runtime/operators";
 import { conformed, dereferenceValue, missingName, nameValue } from "./store.ts";
 
 /**

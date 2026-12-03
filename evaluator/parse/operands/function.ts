@@ -1,10 +1,10 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { FunctionDeclaration, FunctionParam, Expr } from "../ast/ast.ts";
-import type { TypeAnnotation } from "../ast/annotation.ts";
-import { describeFound, isCloser, type Cursor, type ParseExpression } from "./cursor.ts";
-import { annotation } from "./types/annotation.ts";
-import { valueAndSemicolon } from "./assignment.ts";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import type { TypeAnnotation } from "../../ast/annotation";
+import type { Expr, FunctionDeclaration, FunctionParam } from "../../ast/ast";
+import { valueAndSemicolon } from "../base/assignment";
+import { describeFound, isCloser, type Cursor, type ParseExpression } from "../base/cursor";
+import { annotation } from "../types/annotation";
 
 /**
  * Reads the type after a colon that a parameter or the function must have.

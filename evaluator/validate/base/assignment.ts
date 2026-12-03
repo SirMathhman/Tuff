@@ -1,20 +1,20 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../ast/ast.ts";
-import { commonType } from "../ast/numeric.ts";
-import { noSharedType } from "./errors.ts";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../../ast/ast";
+import { commonType } from "../../ast/numeric";
+import { aggregateAsValue } from "./collection-errors";
+import { noSharedType } from "./errors";
 import {
-  lookupStatic,
-  typeName,
-  type CheckExpr,
-  type ReferenceBinding,
-  type Scopes,
-  type ScalarBinding,
-  type StaticBinding,
-  type Type,
-  type ValueType,
-} from "./scope.ts";
-import { aggregateAsValue } from "./collection/errors.ts";
+    lookupStatic,
+    typeName,
+    type CheckExpr,
+    type ReferenceBinding,
+    type ScalarBinding,
+    type Scopes,
+    type StaticBinding,
+    type Type,
+    type ValueType,
+} from "./scope";
 
 /**
  * Finds the binding that a `&name` or `&mut name` points at, and checks that a mutable reference names a let mut.

@@ -3,16 +3,16 @@ import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import type { AmpersandToken, LetToken, NotToken, OpToken, Token } from "../../../lexer/tokens";
 import type { Expr } from "../../ast/ast";
 import { numOf } from "../../ast/numeric";
-import { block } from "./block";
-import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "../cursor";
-import { ifOperand } from "./conditional";
-import { matchOperand } from "../match/match";
-import { nestingError } from "../errors";
-import { arrayOperand } from "../collection/array";
+import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "../base/cursor";
+import { nestingError } from "../base/errors";
+import { dereference } from "../base/reference";
 import { accessChain } from "../collection/access";
-import { startsStructLiteral, structLiteral } from "../collection/struct";
+import { arrayOperand } from "../collection/array";
 import { callOperand, startsCall } from "../collection/call";
-import { dereference } from "./reference";
+import { startsStructLiteral, structLiteral } from "../collection/struct";
+import { matchOperand } from "../match/match";
+import { block } from "./block";
+import { ifOperand } from "./conditional";
 
 /**
  * Returns the closing character that a grouping opener requires.

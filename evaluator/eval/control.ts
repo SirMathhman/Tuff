@@ -1,9 +1,9 @@
 import { type Result } from "../../core/result.ts";
 import type { TuffError } from "../../core/tuff-error.ts";
 import type { BlockStatement, Expr, IfStatement, Scalar, Statement, WhileStatement } from "../ast/ast.ts";
-import { type Env, type Scope } from "./env.ts";
 import { budgetExhausted, MAX_ITERATIONS, type RunState } from "./budget.ts";
-import { booleanOf } from "./operators.ts";
+import { type Env, type Scope } from "./runtime/env";
+import { booleanOf } from "./runtime/operators";
 
 /**
  * The expression and statement runners that the control functions call, passed in so this module does not import evaluate.ts.

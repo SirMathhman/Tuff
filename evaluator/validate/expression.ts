@@ -11,12 +11,12 @@ import type {
     StructLiteralExpr
 } from "../ast/ast.ts";
 import { fits, rangeOf } from "../ast/numeric.ts";
-import { aggregateAsValue, scalarType, undeclaredName } from "./collection/errors.ts";
+import { aggregateAsValue, scalarType, undeclaredName } from "./base/collection-errors";
+import { arrayAsValue, literalOutOfRange } from "./base/errors";
+import { kindOf, lookupDefinition, lookupStatic, type Scopes, type ValueType } from "./base/scope";
 import { placeType } from "./collection/place";
 import { callType, structLiteralType } from "./collection/value";
-import { arrayAsValue, literalOutOfRange } from "./errors.ts";
 import { checkMatch } from "./match.ts";
-import { kindOf, lookupDefinition, lookupStatic, type Scopes, type ValueType } from "./scope.ts";
 import { checkBody } from "./statement.ts";
 import { chainType, compareType, ifType, negateType, notType } from "./types/operator";
 

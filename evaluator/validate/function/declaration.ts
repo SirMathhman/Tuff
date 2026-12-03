@@ -1,13 +1,13 @@
-import { type Result } from "../../core/result.ts";
-import { type TuffError } from "../../core/tuff-error.ts";
-import type { TypeAnnotation } from "../ast/annotation.ts";
-import type { FunctionDeclaration } from "../ast/ast.ts";
-import { alreadyDeclared } from "./collection/errors.ts";
-import { fitValue } from "./collection/value.ts";
-import { annotationMismatch } from "./errors.ts";
-import { returnMutability, returnNotReferenceParam } from "./function-errors.ts";
-import { sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope } from "./scope.ts";
-import { resolveAnnotation } from "./types/resolve.ts";
+import { type Result } from "../../../core/result";
+import { type TuffError } from "../../../core/tuff-error";
+import type { TypeAnnotation } from "../../ast/annotation";
+import type { FunctionDeclaration } from "../../ast/ast";
+import { alreadyDeclared } from "../base/collection-errors";
+import { annotationMismatch } from "../base/errors";
+import { returnMutability, returnNotReferenceParam } from "../base/function-errors";
+import { sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope } from "../base/scope";
+import { fitValue } from "../collection/value";
+import { resolveAnnotation } from "../types/resolve";
 
 /**
  * Resolves the type a parameter or result declares, and keeps whether it is a reference.

@@ -1,10 +1,10 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { StructDeclaration } from "../../ast/ast";
+import { alreadyDeclared, duplicateFieldDeclaration } from "../base/collection-errors";
+import { referenceField } from "../base/function-errors";
+import type { Scopes, StaticScope, StructField, StructType } from "../base/scope";
 import { resolveAnnotation } from "../types/resolve";
-import type { Scopes, StaticScope, StructField, StructType } from "../scope";
-import { referenceField } from "../function-errors";
-import { alreadyDeclared, duplicateFieldDeclaration } from "./errors";
 
 /**
  * Checks a struct declaration and binds its name, as a type, in the block. Every field must have a distinct name and a declared type.

@@ -2,9 +2,9 @@ import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { TypeAnnotation } from "../ast/annotation.ts";
 import type { CallArg, CallExpr, Expr, FunctionDeclaration, FunctionParam, Scalar } from "../ast/ast.ts";
-import { annotatedValue } from "./operators.ts";
-import { callDepthExceeded, MAX_CALL_DEPTH, type RunState } from "./budget.ts";
-import { isFunction, isReference, isScalarValue, lookup, type Env, type Scope, type Value } from "./env.ts";
+import { callBudgetExhausted, callDepthExceeded, MAX_CALL_DEPTH, MAX_ITERATIONS, type RunState } from "./budget.ts";
+import { isFunction, isReference, isScalarValue, lookup, type Env, type Scope, type Value } from "./runtime/env";
+import { annotatedValue } from "./runtime/operators";
 
 /** The evaluators a call needs from the rest of the interpreter, so this module does not import the evaluator that imports it. */
 export interface Evaluators {
@@ -121,6 +121,8 @@ export function callFunction(expr: CallExpr, env: Env, run: RunState, evaluators
   const binding = lookup(env, expr.name);
   if (binding === undefined || !isFunction(binding.value)) return callDefect(expr.position, `Name "${expr.name}" is not a function when it is called.`);
   if (run.depth >= MAX_CALL_DEPTH) return callDepthExceeded(expr.position, expr.name);
+  if (run.iterations >= MAX_ITERATIONS) return callBudgetExhausted(expr.position, expr.name);
+  run.iterations++;
 
   const declaration = binding.value.declaration;
   const scope: Scope = new Map();

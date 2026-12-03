@@ -2,9 +2,9 @@ import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { ArrayExpr, Expr } from "../../ast/ast";
 import { commonType } from "../../ast/numeric";
-import { emptyArray, indexNotNumber, indexOutOfRange, mixedArray, noSharedType } from "../errors";
+import { emptyArray, indexNotNumber, indexOutOfRange, mixedArray, noSharedType } from "../base/errors";
+import { kindOf, type ArrayType, type CheckExpr, type Scopes, type ValueType } from "../base/scope";
 import { literalNumber } from "../types/integer";
-import { kindOf, type ArrayType, type CheckExpr, type Scopes, type ValueType } from "../scope";
 
 /**
  * Checks an index against an array's length: it must be a number, and a literal index must lie within the array.

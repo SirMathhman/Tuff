@@ -1,5 +1,5 @@
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { Result } from "../../core/result.ts";
+import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 
 /** The most loop-body runs one whole program may make, so a loop that never ends returns an error instead of hanging. */
 export const MAX_ITERATIONS = 1_000_000;
@@ -13,6 +13,21 @@ export interface RunState {
   iterations: number;
   /** Function calls in progress, innermost last. */
   depth: number;
+}
+
+/**
+ * Reports a function call that would run past the program's budget, which loop runs and calls share.
+ * @param position Zero-based source index of the call.
+ * @param name The function's name.
+ * @returns A failed Result describing the exhausted budget.
+ */
+export function callBudgetExhausted(position: number, name: string): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `The call to "${name}" would exceed the program's budget of ${MAX_ITERATIONS} loop runs and calls.`,
+    context: `the call to "${name}" at position ${position}`,
+    why: "Each call and each loop run counts against one budget, so a function that calls itself many times in a row would never finish.",
+    fix: "Reduce the number of calls or loop runs, for example by making the recursion reach its base case sooner.",
+  });
 }
 
 /**

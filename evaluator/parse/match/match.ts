@@ -2,9 +2,9 @@ import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { MatchToken } from "../../../lexer/tokens.ts";
 import type { Expr, MatchCase, Scalar } from "../../ast/ast.ts";
-import { type Cursor, describeFound, MAX_NESTING, type ParseExpression } from "../cursor.ts";
-import { nestingError } from "../errors.ts";
 import { numOf } from "../../ast/numeric.ts";
+import { type Cursor, describeFound, MAX_NESTING, type ParseExpression } from "../base/cursor";
+import { nestingError } from "../base/errors";
 
 /** The cases of a match and the position of the brace that closes them. */
 interface CaseList {

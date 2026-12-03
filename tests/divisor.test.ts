@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { interpretTuff } from "../../interpreter.ts";
+import { interpretTuff } from "../interpreter";
 
 /**
  * Expects a division-by-zero error at the only "/" in a source, which holds one literal division.

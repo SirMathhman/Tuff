@@ -2,8 +2,8 @@ import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { MatchCase, MatchExpr, Scalar } from "../ast/ast.ts";
 import { commonType, fits, rangeOf } from "../ast/numeric.ts";
-import { literalOutOfRange, noSharedType } from "./errors.ts";
-import { kindOf, type CheckExpr, type Scopes, type ValueType } from "./scope.ts";
+import { literalOutOfRange, noSharedType } from "./base/errors";
+import { kindOf, type CheckExpr, type Scopes, type ValueType } from "./base/scope";
 
 /**
  * Reports the type of a pattern's literal.

@@ -1,15 +1,15 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, Expr, RefExpr, Statement } from "../ast/ast.ts";
-import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "./cursor.ts";
-import { whileStatement, ifStatement } from "./operands/conditional";
-import { reference } from "./operands/reference";
-import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
-import { nestingError } from "./errors.ts";
-import { ifShape, startsBlockStatement } from "./lookahead/shape.ts";
-import { annotation } from "./types/annotation";
-import { startsPlaceAssignment, placeAssignment } from "./collection/access";
-import { structDeclaration } from "./collection/struct";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import type { BlockStatement, Expr, RefExpr, Statement } from "../../ast/ast";
+import { assignment, dereferenceAssignment, valueAndSemicolon } from "../base/assignment";
+import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
+import { nestingError } from "../base/errors";
+import { reference } from "../base/reference";
+import { placeAssignment, startsPlaceAssignment } from "../collection/access";
+import { structDeclaration } from "../collection/struct";
+import { ifShape, startsBlockStatement } from "../lookahead/shape";
+import { annotation } from "../types/annotation";
+import { ifStatement, whileStatement } from "./conditional";
 import { functionDeclaration } from "./function";
 
 /** The `let`, optional `mut`, name, and name position at the start of a declaration. */

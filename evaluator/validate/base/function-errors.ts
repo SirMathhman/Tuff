@@ -1,6 +1,6 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import { typeName, type Type } from "./scope.ts";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import { typeName, type Type } from "./scope";
 
 /**
  * Reports a reference argument whose name holds a type that the reference parameter does not accept.

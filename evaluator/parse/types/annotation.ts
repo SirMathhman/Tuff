@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { TypeAnnotation } from "../../ast/annotation.ts";
-import { describeFound, type Cursor } from "../cursor.ts";
+import { describeFound, type Cursor } from "../base/cursor";
 
 /**
  * Parses an optional type annotation, a colon followed by a type name, which sits between a declared name and its `=`.

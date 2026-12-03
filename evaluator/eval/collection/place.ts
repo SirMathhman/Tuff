@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { AssignPlaceStatement, FieldExpr, IndexExpr, Scalar } from "../../ast/ast";
-import { type Env, type Evaluate, isScalarValue } from "../env";
+import { type Env, type Evaluate, isScalarValue } from "../runtime/env";
 import { defect, structOf } from "./aggregate";
 import { arrayOf, slotOf, storedScalar } from "./array";
 

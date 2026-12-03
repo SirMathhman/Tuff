@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result";
 import { internalError, type TuffError } from "../../../core/tuff-error";
 import type { Expr } from "../../ast/ast";
-import { isArray, isStruct, lookup, type Env, type StructValue, type Value } from "../env";
+import { isArray, isStruct, lookup, type Env, type StructValue, type Value } from "../runtime/env";
 
 /**
  * Reports a state that the validator should have ruled out, so the interpreter itself is wrong.

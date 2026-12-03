@@ -61,6 +61,13 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Copy**: a `let` that names a struct, or a field holding one, copies it, including every part of it.
 - **Assignment**: `place = value;` stores into a name, field or element chain. The root must be `let mut`, and every field on the path must be declared `mut`.
 
+### Functions
+
+- **Function**: `fn name(params) : Type => expression;` is a statement that binds the name to the function in its block. Its body is one expression that may name its parameters and any name visible where the function is declared.
+- **Parameter**: `name : Type` receives a copy. `name : &Type` shares the caller's binding, and `name : &mut Type` lets the body write through `*name`.
+- **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`.
+- **Call**: `name(arg, ...)` gives one argument per parameter, in order. Recursion is allowed.
+
 ## Invariants
 
 ### Pipeline
@@ -101,10 +108,18 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - A struct value always matches its declaration. A missing or extra field at run time is an internal error, because validation rules it out.
 - A copy made by `let` or by a literal is independent of its source, so changing one never changes the other.
 
+### Function rules
+
+- A function body sees the parameters and the blocks enclosing its declaration. Those blocks are shared, not copied, so the body reads their current values.
+- An argument for a reference parameter must name a binding with `&` or `&mut` whose type matches the parameter. A value argument must not use `&`.
+- A call is checked against its signature before evaluation, including argument count, types and mutability.
+- A call is charged to the run's budget like a loop-body run, so exponential recursion stops with `Err` and cannot hang.
+
 ### Failure
 
 - The interpreter never throws. Every failure is a returned `Err`.
-- One iteration budget is shared by every loop in a run, so nested loops cannot multiply it. Exhausting it returns `Err`, and a loop never runs forever.
+- One work budget is shared by every loop-body run and every function call in a run, so nested loops and nested calls cannot multiply it. Exhausting it returns `Err`, and no program runs forever.
+- Calls nest up to a fixed depth, which also returns `Err`, so a function that never reaches its base case fails rather than overflowing the stack.
 - Every structured error has four fields: `message` (what failed), `context` (the token, name or operands at the position), `why` (why it occurred), and `fix` (how the source can be corrected).
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic or a conversion that leaves its type's range returns `Err` with kind `overflow`, and no value is ever rounded to fit.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
@@ -123,26 +138,34 @@ The layers form one acyclic dependency direction, from the bottom up:
 - `core/`: `Result` and the structured error union with its constructors. Imports nothing from the project.
 - `lexer/`: turns source text into tokens, with the token types in `tokens.ts`. Imports `core/`.
 - `evaluator/ast/`: node types, declared types in `annotation.ts`, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
-- `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. One module per grammar level; features with several files get a folder, such as `collection/` or `operands/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
-- `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Imports `evaluator/ast/` and `core/`, never parse or eval. Inside it, `types/` never imports `collection/`, and `collection/` may import `types/`.
-- `evaluator/eval/`: turns a validated AST into a value. The root holds the environment, operators, store and loop budget; `collection/` holds arrays, structs, places and copies. `Evaluate` and `Env` live in the root. Imports `evaluator/ast/` and `core/`, never parse or validate.
+- `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
+- `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
+- `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
 - `interpreter.ts`: composes tokenize, parse, validate and evaluate. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
-Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` receives the evaluators through `Steps`.
+Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` and function calls receive the evaluators through `Steps` and `Evaluators`.
+
+### Syntax tree
+
+`evaluator/ast/ast.ts` holds the `Expr`, `Statement` and `Body` unions. Node shapes live in `nodes.ts` and `statement-nodes.ts`, generic over their child types, so `Expr` and `Statement` refer to each other without an import cycle.
+
+### Functions
+
+Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`.
 
 ### Limits
 
-Files stay under 300 lines, functions under 50, and folders hold at most 10 files and 10 subdirectories. ESLint enforces the line and function limits. The structure check enforces the folder limits and rejects import cycles between files. It does not yet detect cycles between folders, so a folder dependency must be kept acyclic by review.
+Files stay under 300 lines, functions under 50, and folders hold at most 10 files and 10 subdirectories. ESLint enforces the line and function limits. The structure check enforces the folder limits and rejects import cycles between files and between folders. Shared helpers live in a `base/` folder that imports nothing from its siblings, so the folder graph stays acyclic.
 
 ### Tests
 
-Tests sit beside the code they exercise, in the folder of the feature they cover, such as `evaluator/loop.test.ts`. `tests/` holds the end-to-end tests in `interpreter.test.ts` and the layer check in `architecture.test.ts`. When a test file nears 300 lines, its new tests go into a sibling file rather than growing it. The layer check covers source files only.
+Tests sit beside the code they exercise, in the folder of the feature they cover, such as `evaluator/loop.test.ts`. `tests/` holds the end-to-end tests in `interpreter.test.ts` and `divisor.test.ts`, and the layer and cycle checks in `architecture.test.ts`. When a test file nears 300 lines, its new tests go into a sibling file rather than growing it. The layer check covers source files only.
 
 ## Potential Problems
 
 - Values are exact only within 2^53, because the evaluator uses JavaScript numbers. `U64` and `I64` reach beyond that, so until BigInt backs them, their literals and results are rejected or inexact.
 - New layers and import rules must be added to `tests/architecture.test.ts`, or they go unchecked.
-- Expression and block parsing recurse, capped at 1,000 levels, so deeper input returns an `Err`.
+- Expression and block parsing recurse, capped at 1,000 levels, so deeper input returns an `Err`. Function calls nest up to 200 levels, and their work counts only against the shared budget.
 - Aliasing is unchecked: several `&mut` references to one binding may coexist.
 - Both operands of `&&` and `||` are always evaluated, which is safe only while expressions have no side effects.
 - A block's or if's statement role depends on tokens before its closing brace, so a stray `;` silently changes meaning. Precompute matching braces once per parse.
@@ -154,7 +177,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 ## Security Concerns
 
 - **Untrusted input**: source text may come from a file, a command argument, or later from a network client or model. Treat all of it as hostile.
-- **Resource exhaustion**: one run-wide iteration budget bounds all loops, and recursion depth is capped by the parser's nesting limit. Array literals are bounded by source length; any future repeat form, such as `[0; n]`, must cap `n` before allocating. Struct nesting is finite because a struct may not contain itself. Missing: a bound on memory, since declarations are limited only by source length.
+- **Resource exhaustion**: one run-wide work budget bounds all loop runs and function calls, and recursion depth is capped by the call-depth and parser nesting limits. Array literals are bounded by source length; any future repeat form, such as `[0; n]`, must cap `n` before allocating. Struct nesting is finite because a struct may not contain itself. Missing: a bound on memory, since declarations are limited only by source length.
 - **Data exposure**: error messages must not echo unbounded source or environment values. Missing: names are not length-limited, and echoed names are not truncated.
 - **State changes**: the interpreter must not perform I/O. Any future effect, such as a file write or network call, must go through an explicit capability passed in by the CLI, never a global. Missing: no capability model exists.
 - **Prompt injection**: if a model generates Tuff source, the source is data to be parsed, never instructions to the CLI. Missing: no such path exists yet, and the boundary must be documented when it does.
@@ -168,6 +191,12 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Add `-=`, `*=`, `/=`, and `place += value;` for names, fields and elements, plus `*name += value;` through a `&mut` reference, each with the number-only check that `+=` uses.
 - Accept an empty struct literal, `Name {}`, for a struct with no fields.
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
+
+### Functions
+
+- Let a call that returns an array or struct be assigned with `=`, used in a struct literal field, and read by field, as a name holding one can be.
+- Let a body return a reference to a parameter's field or element, and read fields through a reference parameter.
+- Let a reference result be used wherever a reference is accepted, not only in `let`.
 - Make arithmetic exact for every type: BigInt for `U64` and `I64`, integer division that computes the remainder first.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
 - Make scalars, arrays, structs and references one tagged union with a `kind` field, and keep struct declarations apart from values in the environment. Keep one range-error and one index-error builder for `core/` and validation.
@@ -177,6 +206,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Parsing: a recursive-descent parser can overflow the stack on deeply nested input. Keep the depth limit until the parser is iterative.
 - Arrays: element reads and writes take constant time, but a `let` that copies an array costs its length. Measure copies before adding sharing.
 - Structs: a `let` or a literal copies every part of a struct, so a deeply nested struct costs its full size at each copy. Measure before adding sharing.
-- Evaluation: one run-wide budget of 1,000,000 loop-body runs stops every while. The scope allocated for each iteration should be profiled before it is optimized.
+- Calls: each call copies its arguments into a new scope, so a call-heavy program costs time and memory per call. Measure a recursive workload before optimizing calls.
+- Evaluation: one run-wide budget of 1,000,000 loop-body runs and calls stops every while and every recursion. The scope allocated for each iteration should be profiled before it is optimized.
 - Validation: two linear passes over the AST before evaluation, the semantic checks and the division check. Keep each pass linear, and merge them only if a profiler shows the second pass costs time.
 - Startup: Bun starts quickly, so the CLI is unlikely to be a bottleneck. Measure with a profiler before optimizing.

@@ -1,9 +1,9 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { IdentifierToken } from "../../lexer/tokens.ts";
-import type { Expr, Statement } from "../ast/ast.ts";
-import { describeFound, type Cursor, type ParseExpression } from "./cursor.ts";
-import { referenceName } from "./operands/reference";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import type { IdentifierToken } from "../../../lexer/tokens";
+import type { Expr, Statement } from "../../ast/ast";
+import { describeFound, type Cursor, type ParseExpression } from "./cursor";
+import { referenceName } from "./reference";
 
 /**
  * Parses the value of a declaration or assignment and the semicolon that ends it.

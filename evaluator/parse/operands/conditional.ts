@@ -2,8 +2,8 @@ import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import type { IfToken, WhileToken } from "../../../lexer/tokens";
 import type { BlockStatement, Expr, Statement } from "../../ast/ast";
-import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "../cursor";
-import { nestingError } from "../errors";
+import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "../base/cursor";
+import { nestingError } from "../base/errors";
 import { ifShape } from "../lookahead/shape";
 
 /**

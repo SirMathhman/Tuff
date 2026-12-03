@@ -1,13 +1,13 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, NameExpr } from "../../ast/ast";
-import { notStorable, storable } from "../assignment";
+import { notStorable, storable } from "../base/assignment";
+import { aggregateAssignment, fieldOfNonStruct, immutableField, immutableName, referenceAsPlace, undeclaredName, unknownField } from "../base/collection-errors";
 import {
-  notAnArray
-} from "../errors";
-import { isArrayType, isStructType, lookupStatic, type CheckExpr, type Scopes, type Type, type ValueType } from "../scope";
+    notAnArray
+} from "../base/errors";
+import { isArrayType, isStructType, lookupStatic, type CheckExpr, type Scopes, type Type, type ValueType } from "../base/scope";
 import { checkIndex } from "./array";
-import { aggregateAssignment, fieldOfNonStruct, immutableField, immutableName, referenceAsPlace, undeclaredName, unknownField } from "./errors";
 
 /**
  * Describes a place as written, for messages: a name, or a name with its fields and elements, such as pt.arr[...].

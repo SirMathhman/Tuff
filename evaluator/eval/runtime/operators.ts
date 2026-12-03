@@ -1,8 +1,8 @@
-import { type Result } from "../../core/result.ts";
-import { divisionByZero, internalError, invalidSource, outOfRange, overflow, type TuffError } from "../../core/tuff-error.ts";
-import { declaredOf, type TypeAnnotation } from "../ast/annotation.ts";
-import type { CompareOp, Link, Scalar } from "../ast/ast.ts";
-import { commonType, fits, rangeOf, type Num, type NumType } from "../ast/numeric.ts";
+import { type Result } from "../../../core/result";
+import { divisionByZero, internalError, invalidSource, outOfRange, overflow, type TuffError } from "../../../core/tuff-error";
+import { declaredOf, type TypeAnnotation } from "../../ast/annotation";
+import type { CompareOp, Link, Scalar } from "../../ast/ast";
+import { commonType, fits, rangeOf, type Num, type NumType } from "../../ast/numeric";
 
 /**
  * Narrows a scalar to a number for an arithmetic or ordering operator.

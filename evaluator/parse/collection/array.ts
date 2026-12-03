@@ -2,8 +2,8 @@ import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import type { BracketToken, Token } from "../../../lexer/tokens";
 import type { ArrayExpr, Expr } from "../../ast/ast";
-import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../cursor";
-import { nestingError } from "../errors";
+import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
+import { nestingError } from "../base/errors";
 
 /**
  * Reports a closing square bracket that is missing where an array literal should end.

@@ -1,8 +1,8 @@
-import type { Result } from "../../core/result.ts";
-import type { TuffError } from "../../core/tuff-error.ts";
-import type { DeclaredType } from "../ast/annotation.ts";
-import type { Expr } from "../ast/ast.ts";
-import type { NumType } from "../ast/numeric.ts";
+import type { Result } from "../../../core/result";
+import type { TuffError } from "../../../core/tuff-error";
+import type { DeclaredType } from "../../ast/annotation";
+import type { Expr } from "../../ast/ast";
+import type { NumType } from "../../ast/numeric";
 
 /** The type of a scalar value: a boolean, or a number type. */
 export type ValueType = "boolean" | NumType;

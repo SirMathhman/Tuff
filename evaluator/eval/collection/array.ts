@@ -3,8 +3,8 @@ import { outOfBounds, type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type DeclaredType, type TypeAnnotation } from "../../ast/annotation";
 import type { Expr, IndexExpr, Scalar } from "../../ast/ast";
 import { commonType, type NumType } from "../../ast/numeric";
-import { type ArrayValue, type Env, type Evaluate, isArray } from "../env";
-import { convertTo } from "../operators";
+import { type ArrayValue, type Env, type Evaluate, isArray } from "../runtime/env";
+import { convertTo } from "../runtime/operators";
 import { defect, heldValue } from "./aggregate";
 
 /**

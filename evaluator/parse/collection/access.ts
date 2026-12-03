@@ -2,9 +2,9 @@ import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
 import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, NameExpr, Statement } from "../../ast/ast.ts";
-import { valueAndSemicolon } from "../assignment.ts";
-import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../cursor.ts";
-import { nestingError } from "../errors.ts";
+import { valueAndSemicolon } from "../base/assignment";
+import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
+import { nestingError } from "../base/errors";
 
 /**
  * Reports whether the token at an index is of a given bracket kind.

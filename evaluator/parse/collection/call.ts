@@ -2,9 +2,9 @@ import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
 import type { CallArg, CallExpr, Expr } from "../../ast/ast.ts";
-import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "../cursor.ts";
-import { nestingError } from "../errors.ts";
-import { reference } from "../operands/reference.ts";
+import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
+import { nestingError } from "../base/errors";
+import { reference } from "../base/reference";
 
 /**
  * Reports whether a name is followed by an opening parenthesis, which starts a call.
