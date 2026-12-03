@@ -1,5 +1,7 @@
 import type { CompareOp } from "../../lexer/tokenize";
 
+export type { CompareOp };
+
 /** A plain value: an integer or a boolean. */
 export type Scalar = number | boolean;
 

@@ -4,10 +4,8 @@ import type { IfToken } from "../../lexer/tokenize.ts";
 import type { BlockStatement, Statement } from "../ast/ast.ts";
 import {
   describeFound,
-  ifShape,
   isCloser,
   MAX_NESTING,
-  startsBlockStatement,
   type Cursor,
   type ParseExpression,
   type StaticScope,
@@ -17,6 +15,7 @@ import { condition, expectElse } from "./conditional.ts";
 import { reference, type ParsedReference } from "./reference.ts";
 import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
 import { nestingError } from "./errors.ts";
+import { ifShape, startsBlockStatement } from "./lookahead/shape.ts";
 
 /** A declared value that is a scalar expression. */
 interface ScalarDeclared {
@@ -254,7 +253,18 @@ function blockStatement(cursor: Cursor, parseExpression: ParseExpression): Resul
  * @returns Ok with the if statement, or Err if its branches are mixed or malformed.
  */
 function ifStatement(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Statement, TuffError> {
-  if (ifShape(cursor.tokens, cursor.index) === "mixed") {
+  const shape = ifShape(cursor.tokens, cursor.index);
+
+  if (shape === "elseIf") {
+    return invalidSource(token.position, {
+      message: 'An "else if" chain cannot be a statement.',
+      context: `the "if" at position ${token.position}, whose else branch is another "if"`,
+      why: "A statement if needs both branches to be statement blocks, and an else if makes its else branch an if.",
+      fix: 'Write the else branch as a block in braces that ends with ";", such as else { x = 2; }.',
+    });
+  }
+
+  if (shape === "mixed") {
     return invalidSource(token.position, {
       message: 'The branches of "if" mix a statement block with an expression.',
       context: `the "if" at position ${token.position}, whose branches are a statement block and an expression`,

@@ -14,11 +14,15 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Dereference**: `*name` reads the scalar that a reference points at. A reference is never a scalar, so it cannot be used as one without `*`.
 - **Exit code**: a safe integer, negative values included. A program whose result is a boolean exits with 1 for `true` and 0 for `false`. Mapping to the operating system's status range is the CLI's job.
 
-### Statements and scopes
+### Statements
 
 - **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block used as an expression.
-- **Statement**: a `let` declaration, an assignment `name = ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, or a block statement.
+- **Statement**: a `let` declaration, an assignment `name = ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, a block statement, or an if statement.
 - **Block statement**: a braced `{ ... }` at statement position that holds only statements. It runs in its own scope and produces no value. Its closing brace comes right after a `;`, or after a nested block statement that ends the same way.
+- **If statement**: `if (cond) { ... } else { ... }` at statement position whose two branches are both block statements. It runs one branch and produces no value. An `if` without `else`, or with an expression branch, is an expression instead.
+
+### Scopes
+
 - **Body**: zero or more statements followed by one final expression, which gives the body its value. A block expression is a body in braces. The program is a body without braces.
 - **Scope**: the bindings declared by one body. A nested body sees enclosing names and may shadow them. An assignment updates the innermost binding of its name.
 - **AST**: the tree of typed expressions, statements and bodies that parsing produces. Evaluation reads the AST, never tokens.
@@ -50,7 +54,8 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - A body is zero or more statements followed by a final expression. A body without one is an error.
 - A block statement has no final expression, so an expression inside it is an error. A brace at statement position that does not end with `;` is a block expression instead.
 - A block statement opens its own scope, which is popped when the block ends. Its declarations are not visible after it.
-- The statement-or-expression decision looks only at the tokens before the matching closing brace. It never depends on what follows that brace.
+- The statement-or-expression decision for a block looks only at the tokens before its matching closing brace. For an if, it looks only at the if's own branches, never at tokens after the last branch.
+- An if statement needs both branches to be block statements. A mix of a block statement and an expression is an error, never an expression.
 - A reference names a declared binding in the same or an enclosing body, so it never outlives its target. `&` and `&mut` take a declared name only.
 - `*name = ...;` is valid only when `name` holds a `&mut` reference to a binding that holds a scalar.
 
@@ -77,19 +82,18 @@ The layers form one acyclic dependency direction, from the bottom up:
 - `eval/`: turns an AST into a scalar, with the runtime environment and operators. Imports `ast/` and `core/`. Never imports `parse/`.
 - `interpreter.ts`: composes the stages. `index.ts` re-exports it. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
-Only `parse/` recurses across files, and only through an expression parser passed in as a function, so no file cycle exists. Each file stays under 300 lines and each function under 50 lines. Each folder holds at most 10 files and 10 subdirectories.
+Brace and if-shape lookahead, which decides statement roles before parsing, lives in `parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Only `parse/` recurses across files, and only through an expression parser passed in as a function, so no file cycle exists. Each file stays under 300 lines and each function under 50 lines. Each folder holds at most 10 files and 10 subdirectories.
 
 ## Potential Problems
 
 - Integer literals and arithmetic are exact only within 2^53, because the evaluator uses JavaScript numbers.
-- No architecture-level tests exist for the dependency direction. Circular imports can appear unnoticed as the project grows.
-- Expression and block parsing recurse through a passed-in function. Group nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
-- A block's scope is not popped when its parse fails. The failure ends the whole parse, so this is harmless today, but it must be fixed before any error recovery is added.
+- The layer rules live in `architecture.test.ts`. A new layer or import rule must be added there, or it goes unchecked.
+- Expression and block parsing recurse. Nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
+- A block's scope is not popped when its parse fails. Harmless today, since the parse ends, but fix it before adding error recovery.
 - Aliasing is unchecked: several `&mut` references to one binding may coexist, and a plain assignment changes a value under any live reference.
-- Both operands of `&&` and `||` are always evaluated. This is safe only while expressions have no side effects, so it must be revisited before any expression can assign or call.
+- Both operands of `&&` and `||` are always evaluated, which is safe only while expressions have no side effects.
 - Evaluation's defensive checks report a parser bug as a user-facing invalid-source error, which misleads the reader.
-- A block's statement or expression role is decided by one token before its closing brace, so a stray `;` silently changes the meaning of a block.
-- Block classification scans ahead to the matching brace at each statement start, so nested blocks cost repeated scans. Precompute the brace matches once per parse.
+- A block's or if's statement role depends on a token before its closing brace, and for an if on both branches, so a stray `;` silently changes meaning. Each decision rescans matching braces at every statement start. Precompute them once per parse.
 - Evaluation's scope push and pop skip the pop when a statement fails. Harmless while errors end evaluation, but it blocks error recovery.
 
 ## Security Concerns
@@ -104,6 +108,7 @@ Only `parse/` recurses across files, and only through an expression parser passe
 
 - Replace the recursive expression parsing with precedence climbing, so the nesting cap is no longer needed.
 - Give grouping a single token kind that records its opener and closer, so each grouping rule is written once.
+- Accept `else if` chains as nested if statements at statement position, so their classification and errors match the source.
 - Parse bodies, program and block statements through one shared body parser, and run block and body scopes through one evaluator helper.
 - Decide whether aliasing needs rules, such as one `&mut` per binding at a time, and add them if so.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
