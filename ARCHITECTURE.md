@@ -17,7 +17,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Statements
 
 - **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block used as an expression.
-- **Statement**: a `let` declaration, an assignment `name = ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, a block statement, or an if statement.
+- **Statement**: a `let` declaration, an assignment `name = ...;` or `name += ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, a block statement, or an if statement.
 - **Block statement**: a braced `{ ... }` at statement position that holds only statements. It runs in its own scope and produces no value. Its closing brace comes right after a `;`, or after a nested block statement that ends the same way.
 - **If statement**: `if (cond) { ... } else { ... }` at statement position whose two branches are both block statements. It runs one branch and produces no value. An `if` without `else`, or with an expression branch, is an expression instead.
 
@@ -33,6 +33,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Comparison**: `== != < <= > >=`. Ordering requires numbers. Equality requires both sides to have the same type. A comparison cannot be chained, so `1 < 2 < 3` is an error.
 - **Logic**: `&&`, `||`, and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so an error on either side is reported.
 - **Arithmetic**: `+ - * /` require numbers. Division truncates toward zero.
+- **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both the name and the value must be numbers. A boolean name is an error. It is the only compound operator so far.
 
 ## Invariants
 
@@ -50,7 +51,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 ### References and bodies
 
-- A name is bound once per body and must be declared before use. Only a `let mut` binding can be assigned with `name = ...;`, and a name holding a reference is never replaced by a scalar that way.
+- A name is bound once per body and must be declared before use. Only a `let mut` binding can be assigned with `name = ...;` or `name += ...;`, and a name holding a reference is never replaced by a scalar that way.
 - A body is zero or more statements followed by a final expression. A body without one is an error.
 - A block statement has no final expression, so an expression inside it is an error. A brace at statement position that does not end with `;` is a block expression instead.
 - A block statement opens its own scope, which is popped when the block ends. Its declarations are not visible after it.
@@ -77,12 +78,12 @@ The layers form one acyclic dependency direction, from the bottom up:
 
 - `core/`: `Result`, the structured error union, and its constructors. Imports nothing from the project.
 - `lexer/`: turns source text into tokens. Imports `core/`.
-- `ast/`: the node types shared by parsing and evaluation. Imports `lexer/` types only.
-- `parse/`: turns tokens into a checked AST, one module per grammar level. Imports `lexer/`, `ast/` and `core/`.
-- `eval/`: turns an AST into a scalar, with the runtime environment and operators. Imports `ast/` and `core/`. Never imports `parse/`.
+- `evaluator/ast/`: the node types shared by parsing and evaluation. Imports `lexer/` types only.
+- `evaluator/parse/`: turns tokens into a checked AST, one module per grammar level. Imports `lexer/`, `evaluator/ast/` and `core/`.
+- `evaluator/eval/`: turns an AST into a scalar, with the runtime environment and operators. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/`.
 - `interpreter.ts`: composes the stages. `index.ts` re-exports it. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
-Brace and if-shape lookahead, which decides statement roles before parsing, lives in `parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Only `parse/` recurses across files, and only through an expression parser passed in as a function, so no file cycle exists. Each file stays under 300 lines and each function under 50 lines. Each folder holds at most 10 files and 10 subdirectories.
+Brace and if-shape lookahead, which decides statement roles before parsing, lives in `evaluator/parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Only `evaluator/parse/` recurses across files, and only through an expression parser passed in as a function, so no file cycle exists. Each file stays under 300 lines and each function under 50 lines. Each folder holds at most 10 files and 10 subdirectories.
 
 ## Potential Problems
 
@@ -111,6 +112,7 @@ Brace and if-shape lookahead, which decides statement roles before parsing, live
 - Accept `else if` chains as nested if statements at statement position, so their classification and errors match the source.
 - Parse bodies, program and block statements through one shared body parser, and run block and body scopes through one evaluator helper.
 - Decide whether aliasing needs rules, such as one `&mut` per binding at a time, and add them if so.
+- Add `-=`, `*=` and `/=`, and `*name += value;` through a `&mut` reference, each with the number-only check that `+=` uses.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Make integer division exact for every safe integer: compute the remainder first, then divide it out, so no rounding happens.
 

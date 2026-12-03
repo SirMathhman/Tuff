@@ -274,6 +274,12 @@ test("interpretTuff adds a value to a let mut number with +=", () => {
   expect(interpretTuff("let mut x = 1; x += 2; x")).toEqual({ ok: true, value: 3 });
 });
 
+test("interpretTuff rejects += with a boolean value", () => {
+  const error = { kind: "invalid-source" as const, position: 15, message: '"+=" on "x" adds a boolean, but it can only add a number.', context: 'the "+=" on "x" at position 15', why: '"+=" adds its value to the name, so the value after it must be a number.', fix: 'Write a number after "x +=", such as x += 1;.' };
+  expect(interpretTuff("let mut x = 1; x += true; x")).toEqual({ ok: false, error });
+  expect(interpretTuff("let mut x = 1; x += 1 == 1; x")).toEqual({ ok: false, error });
+});
+
 test("interpretTuff rejects += on a boolean", () => {
   expect(interpretTuff("let mut b = true; b += 1; b")).toEqual({
     ok: false,

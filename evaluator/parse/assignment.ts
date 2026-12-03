@@ -113,6 +113,7 @@ function assignedValue(cursor: Cursor, nameToken: IdentifierToken, parseExpressi
       : `End the assignment with ";", such as ${nameToken.name} = 1;.`,
   );
   if (!value.ok || !compound) return value;
+  if (value.value.type !== "number") return compoundOfNonNumber(nameToken);
   return { ok: true, value: { expr: addedTo(nameToken, operator, value.value.expr), type: value.value.type } };
 }
 
@@ -129,6 +130,20 @@ function addedTo(nameToken: IdentifierToken, operator: number, operand: Expr): E
     first: { kind: "name", name: nameToken.name, position: nameToken.position },
     links: [{ op: "+", position: operator, operand }],
   };
+}
+
+/**
+ * Reports `+=` whose value is a boolean, since only a number can be added.
+ * @param nameToken The name being added to.
+ * @returns A failed Result describing the error.
+ */
+function compoundOfNonNumber(nameToken: IdentifierToken): Result<never, TuffError> {
+  return invalidSource(nameToken.position, {
+    message: `"+=" on "${nameToken.name}" adds a boolean, but it can only add a number.`,
+    context: `the "+=" on "${nameToken.name}" at position ${nameToken.position}`,
+    why: '"+=" adds its value to the name, so the value after it must be a number.',
+    fix: `Write a number after "${nameToken.name} +=", such as ${nameToken.name} += 1;.`,
+  });
 }
 
 /**
