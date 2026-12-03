@@ -66,6 +66,17 @@ export function startsPlaceAssignment(tokens: Token[], index: number): boolean {
 export function accessChain(cursor: Cursor, token: IdentifierToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
   const base: NameExpr = { kind: "name", name: token.name, position: token.position };
   cursor.index++;
+  return chainFrom(cursor, base, parseExpression);
+}
+
+/**
+ * Parses the accessors that follow a base expression, one after another.
+ * @param cursor The read position, just past the base.
+ * @param base The expression the accessors apply to.
+ * @param parseExpression Parses each index.
+ * @returns Ok with the chain of reads built on the base, or Err describing the failure.
+ */
+function chainFrom(cursor: Cursor, base: Expr, parseExpression: ParseExpression): Result<Expr, TuffError> {
   let expr: Expr = base;
 
   while (cursor.tokens[cursor.index]?.kind === "dot" || isBracket(cursor.tokens, cursor.index, "[")) {
@@ -74,6 +85,39 @@ export function accessChain(cursor: Cursor, token: IdentifierToken, parseExpress
     expr = next.value;
   }
   return { ok: true, value: expr };
+}
+
+/**
+ * Reports whether a module path starts at an index: a name, then one or more `::name`, then a field read `.name`, as in lib::bar.x.
+ * A path without the field read is an enum variant, such as Color::Red, so it does not start a module path.
+ * @param tokens The tokens.
+ * @param index Index of the first name's token.
+ * @returns True if a module path starts there.
+ */
+export function startsModulePath(tokens: Token[], index: number): boolean {
+  let next = index + 1;
+  while (tokens[next]?.kind === "doubleColon" && tokens[next + 1]?.kind === "identifier") next += 2;
+  return next > index + 1 && tokens[next]?.kind === "dot" && tokens[next + 1]?.kind === "identifier";
+}
+
+/**
+ * Parses a module path, `lib::bar`, and the accessors that follow it. The path names one module, whose key is its names joined with "/".
+ * @param cursor The read position, at the first name of the path.
+ * @param token The first name's token.
+ * @param parseExpression Parses each index.
+ * @returns Ok with the chain of reads built on the module's name, or Err describing the failure.
+ */
+export function modulePathChain(cursor: Cursor, token: IdentifierToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
+  const names = [token.name];
+  cursor.index++;
+
+  while (cursor.tokens[cursor.index]?.kind === "doubleColon") {
+    const name = cursor.tokens[cursor.index + 1];
+    if (name?.kind === "identifier") names.push(name.name);
+    cursor.index += 2;
+  }
+  const base: NameExpr = { kind: "name", name: names.join("/"), position: token.position };
+  return chainFrom(cursor, base, parseExpression);
 }
 
 /**

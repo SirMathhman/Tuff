@@ -76,3 +76,7 @@ test("interpretTuffModules rejects a module that reads itself as a cycle", () =>
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.kind).toBe("module");
 });
+
+test("interpretTuffModules reads an export of a nested module with module::path.name", () => {
+  expect(interpretTuffModules(["main", "foo"], { "main/foo": "lib::bar.x", "lib/bar": "out let x = 100;" })).toEqual({ ok: true, value: 100 });
+});

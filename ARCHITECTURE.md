@@ -83,7 +83,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Entry**: a list of one or more names. The first names a top-level module, and each further name names a module nested in the one before. Interpretation starts at that module, and runs only the modules that it reads.
 - **Empty entry**: an empty list names no module, and so does a path whose key the map does not hold. Both are `module` errors.
 - **Export**: `out let name = value;` at the top level of a module makes a number, boolean or enum value readable from other modules. `out` must come directly before `let`, so a nested declaration cannot be exported.
-- **Module read**: `name.field` reads the export `field` of the module keyed `name`. A module runs once, after the modules it reads. Only a read that resolves to a module in scope loads that module, so a struct or let of the same name shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
+- **Module read**: `name.field` reads the export `field` of the module keyed `name`, and `outer::inner.field` reads the export of the nested module keyed `outer/inner`. A module runs once, after the modules it reads. Only a read that resolves to a module in scope loads that module, so a struct or let of the same name shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
 
 ## Invariants
 
@@ -220,7 +220,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Accept an empty struct literal, `Name {}`, for a struct with no fields.
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
 - Move the shared `sharedEnum` helper from `validate/types/operator.ts` into `validate/base/`, where `match.ts` and the operator checks can both import it.
-- Export structs, enums, arrays and functions from a module, and read a nested module by its path.
+- Export structs, enums, arrays and functions from a module.
 
 ### Functions
 

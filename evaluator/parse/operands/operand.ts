@@ -6,7 +6,7 @@ import { numOf } from "../../ast/numeric";
 import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
 import { dereference } from "../base/reference";
-import { accessChain } from "../collection/access";
+import { accessChain, modulePathChain, startsModulePath } from "../collection/access";
 import { arrayOperand } from "../collection/array";
 import { callOperand, startsCall } from "../collection/call";
 import { startsVariant, variantOperand } from "../collection/enum";
@@ -143,6 +143,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
 
   if (token?.kind === "identifier") {
+    if (startsModulePath(cursor.tokens, cursor.index)) return modulePathChain(cursor, token, parseExpression);
     if (startsVariant(cursor.tokens, cursor.index)) return variantOperand(cursor, token);
     if (startsCall(cursor.tokens, cursor.index)) return callOperand(cursor, token, parseExpression);
     return startsStructLiteral(cursor.tokens, cursor.index) ? structLiteral(cursor, token, parseExpression) : accessChain(cursor, token, parseExpression);
