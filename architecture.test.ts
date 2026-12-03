@@ -9,6 +9,7 @@ const ALLOWED = new Map<string, string[]>([
   ["evaluator/ast", ["lexer"]],
   ["evaluator/parse", ["core", "lexer", "evaluator/ast"]],
   ["evaluator/eval", ["core", "evaluator/ast"]],
+  ["evaluator/validate", ["core", "evaluator/ast"]],
 ]);
 
 /** Relative import specifiers, from both `import ... from` and bare `import "..."` forms. */

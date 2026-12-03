@@ -60,3 +60,17 @@ test("interpretTuff reports division by zero inside a while body as an error", (
     },
   });
 });
+
+test("interpretTuff rejects a literal division by zero in a while body that never runs", () => {
+  expect(interpretTuff("let mut x = 0; while (false) { x += 1 / 0; } x")).toEqual({
+    ok: false,
+    error: {
+      kind: "division-by-zero",
+      position: 38,
+      message: "The divisor is zero, and division by zero is undefined.",
+      context: 'the "/" operator at position 38 with a divisor of 0',
+      why: "A quotient needs a non-zero divisor, because no number multiplied by zero gives a non-zero dividend.",
+      fix: "Change the divisor to a non-zero number.",
+    },
+  });
+});

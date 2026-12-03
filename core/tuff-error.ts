@@ -69,3 +69,19 @@ export function overflow(position: number, subject: string): Err<TuffError> {
     fix: "Use smaller numbers, or split the calculation so every intermediate result stays in that range.",
   });
 }
+
+/**
+ * Builds a division-by-zero failure.
+ * @param position Zero-based source index of the division operator.
+ * @returns A failed Result describing the zero divisor.
+ */
+export function divisionByZero(position: number): Err<TuffError> {
+  return fail({
+    kind: "division-by-zero",
+    position,
+    message: "The divisor is zero, and division by zero is undefined.",
+    context: `the "/" operator at position ${position} with a divisor of 0`,
+    why: "A quotient needs a non-zero divisor, because no number multiplied by zero gives a non-zero dividend.",
+    fix: "Change the divisor to a non-zero number.",
+  });
+}

@@ -1,5 +1,5 @@
 import { type Result } from "../../core/result.ts";
-import { fail, invalidSource, overflow, type TuffError } from "../../core/tuff-error.ts";
+import { divisionByZero, invalidSource, overflow, type TuffError } from "../../core/tuff-error.ts";
 import type { CompareOp, Link, Scalar } from "../ast/ast.ts";
 
 /**
@@ -51,16 +51,7 @@ function arithmetic(left: Scalar, right: Scalar, link: Link): Result<Scalar, Tuf
   const b = numberOf(right, link.position, link.op);
   if (!b.ok) return b;
 
-  if (link.op === "/" && b.value === 0) {
-    return fail({
-      kind: "division-by-zero",
-      position: link.position,
-      message: "The divisor is zero, and division by zero is undefined.",
-      context: `the "/" operator at position ${link.position} with a divisor of 0`,
-      why: "A quotient needs a non-zero divisor, because no number multiplied by zero gives a non-zero dividend.",
-      fix: "Change the divisor to a non-zero number.",
-    });
-  }
+  if (link.op === "/" && b.value === 0) return divisionByZero(link.position);
   const next =
     link.op === "*" ? a.value * b.value
     : link.op === "/" ? Math.trunc(a.value / b.value)

@@ -218,7 +218,7 @@ test("interpretTuff reports an error on either side of && and ||", () => {
 
 test("interpretTuff selects a conditional branch and evaluates only that branch", () => {
   expect(interpretTuff("let x = if (true) 2 else 3; x")).toEqual({ ok: true, value: 2 });
-  expect(interpretTuff("if (false) 1 / 0 else 3")).toEqual({ ok: true, value: 3 });
+  expect(interpretTuff("if (false) 1 / 0 else 3")).toEqual({ ok: false, error: { kind: "division-by-zero", position: 13, message: "The divisor is zero, and division by zero is undefined.", context: 'the "/" operator at position 13 with a divisor of 0', why: "A quotient needs a non-zero divisor, because no number multiplied by zero gives a non-zero dividend.", fix: "Change the divisor to a non-zero number." } });
   expect(interpretTuff("let mut x = 0; let y = if (true) 1 else { x = 1; 0 }; x")).toEqual({ ok: true, value: 0 });
 });
 
