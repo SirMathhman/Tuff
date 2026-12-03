@@ -104,7 +104,7 @@ export interface TypeToken {
   position: number;
 }
 
-/** The keyword that reads a name declared in the innermost block, as in this.x. */
+/** The keyword that reads a name in scope, excluding imported modules, as in this.x. */
 export interface ThisToken {
   /** Discriminant for this tokens. */
   kind: "this";

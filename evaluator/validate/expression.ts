@@ -44,7 +44,7 @@ function literalType(expr: LiteralExpr): Result<ValueType, TuffError> {
 /**
  * Finds the type of a name read as a value.
  * @param expr The name read.
- * @param outer The enclosing blocks, of which a this read sees only the innermost.
+ * @param outer The enclosing blocks. A this read sees every one of them except for imported modules.
  * @returns Ok with the name's type, or Err if the name is undeclared or holds a reference.
  */
 function nameType(expr: NameExpr, outer: Scopes): Result<ValueType, TuffError> {

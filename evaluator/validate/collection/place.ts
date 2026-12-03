@@ -26,7 +26,7 @@ export function describePlace(expr: Expr): string {
 /**
  * Finds the type of a name read as a place: the type its declaration fixes.
  * @param expr The name.
- * @param outer The enclosing blocks, of which a this read sees only the innermost.
+ * @param outer The enclosing blocks. A this read sees every one of them except for imported modules.
  * @returns Ok with the type, or Err if the name is undeclared or holds a reference.
  */
 function namePlace(expr: NameExpr, outer: Scopes): Result<Type, TuffError> {

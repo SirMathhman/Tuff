@@ -45,3 +45,22 @@ test("this.p reads a parameter in a block-bodied function, as in an expression b
   expect(interpretTuff("fn f(p : I32) : I32 => { this.p }; f(3)")).toEqual({ ok: true, value: 3 });
   expect(interpretTuff("fn f(p : I32) : I32 => this.p; f(3)")).toEqual({ ok: true, value: 3 });
 });
+
+test("this.x reads an outer name from a function body", () => {
+  expect(interpretTuff("let x = 1; fn f() : I32 => this.x; f()")).toEqual({ ok: true, value: 1 });
+});
+
+test("this.p reads a parameter from a block nested in a function body", () => {
+  expect(interpretTuff("fn f(p : I32) : I32 => { { this.p } }; f(3)")).toEqual({ ok: true, value: 3 });
+});
+
+test("this.x does not see a let declared after it, as name does not", () => {
+  const plain = interpretTuff("{ let y = x; let x = 1; y }");
+  const local = interpretTuff("{ let y = this.x; let x = 1; y }");
+  expect(local.ok).toBe(false);
+
+  if (!local.ok && !plain.ok) {
+    expect(local.error.kind).toBe(plain.error.kind);
+    expect(local.error.message).toBe(plain.error.message);
+  }
+});

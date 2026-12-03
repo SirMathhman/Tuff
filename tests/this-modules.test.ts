@@ -12,3 +12,7 @@ test("this.lib.x does not read a module imported only by an enclosing block", ()
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.kind).toBe("invalid-source");
 });
+
+test("this.lib reads a value that shadows an imported module of the same name", () => {
+  expect(interpretTuffModules(["main"], { main: "{ let lib = 1; this.lib }", lib: "out let x = 100;" })).toEqual({ ok: true, value: 1 });
+});
