@@ -1,7 +1,7 @@
-import { type Result } from "../core/result.ts";
-import { invalidSource, type TuffError } from "../core/tuff-error.ts";
-import { type IdentifierToken } from "../lexer/tokenize.ts";
-import type { Statement } from "./ast.ts";
+import { type Result } from "../../core/result";
+import { invalidSource, type TuffError } from "../../core/tuff-error";
+import { type IdentifierToken } from "../../lexer/tokenize";
+import type { Statement } from "../ast/ast.ts";
 import {
   describeFound,
   lookupStatic,
@@ -10,7 +10,7 @@ import {
   type StaticScope,
   type Typed,
 } from "./cursor.ts";
-import { reference, resolveReference, type ParsedReference } from "./reference.ts";
+import { reference, resolveReference, type ParsedReference } from "./reference";
 
 /** A declared value that is a scalar expression. */
 interface ScalarDeclared {

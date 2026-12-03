@@ -1,7 +1,7 @@
-import { type Result } from "../core/result.ts";
-import { type TuffError } from "../core/tuff-error.ts";
-import type { Token } from "../lexer/tokenize.ts";
-import type { Expr } from "./ast.ts";
+import { type Result } from "../../core/result";
+import { type TuffError } from "../../core/tuff-error";
+import type { Token } from "../../lexer/tokenize";
+import type { Expr } from "../ast/ast.ts";
 
 /** The type of a scalar: a number or a boolean. */
 export type ValueType = "number" | "boolean";
@@ -55,6 +55,9 @@ export interface Cursor {
   /** Blocks currently being parsed, outermost first. */
   scopes: StaticScope[];
 }
+
+/** Deepest allowed nesting of groups and conditionals. Deeper input returns an error instead of exhausting the stack. */
+export const MAX_NESTING = 1000;
 
 /** Parses one expression. Passed in so block and statement do not import the expression parser. */
 export type ParseExpression = (cursor: Cursor) => Result<Typed, TuffError>;

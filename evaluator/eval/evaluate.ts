@@ -1,6 +1,6 @@
-import { type Result } from "../core/result.ts";
-import { invalidSource, type TuffError } from "../core/tuff-error.ts";
-import type { Body, ChainExpr, Expr, Scalar, Statement } from "./ast.ts";
+import { type Result } from "../../core/result";
+import { invalidSource, type TuffError } from "../../core/tuff-error";
+import type { Body, ChainExpr, Expr, Scalar, Statement } from "../ast/ast.ts";
 import { type Env, isReference, lookup, type Scope } from "./env.ts";
 import { applyLink, booleanOf, compareScalars } from "./operators.ts";
 

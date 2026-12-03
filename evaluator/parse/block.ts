@@ -1,9 +1,9 @@
-import { type Result } from "../core/result.ts";
-import { invalidSource, type TuffError } from "../core/tuff-error.ts";
-import type { Token } from "../lexer/tokenize.ts";
-import type { Body, Statement } from "./ast.ts";
+import { type Result } from "../../core/result";
+import { invalidSource, type TuffError } from "../../core/tuff-error";
+import type { Token } from "../../lexer/tokenize";
+import type { Body, Statement } from "../ast/ast.ts";
 import { isCloser, type Cursor, type ParseExpression, type StaticScope, type ValueType } from "./cursor.ts";
-import { startsStatement, statement } from "./statement.ts";
+import { startsStatement, statement } from "./statement";
 
 /** A parsed body and the type of its final expression. */
 export interface ParsedBody {

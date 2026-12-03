@@ -1,7 +1,7 @@
-import { type Result } from "../core/result.ts";
-import { fail, invalidSource, overflow, type TuffError } from "../core/tuff-error.ts";
-import type { CompareOp } from "../lexer/tokenize.ts";
-import type { Link, Scalar } from "./ast.ts";
+import { type Result } from "../../core/result";
+import { fail, invalidSource, overflow, type TuffError } from "../../core/tuff-error";
+import type { CompareOp } from "../../lexer/tokenize";
+import type { Link, Scalar } from "../ast/ast.ts";
 
 /**
  * Narrows a scalar to a number for an arithmetic or ordering operator.

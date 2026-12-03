@@ -1,4 +1,4 @@
-import type { Scalar } from "./ast.ts";
+import type { Scalar } from "../ast/ast.ts";
 
 /** A reference to another binding, created by `&name` or `&mut name`. */
 export interface Reference {

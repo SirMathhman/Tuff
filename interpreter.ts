@@ -1,5 +1,5 @@
-import { evaluateProgram } from "./evaluator/evaluate.ts";
-import { parseProgram } from "./evaluator/parse.ts";
+import { evaluateProgram } from "./evaluator/eval/evaluate.ts";
+import { parseProgram } from "./evaluator/parse/program.ts";
 import { tokenize } from "./lexer/tokenize.ts";
 import type { Result } from "./core/result.ts";
 import type { TuffError } from "./core/tuff-error.ts";

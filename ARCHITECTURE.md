@@ -20,6 +20,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Statement**: a `let` declaration, an assignment `name = ...;` to a `let mut` binding, or an assignment `*name = ...;` through a `&mut` reference.
 - **Body**: zero or more statements followed by one final expression, which gives the body its value. A block is a body in braces. The program is a body without braces.
 - **Scope**: the bindings declared by one body. A nested body sees enclosing names and may shadow them. An assignment updates the innermost binding of its name.
+- **AST**: the tree of typed expressions, statements and bodies that parsing produces. Evaluation reads the AST, never tokens.
 
 ### Operators
 
@@ -29,6 +30,12 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Arithmetic**: `+ - * /` require numbers. Division truncates toward zero.
 
 ## Invariants
+
+### Pipeline
+
+- Source is tokenized, parsed into an AST with every type and name checked, and only then evaluated. Evaluation never sees tokens.
+- An untaken `if` branch is still parsed and checked. Only its evaluation is skipped.
+- Name and reference checks during evaluation are defensive fallbacks. Reaching one means the parser has a bug, not that the user wrote bad source.
 
 ### Typing
 
@@ -46,25 +53,27 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Failure
 
 - The interpreter never throws. Every failure is a returned `Err`.
-- Every structured error has a kind, a source position, a message that names the offending token or operands, and a fix the source can make.
+- Every structured error has four parts: what failed, its context (the source position and the offending name, token or operands), why it failed, and how the source can be fixed.
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 
 ### Boundaries
 
 - The core has no dependency on Bun, the filesystem, or the process environment.
+- Each layer imports only from the layers listed under Structure. No file imports from a layer that depends on it.
 
 ## Structure
 
-The layers form a strict, acyclic dependency direction:
+The layers form one acyclic dependency direction, from the bottom up:
 
-- `core/`: `Result`, the structured error union, and the constructors that build them. Imports nothing from the project.
-- `lexer/`: turns source text into tokens. Depends on `core/`. No AST is written yet.
-- `evaluator/`: evaluates tokens to an exit code in a single pass with a stack of scopes. `cursor.ts` holds the scalar and value types, the read position, scopes, lookup, and the expression parser type. `evaluate.ts` holds the precedence chain and the operands. `block.ts` parses bodies. `statement.ts` parses declarations and assignments. `reference.ts` is the only module that follows a reference. `block.ts` and `statement.ts` never import `evaluate.ts`: the expression parser is passed in as a function type, which is the only way the two recurse.
-- `interpreter.ts`: composes lexer and evaluator into `interpretTuff(source: string): Result<number, TuffError>`.
-- `index.ts`: package entry point that re-exports the interpreter. A future `cli/` maps results to process exit codes and stderr output.
+- `core/`: `Result`, the structured error union, and its constructors. Imports nothing from the project.
+- `lexer/`: turns source text into tokens. Imports `core/`.
+- `ast/`: the node types shared by parsing and evaluation. Imports `lexer/` types only.
+- `parse/`: turns tokens into a checked AST, one module per grammar level. Imports `lexer/`, `ast/` and `core/`.
+- `eval/`: turns an AST into a scalar, with the runtime environment and operators. Imports `ast/` and `core/`. Never imports `parse/`.
+- `interpreter.ts`: composes the stages. `index.ts` re-exports it. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
-Tests live beside the module they cover. Interpreter-level tests belong in `interpreter.test.ts`. Each file stays under 300 lines and each function under 50 lines, enforced by ESLint. Each folder holds at most 10 files and 10 subdirectories.
+Only `parse/` recurses across files, and only through an expression parser passed in as a function, so no file cycle exists. Each file stays under 300 lines and each function under 50 lines. Each folder holds at most 10 files and 10 subdirectories.
 
 ## Potential Problems
 
@@ -72,10 +81,11 @@ Tests live beside the module they cover. Interpreter-level tests belong in `inte
 - No architecture-level tests exist for the dependency direction. Circular imports can appear unnoticed as the project grows.
 - Expression and block parsing recurse through a passed-in function. Group nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
 - A block's scope is not popped when its parse fails. The failure ends the whole parse, so this is harmless today, but it must be fixed before any error recovery is added.
-- Evaluation happens while parsing, so an assignment takes effect as soon as it is read. Once conditionals or loops exist, an assignment in a branch that is not taken would still run. The AST work in Future Work must land before control flow.
 - Aliasing is unchecked: several `&mut` references to one binding may coexist, and a plain assignment changes a value under any live reference.
 - Both operands of `&&` and `||` are always evaluated. This is safe only while expressions have no side effects, so it must be revisited before any expression can assign or call.
-- Descriptions of a token found where a name was expected come from a fixed list. A new token kind falls into a generic phrase, which misleads the reader.
+- Error messages combine what failed and why into one string, so the four required parts are not separate fields.
+- Evaluation's defensive checks report a parser bug as a user-facing invalid-source error, which misleads the reader.
+- The parser has grown past its line limit, and the `evaluator/` folder is near its file limit.
 
 ## Security Concerns
 
@@ -87,14 +97,15 @@ Tests live beside the module they cover. Interpreter-level tests belong in `inte
 
 ## Future Work
 
-- Replace the direct tokenizer-and-evaluator with a parser that produces an AST, and check reference use in a pass before evaluation.
+- Move the parser into `parse/` and the evaluator into `eval/`, with the shared types in `ast/`, as Structure describes. Move declarations with a ts-morph script, not by hand.
 - Replace the recursive expression parsing with precedence climbing, so the nesting cap is no longer needed.
 - Give grouping a single token kind that records its opener and closer, so each grouping rule is written once.
 - Decide whether aliasing needs rules, such as one `&mut` per binding at a time, and add them if so.
-- Describe every token kind when it is found where a name is expected, so no message falls back to a generic phrase.
+- Give structured errors separate fields for what failed, context, why it failed, and fix.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
-- Add a dependency-direction check so the layer rules above are verified automatically, and enforce the directory limit in the same check, since ESLint has no directory rule.
-- Make integer division exact for every safe integer, using a method that does not depend on floating-point rounding.
+- Add a dependency-direction check, and a directory-size check, since ESLint has neither rule.
+- Make the ESLint size limits errors rather than warnings.
+- Make integer division exact for every safe integer: compute the remainder first, then divide it out, so no rounding happens.
 
 ## Performance
 

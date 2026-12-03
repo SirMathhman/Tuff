@@ -1,7 +1,7 @@
-import { type Result } from "../core/result.ts";
-import { invalidSource, type TuffError } from "../core/tuff-error.ts";
-import type { IdentifierToken } from "../lexer/tokenize.ts";
-import type { RefExpr } from "./ast.ts";
+import { type Result } from "../../core/result";
+import { invalidSource, type TuffError } from "../../core/tuff-error";
+import type { IdentifierToken } from "../../lexer/tokenize";
+import type { RefExpr } from "../ast/ast.ts";
 import {
   describeFound,
   lookupStatic,
