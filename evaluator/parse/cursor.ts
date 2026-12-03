@@ -1,48 +1,9 @@
-import { type Result } from "../../core/result";
-import { type TuffError } from "../../core/tuff-error";
 import type { Token } from "../../lexer/tokens.ts";
+import { type Result } from "../../core/result.ts";
+import { type TuffError } from "../../core/tuff-error.ts";
 import type { Expr } from "../ast/ast.ts";
 
-/** The type of a scalar: a number or a boolean. */
-export type ValueType = "number" | "boolean";
-
-/** A name bound to a scalar of a fixed type. */
-export interface ScalarBinding {
-  /** Discriminant for scalar names. */
-  kind: "scalar";
-  /** Whether the name may be assigned, which requires let mut. */
-  mutable: boolean;
-  /** The type fixed by the declaration. */
-  type: ValueType;
-}
-
-/** A name bound to a reference to another name. */
-export interface ReferenceBinding {
-  /** Discriminant for reference names. */
-  kind: "reference";
-  /** Whether the name was declared with let mut. */
-  mutable: boolean;
-  /** Whether the reference was created with &mut. */
-  refMutable: boolean;
-  /** The name the reference points at. */
-  target: StaticBinding;
-}
-
-/** A name as the parser sees it: a scalar of a fixed type, or a reference to another name. */
-export type StaticBinding = ScalarBinding | ReferenceBinding;
-
-/** Names declared by one block, keyed by name. */
-export type StaticScope = Map<string, StaticBinding>;
-
-/** A parsed expression with its checked type. */
-export interface Typed {
-  /** The expression. */
-  expr: Expr;
-  /** The type the expression produces. */
-  type: ValueType;
-}
-
-/** Read position over the token list, with the names declared so far. */
+/** Read position over the token list. */
 export interface Cursor {
   /** The tokens being parsed. */
   tokens: Token[];
@@ -50,17 +11,15 @@ export interface Cursor {
   index: number;
   /** Length of the original source, used to position end-of-input errors. */
   sourceLength: number;
-  /** Current nesting depth of groups and conditionals. */
+  /** Current nesting depth of groups, blocks and conditionals. */
   depth: number;
-  /** Blocks currently being parsed, outermost first. */
-  scopes: StaticScope[];
 }
 
 /** Deepest allowed nesting of groups and conditionals. Deeper input returns an error instead of exhausting the stack. */
 export const MAX_NESTING = 1000;
 
 /** Parses one expression. Passed in so block and statement do not import the expression parser. */
-export type ParseExpression = (cursor: Cursor) => Result<Typed, TuffError>;
+export type ParseExpression = (cursor: Cursor) => Result<Expr, TuffError>;
 
 /**
  * Reports whether a token is the given closing character.
@@ -71,20 +30,6 @@ export type ParseExpression = (cursor: Cursor) => Result<Typed, TuffError>;
 export function isCloser(token: Token | undefined, closer: ")" | "}"): boolean {
   if (token?.kind === "paren") return token.paren === closer;
   return token?.kind === "brace" && token.brace === closer;
-}
-
-/**
- * Finds the static binding for a name, searching from the innermost block outward.
- * @param scopes The enclosing blocks, outermost first.
- * @param name The name to look up.
- * @returns The binding, or undefined if no enclosing block declares the name.
- */
-export function lookupStatic(scopes: StaticScope[], name: string): StaticBinding | undefined {
-  for (let i = scopes.length - 1; i >= 0; i--) {
-    const binding = scopes[i]?.get(name);
-    if (binding !== undefined) return binding;
-  }
-  return undefined;
 }
 
 /**

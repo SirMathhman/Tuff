@@ -1,0 +1,214 @@
+import { type Result } from "../../core/result.ts";
+import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
+import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../ast/ast.ts";
+import { lookupStatic, type CheckExpr, type ReferenceBinding, type Scopes, type ScalarBinding, type StaticBinding } from "./scope.ts";
+
+/**
+ * Finds the binding that a `&name` or `&mut name` points at, and checks that a mutable reference names a let mut.
+ * @param ref The reference expression.
+ * @param scopes The enclosing blocks.
+ * @returns Ok with the target binding, or Err describing the failure.
+ */
+export function referenceTarget(ref: RefExpr, scopes: Scopes): Result<StaticBinding, TuffError> {
+  const binding = lookupStatic(scopes, ref.name);
+
+  if (binding === undefined) {
+    return invalidSource(ref.position, {
+      message: `Name "${ref.name}" is not declared.`,
+      context: `the name "${ref.name}" at position ${ref.position}`,
+      why: "A reference can point only at a binding that a let declaration has already created.",
+      fix: `Declare it with "let ${ref.name} = ...;" before referencing it.`,
+    });
+  }
+
+  if (ref.mutable && !binding.mutable) {
+    return invalidSource(ref.position, {
+      message: `Name "${ref.name}" is immutable, so it cannot be borrowed with &mut.`,
+      context: `the "&mut ${ref.name}" at position ${ref.position}`,
+      why: "A mutable reference lets its holder change the value, which only a let mut binding allows.",
+      fix: `Declare it with "let mut ${ref.name} = ...;" to allow &mut.`,
+    });
+  }
+  return { ok: true, value: binding };
+}
+
+/**
+ * Reports `+=` on a name that holds a boolean, since only numbers can be added to.
+ * @param statement The compound assignment.
+ * @returns A failed Result describing the error.
+ */
+function compoundOfBoolean(statement: AssignStatement): Result<never, TuffError> {
+  return invalidSource(statement.position, {
+    message: `Name "${statement.name}" holds a boolean, so "+=" cannot add to it.`,
+    context: `the "+=" on "${statement.name}" at position ${statement.position}`,
+    why: '"+=" adds a number to the name, and a boolean is not a number.',
+    fix: `Assign a boolean with "${statement.name} = ...;", or use "+=" only on a name that holds a number.`,
+  });
+}
+
+/**
+ * Reports `+=` whose value is a boolean, since only a number can be added.
+ * @param statement The compound assignment.
+ * @returns A failed Result describing the error.
+ */
+function compoundOfNonNumber(statement: AssignStatement): Result<never, TuffError> {
+  return invalidSource(statement.position, {
+    message: `"+=" on "${statement.name}" adds a boolean, but it can only add a number.`,
+    context: `the "+=" on "${statement.name}" at position ${statement.position}`,
+    why: '"+=" adds its value to the name, so the value after it must be a number.',
+    fix: `Write a number after "${statement.name} +=", such as ${statement.name} += 1;.`,
+  });
+}
+
+/**
+ * Returns the value added by a `+=`. The parser builds `name + operand`, so the operand is the second operand of its one link.
+ * @param value The assigned value.
+ * @returns The operand, or the whole value if it is not a chain.
+ */
+function addedOperand(value: Expr): Expr {
+  if (value.kind === "chain" && value.links[0]) return value.links[0].operand;
+  return value;
+}
+
+/**
+ * Checks the `+=` form: the name must hold a number, and the value added must be a number.
+ * @param statement The compound assignment.
+ * @param binding The scalar the name holds, already known to be mutable.
+ * @param scopes The enclosing blocks.
+ * @param check Checks the value added.
+ * @returns Ok if the assignment is valid, or Err describing the failure.
+ */
+function checkCompound(statement: AssignStatement, binding: ScalarBinding, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+  if (binding.type !== "number") return compoundOfBoolean(statement);
+  const operand = check(addedOperand(statement.value), scopes);
+  if (!operand.ok) return operand;
+  if (operand.value !== "number") return compoundOfNonNumber(statement);
+  return { ok: true, value: null };
+}
+
+/**
+ * Checks an assignment `name = value;` or `name += value;` to a let mut binding.
+ * @param statement The assignment.
+ * @param scopes The enclosing blocks.
+ * @param check Checks the assigned value.
+ * @returns Ok if the assignment is valid, or Err describing the failure.
+ */
+export function checkAssign(statement: AssignStatement, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+  const binding = lookupStatic(scopes, statement.name);
+
+  if (binding === undefined) {
+    return invalidSource(statement.position, {
+      message: `Name "${statement.name}" is not declared.`,
+      context: `the assignment to "${statement.name}" at position ${statement.position}`,
+      why: "Only a name that a let declaration has bound can be assigned.",
+      fix: `Declare it with "let mut ${statement.name} = ...;" in this block or an enclosing one before assigning to it.`,
+    });
+  }
+
+  if (!binding.mutable) {
+    return invalidSource(statement.position, {
+      message: `Name "${statement.name}" is immutable, so it cannot be assigned.`,
+      context: `the assignment to "${statement.name}" at position ${statement.position}`,
+      why: "Only a let mut binding may change after its declaration.",
+      fix: `Declare it with "let mut ${statement.name} = ...;" to allow assignment.`,
+    });
+  }
+
+  if (binding.kind === "reference") {
+    return invalidSource(statement.position, {
+      message: `Name "${statement.name}" holds a reference, so a plain assignment cannot replace it with a value.`,
+      context: `the assignment to "${statement.name}" at position ${statement.position}`,
+      why: "Assigning to the name would replace the reference, which is not allowed; the reference's target is changed through *.",
+      fix: `Assign through the reference with *${statement.name} = ...;, or declare a new name for the value.`,
+    });
+  }
+
+  if (statement.compound) return checkCompound(statement, binding, scopes, check);
+
+  const value = check(statement.value, scopes);
+  if (!value.ok) return value;
+
+  if (binding.type !== value.value) {
+    return invalidSource(statement.position, {
+      message: `Name "${statement.name}" holds a ${binding.type}, so it cannot be assigned a ${value.value}.`,
+      context: `the assignment to "${statement.name}" at position ${statement.position}`,
+      why: "A name's type is fixed by its declaration, so an assignment must supply the same type.",
+      fix: `Assign a ${binding.type} to "${statement.name}", or declare a new name for the ${value.value}.`,
+    });
+  }
+  return { ok: true, value: null };
+}
+
+/**
+ * Finds the reference that `*name` names, and checks that the reference may be used for a write.
+ * @param statement The assignment through the reference.
+ * @param scopes The enclosing blocks.
+ * @returns Ok with the reference binding, or Err describing why it cannot be written through.
+ */
+function writableReference(statement: AssignThroughStatement, scopes: Scopes): Result<ReferenceBinding, TuffError> {
+  const binding = lookupStatic(scopes, statement.name);
+
+  if (binding === undefined) {
+    return invalidSource(statement.position, {
+      message: `Name "${statement.name}" is not declared.`,
+      context: `the name "${statement.name}" at position ${statement.position}`,
+      why: "A dereference needs a reference, and a reference must be declared before it is used.",
+      fix: "Declare a reference first, such as let r = &x;, before dereferencing it.",
+    });
+  }
+
+  if (binding.kind === "scalar") {
+    return invalidSource(statement.position, {
+      message: `Name "${statement.name}" holds a ${binding.type}, not a reference.`,
+      context: `the "*" applied to "${statement.name}" at position ${statement.position}`,
+      why: '"*" assigns through a reference, and this name holds a value instead.',
+      fix: `Assign to "${statement.name}" directly, such as ${statement.name} = 1;, or bind a reference with let r = &mut ${statement.name};.`,
+    });
+  }
+
+  if (!binding.refMutable) {
+    return invalidSource(statement.position, {
+      message: `Reference "${statement.name}" is shared (&), so it cannot be assigned through.`,
+      context: `the assignment "*${statement.name} = ..." at position ${statement.position}`,
+      why: "A shared reference only allows reading, so writing through it could change a value that others rely on.",
+      fix: "Create the reference with &mut, such as let r = &mut x;, where x is declared with let mut.",
+    });
+  }
+  return { ok: true, value: binding };
+}
+
+/**
+ * Checks an assignment through a mutable reference, `*name = value;`.
+ * @param statement The assignment through the reference.
+ * @param scopes The enclosing blocks.
+ * @param check Checks the assigned value.
+ * @returns Ok if the assignment is valid, or Err describing the failure.
+ */
+export function checkAssignThrough(statement: AssignThroughStatement, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+  const reference = writableReference(statement, scopes);
+  if (!reference.ok) return reference;
+  const at = `the assignment "*${statement.name} = ..." at position ${statement.position}`;
+
+  const value = check(statement.value, scopes);
+  if (!value.ok) return value;
+  const target = reference.value.target;
+
+  if (target.kind === "reference") {
+    return invalidSource(statement.position, {
+      message: `Reference "${statement.name}" points at another reference, so a value cannot be assigned through it.`,
+      context: at,
+      why: "Writing through a reference changes a value, and a reference is not a value.",
+      fix: "Point the reference at a binding that holds a value.",
+    });
+  }
+
+  if (target.type !== value.value) {
+    return invalidSource(statement.position, {
+      message: `Reference "${statement.name}" points at a ${target.type}, so it cannot be assigned a ${value.value}.`,
+      context: at,
+      why: "The target keeps the type of its declaration, so the assigned value must match it.",
+      fix: `Assign a ${target.type} through "${statement.name}", or point the reference at a ${value.value}.`,
+    });
+  }
+  return { ok: true, value: null };
+}

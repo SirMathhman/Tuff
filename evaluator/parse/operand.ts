@@ -1,11 +1,12 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { AmpersandToken, IdentifierToken, LetToken, NotToken, Token } from "../../lexer/tokens.ts";
+import type { Expr } from "../ast/ast.ts";
 import { block } from "./block.ts";
-import { type Cursor, describeFound, isCloser, lookupStatic, MAX_NESTING, type ParseExpression, type Typed } from "./cursor.ts";
+import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "./cursor.ts";
 import { ifOperand } from "./conditional.ts";
 import { matchOperand } from "./match/match.ts";
-import { nestingError, typeMismatch } from "./errors.ts";
+import { nestingError } from "./errors.ts";
 import { dereference } from "./reference.ts";
 
 /**
@@ -24,13 +25,13 @@ export function closerFor(token: Token | undefined): ")" | "}" | undefined {
  * @param cursor The read position, just past the opening bracket.
  * @param closer The closing character the group requires.
  * @param parseExpression Parses the expression inside a group.
- * @returns Ok with the group's typed value, or Err describing the failure.
+ * @returns Ok with the group's expression, or Err describing the failure.
  */
-export function groupBody(cursor: Cursor, closer: ")" | "}", parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function groupBody(cursor: Cursor, closer: ")" | "}", parseExpression: ParseExpression): Result<Expr, TuffError> {
   if (closer === "}") {
     const parsed = block(cursor, parseExpression);
     if (!parsed.ok) return parsed;
-    return { ok: true, value: { expr: { kind: "block", body: parsed.value.body }, type: parsed.value.type } };
+    return { ok: true, value: { kind: "block", body: parsed.value } };
   }
   return parseExpression(cursor);
 }
@@ -41,14 +42,9 @@ export function groupBody(cursor: Cursor, closer: ")" | "}", parseExpression: Pa
  * @param token The opening bracket token.
  * @param closer The closing character the group requires.
  * @param parseExpression Parses the expression inside a group.
- * @returns Ok with the group's typed value, or Err describing the failure.
+ * @returns Ok with the group's expression, or Err describing the failure.
  */
-export function groupOperand(
-  cursor: Cursor,
-  token: Token,
-  closer: ")" | "}",
-  parseExpression: ParseExpression,
-): Result<Typed, TuffError> {
+export function groupOperand(cursor: Cursor, token: Token, closer: ")" | "}", parseExpression: ParseExpression): Result<Expr, TuffError> {
   if (cursor.depth >= MAX_NESTING) return nestingError(token.position);
   cursor.index++;
   cursor.depth++;
@@ -70,33 +66,14 @@ export function groupOperand(
 }
 
 /**
- * Resolves a name to the scalar bound by an enclosing let declaration.
+ * Parses a name read as a value. Whether the name is declared is checked later.
  * @param cursor The read position, at the name.
  * @param token The identifier token being read.
- * @returns Ok with the typed name, or Err if no enclosing block declares it or it holds a reference.
+ * @returns Ok with the name expression.
  */
-export function nameOperand(cursor: Cursor, token: IdentifierToken): Result<Typed, TuffError> {
-  const binding = lookupStatic(cursor.scopes, token.name);
-
-  if (binding === undefined) {
-    return invalidSource(token.position, {
-      message: `Name "${token.name}" is not declared.`,
-      context: `the name "${token.name}" at position ${token.position}`,
-      why: "A name can be used only after a let declaration binds it in this block or an enclosing one.",
-      fix: `Declare it with "let ${token.name} = ...;" in this block or an enclosing one before using it.`,
-    });
-  }
-
-  if (binding.kind === "reference") {
-    return invalidSource(token.position, {
-      message: `Name "${token.name}" holds a reference, and a reference cannot be used as a value.`,
-      context: `the name "${token.name}" at position ${token.position}`,
-      why: "A reference is an alias, not a value, so it cannot be combined with other values.",
-      fix: `Read the value it points to with *${token.name}.`,
-    });
-  }
+export function nameOperand(cursor: Cursor, token: IdentifierToken): Result<Expr, TuffError> {
   cursor.index++;
-  return { ok: true, value: { expr: { kind: "name", name: token.name, position: token.position }, type: binding.type } };
+  return { ok: true, value: { kind: "name", name: token.name, position: token.position } };
 }
 
 /**
@@ -104,7 +81,7 @@ export function nameOperand(cursor: Cursor, token: IdentifierToken): Result<Type
  * @param token The let keyword token.
  * @returns A failed Result explaining where let is allowed.
  */
-export function misplacedLet(token: LetToken): Result<Typed, TuffError> {
+export function misplacedLet(token: LetToken): Result<Expr, TuffError> {
   return invalidSource(token.position, {
     message: '"let" starts a declaration, but a value is expected here.',
     context: `the "let" at position ${token.position}`,
@@ -118,7 +95,7 @@ export function misplacedLet(token: LetToken): Result<Typed, TuffError> {
  * @param token The ampersand token.
  * @returns A failed Result explaining where references may appear.
  */
-export function misplacedAmpersand(token: AmpersandToken): Result<Typed, TuffError> {
+export function misplacedAmpersand(token: AmpersandToken): Result<Expr, TuffError> {
   return invalidSource(token.position, {
     message: 'The "&" starts a reference, which can only be declared with let, but a value is expected here.',
     context: `the "&" at position ${token.position}`,
@@ -128,30 +105,26 @@ export function misplacedAmpersand(token: AmpersandToken): Result<Typed, TuffErr
 }
 
 /**
- * Applies `!` to the operand that follows it.
+ * Parses `!` and the operand that follows it.
  * @param cursor The read position, at the exclamation mark.
  * @param token The exclamation mark token.
  * @param parseExpression Parses the expression inside a group.
- * @returns Ok with the negation, or Err if the operand is a number.
+ * @returns Ok with the negation, or Err describing the failure.
  */
-export function negation(cursor: Cursor, token: NotToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function negation(cursor: Cursor, token: NotToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
   cursor.index++;
   const inner = operand(cursor, parseExpression);
   if (!inner.ok) return inner;
-  if (inner.value.type !== "boolean") return typeMismatch(inner.value.type, "boolean", token.position, "!");
-  return {
-    ok: true,
-    value: { expr: { kind: "not", operand: inner.value.expr, position: token.position }, type: "boolean" },
-  };
+  return { ok: true, value: { kind: "not", operand: inner.value, position: token.position } };
 }
 
 /**
- * Parses one operand: a literal, a declared name, a dereference, a negation, a group or a conditional.
+ * Parses one operand: a literal, a name, a dereference, a negation, a group, a conditional or a match.
  * @param cursor The read position.
  * @param parseExpression Parses the expression inside a group or conditional.
- * @returns Ok with the typed operand, or Err describing the failure.
+ * @returns Ok with the operand, or Err describing the failure.
  */
-export function operand(cursor: Cursor, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function operand(cursor: Cursor, parseExpression: ParseExpression): Result<Expr, TuffError> {
   const token = cursor.tokens[cursor.index];
   const closer = closerFor(token);
 
@@ -166,7 +139,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
 
   if (token?.kind === "bool") {
     cursor.index++;
-    return { ok: true, value: { expr: { kind: "literal", value: token.value }, type: "boolean" } };
+    return { ok: true, value: { kind: "literal", value: token.value } };
   }
 
   if (token?.kind !== "number") {
@@ -178,5 +151,5 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
     });
   }
   cursor.index++;
-  return { ok: true, value: { expr: { kind: "literal", value: token.value }, type: "number" } };
+  return { ok: true, value: { kind: "literal", value: token.value } };
 }

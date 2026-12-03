@@ -122,6 +122,8 @@ export interface MatchExpr {
   cases: MatchCase[];
   /** Zero-based source index of the match keyword. */
   position: number;
+  /** Zero-based source index of the closing brace. */
+  closing: number;
 }
 
 /** A parsed expression. The parser has checked its types, so evaluation only computes values. */
@@ -156,8 +158,12 @@ export interface LetStatement {
   name: string;
   /** The value, an expression or a reference. */
   value: Expr | RefExpr;
+  /** Whether the name was declared with let mut. */
+  mutable: boolean;
   /** Zero-based source index of the let keyword. */
   position: number;
+  /** Zero-based source index of the declared name. */
+  namePosition: number;
 }
 
 /** An assignment to a let mut name. */
@@ -166,8 +172,10 @@ export interface AssignStatement {
   kind: "assign";
   /** The assigned name. */
   name: string;
-  /** The assigned value. */
+  /** The assigned value. For `+=`, this is the expression `name + operand`, whose second operand is the value added. */
   value: Expr;
+  /** Whether the statement was written with `+=`. */
+  compound: boolean;
   /** Zero-based source index of the name. */
   position: number;
 }

@@ -1,35 +1,19 @@
-import { type Result } from "../../core/result";
-import { invalidSource, type TuffError } from "../../core/tuff-error";
+import { type Result } from "../../core/result.ts";
+import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { Token } from "../../lexer/tokens.ts";
 import type { Body } from "../ast/ast.ts";
-import { describeFound, isCloser, type Cursor, type ParseExpression, type StaticScope, type ValueType } from "./cursor.ts";
+import { describeFound, isCloser, type Cursor, type ParseExpression } from "./cursor.ts";
 import { parseStatements } from "./statement.ts";
-
-/** A parsed body and the type of its final expression. */
-export interface ParsedBody {
-  /** The statements and final expression. */
-  body: Body;
-  /** The type the body produces. */
-  type: ValueType;
-}
 
 /**
  * Parses a body: zero or more statements, then a final expression that gives the body its value.
- * The body runs in a new scope that is popped once its final expression has parsed.
  * @param cursor The read position, at the first item of the body.
  * @param parseExpression Parses declared values and the final expression.
  * @param atEnd Reports whether a token ends the body: the closing brace of a block, or the end of the source.
  * @returns Ok with the parsed body, or Err describing the failure.
  */
-function body(
-  cursor: Cursor,
-  parseExpression: ParseExpression,
-  atEnd: (token: Token | undefined) => boolean,
-): Result<ParsedBody, TuffError> {
-  const scope: StaticScope = new Map();
-  cursor.scopes.push(scope);
-
-  const parsed = parseStatements(cursor, scope, parseExpression);
+function body(cursor: Cursor, parseExpression: ParseExpression, atEnd: (token: Token | undefined) => boolean): Result<Body, TuffError> {
+  const parsed = parseStatements(cursor, parseExpression);
   if (!parsed.ok) return parsed;
   const statements = parsed.value;
 
@@ -46,7 +30,6 @@ function body(
 
   const result = parseExpression(cursor);
   if (!result.ok) return result;
-  cursor.scopes.pop();
 
   const after = cursor.tokens[cursor.index];
 
@@ -58,10 +41,7 @@ function body(
       fix: 'Remove the ";", or declare the value with "let name = ...;" before it.',
     });
   }
-  return {
-    ok: true,
-    value: { body: { statements, result: result.value.expr }, type: result.value.type },
-  };
+  return { ok: true, value: { statements, result: result.value } };
 }
 
 /**
@@ -70,7 +50,7 @@ function body(
  * @param parseExpression Parses declared values and the final expression.
  * @returns Ok with the parsed block, or Err describing the failure.
  */
-export function block(cursor: Cursor, parseExpression: ParseExpression): Result<ParsedBody, TuffError> {
+export function block(cursor: Cursor, parseExpression: ParseExpression): Result<Body, TuffError> {
   return body(cursor, parseExpression, (token) => isCloser(token, "}"));
 }
 
@@ -80,6 +60,6 @@ export function block(cursor: Cursor, parseExpression: ParseExpression): Result<
  * @param parseExpression Parses declared values and the final expression.
  * @returns Ok with the parsed program, or Err describing the failure.
  */
-export function program(cursor: Cursor, parseExpression: ParseExpression): Result<ParsedBody, TuffError> {
+export function program(cursor: Cursor, parseExpression: ParseExpression): Result<Body, TuffError> {
   return body(cursor, parseExpression, (token) => token === undefined);
 }

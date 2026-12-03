@@ -1,0 +1,68 @@
+import type { Result } from "../../core/result.ts";
+import type { TuffError } from "../../core/tuff-error.ts";
+import type { Expr } from "../ast/ast.ts";
+
+/** The type of a scalar: a number or a boolean. */
+export type ValueType = "number" | "boolean";
+
+/** A name bound to a scalar of a fixed type. */
+export interface ScalarBinding {
+  /** Discriminant for scalar names. */
+  kind: "scalar";
+  /** Whether the name may be assigned, which requires let mut. */
+  mutable: boolean;
+  /** The type fixed by the declaration. */
+  type: ValueType;
+}
+
+/** A name bound to a reference to another name. */
+export interface ReferenceBinding {
+  /** Discriminant for reference names. */
+  kind: "reference";
+  /** Whether the name was declared with let mut. */
+  mutable: boolean;
+  /** Whether the reference was created with &mut. */
+  refMutable: boolean;
+  /** The name the reference points at. */
+  target: StaticBinding;
+}
+
+/** A name as the validator sees it: a scalar of a fixed type, or a reference to another name. */
+export type StaticBinding = ScalarBinding | ReferenceBinding;
+
+/** Names declared by one block, keyed by name. */
+export type StaticScope = Map<string, StaticBinding>;
+
+/** The blocks enclosing a node, outermost first. */
+export type Scopes = StaticScope[];
+
+/** Checks an expression in its scopes and returns the type it produces. */
+export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffError>;
+
+/**
+ * Finds the static binding for a name, searching from the innermost block outward.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param name The name to look up.
+ * @returns The binding, or undefined if no enclosing block declares the name.
+ */
+export function lookupStatic(scopes: Scopes, name: string): StaticBinding | undefined {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const binding = scopes[i]?.get(name);
+    if (binding !== undefined) return binding;
+  }
+  return undefined;
+}
+
+/**
+ * Runs a check inside a new innermost scope, and removes the scope afterward whether or not the check failed.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param run Checks the contents of the scope, receiving the scope so it can bind names.
+ * @returns The result of run.
+ */
+export function withScope<T>(scopes: Scopes, run: (scope: StaticScope) => Result<T, TuffError>): Result<T, TuffError> {
+  const scope: StaticScope = new Map();
+  scopes.push(scope);
+  const result = run(scope);
+  scopes.pop();
+  return result;
+}

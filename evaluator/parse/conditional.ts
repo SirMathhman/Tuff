@@ -1,19 +1,19 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { IfToken, WhileToken } from "../../lexer/tokens.ts";
-import type { BlockStatement, Statement } from "../ast/ast.ts";
-import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression, type Typed } from "./cursor.ts";
+import type { BlockStatement, Expr, Statement } from "../ast/ast.ts";
+import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "./cursor.ts";
 import { nestingError } from "./errors.ts";
 import { ifShape } from "./lookahead/shape.ts";
 
 /**
- * Parses the parenthesized condition of an `if` or `while`, and checks that it is a boolean.
+ * Parses the parenthesized condition of an `if` or `while`.
  * @param cursor The read position, just past the keyword.
  * @param token The `if` or `while` keyword token.
  * @param parseExpression Parses the condition.
- * @returns Ok with the typed condition, or Err describing the failure.
+ * @returns Ok with the condition, or Err describing the failure.
  */
-export function condition(cursor: Cursor, token: IfToken | WhileToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function condition(cursor: Cursor, token: IfToken | WhileToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
   const open = cursor.tokens[cursor.index];
 
   if (open?.kind !== "paren" || open.paren !== "(") {
@@ -39,15 +39,6 @@ export function condition(cursor: Cursor, token: IfToken | WhileToken, parseExpr
     });
   }
   cursor.index++;
-
-  if (parsed.value.type !== "boolean") {
-    return invalidSource(token.position, {
-      message: `The condition of "${token.kind}" must be a boolean, but it is a number.`,
-      context: `the "${token.kind}" at position ${token.position}`,
-      why: "A condition chooses a path only by a boolean, and a number does not convert to one.",
-      fix: `Compare the number to get a boolean, such as ${token.kind} (x != 0).`,
-    });
-  }
   return parsed;
 }
 
@@ -73,26 +64,13 @@ export function expectElse(cursor: Cursor, token: IfToken): Result<null, TuffErr
 }
 
 /**
- * Parses the `else` keyword and the branch that follows it.
- * @param cursor The read position, at the token after the first branch.
- * @param token The `if` keyword token, for the error context.
- * @param parseExpression Parses the branch.
- * @returns Ok with the typed else branch, or Err describing the failure.
- */
-function elseBranch(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
-  const elseCheck = expectElse(cursor, token);
-  if (!elseCheck.ok) return elseCheck;
-  return parseExpression(cursor);
-}
-
-/**
- * Parses the condition and branches of an `if`: `if (condition) then else otherwise`.
+ * Parses an `if` in operand position: `if (condition) then else otherwise`.
  * @param cursor The read position, at the `if` keyword.
  * @param token The `if` keyword token.
  * @param parseExpression Parses the condition and each branch.
- * @returns Ok with the conditional's typed value, or Err describing the failure.
+ * @returns Ok with the conditional, or Err describing the failure.
  */
-export function conditional(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function conditional(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
   cursor.index++;
   const test = condition(cursor, token, parseExpression);
   if (!test.ok) return test;
@@ -100,29 +78,14 @@ export function conditional(cursor: Cursor, token: IfToken, parseExpression: Par
   const then = parseExpression(cursor);
   if (!then.ok) return then;
 
-  const otherwise = elseBranch(cursor, token, parseExpression);
+  const elseCheck = expectElse(cursor, token);
+  if (!elseCheck.ok) return elseCheck;
+  const otherwise = parseExpression(cursor);
   if (!otherwise.ok) return otherwise;
 
-  if (then.value.type !== otherwise.value.type) {
-    return invalidSource(token.position, {
-      message: `The branches of "if" have different types: a ${then.value.type} and a ${otherwise.value.type}.`,
-      context: `the "if" at position ${token.position}`,
-      why: "The value of a conditional depends on which branch runs, so both branches must have the same type.",
-      fix: "Make both branches produce a number, or both produce a boolean.",
-    });
-  }
   return {
     ok: true,
-    value: {
-      expr: {
-        kind: "if",
-        condition: test.value.expr,
-        then: then.value.expr,
-        otherwise: otherwise.value.expr,
-        position: token.position,
-      },
-      type: then.value.type,
-    },
+    value: { kind: "if", condition: test.value, then: then.value, otherwise: otherwise.value, position: token.position },
   };
 }
 
@@ -131,9 +94,9 @@ export function conditional(cursor: Cursor, token: IfToken, parseExpression: Par
  * @param cursor The read position, at the `if` keyword.
  * @param token The `if` keyword token.
  * @param parseExpression Parses the condition and each branch.
- * @returns Ok with the conditional's typed value, or Err describing the failure.
+ * @returns Ok with the conditional, or Err describing the failure.
  */
-export function ifOperand(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function ifOperand(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
   if (cursor.depth >= MAX_NESTING) return nestingError(token.position);
   cursor.depth++;
   const result = conditional(cursor, token, parseExpression);
@@ -142,7 +105,7 @@ export function ifOperand(cursor: Cursor, token: IfToken, parseExpression: Parse
 }
 
 /**
- * Parses a while loop: a parenthesized boolean condition, then a block of statements that runs while it holds.
+ * Parses a while loop: a parenthesized condition, then a block of statements that runs while it holds.
  * @param cursor The read position, at the `while` keyword.
  * @param token The `while` keyword token.
  * @param parseExpression Parses the condition.
@@ -171,15 +134,15 @@ export function whileStatement(
   }
   const body = parseBlock(cursor);
   if (!body.ok) return body;
-  return { ok: true, value: { kind: "while", condition: test.value.expr, body: body.value, position: token.position } };
+  return { ok: true, value: { kind: "while", condition: test.value, body: body.value, position: token.position } };
 }
 
 /**
- * Parses an `if` statement whose two branches are statement blocks. It runs one block and produces no value.
+ * Parses an `if` statement whose two branches are statement blocks. It produces no value.
  * @param cursor The read position, at the `if` keyword.
  * @param token The `if` keyword token.
- * @param parseExpression Parses the condition and the statements inside the blocks.
- * @param parseBlock
+ * @param parseExpression Parses the condition.
+ * @param parseBlock Parses each branch block.
  * @returns Ok with the if statement, or Err if its branches are mixed or malformed.
  */
 export function ifStatement(
@@ -222,13 +185,6 @@ export function ifStatement(
 
   return {
     ok: true,
-    value: {
-      kind: "if",
-      condition: test.value.expr,
-      then: then.value,
-      otherwise: otherwise.value,
-      position: token.position,
-    },
+    value: { kind: "if", condition: test.value, then: then.value, otherwise: otherwise.value, position: token.position },
   };
 }
-

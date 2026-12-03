@@ -1,41 +1,14 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, Statement } from "../ast/ast.ts";
-import {
-  describeFound,
-  isCloser,
-  MAX_NESTING,
-  type Cursor,
-  type ParseExpression,
-  type StaticScope,
-  type Typed,
-} from "./cursor.ts";
+import type { BlockStatement, Expr, RefExpr, Statement } from "../ast/ast.ts";
+import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "./cursor.ts";
 import { whileStatement, ifStatement } from "./conditional.ts";
-import { reference, type ParsedReference } from "./reference.ts";
+import { reference } from "./reference.ts";
 import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
 import { nestingError } from "./errors.ts";
 import { ifShape, startsBlockStatement } from "./lookahead/shape.ts";
 
-/** A declared value that is a scalar expression. */
-interface ScalarDeclared {
-  /** Discriminant for scalar values. */
-  kind: "scalar";
-  /** The typed expression. */
-  typed: Typed;
-}
-
-/** A declared value that is a reference. */
-interface ReferenceDeclared {
-  /** Discriminant for reference values. */
-  kind: "reference";
-  /** The parsed reference. */
-  ref: ParsedReference;
-}
-
-/** The value of a declaration: a scalar expression, or a reference. */
-type Declared = ScalarDeclared | ReferenceDeclared;
-
-/** The `let`, optional `mut`, and name at the start of a declaration. */
+/** The `let`, optional `mut`, name, and name position at the start of a declaration. */
 interface DeclarationHead {
   /** The declared name. */
   name: string;
@@ -43,6 +16,8 @@ interface DeclarationHead {
   mutable: boolean;
   /** Zero-based source index of the let keyword. */
   position: number;
+  /** Zero-based source index of the declared name. */
+  namePosition: number;
 }
 
 /**
@@ -66,7 +41,7 @@ function declarationHead(cursor: Cursor): Result<DeclarationHead, TuffError> {
     });
   }
   cursor.index++;
-  return { ok: true, value: { name: nameToken.name, mutable, position } };
+  return { ok: true, value: { name: nameToken.name, mutable, position, namePosition: nameToken.position } };
 }
 
 /**
@@ -75,59 +50,21 @@ function declarationHead(cursor: Cursor): Result<DeclarationHead, TuffError> {
  * @param parseExpression Parses an expression value.
  * @returns Ok with the value, or Err describing the failure.
  */
-function declaredValue(cursor: Cursor, parseExpression: ParseExpression): Result<Declared, TuffError> {
-  if (cursor.tokens[cursor.index]?.kind === "ampersand") {
-    const ref = reference(cursor);
-    if (!ref.ok) return ref;
-    return { ok: true, value: { kind: "reference", ref: ref.value } };
-  }
-  const typed = parseExpression(cursor);
-  if (!typed.ok) return typed;
-  return { ok: true, value: { kind: "scalar", typed: typed.value } };
+function declaredValue(cursor: Cursor, parseExpression: ParseExpression): Result<Expr | RefExpr, TuffError> {
+  if (cursor.tokens[cursor.index]?.kind === "ampersand") return reference(cursor);
+  return parseExpression(cursor);
 }
 
 /**
- * Binds a declared name in the scope and builds the let statement for it.
- * @param scope The scope that receives the name.
- * @param head The declaration's let keyword, mut flag and name.
- * @param value The declared value.
- * @returns The let statement.
- */
-function bindDeclared(scope: StaticScope, head: DeclarationHead, value: Declared): Statement {
-  if (value.kind === "scalar") {
-    scope.set(head.name, { kind: "scalar", mutable: head.mutable, type: value.typed.type });
-    return { kind: "let", name: head.name, value: value.typed.expr, position: head.position };
-  }
-  scope.set(head.name, {
-    kind: "reference",
-    mutable: head.mutable,
-    refMutable: value.ref.expr.mutable,
-    target: value.ref.target,
-  });
-  return { kind: "let", name: head.name, value: value.ref.expr, position: head.position };
-}
-
-/**
- * Parses one let declaration, with an optional `mut`, and binds its name in the scope.
+ * Parses one let declaration, with an optional `mut`.
  * @param cursor The read position, at the let keyword.
- * @param scope The scope that receives the name.
  * @param parseExpression Parses the declared value.
  * @returns Ok with the statement, or Err describing the failure.
  */
-function declaration(cursor: Cursor, scope: StaticScope, parseExpression: ParseExpression): Result<Statement, TuffError> {
+function declaration(cursor: Cursor, parseExpression: ParseExpression): Result<Statement, TuffError> {
   const head = declarationHead(cursor);
   if (!head.ok) return head;
-  const { name } = head.value;
-
-  if (scope.has(name)) {
-    return invalidSource(cursor.tokens[cursor.index - 1]?.position ?? cursor.sourceLength, {
-      message: `Name "${name}" is already declared in this block.`,
-      context: `the second declaration of "${name}"`,
-      why: "A block binds each name once, so a second let would make the first one unreachable.",
-      fix: "Rename one of the declarations, or remove the duplicate.",
-    });
-  }
-
+  const { name, mutable, position, namePosition } = head.value;
   const equals = cursor.tokens[cursor.index];
 
   if (equals?.kind !== "equals") {
@@ -140,14 +77,14 @@ function declaration(cursor: Cursor, scope: StaticScope, parseExpression: ParseE
   }
 
   cursor.index++;
-  const declared = valueAndSemicolon(
+  const value = valueAndSemicolon(
     cursor,
     (c) => declaredValue(c, parseExpression),
     name,
     `End the declaration with ";", such as let ${name} = 1;.`,
   );
-  if (!declared.ok) return declared;
-  return { ok: true, value: bindDeclared(scope, head.value, declared.value) };
+  if (!value.ok) return value;
+  return { ok: true, value: { kind: "let", name, value: value.value, mutable, position, namePosition } };
 }
 
 /**
@@ -172,39 +109,33 @@ export function startsStatement(cursor: Cursor): boolean {
 }
 
 /**
- * Parses one statement: a let declaration, an assignment, a block statement or an if statement.
+ * Parses one statement: a let declaration, an assignment, a block statement, an if statement or a while loop.
  * @param cursor The read position, at the start of the statement.
- * @param scope The scope that receives a declared name.
  * @param parseExpression Parses declared and assigned values.
  * @returns Ok with the statement, or Err describing the failure.
  */
-export function statement(cursor: Cursor, scope: StaticScope, parseExpression: ParseExpression): Result<Statement, TuffError> {
+export function statement(cursor: Cursor, parseExpression: ParseExpression): Result<Statement, TuffError> {
   const token = cursor.tokens[cursor.index];
   if (token?.kind === "identifier") return assignment(cursor, token, parseExpression);
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
   if (token?.kind === "if") return ifStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));
   if (token?.kind === "while") return whileStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));
-  return declaration(cursor, scope, parseExpression);
+  return declaration(cursor, parseExpression);
 }
 
 /**
  * Parses the statements at the start of a body, stopping at the first token that cannot start a statement.
  * Shared by blocks, bodies of blocks and the program, so each has one definition of a statement run.
  * @param cursor The read position, at the first item of the body.
- * @param scope The body's scope, which receives declared names.
  * @param parseExpression Parses declared, assigned and trailing values.
  * @returns Ok with the statements in source order, or Err describing the failure.
  */
-export function parseStatements(
-  cursor: Cursor,
-  scope: StaticScope,
-  parseExpression: ParseExpression,
-): Result<Statement[], TuffError> {
+export function parseStatements(cursor: Cursor, parseExpression: ParseExpression): Result<Statement[], TuffError> {
   const statements: Statement[] = [];
 
   while (startsStatement(cursor)) {
-    const done = statement(cursor, scope, parseExpression);
+    const done = statement(cursor, parseExpression);
     if (!done.ok) return done;
     statements.push(done.value);
   }
@@ -212,7 +143,7 @@ export function parseStatements(
 }
 
 /**
- * Parses a block statement: braces around statements only. It runs in its own scope and produces no value.
+ * Parses a block statement: braces around statements only. It produces no value.
  * @param cursor The read position, at the opening brace.
  * @param parseExpression Parses declared, assigned and trailing values.
  * @returns Ok with the block statement, or Err describing the failure.
@@ -222,10 +153,8 @@ function blockStatement(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (cursor.depth >= MAX_NESTING) return nestingError(open);
   cursor.index++;
   cursor.depth++;
-  const scope: StaticScope = new Map();
-  cursor.scopes.push(scope);
 
-  const parsed = parseStatements(cursor, scope, parseExpression);
+  const parsed = parseStatements(cursor, parseExpression);
   if (!parsed.ok) return parsed;
   const statements = parsed.value;
 
@@ -242,6 +171,5 @@ function blockStatement(cursor: Cursor, parseExpression: ParseExpression): Resul
   }
   cursor.index++;
   cursor.depth--;
-  cursor.scopes.pop();
   return { ok: true, value: { kind: "block", statements, position: open } };
 }

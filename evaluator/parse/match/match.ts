@@ -1,25 +1,25 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { MatchToken } from "../../../lexer/tokens.ts";
-import type { MatchCase, Scalar } from "../../ast/ast.ts";
-import { type Cursor, describeFound, MAX_NESTING, type ParseExpression, type Typed, type ValueType } from "../cursor.ts";
+import type { Expr, MatchCase, Scalar } from "../../ast/ast.ts";
+import { type Cursor, describeFound, MAX_NESTING, type ParseExpression } from "../cursor.ts";
 import { nestingError } from "../errors.ts";
 
-/** The cases of a match and the type every case body produces. */
+/** The cases of a match and the position of the brace that closes them. */
 interface CaseList {
   /** The cases, in source order. */
   cases: MatchCase[];
-  /** The type shared by every case body. */
-  type: ValueType;
+  /** Zero-based source index of the closing brace. */
+  closing: number;
 }
 
 /**
  * Parses the parenthesized value of a match, which is the value every case is compared with.
  * @param cursor The read position, just past the match keyword.
  * @param parseExpression Parses the value.
- * @returns Ok with the typed value, or Err describing the failure.
+ * @returns Ok with the value, or Err describing the failure.
  */
-function scrutinee(cursor: Cursor, parseExpression: ParseExpression): Result<Typed, TuffError> {
+function scrutinee(cursor: Cursor, parseExpression: ParseExpression): Result<Expr, TuffError> {
   const open = cursor.tokens[cursor.index];
 
   if (open?.kind !== "paren" || open.paren !== "(") {
@@ -41,7 +41,7 @@ function scrutinee(cursor: Cursor, parseExpression: ParseExpression): Result<Typ
       message: 'Expected ")" to close the value of "match".',
       context: `${describeFound(close)} where the value should end`,
       why: "The parentheses around the value must be closed before the cases begin.",
-      fix: "Add \")\" after the value, such as match (x) { case _ => 0; }.",
+      fix: 'Add ")" after the value, such as match (x) { case _ => 0; }.',
     });
   }
   cursor.index++;
@@ -51,10 +51,9 @@ function scrutinee(cursor: Cursor, parseExpression: ParseExpression): Result<Typ
 /**
  * Parses the pattern of one case: a boolean or number literal, or _ for any value.
  * @param cursor The read position, at the pattern.
- * @param scrutineeType The type of the value being matched.
- * @returns Ok with the pattern, or Err if it is not a literal, or is a literal of another type.
+ * @returns Ok with the pattern, or Err if the token is not a literal or _.
  */
-function pattern(cursor: Cursor, scrutineeType: ValueType): Result<Scalar | "_", TuffError> {
+function pattern(cursor: Cursor): Result<Scalar | "_", TuffError> {
   const token = cursor.tokens[cursor.index];
 
   if (token?.kind === "identifier" && token.name === "_") {
@@ -70,41 +69,19 @@ function pattern(cursor: Cursor, scrutineeType: ValueType): Result<Scalar | "_",
       fix: 'Write true, false, a number, or _ after "case".',
     });
   }
-  const value: Scalar = token.value;
-  const type: ValueType = typeof value === "boolean" ? "boolean" : "number";
-
-  if (type !== scrutineeType) {
-    return invalidSource(token.position, {
-      message: `A case pattern is a ${type}, but the value to match is a ${scrutineeType}.`,
-      context: `the pattern at position ${token.position}`,
-      why: "A case can match only a value of its own type, so the comparison could never succeed.",
-      fix: `Write a ${scrutineeType} pattern, or match a ${type} value.`,
-    });
-  }
   cursor.index++;
-  return { ok: true, value };
-}
-
-/** One parsed case: its pattern, its body, and where its pattern starts. */
-interface CaseParts {
-  /** The literal to compare with, or "_". */
-  pattern: Scalar | "_";
-  /** The typed body the case gives. */
-  body: Typed;
-  /** Zero-based source index of the pattern. */
-  position: number;
+  return { ok: true, value: token.value };
 }
 
 /**
  * Parses one case after its keyword: a pattern, "=>", a body, and the semicolon that ends it.
  * @param cursor The read position, just past the case keyword.
- * @param scrutineeType The type of the value being matched.
  * @param parseExpression Parses the case body.
  * @returns Ok with the case, or Err describing the failure.
  */
-function oneCase(cursor: Cursor, scrutineeType: ValueType, parseExpression: ParseExpression): Result<CaseParts, TuffError> {
+function oneCase(cursor: Cursor, parseExpression: ParseExpression): Result<MatchCase, TuffError> {
   const position = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
-  const found = pattern(cursor, scrutineeType);
+  const found = pattern(cursor);
   if (!found.ok) return found;
 
   const arrow = cursor.tokens[cursor.index];
@@ -137,14 +114,21 @@ function oneCase(cursor: Cursor, scrutineeType: ValueType, parseExpression: Pars
 }
 
 /**
- * Checks the end of the cases: the closing brace, at least one case, and that every value has a case.
- * @param cursor The read position, at the token after the last case.
- * @param cases The cases parsed.
- * @param type The type every case body produces, or undefined if there are no cases.
- * @param covered Whether a _ case or both boolean cases are present.
- * @returns Ok with the cases and their type, or Err describing the failure.
+ * Parses the cases of a match, each `case pattern => body;`, up to the closing brace.
+ * @param cursor The read position, just past the opening brace.
+ * @param parseExpression Parses each case body.
+ * @returns Ok with the cases and the closing brace, or Err describing the failure.
  */
-function finishCases(cursor: Cursor, cases: MatchCase[], type: ValueType | undefined, covered: boolean): Result<CaseList, TuffError> {
+function caseList(cursor: Cursor, parseExpression: ParseExpression): Result<CaseList, TuffError> {
+  const cases: MatchCase[] = [];
+
+  while (cursor.tokens[cursor.index]?.kind === "case") {
+    cursor.index++;
+    const parsed = oneCase(cursor, parseExpression);
+    if (!parsed.ok) return parsed;
+    cases.push(parsed.value);
+  }
+
   const close = cursor.tokens[cursor.index];
 
   if (close?.kind !== "brace" || close.brace !== "}") {
@@ -155,71 +139,7 @@ function finishCases(cursor: Cursor, cases: MatchCase[], type: ValueType | undef
       fix: 'Write another "case", or close the match with "}".',
     });
   }
-
-  if (type === undefined) {
-    return invalidSource(close.position, {
-      message: "A match needs at least one case.",
-      context: "the match with no cases before its closing brace",
-      why: "A match gives a value only through a case, so an empty match has none.",
-      fix: "Add a case, such as case _ => 0;.",
-    });
-  }
-
-  if (!covered) {
-    return invalidSource(close.position, {
-      message: "The match does not cover every value.",
-      context: `the match whose closing brace is at position ${close.position}`,
-      why: "A match needs a _ case, or cases for both true and false when it matches a boolean, so every value has a case.",
-      fix: "Add a case with _ => ... to the match.",
-    });
-  }
-  return { ok: true, value: { cases, type } };
-}
-
-/**
- * Parses the cases of a match, each `case pattern => body;`, up to the closing brace.
- * @param cursor The read position, just past the opening brace.
- * @param scrutineeType The type of the value being matched.
- * @param parseExpression Parses each case body.
- * @returns Ok with the cases and their shared type, or Err describing the failure.
- */
-function caseList(cursor: Cursor, scrutineeType: ValueType, parseExpression: ParseExpression): Result<CaseList, TuffError> {
-  const cases: MatchCase[] = [];
-  const seen = new Set<Scalar>();
-  let seenWildcard = false;
-  let type: ValueType | undefined;
-
-  while (cursor.tokens[cursor.index]?.kind === "case") {
-    cursor.index++;
-    const parsed = oneCase(cursor, scrutineeType, parseExpression);
-    if (!parsed.ok) return parsed;
-    const { pattern: found, body, position } = parsed.value;
-
-    if (seenWildcard || (found !== "_" && seen.has(found))) {
-      return invalidSource(position, {
-        message: "This case can never match, because an earlier case already matches its value.",
-        context: `the case at position ${position}`,
-        why: "A case after _ is unreachable, and so is a case that repeats a literal an earlier case already matched.",
-        fix: "Remove this case, or change its pattern.",
-      });
-    }
-
-    if (type !== undefined && type !== body.type) {
-      return invalidSource(position, {
-        message: `The cases of "match" have different types: a ${type} and a ${body.type}.`,
-        context: `the case at position ${position}`,
-        why: "The value of a match is the value of the case that runs, so every case must give the same type.",
-        fix: `Make this case produce a ${type}, or make every case produce a ${body.type}.`,
-      });
-    }
-    type = body.type;
-    if (found === "_") seenWildcard = true;
-    else seen.add(found);
-    cases.push({ pattern: found, body: body.expr, position });
-  }
-
-  const covered = seenWildcard || (scrutineeType === "boolean" && seen.has(true) && seen.has(false));
-  return finishCases(cursor, cases, type, covered);
+  return { ok: true, value: { cases, closing: close.position } };
 }
 
 /**
@@ -227,9 +147,9 @@ function caseList(cursor: Cursor, scrutineeType: ValueType, parseExpression: Par
  * @param cursor The read position, at the match keyword.
  * @param token The match keyword token.
  * @param parseExpression Parses the value and each case body.
- * @returns Ok with the typed match, or Err describing the failure.
+ * @returns Ok with the match expression, or Err describing the failure.
  */
-function matchExpression(cursor: Cursor, token: MatchToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+function matchExpression(cursor: Cursor, token: MatchToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
   cursor.index++;
   const value = scrutinee(cursor, parseExpression);
   if (!value.ok) return value;
@@ -246,16 +166,13 @@ function matchExpression(cursor: Cursor, token: MatchToken, parseExpression: Par
   }
   cursor.index++;
 
-  const cases = caseList(cursor, value.value.type, parseExpression);
+  const cases = caseList(cursor, parseExpression);
   if (!cases.ok) return cases;
   cursor.index++;
 
   return {
     ok: true,
-    value: {
-      expr: { kind: "match", scrutinee: value.value.expr, cases: cases.value.cases, position: token.position },
-      type: cases.value.type,
-    },
+    value: { kind: "match", scrutinee: value.value, cases: cases.value.cases, position: token.position, closing: cases.value.closing },
   };
 }
 
@@ -264,9 +181,9 @@ function matchExpression(cursor: Cursor, token: MatchToken, parseExpression: Par
  * @param cursor The read position, at the match keyword.
  * @param token The match keyword token.
  * @param parseExpression Parses the value and each case body.
- * @returns Ok with the typed match, or Err describing the failure.
+ * @returns Ok with the match expression, or Err describing the failure.
  */
-export function matchOperand(cursor: Cursor, token: MatchToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function matchOperand(cursor: Cursor, token: MatchToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
   if (cursor.depth >= MAX_NESTING) return nestingError(token.position);
   cursor.depth++;
   const result = matchExpression(cursor, token, parseExpression);
