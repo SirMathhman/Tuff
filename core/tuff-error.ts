@@ -41,8 +41,13 @@ export interface InternalError extends SourceError {
   /** Discriminant for interpreter defects. */
   kind: "internal";
 }
+/** A failure in the modules given to interpretTuffModules, such as a missing entry. It has no source position, because it is not in the source. */
+export interface ModuleError extends ErrorParts {
+  /** Discriminant for module failures. */
+  kind: "module";
+}
 /** A structured interpretation failure. */
-export type TuffError = InvalidSourceError | DivisionByZeroError | OverflowError | OutOfBoundsError | InternalError;
+export type TuffError = InvalidSourceError | DivisionByZeroError | OverflowError | OutOfBoundsError | InternalError | ModuleError;
 
 /**
  * Wraps a TuffError in a failed Result.

@@ -91,7 +91,7 @@ test("every error has a kind, a position, a message and a fix", () => {
     expect(result.ok).toBe(false);
     if (result.ok) continue;
     expect(typeof result.error.kind).toBe("string");
-    expect(Number.isInteger(result.error.position)).toBe(true);
+    if (result.error.kind !== "module") expect(Number.isInteger(result.error.position)).toBe(true);
     expect(result.error.message.length).toBeGreaterThan(0);
     expect(result.error.fix.length).toBeGreaterThan(0);
   }

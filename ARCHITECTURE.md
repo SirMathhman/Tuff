@@ -77,6 +77,12 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`.
 - **Call**: `name(arg, ...)` gives one argument per parameter, in order. Recursion is allowed.
 
+### Modules
+
+- **Module**: a named Tuff source, held by the caller in a map from key to source. A module's key is its path, its names joined with `/`. A name contains no `/`, so each path has exactly one key.
+- **Entry**: a list of one or more names. The first names a top-level module, and each further name names a module nested in the one before. Interpretation starts at that module and reads no other source.
+- **Empty entry**: an empty list names no module, and so does a path whose key the map does not hold. Both are `module` errors.
+
 ## Invariants
 
 ### Pipeline
@@ -133,6 +139,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic or a conversion that leaves its type's range returns `Err` with kind `overflow`, and no value is ever rounded to fit.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
+- Errors about the caller's module map, such as an empty entry list or a path with no source, have kind `module`, carry no source position, and are never `invalid-source` errors.
 
 ### Boundaries
 
@@ -150,7 +157,7 @@ The layers form one acyclic dependency direction, bottom up:
 - `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
 - `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
-- `interpreter.ts`: composes the four phases. A future `cli/` maps results to exit codes; the library never touches process state.
+- `interpreter.ts`: composes the four phases and exposes `interpretTuff` for one source and `interpretTuffModules` for an entry module. A future `cli/` maps results to exit codes; the library never touches process state.
 
 Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` and function calls receive the evaluators through `Steps` and `Evaluators`.
 
@@ -172,7 +179,7 @@ Files stay under 300 lines, functions under 50, and folders hold at most 10 file
 
 ### Tests
 
-Tests sit beside the code they exercise, in the folder of the feature they cover, such as `evaluator/loop.test.ts`. `tests/` holds the end-to-end tests in `interpreter.test.ts` and `divisor.test.ts`, and the layer and cycle checks in `architecture.test.ts`. When a test file nears 300 lines, its new tests go into a sibling file rather than growing it. The layer check covers source files only.
+Tests sit beside the code they exercise, in the folder of the feature they cover, such as `evaluator/loop.test.ts`. `tests/` holds the end-to-end tests in `interpreter.test.ts` and `divisor.test.ts`, the module entry point in `modules.test.ts`, and the layer and cycle checks in `architecture.test.ts`. When a test file nears 300 lines, its new tests go into a sibling file rather than growing it. The layer check covers source files only.
 
 ## Potential Problems
 
@@ -188,7 +195,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 
 ## Security Concerns
 
-- **Untrusted input**: source text may come from a file, a command argument, or later from a network client or model. Treat all of it as hostile.
+- **Untrusted input**: source text may come from a file, a command argument, or later from a network client or model. Treat all of it as hostile. Module names are map keys only: a name is never resolved as a file path, and lookups read own properties, so a name such as `__proto__` is simply unknown.
 - **Resource exhaustion**: one run-wide work budget bounds all loop runs and function calls, and recursion depth is capped by the call-depth and parser nesting limits. Array literals are bounded by source length; any future repeat form, such as `[0; n]`, must cap `n` before allocating. Struct nesting is finite because a struct may not contain itself. Missing: a bound on memory, since declarations are limited only by source length.
 - **Data exposure**: error messages must not echo unbounded source or environment values. Missing: names are not length-limited, and echoed names are not truncated.
 - **State changes**: the interpreter must not perform I/O. Any future effect, such as a file write or network call, must go through an explicit capability passed in by the CLI, never a global. Missing: no capability model exists.
@@ -204,6 +211,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Accept an empty struct literal, `Name {}`, for a struct with no fields.
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
 - Move the shared `sharedEnum` helper from `validate/types/operator.ts` into `validate/base/`, where `match.ts` and the operator checks can both import it.
+- Let modules import one another. The import graph must be acyclic, checked before evaluation, and each imported name must resolve to a module in the map.
 
 ### Functions
 
