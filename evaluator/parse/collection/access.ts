@@ -1,6 +1,6 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
-import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
+import type { IdentifierToken, ThisToken, Token } from "../../../lexer/tokens.ts";
 import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, NameExpr, Statement } from "../../ast/ast.ts";
 import { valueAndSemicolon } from "../base/assignment";
 import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
@@ -98,6 +98,30 @@ export function startsModulePath(tokens: Token[], index: number): boolean {
   let next = index + 1;
   while (tokens[next]?.kind === "doubleColon" && tokens[next + 1]?.kind === "identifier") next += 2;
   return next > index + 1 && tokens[next]?.kind === "dot" && tokens[next + 1]?.kind === "identifier";
+}
+
+/**
+ * Parses `this.name` and the accessors that follow it. The name is read from the innermost block only.
+ * @param cursor The read position, at the this keyword.
+ * @param token The this keyword's token.
+ * @param parseExpression Parses each index.
+ * @returns Ok with the local read and its accessors, or Err if no name follows the dot.
+ */
+export function localChain(cursor: Cursor, token: ThisToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
+  const dot = cursor.tokens[cursor.index + 1];
+  const nameToken = cursor.tokens[cursor.index + 2];
+
+  if (dot?.kind !== "dot" || nameToken?.kind !== "identifier") {
+    return invalidSource(dot?.position ?? cursor.sourceLength, {
+      message: 'Expected ".name" after "this".',
+      context: `${describeFound(dot)} where a dot and a name should follow "this" at position ${token.position}`,
+      why: '"this" reads a name declared in the current block, so it must be followed by a dot and that name.',
+      fix: 'Write the name after the dot, such as this.x.',
+    });
+  }
+  cursor.index += 3;
+  const base: NameExpr = { kind: "name", name: nameToken.name, position: nameToken.position, local: true };
+  return chainFrom(cursor, base, parseExpression);
 }
 
 /**

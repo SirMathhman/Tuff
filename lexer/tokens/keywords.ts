@@ -103,3 +103,11 @@ export interface TypeToken {
   /** Zero-based index where the keyword starts. */
   position: number;
 }
+
+/** The keyword that reads a name declared in the innermost block, as in this.x. */
+export interface ThisToken {
+  /** Discriminant for this tokens. */
+  kind: "this";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}

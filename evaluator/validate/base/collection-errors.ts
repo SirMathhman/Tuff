@@ -206,3 +206,18 @@ export function aggregateAssignment(subject: string, found: ArrayType | StructTy
   });
 }
 
+
+/**
+ * Reports a this read of a name that the innermost block does not declare itself.
+ * @param name The name read.
+ * @param position Zero-based source index of the name.
+ * @returns A failed Result describing the read.
+ */
+export function notInBlock(name: string, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `Name "${name}" is not declared in this block, so this.${name} cannot read it.`,
+    context: `the read this.${name} at position ${position}`,
+    why: "this reads only the names that the innermost block declares itself, not names of an enclosing block.",
+    fix: `Declare "${name}" in this block with let ${name} = ...;, or read it without this.`,
+  });
+}

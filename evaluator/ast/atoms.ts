@@ -77,6 +77,8 @@ export interface NameExpr {
   name: string;
   /** Zero-based source index of the name. */
   position: number;
+  /** Whether the read was written as this.name, so the name must be declared in the innermost block. */
+  local?: boolean;
 }
 
 /** A read of the scalar that a reference points at, `*name`. */

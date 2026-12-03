@@ -38,6 +38,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Body**: zero or more statements followed by one final expression, which gives the body its value. A block expression is a body in braces. The program is a body without braces.
 - **Scope**: the bindings declared by one body. A nested body sees enclosing names and may shadow them. An assignment updates the innermost binding of its name.
+- **This read**: `this.name` reads a name that the innermost body declares itself, never one of an enclosing body. `this` is a reserved word, so it cannot name a declaration.
 - **AST**: the tree of expressions, statements and bodies that parsing produces. Validation computes types over it without changing it, and evaluation reads the AST, never tokens.
 
 ### Operators
