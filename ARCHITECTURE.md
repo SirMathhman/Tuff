@@ -83,13 +83,14 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Entry**: a list of one or more names. The first names a top-level module, and each further name names a module nested in the one before. Interpretation starts at that module, and runs only the modules that it reads.
 - **Empty entry**: an empty list names no module, and so does a path whose key the map does not hold. Both are `module` errors.
 - **Export**: `out let name = value;` at the top level of a module makes a number, boolean or enum value readable from other modules. `out` must come directly before `let`, so a nested declaration cannot be exported.
-- **Module read**: `name.field` reads the export `field` of the module keyed `name`. A module runs once, after the modules it reads, and only a name followed by a dot loads its module. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
+- **Module read**: `name.field` reads the export `field` of the module keyed `name`. A module runs once, after the modules it reads. Only a read that resolves to a module in scope loads that module, so a struct or let of the same name shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
 
 ## Invariants
 
 ### Pipeline
 
 - Source is tokenized, parsed into a syntax-only AST, validated, and only then evaluated. Validation and evaluation never see tokens.
+- A module's reads are collected from its AST after parsing and before validation. No loader scans tokens to find them.
 - The division check and every other pass that visits all expressions go through the one walk in `evaluator/ast/walk.ts`. The semantic checker keeps its own switch over node kinds, so a new kind is added to both.
 - Validation runs two passes before evaluation: the semantic checks in source order, then the literal division check. The literal division check rejects a division by the literal `0` on every path, including an untaken `if` branch, an untaken `match` case, a `while` body that never runs, and an unreached block.
 - Any other division by zero is lazy: it fails only when evaluation reaches it, so an untaken branch never fails for it.
@@ -141,7 +142,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic or a conversion that leaves its type's range returns `Err` with kind `overflow`, and no value is ever rounded to fit.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
-- Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors.
+- Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors. An error inside a module names that module in its context, as well as the position.
 
 ### Boundaries
 
@@ -159,7 +160,8 @@ The layers form one acyclic dependency direction, bottom up:
 - `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
 - `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
-- `interpreter.ts`: composes the four phases and exposes `interpretTuff` for one source and `interpretTuffModules` for an entry module, which runs each module it reads once, in dependency order. A future `cli/` maps results to exit codes; the library never touches process state.
+- `modules/`: loads an entry and the modules it reads, once each, in dependency order, and rejects cycles. Imports `evaluator/`, `lexer/` and `core/`.
+- `interpreter.ts`: composes the phases and exposes `interpretTuff` and `interpretTuffModules`. A future `cli/` maps results to exit codes.
 
 Lookahead lives in `evaluator/parse/lookahead/shape.ts`. Recursion across files passes functions in: parsers take the expression parser, validators take the checker, and evaluators take `Steps` and `Evaluators`.
 
@@ -169,7 +171,7 @@ Declarations parse in `parse/collection/enum.ts`. Validation sits in `validate/c
 
 ### Modules
 
-Module runs sit in `eval/module.ts`, which gives the exports their values. Module validation sits in `validate/program.ts`, with its errors in `validate/base/module-errors.ts`. The loader that runs modules in dependency order and rejects cycles is in `interpreter.ts`.
+Module runs sit in `eval/module.ts`, which gives the exports their values. Module validation sits in `validate/program.ts`, with its errors in `validate/base/module-errors.ts`. The loader that runs modules in dependency order, reading their imports from the AST, is in `modules/load.ts`.
 
 ### Syntax tree
 

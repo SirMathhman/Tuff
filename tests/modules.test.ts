@@ -56,3 +56,23 @@ test("interpretTuffModules rejects modules that read one another in a cycle", ()
 test("interpretTuffModules reads an export into a let declaration", () => {
   expect(interpretTuffModules(["main"], { main: "let y = lib.x; y + 1", lib: "out let x = 100;" })).toEqual({ ok: true, value: 101 });
 });
+
+test("interpretTuffModules does not load a module whose name a local let shadows", () => {
+  expect(interpretTuffModules(["main"], { main: "struct P { x : Int } let lib = P { x : 3 }; lib.x", lib: "1 +" })).toEqual({ ok: true, value: 3 });
+});
+
+test("interpretTuffModules names the module in the context of an error inside it", () => {
+  const result = interpretTuffModules(["main"], { main: "lib.x", lib: "let x = true + 1;" });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.context).toContain("\"lib\"");
+});
+
+test("interpretTuffModules reads an export from inside a function body", () => {
+  expect(interpretTuffModules(["main"], { main: "fn f() : Int => lib.x; f()", lib: "out let x = 7;" })).toEqual({ ok: true, value: 7 });
+});
+
+test("interpretTuffModules rejects a module that reads itself as a cycle", () => {
+  const result = interpretTuffModules(["main"], { main: "main.x" });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("module");
+});
