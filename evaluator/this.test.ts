@@ -50,3 +50,8 @@ test("this.s.f does not read a struct declared only in an enclosing block", () =
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.kind).toBe("invalid-source");
 });
+
+test("this.p reads a parameter in a block-bodied function, as in an expression body", () => {
+  expect(interpretTuff("fn f(p : I32) : I32 => { this.p }; f(3)")).toEqual({ ok: true, value: 3 });
+  expect(interpretTuff("fn f(p : I32) : I32 => this.p; f(3)")).toEqual({ ok: true, value: 3 });
+});

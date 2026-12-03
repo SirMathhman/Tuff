@@ -5,7 +5,7 @@ import type { FunctionDeclaration } from "../../ast/ast";
 import { alreadyDeclared } from "../base/collection-errors";
 import { annotationMismatch } from "../base/errors";
 import { returnMutability, returnNotReferenceParam } from "../base/function-errors";
-import { sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope } from "../base/scope";
+import { parameterScopes, sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope } from "../base/scope";
 import { fitValue } from "../collection/value";
 import { resolveAnnotation } from "../types/resolve";
 
@@ -95,6 +95,7 @@ export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: 
   }
 
   if (result.value.reference !== undefined) return checkReferenceBody(statement, result.value, params, resultParam);
+  if (statement.body.kind === "block") parameterScopes.set(statement.body.body, paramScope);
   const fitted = fitValue(statement.name, statement.position, result.value.type, statement.body, [...scopes, paramScope], check);
   if (!fitted.ok) return fitted;
   return { ok: true, value: null };
