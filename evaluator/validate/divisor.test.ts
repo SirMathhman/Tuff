@@ -32,3 +32,7 @@ test("the literal division check skips references and leaves a non-literal zero 
   expect(interpretTuff("let mut x = 1; let r = &mut x; *r = 2; x")).toEqual({ ok: true, value: 2 });
   expect(interpretTuff("let mut x = 0; while (false) { x += 1 / (0 + 0); } x")).toEqual({ ok: true, value: 0 });
 });
+
+test("the literal division check reaches a let inside an untaken if branch", () => {
+  expectLiteralDivision("let mut x = 0; if (false) { let z = 1 / 0; x = 1; } else { x = 1; } x");
+});
