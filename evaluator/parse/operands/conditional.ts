@@ -1,10 +1,10 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { IfToken, WhileToken } from "../../lexer/tokens.ts";
-import type { BlockStatement, Expr, Statement } from "../ast/ast.ts";
-import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "./cursor.ts";
-import { nestingError } from "./errors.ts";
-import { ifShape } from "./lookahead/shape.ts";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import type { IfToken, WhileToken } from "../../../lexer/tokens";
+import type { BlockStatement, Expr, Statement } from "../../ast/ast";
+import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "../cursor";
+import { nestingError } from "../errors";
+import { ifShape } from "../lookahead/shape";
 
 /**
  * Parses the parenthesized condition of an `if` or `while`.

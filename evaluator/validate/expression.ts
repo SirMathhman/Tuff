@@ -2,10 +2,11 @@ import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { ChainExpr, CompareExpr, DerefExpr, Expr, IfExpr, LinkOp, LiteralExpr, NameExpr, NegateExpr, NotExpr } from "../ast/ast.ts";
 import { commonType, fits, rangeOf } from "../ast/numeric.ts";
-import { literalOutOfRange, negatedBoolean, noSharedType, typeMismatch } from "./errors.ts";
 import { checkBody, checkCondition } from "./statement.ts";
 import { checkMatch } from "./match.ts";
-import { kindOf, lookupStatic, type Scopes, type ValueType } from "./scope.ts";
+import { indexType } from "./collection/array";
+import { arrayAsValue, literalOutOfRange, negatedBoolean, noSharedType, typeMismatch } from "./errors.ts";
+import { isArrayType, kindOf, lookupStatic, type Scopes, type ValueType } from "./scope.ts";
 
 /**
  * Finds the type of a literal, and checks that a suffixed literal holds a value its type can store.
@@ -49,6 +50,7 @@ function nameType(expr: NameExpr, scopes: Scopes): Result<ValueType, TuffError> 
       fix: `Read the value it points to with *${expr.name}.`,
     });
   }
+  if (isArrayType(binding.type)) return arrayAsValue(expr.position);
   return { ok: true, value: binding.type };
 }
 
@@ -87,6 +89,7 @@ function derefType(expr: DerefExpr, scopes: Scopes): Result<ValueType, TuffError
       fix: "Point the reference at a binding that holds a value.",
     });
   }
+  if (isArrayType(binding.target.type)) return arrayAsValue(expr.position);
   return { ok: true, value: binding.target.type };
 }
 
@@ -276,6 +279,10 @@ export function checkExpr(expr: Expr, scopes: Scopes): Result<ValueType, TuffErr
       return ifType(expr, scopes, checkExpr);
     case "match":
       return checkMatch(expr, scopes, checkExpr);
+    case "array":
+      return arrayAsValue(expr.position);
+    case "index":
+      return indexType(expr, scopes, checkExpr);
   }
 }
 

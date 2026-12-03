@@ -13,6 +13,10 @@ export function childExprs(expr: Expr): Expr[] {
     case "deref":
     case "block":
       return [];
+    case "array":
+      return expr.elements;
+    case "index":
+      return [expr.index];
     case "not":
     case "negate":
       return [expr.operand];
@@ -54,6 +58,10 @@ function statementInto(statement: Statement, out: Expr[]): void {
       return;
     case "assign":
     case "assignThrough":
+      expressionInto(statement.value, out);
+      return;
+    case "assignIndex":
+      expressionInto(statement.index, out);
       expressionInto(statement.value, out);
       return;
     case "block":

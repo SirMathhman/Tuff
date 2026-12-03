@@ -1,14 +1,15 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { AmpersandToken, IdentifierToken, LetToken, NotToken, OpToken, Token } from "../../lexer/tokens.ts";
-import type { Expr } from "../ast/ast.ts";
-import { numOf } from "../ast/numeric.ts";
-import { block } from "./block.ts";
-import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "./cursor.ts";
-import { ifOperand } from "./conditional.ts";
-import { matchOperand } from "./match/match.ts";
-import { nestingError } from "./errors.ts";
-import { dereference } from "./reference.ts";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import type { AmpersandToken, IdentifierToken, LetToken, NotToken, OpToken, Token } from "../../../lexer/tokens";
+import type { Expr } from "../../ast/ast";
+import { numOf } from "../../ast/numeric";
+import { block } from "./block";
+import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "../cursor";
+import { ifOperand } from "./conditional";
+import { matchOperand } from "../match/match";
+import { nestingError } from "../errors";
+import { arrayOperand, indexOperand, opensIndex } from "../collection/array";
+import { dereference } from "./reference";
 
 /**
  * Returns the closing character that a grouping opener requires.
@@ -147,7 +148,8 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "not") return negation(cursor, token, parseExpression);
   if (token?.kind === "op" && token.op === "-") return negate(cursor, token, parseExpression);
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
-  if (token?.kind === "identifier") return nameOperand(cursor, token);
+  if (token?.kind === "identifier") return opensIndex(cursor.tokens, cursor.index) ? indexOperand(cursor, token, parseExpression) : nameOperand(cursor, token);
+  if (token?.kind === "bracket" && token.bracket === "[") return arrayOperand(cursor, token, parseExpression);
   if (token?.kind === "if") return ifOperand(cursor, token, parseExpression);
   if (token?.kind === "match") return matchOperand(cursor, token, parseExpression);
   if (token?.kind === "let") return misplacedLet(token);

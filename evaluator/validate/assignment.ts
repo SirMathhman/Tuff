@@ -4,6 +4,7 @@ import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../
 import { commonType } from "../ast/numeric.ts";
 import { noSharedType } from "./errors.ts";
 import {
+  isArrayType,
   lookupStatic,
   typeName,
   type CheckExpr,
@@ -11,8 +12,10 @@ import {
   type Scopes,
   type ScalarBinding,
   type StaticBinding,
+  type Type,
   type ValueType,
 } from "./scope.ts";
+import { arrayAsValue } from "./errors.ts";
 
 /**
  * Finds the binding that a `&name` or `&mut name` points at, and checks that a mutable reference names a let mut.
@@ -50,7 +53,8 @@ export function referenceTarget(ref: RefExpr, scopes: Scopes): Result<StaticBind
  * @param value The stored value's type.
  * @returns True if the value may be stored.
  */
-function storable(target: ValueType, value: ValueType): boolean {
+export function storable(target: Type, value: ValueType): boolean {
+  if (isArrayType(target)) return false;
   if (target === "boolean" || value === "boolean") return target === value;
   return value === target || value === "Int";
 }
@@ -63,7 +67,7 @@ function storable(target: ValueType, value: ValueType): boolean {
  * @param position Zero-based source index of the name.
  * @returns A failed Result describing the mismatch.
  */
-function notStorable(name: string, target: ValueType, value: ValueType, position: number): Result<never, TuffError> {
+export function notStorable(name: string, target: Type, value: ValueType, position: number): Result<never, TuffError> {
   return invalidSource(position, {
     message: `Name "${name}" holds a ${typeName(target)}, so it cannot be assigned a ${typeName(value)}.`,
     context: `the assignment to "${name}" at position ${position}`,
@@ -119,6 +123,7 @@ function addedOperand(value: Expr): Expr {
  * @returns Ok if the assignment is valid, or Err describing the failure.
  */
 function checkCompound(statement: AssignStatement, binding: ScalarBinding, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+  if (isArrayType(binding.type)) return arrayAsValue(statement.position);
   if (binding.type === "boolean") return compoundOfBoolean(statement);
   const operand = check(addedOperand(statement.value), scopes);
   if (!operand.ok) return operand;

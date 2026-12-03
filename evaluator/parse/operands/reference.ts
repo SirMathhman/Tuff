@@ -1,8 +1,8 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { IdentifierToken } from "../../lexer/tokens.ts";
-import type { Expr, RefExpr } from "../ast/ast.ts";
-import { describeFound, type Cursor } from "./cursor.ts";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import type { IdentifierToken } from "../../../lexer/tokens";
+import type { Expr, RefExpr } from "../../ast/ast";
+import { describeFound, type Cursor } from "../cursor";
 
 /**
  * Parses `&name` or `&mut name` into a reference. Whether the name is declared is checked later.

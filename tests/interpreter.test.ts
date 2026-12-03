@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { interpretTuff } from "./index.ts";
+import { interpretTuff } from "../index";
 
 test('interpretTuff("1") returns Ok(1)', () => {
   expect(interpretTuff("1")).toEqual({ ok: true, value: 1 });

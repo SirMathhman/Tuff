@@ -1,9 +1,9 @@
-import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { Token } from "../../lexer/tokens.ts";
-import type { Body } from "../ast/ast.ts";
-import { describeFound, isCloser, type Cursor, type ParseExpression } from "./cursor.ts";
-import { parseStatements } from "./statement.ts";
+import { type Result } from "../../../core/result";
+import { invalidSource, type TuffError } from "../../../core/tuff-error";
+import type { Token } from "../../../lexer/tokens";
+import type { Body } from "../../ast/ast";
+import { describeFound, isCloser, type Cursor, type ParseExpression } from "../cursor";
+import { parseStatements } from "../statement";
 
 /**
  * Parses a body: zero or more statements, then a final expression that gives the body its value.

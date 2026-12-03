@@ -1,10 +1,33 @@
 import type { Result } from "../../core/result.ts";
 import type { TuffError } from "../../core/tuff-error.ts";
-import type { DeclaredType, Expr } from "../ast/ast.ts";
+import type { DeclaredType } from "../ast/annotation.ts";
+import type { Expr } from "../ast/ast.ts";
 import type { NumType } from "../ast/numeric.ts";
 
-/** The type of a value: a boolean, or a number type. */
+/** The type of a scalar value: a boolean, or a number type. */
 export type ValueType = "boolean" | NumType;
+
+/** The type of a fixed-length array: the type of every element, and how many there are. */
+export interface ArrayType {
+  /** Discriminant for array types. */
+  kind: "array";
+  /** The type of every element. */
+  element: ValueType;
+  /** The number of elements. */
+  length: number;
+}
+
+/** The type of any value that a name can hold: a scalar, or an array. */
+export type Type = ValueType | ArrayType;
+
+/**
+ * Reports whether a type is an array type.
+ * @param type The type.
+ * @returns True for an array type.
+ */
+export function isArrayType(type: Type): type is ArrayType {
+  return typeof type === "object";
+}
 
 /**
  * Gives the value type that a declared type stands for: Bool is boolean, and a number type is itself.
@@ -16,20 +39,22 @@ export function valueTypeOf(type: DeclaredType): ValueType {
 }
 
 /**
- * Names the kind of a value for an error message: boolean, or number for any number type.
+ * Names the kind of a value for an error message: boolean, number for any number type, or array.
  * @param type The value's type.
- * @returns "boolean" or "number".
+ * @returns "boolean", "number" or "array".
  */
-export function kindOf(type: ValueType): "boolean" | "number" {
+export function kindOf(type: Type): "boolean" | "number" | "array" {
+  if (isArrayType(type)) return "array";
   return type === "boolean" ? "boolean" : "number";
 }
 
 /**
- * Names a type for an error message: boolean, number for Int, or the suffix name of a fixed-width type.
+ * Names a type for an error message: boolean, number for Int, the suffix name of a fixed-width type, or an array type.
  * @param type The type.
  * @returns The name shown to the user.
  */
-export function typeName(type: ValueType): string {
+export function typeName(type: Type): string {
+  if (isArrayType(type)) return `[${typeName(type.element)}; ${type.length}]`;
   if (type === "boolean") return "boolean";
   return type === "Int" ? "number" : type;
 }
@@ -40,8 +65,8 @@ export interface ScalarBinding {
   kind: "scalar";
   /** Whether the name may be assigned, which requires let mut. */
   mutable: boolean;
-  /** The type fixed by the declaration. */
-  type: ValueType;
+  /** The type fixed by the declaration: a scalar, or an array. */
+  type: Type;
 }
 
 /** A name bound to a reference to another name. */

@@ -8,18 +8,19 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Number**: an integer with a type, described under Numbers below.
 - **Boolean**: `true` or `false`. A separate type: it never converts to a number, and a number never converts to a boolean.
-- **Scalar**: a number or a boolean. Expressions produce scalars.
+- **Scalar**: a number or a boolean. Operators take and produce scalars.
 - **Reference**: a value that aliases another binding, made by `&name` (shared) or `&mut name` (mutable, which requires a `let mut` target). It points at the binding itself, not a copy.
-- **Value**: a scalar or a reference. A binding holds a value.
+- **Array**: a fixed-length sequence of scalars that all share one element type. The length is part of the type. It is written `[1, 2, 3]` or annotated `[I32; 3]`, read as `a[i]`, and an element is replaced with `a[i] = v;` under `let mut`. A `let` that names an array copies it, and no operator takes a whole array.
+- **Value**: a scalar, an array, or a reference. A binding holds a value.
 - **Dereference**: `*name` reads the scalar that a reference points at. A reference is never a scalar, so it cannot be used as one without `*`.
 - **Exit code**: an integer of any number type, negative values included. A program whose result is a boolean exits with 1 for `true` and 0 for `false`. Mapping to the operating system's status range is the CLI's job.
 
 ### Numbers
 
-- **Number type**: `Int`, the default, or a fixed-width type named by a literal's suffix, as in `100U8`: `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. Each type has an inclusive range. `Int` holds the safe integers. The 64-bit types keep their full ranges, which decide widening and literal checks, but a value beyond the safe integers is an error, so in practice they hold only those.
+- **Number type**: `Int`, the default, or a fixed-width type named by a literal's suffix, as in `100U8`: `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. Each has an inclusive range. `Int` holds the safe integers. The 64-bit types keep their full ranges for widening and literal checks, but a value beyond the safe integers is an error.
 - **Widening**: two numbers of different types combine at the narrowest fixed-width type that holds both ranges. `Int` adopts the other operand's type. If no type holds both, the expression is a static error.
-- **Assignment**: an assignment keeps the declared type of its name. An `Int` converts to that type when its value fits, and any other type must match exactly.
-- **Annotation**: `let name : Type = value;` gives the name the written type, which is a number type or `Bool`. A plain integer literal, with any minus signs before it, takes the type and must fit it, or it is a static error. Any other `Int` value converts to the type at run time, and overflow there is a run-time error. Another number type must have a range that the annotated type holds, or it is a static error. `Bool` accepts only booleans. A reference cannot be annotated.
+- **Assignment**: an assignment keeps the declared type of its name. An `Int` converts when its value fits; any other type must match exactly.
+- **Annotation**: `let name : Type = value;` gives the name a number type, `Bool` (which accepts only booleans), or an array type `[Type; length]`. A plain integer literal takes the type and must fit it, or it is a static error. Any other `Int` converts at run time, and overflow there is a run-time error. Another number type must have a range that the annotated type holds, or it is a static error. A reference cannot be annotated.
 - **Overflow**: a result, or a conversion, outside its type's range is a run-time error. A literal outside its suffix's range is a static error.
 - **Negation**: `-x` keeps the type of `x`, and it binds tighter than any binary operator.
 
@@ -69,6 +70,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - The parser checks that the name after a colon is a declared type, so an unknown type name is a syntax error. Validation then checks the annotation against the value.
 - Arithmetic and ordering take numbers. `&&`, `||` and `!` take booleans. Equality takes two values of the same kind.
 - A reference is never a scalar. `*` reads exactly one level, so a reference to a reference cannot be read as a scalar.
+- An array's element type is one type for every element, and its length is part of its type. A `let` naming an array copies it.
 - A match's patterns must have a common type with the scrutinee, and a pattern after `_`, or a repeated literal, is an error.
 
 ### References and bodies
@@ -90,6 +92,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - Every structured error has four fields: `message` (what failed), `context` (the token, name or operands at the position), `why` (why it occurred), and `fix` (how the source can be corrected).
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic or a conversion that leaves its type's range returns `Err` with kind `overflow`, and no value is ever rounded to fit.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
+- An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
 
 ### Boundaries
 
@@ -103,10 +106,10 @@ The layers form one acyclic dependency direction, from the bottom up:
 
 - `core/`: `Result` and the structured error union with its constructors. Imports nothing from the project.
 - `lexer/`: turns source text into tokens, with the token types in `tokens.ts`. Imports `core/`.
-- `evaluator/ast/`: the node types shared by parsing, validation and evaluation, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
-- `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. One module per grammar level; features with several files get a folder, such as `match/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
-- `evaluator/validate/`: computes each expression's type and checks names, mutability, references, match coverage and literal division by zero. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/eval/`.
-- `evaluator/eval/`: turns a validated AST into a value, with the environment, operators and loop budget. `control.ts` reaches the evaluators only through the `Steps` interface. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/validate/`.
+- `evaluator/ast/`: node types, declared types in `annotation.ts`, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
+- `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. One module per grammar level; a feature with several files gets a folder, such as `match/`, `collection/`, `types/` or `operands/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
+- `evaluator/validate/`: computes each expression's type and checks names, mutability, references, arrays, match coverage and literal division by zero, with the same folder rule. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/eval/`.
+- `evaluator/eval/`: turns a validated AST into a value, with the environment, operators, arrays, the store and the loop budget. `control.ts` reaches the evaluators only through the `Steps` interface. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/validate/`.
 - `interpreter.ts`: composes tokenize, parse, validate and evaluate. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
 Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` receives the evaluators through `Steps`.
@@ -117,13 +120,12 @@ Files stay under 300 lines, functions under 50, and folders hold at most 10 file
 
 ### Tests
 
-Tests sit beside the code they exercise, in the folder of the feature they cover, such as `evaluator/loop.test.ts`. `interpreter.test.ts` at the root holds end-to-end tests of the whole pipeline. When a test file nears 300 lines, its new tests go into a sibling file rather than growing it. The layer check covers source files only.
+Tests sit beside the code they exercise, in the folder of the feature they cover, such as `evaluator/loop.test.ts`. `tests/` holds the end-to-end tests in `interpreter.test.ts` and the layer check in `architecture.test.ts`. When a test file nears 300 lines, its new tests go into a sibling file rather than growing it. The layer check covers source files only.
 
 ## Potential Problems
 
 - Values are exact only within 2^53, because the evaluator uses JavaScript numbers. `U64` and `I64` reach beyond that, so until BigInt backs them, their literals and results are rejected or inexact.
-- A reference is recognized by a `target` field. A new value shape with that field would be misread.
-- New layers and import rules must be added to `architecture.test.ts`, or they go unchecked.
+- New layers and import rules must be added to `tests/architecture.test.ts`, or they go unchecked.
 - Expression and block parsing recurse, capped at 1,000 levels, so deeper input returns an `Err`.
 - Aliasing is unchecked: several `&mut` references to one binding may coexist.
 - Both operands of `&&` and `||` are always evaluated, which is safe only while expressions have no side effects.
@@ -134,7 +136,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 ## Security Concerns
 
 - **Untrusted input**: source text may come from a file, a command argument, or later from a network client or model. Treat all of it as hostile.
-- **Resource exhaustion**: one run-wide iteration budget bounds all loops, and recursion depth is capped by the parser's nesting limit. Missing: a bound on memory, since declarations are limited only by source length.
+- **Resource exhaustion**: one run-wide iteration budget bounds all loops, and recursion depth is capped by the parser's nesting limit. Array literals are bounded by source length; any future repeat form, such as `[0; n]`, must cap `n` before allocating. Missing: a bound on memory, since declarations are limited only by source length.
 - **Data exposure**: error messages must not echo unbounded source or environment values. Missing: names are not length-limited, and echoed names are not truncated.
 - **State changes**: the interpreter must not perform I/O. Any future effect, such as a file write or network call, must go through an explicit capability passed in by the CLI, never a global. Missing: no capability model exists.
 - **Prompt injection**: if a model generates Tuff source, the source is data to be parsed, never instructions to the CLI. Missing: no such path exists yet, and the boundary must be documented when it does.
@@ -149,11 +151,12 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
 - Make arithmetic exact for every type: BigInt for `U64` and `I64`, integer division that computes the remainder first.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
-- Make values a tagged union with a `kind` field, so a reference is never recognized by a field name, and keep one range-error builder for `core/` and validation.
+- Make scalars, arrays and references one tagged union with a `kind` field, so no value is recognized by a field name, and keep one range-error and one index-error builder for `core/` and validation.
 
 ## Performance
 
 - Parsing: a recursive-descent parser can overflow the stack on deeply nested input. Keep the depth limit until the parser is iterative.
+- Arrays: element reads and writes take constant time, but a `let` that copies an array costs its length. Measure copies before adding sharing.
 - Evaluation: one run-wide budget of 1,000,000 loop-body runs stops every while. The scope allocated for each iteration should be profiled before it is optimized.
 - Validation: two linear passes over the AST before evaluation, the semantic checks and the division check. Keep each pass linear, and merge them only if a profiler shows the second pass costs time.
 - Startup: Bun starts quickly, so the CLI is unlikely to be a bottleneck. Measure with a profiler before optimizing.

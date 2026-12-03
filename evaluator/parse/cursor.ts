@@ -78,6 +78,9 @@ export function describeFound(token: Token | undefined): string {
       return 'the ";"';
     case "colon":
       return 'the ":"';
+    case "bracket":
+      return `the "${token.bracket}"`;
+    case "comma": return 'the ","';
     case "ampersand":
       return 'the "&"';
     case "not":

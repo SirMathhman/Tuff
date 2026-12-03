@@ -15,7 +15,7 @@ const ALLOWED = new Map<string, string[]>([
 /** Relative import specifiers, from both `import ... from` and bare `import "..."` forms. */
 const IMPORT_PATTERN = /(?:from|import)\s*["'](\.{1,2}\/[^"']+)["']/g;
 
-const ROOT = import.meta.dir;
+const ROOT = resolve(import.meta.dir, "..");
 
 /**
  * Names the layer a project-relative path belongs to.

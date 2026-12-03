@@ -2,20 +2,30 @@ import type { CompareOp } from "../../lexer/tokens.ts";
 
 export type { CompareOp };
 
-import type { Num, NumType } from "./numeric.ts";
+import type { Num } from "./numeric.ts";
+import type { TypeAnnotation } from "./annotation.ts";
 
-/** A type a declaration may name after its colon: a number type, or Bool for booleans. */
-export type DeclaredType = NumType | "Bool";
-
-/** The type written after the colon of a declaration, and where it was written. */
-export interface TypeAnnotation {
-  /** The type the declaration names. */
-  type: DeclaredType;
-  /** Zero-based source index of the type's name. */
+/** An array literal, `[a, b, c]`, whose elements are expressions of one type. */
+export interface ArrayExpr {
+  /** Discriminant for array literals. */
+  kind: "array";
+  /** The elements, in order. */
+  elements: Expr[];
+  /** Zero-based source index of the opening bracket. */
   position: number;
 }
 
-export type { Num, NumType } from "./numeric.ts";
+/** A read of one element of an array name, `name[index]`. */
+export interface IndexExpr {
+  /** Discriminant for element reads. */
+  kind: "index";
+  /** The array name. */
+  name: string;
+  /** The index expression. */
+  index: Expr;
+  /** Zero-based source index of the array name. */
+  position: number;
+}
 
 /** A plain value: a number, which carries its type, or a boolean. */
 export type Scalar = Num | boolean;
@@ -164,7 +174,9 @@ export type Expr =
   | CompareExpr
   | BlockExpr
   | IfExpr
-  | MatchExpr;
+  | MatchExpr
+  | ArrayExpr
+  | IndexExpr;
 
 /** A `&name` or `&mut name` value in a let declaration. */
 export interface RefExpr {
@@ -259,7 +271,24 @@ export interface WhileStatement {
 }
 
 /** One statement of a body. */
-export type Statement = LetStatement | AssignStatement | AssignThroughStatement | BlockStatement | IfStatement | WhileStatement;
+/** An assignment to one element of a let mut array, `name[index] = value;`. */
+export interface AssignIndexStatement {
+  /** Discriminant for element assignments. */
+  kind: "assignIndex";
+  /** The array name. */
+  name: string;
+  /** The index expression. */
+  index: Expr;
+  /** The assigned value. */
+  value: Expr;
+  /** Zero-based source index of the array name. */
+  position: number;
+}
+
+/**
+ *
+ */
+export type Statement = LetStatement | AssignStatement | AssignThroughStatement | AssignIndexStatement | BlockStatement | IfStatement | WhileStatement;
 
 /** Statements followed by the final expression that gives the body its value. */
 export interface Body {

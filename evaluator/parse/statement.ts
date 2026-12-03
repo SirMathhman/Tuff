@@ -1,13 +1,14 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, DeclaredType, Expr, RefExpr, Statement, TypeAnnotation } from "../ast/ast.ts";
-import { isNumType } from "../ast/numeric.ts";
+import type { BlockStatement, Expr, RefExpr, Statement } from "../ast/ast.ts";
 import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "./cursor.ts";
-import { whileStatement, ifStatement } from "./conditional.ts";
-import { reference } from "./reference.ts";
+import { whileStatement, ifStatement } from "./operands/conditional";
+import { reference } from "./operands/reference";
 import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
 import { nestingError } from "./errors.ts";
 import { ifShape, startsBlockStatement } from "./lookahead/shape.ts";
+import { annotation } from "./types/annotation";
+import { indexAssignment, opensIndex, startsIndexAssignment } from "./collection/array";
 
 /** The `let`, optional `mut`, name, and name position at the start of a declaration. */
 interface DeclarationHead {
@@ -43,37 +44,6 @@ function declarationHead(cursor: Cursor): Result<DeclarationHead, TuffError> {
   }
   cursor.index++;
   return { ok: true, value: { name: nameToken.name, mutable, position, namePosition: nameToken.position } };
-}
-
-/**
- * Reports whether a name is a type a declaration may name: a number type, or Bool.
- * @param name The name as written in source.
- * @returns True if the name is a declared type.
- */
-function isDeclaredType(name: string): name is DeclaredType {
-  return name === "Bool" || isNumType(name);
-}
-
-/**
- * Parses an optional type annotation, a colon followed by a type name, which sits between a declared name and its `=`.
- * @param cursor The read position, after the declared name.
- * @returns Ok with the annotation, or undefined if there is no colon, or Err if the name after the colon is not a type.
- */
-function annotation(cursor: Cursor): Result<TypeAnnotation | undefined, TuffError> {
-  if (cursor.tokens[cursor.index]?.kind !== "colon") return { ok: true, value: undefined };
-  cursor.index++;
-  const typeToken = cursor.tokens[cursor.index];
-
-  if (typeToken?.kind !== "identifier" || !isDeclaredType(typeToken.name)) {
-    return invalidSource(typeToken?.position ?? cursor.sourceLength, {
-      message: 'Expected a type after ":", such as U8 or Bool.',
-      context: `${describeFound(typeToken)} where a type should follow ":"`,
-      why: "A type annotation names a number type or Bool, and no other name is a type.",
-      fix: "Write a number type (Int, U8, U16, U32, U64, I8, I16, I32 or I64) or Bool after the colon.",
-    });
-  }
-  cursor.index++;
-  return { ok: true, value: { type: typeToken.name, position: typeToken.position } };
 }
 
 /**
@@ -131,7 +101,10 @@ export function startsStatement(cursor: Cursor): boolean {
   const token = cursor.tokens[cursor.index];
   if (token?.kind === "let") return true;
   const next = cursor.tokens[cursor.index + 1];
-  if (token?.kind === "identifier") return next?.kind === "equals" || next?.kind === "compoundAssign";
+
+  if (token?.kind === "identifier") {
+    return next?.kind === "equals" || next?.kind === "compoundAssign" || startsIndexAssignment(cursor.tokens, cursor.index);
+  }
 
   if (token?.kind === "op" && token.op === "*" && next?.kind === "identifier") {
     return cursor.tokens[cursor.index + 2]?.kind === "equals";
@@ -150,7 +123,10 @@ export function startsStatement(cursor: Cursor): boolean {
  */
 export function statement(cursor: Cursor, parseExpression: ParseExpression): Result<Statement, TuffError> {
   const token = cursor.tokens[cursor.index];
-  if (token?.kind === "identifier") return assignment(cursor, token, parseExpression);
+
+  if (token?.kind === "identifier") {
+    return opensIndex(cursor.tokens, cursor.index) ? indexAssignment(cursor, token, parseExpression) : assignment(cursor, token, parseExpression);
+  }
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
   if (token?.kind === "if") return ifStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));

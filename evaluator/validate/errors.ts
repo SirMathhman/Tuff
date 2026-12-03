@@ -1,7 +1,7 @@
 import { type Result } from "../../core/result.ts";
-import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
+import { invalidSource, outOfBoundsParts, type TuffError } from "../../core/tuff-error.ts";
 import type { NumType } from "../ast/numeric.ts";
-import { kindOf, typeName, type ValueType } from "./scope.ts";
+import { kindOf, typeName, type Type, type ValueType } from "./scope.ts";
 
 /**
  * Reports an operand whose kind does not match what its operator requires.
@@ -100,7 +100,7 @@ export function annotatedReference(name: string, position: number): Result<never
  * @param position Zero-based source index of the declaration.
  * @returns A failed Result describing the mismatch.
  */
-export function annotationMismatch(name: string, annotated: ValueType, found: ValueType, position: number): Result<never, TuffError> {
+export function annotationMismatch(name: string, annotated: Type, found: Type, position: number): Result<never, TuffError> {
   return invalidSource(position, {
     message: `"${name}" is declared as ${typeName(annotated)}, but its value is ${typeName(found)}.`,
     context: `the declaration of "${name}" at position ${position}`,
@@ -110,7 +110,107 @@ export function annotationMismatch(name: string, annotated: ValueType, found: Va
 }
 
 /**
- * Reports a literal whose value lies outside its suffix's range.
+ * Reports an array value whose length differs from the length in the declaration's annotation.
+ * @param name The declared name.
+ * @param declared The length written in the annotation.
+ * @param found The number of elements in the value.
+ * @param position Zero-based source index of the declaration.
+ * @returns A failed Result describing the mismatch.
+ */
+export function arrayLengthMismatch(name: string, declared: number, found: number, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `"${name}" is declared with ${declared} elements, but its value has ${found}.`,
+    context: `the declaration of "${name}" at position ${position}`,
+    why: "An array's length is fixed by its annotation, so the value must supply exactly that many elements.",
+    fix: `Give the value ${declared} elements, or change the annotation's length to ${found}.`,
+  });
+}
+
+/**
+ * Reports an array literal with no elements, which has no element type to infer.
+ * @param position Zero-based source index of the opening bracket.
+ * @returns A failed Result describing the empty array.
+ */
+export function emptyArray(position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: "An array needs at least one element.",
+    context: `the array literal at position ${position}`,
+    why: "The element type of an array comes from its elements, so an empty array has no type to take.",
+    fix: "Add an element to the array, or declare it with a type annotation such as let a : [I32; 0] = [];.",
+  });
+}
+
+/**
+ * Reports an array literal whose elements mix booleans with numbers.
+ * @param position Zero-based source index of the opening bracket.
+ * @returns A failed Result describing the mixed elements.
+ */
+export function mixedArray(position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: "The elements of an array must all be booleans, or all be numbers.",
+    context: `the array literal at position ${position}`,
+    why: "An array holds one element type, and a boolean does not convert to a number or the other way round.",
+    fix: "Make every element a boolean, or every element a number.",
+  });
+}
+
+/**
+ * Reports an array used where a single value is needed, such as an operand or a condition.
+ * @param position Zero-based source index of the array or name.
+ * @returns A failed Result describing the misuse.
+ */
+export function arrayAsValue(position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: "An array is not a single value, so it cannot be used here.",
+    context: `the array at position ${position}`,
+    why: "Arrays can be declared with let, and their elements read or assigned with name[index]; no operator takes a whole array.",
+    fix: "Use one element, such as a[0], or declare the array with let.",
+  });
+}
+
+/**
+ * Reports an index applied to a name that does not hold an array.
+ * @param name The name indexed.
+ * @param found The type the name holds.
+ * @param position Zero-based source index of the name.
+ * @returns A failed Result describing the name.
+ */
+export function notAnArray(name: string, found: Type, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `Name "${name}" holds a ${typeName(found)}, not an array, so it cannot be indexed.`,
+    context: `the index applied to "${name}" at position ${position}`,
+    why: "Only a name bound to an array has elements that an index can select.",
+    fix: `Declare "${name}" as an array, such as let ${name} = [1, 2, 3];, or remove the index.`,
+  });
+}
+
+/**
+ * Reports an index whose value is a boolean.
+ * @param position Zero-based source index of the index expression.
+ * @returns A failed Result describing the index.
+ */
+export function indexNotNumber(position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: "An index must be a number, but this one is a boolean.",
+    context: `the index at position ${position}`,
+    why: "An array element is selected by its position, which is a number.",
+    fix: "Use a number as the index, such as a[0].",
+  });
+}
+
+/**
+ * Reports a literal index outside an array's length, which is known before the program runs.
+ * @param position Zero-based source index of the index expression.
+ * @param index The index written.
+ * @param length The array's length.
+ * @returns A failed Result describing the index.
+ */
+export function indexOutOfRange(position: number, index: number, length: number): Result<never, TuffError> {
+  return invalidSource(position, outOfBoundsParts(position, index, length));
+}
+
+/**
+ * Reports a literal that is outside its suffix's range.
  * @param position Zero-based source index of the literal.
  * @param value The literal's value.
  * @param type The type named by the literal's suffix.

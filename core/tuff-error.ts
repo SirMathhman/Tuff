@@ -31,13 +31,18 @@ export interface OverflowError extends SourceError {
   /** Discriminant for values outside the safe integer range. */
   kind: "overflow";
 }
+/** An index outside an array's length, found when the program runs. */
+export interface OutOfBoundsError extends SourceError {
+  /** Discriminant for indexes outside an array. */
+  kind: "out-of-bounds";
+}
 /** A state that validation should have ruled out, so the interpreter itself is wrong, not the source. */
 export interface InternalError extends SourceError {
   /** Discriminant for interpreter defects. */
   kind: "internal";
 }
 /** A structured interpretation failure. */
-export type TuffError = InvalidSourceError | DivisionByZeroError | OverflowError | InternalError;
+export type TuffError = InvalidSourceError | DivisionByZeroError | OverflowError | OutOfBoundsError | InternalError;
 
 /**
  * Wraps a TuffError in a failed Result.
@@ -83,6 +88,33 @@ export function overflow(position: number, subject: string): Err<TuffError> {
     why: "JavaScript numbers hold integers exactly only within that range, so a larger result would be wrong.",
     fix: "Use smaller numbers, or split the calculation so every intermediate result stays in that range.",
   });
+}
+
+/**
+ * Builds a failure for an index outside an array's length.
+ * @param position Zero-based source index of the index expression.
+ * @param index The index that was used.
+ * @param length The array's length.
+ * @returns A failed Result describing the index.
+ */
+export function outOfBounds(position: number, index: number, length: number): Err<TuffError> {
+  return fail({ kind: "out-of-bounds", position, ...outOfBoundsParts(position, index, length) });
+}
+
+/**
+ * Builds the four parts of an index outside an array's length, shared by the run-time and the static index errors.
+ * @param position Zero-based source index of the index expression.
+ * @param index The index that was used.
+ * @param length The array's length.
+ * @returns The message, context, why and fix of the error.
+ */
+export function outOfBoundsParts(position: number, index: number, length: number): ErrorParts {
+  return {
+    message: `The index ${index} is outside the array, which holds ${length} elements, numbered 0 to ${length - 1}.`,
+    context: `the index at position ${position}`,
+    why: "An array element is read or written only at an index from 0 up to one less than its length.",
+    fix: `Use an index from 0 to ${length - 1}, or check the index before using it.`,
+  };
 }
 
 /**

@@ -1,57 +1,12 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, MatchExpr, NegateExpr, Scalar, Statement } from "../ast/ast.ts";
-import { type Env, isReference, lookup, type Scope, type Value } from "./env.ts";
-import { applyLink, booleanOf, compareScalars, convertTo, negateValue, sameScalar, annotatedValue } from "./operators.ts";
+import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, LetStatement, MatchExpr, NegateExpr, NotExpr, Scalar, Statement } from "../ast/ast.ts";
+import { arrayAsScalar, arrayDeclaration, elementRead, elementWrite, isArrayValue, type Evaluate } from "./array.ts";
+import { type Env, isArray, isReference, lookup, type Scope } from "./env.ts";
+import { applyLink, booleanOf, compareScalars, negateValue, sameScalar, annotatedValue } from "./operators.ts";
 import { type RunState } from "./budget.ts";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
-
-/**
- * Reports a name with no binding at evaluation time. The validator checks every name, so this means the AST is inconsistent.
- * @param position Zero-based source index of the name.
- * @param name The name that could not be found.
- * @returns A failed Result describing the missing name.
- */
-function missingName(position: number, name: string): Result<never, TuffError> {
-  return internalError(position, {
-    message: `Name "${name}" has no binding when the expression is evaluated.`,
-    context: `the name "${name}" at position ${position}`,
-    why: "The validator checks that every name is declared before it is used, so the binding should exist here.",
-    fix: `Declare "${name}" with let in this block or an enclosing one before using it.`,
-  });
-}
-
-/**
- * Evaluates a dereference `*name`: the scalar that the reference held by the name points at.
- * @param name The name holding the reference.
- * @param position Zero-based source index of the name.
- * @param env The blocks being evaluated.
- * @returns Ok with the referenced scalar, or Err if the name does not hold a reference to a scalar.
- */
-function dereferenceValue(name: string, position: number, env: Env): Result<Scalar, TuffError> {
-  const binding = lookup(env, name);
-  if (binding === undefined) return missingName(position, name);
-
-  if (!isReference(binding.value)) {
-    return internalError(position, {
-      message: `Name "${name}" does not hold a reference, so "*" has nothing to read.`,
-      context: `the "*" applied to "${name}" at position ${position}`,
-      why: "Only a name bound to a reference can be dereferenced.",
-      fix: `Remove the "*", or bind a reference to it with let r = &${name};.`,
-    });
-  }
-  const target = binding.value.target.value;
-
-  if (isReference(target)) {
-    return internalError(position, {
-      message: `Name "${name}" refers to a reference, and only a value can be read here.`,
-      context: `the "*" applied to "${name}" at position ${position}`,
-      why: "A reference points at a value, and a reference to a reference cannot be read as a value.",
-      fix: "Point the reference at a binding that holds a value.",
-    });
-  }
-  return { ok: true, value: target };
-}
+import { conformed, dereferenceValue, missingName } from "./store.ts";
 
 /**
  * Evaluates a chain of operands joined by operators of one level, left to right.
@@ -165,21 +120,20 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
           fix: `Read the value it points to with *${expr.name}.`,
         });
       }
+
+      if (isArray(binding.value)) return arrayAsScalar(expr.position, `Name "${expr.name}"`);
       return { ok: true, value: binding.value };
     }
+    case "index":
+      return elementRead(expr, env, evaluatorOf(env, run));
     case "deref":
       return dereferenceValue(expr.name, expr.position, env);
 
     case "negate":
       return negatedValue(expr, env, run);
 
-    case "not": {
-      const inner = evaluateExpr(expr.operand, env, run);
-      if (!inner.ok) return inner;
-      const boolean = booleanOf(inner.value, expr.position, "!");
-      if (!boolean.ok) return boolean;
-      return { ok: true, value: !boolean.value };
-    }
+    case "not":
+      return notValue(expr, env, run);
     case "chain":
       return chainValue(expr, env, run);
 
@@ -192,19 +146,54 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
       return conditionalValue(expr, env, run);
     case "match":
       return matchValue(expr, env, run);
+    case "array":
+      return arrayAsScalar(expr.position, "The array literal");
   }
 }
 
 /**
- * Converts a value to the type of the binding it is stored in, so a variable keeps the type of its declaration.
- * @param current What the binding holds now.
- * @param value The value being stored.
- * @param position Zero-based source index of the assignment.
- * @returns Ok with the value to store, or Err if it is outside the binding's range.
+ * Evaluates a logical negation of a boolean.
+ * @param expr The negation.
+ * @param env The blocks being evaluated, outermost first.
+ * @param run The loop budget shared by the run.
+ * @returns Ok with the negated boolean, or Err if the operand is not a boolean.
  */
-function conformed(current: Value, value: Scalar, position: number): Result<Scalar, TuffError> {
-  if (isReference(current) || typeof current === "boolean" || typeof value === "boolean") return { ok: true, value };
-  return convertTo(value, current.type, position);
+function notValue(expr: NotExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+  const inner = evaluateExpr(expr.operand, env, run);
+  if (!inner.ok) return inner;
+  const boolean = booleanOf(inner.value, expr.position, "!");
+  if (!boolean.ok) return boolean;
+  return { ok: true, value: !boolean.value };
+}
+
+/**
+ * Declares a name with a let statement: a reference, an array, or a scalar converted to its annotated type.
+ * @param statement The let statement.
+ * @param env The blocks being evaluated, outermost first.
+ * @param scope The innermost block, which receives the name.
+ * @param run The loop budget shared by the run.
+ * @returns Ok when the name is bound, or Err describing the failure.
+ */
+function declare(statement: LetStatement, env: Env, scope: Scope, run: RunState): Result<null, TuffError> {
+  if (statement.value.kind === "ref") {
+    const target = lookup(env, statement.value.name);
+    if (target === undefined) return missingName(statement.value.position, statement.value.name);
+    scope.set(statement.name, { value: { kind: "reference", target, mutable: statement.value.mutable } });
+    return { ok: true, value: null };
+  }
+
+  if (isArrayValue(statement.value, env)) {
+    const array = arrayDeclaration(statement, statement.value, env, evaluatorOf(env, run));
+    if (!array.ok) return array;
+    scope.set(statement.name, { value: array.value });
+    return { ok: true, value: null };
+  }
+  const value = evaluateExpr(statement.value, env, run);
+  if (!value.ok) return value;
+  const declared = annotatedValue(statement, value.value);
+  if (!declared.ok) return declared;
+  scope.set(statement.name, { value: declared.value });
+  return { ok: true, value: null };
 }
 
 /**
@@ -220,20 +209,9 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
   if (statement.kind === "if") return executeIf(statement, env, run, steps);
   if (statement.kind === "while") return executeWhile(statement, env, run, steps);
 
-  if (statement.kind === "let") {
-    if (statement.value.kind === "ref") {
-      const target = lookup(env, statement.value.name);
-      if (target === undefined) return missingName(statement.value.position, statement.value.name);
-      scope.set(statement.name, { value: { target, mutable: statement.value.mutable } });
-      return { ok: true, value: null };
-    }
-    const value = evaluateExpr(statement.value, env, run);
-    if (!value.ok) return value;
-    const declared = annotatedValue(statement, value.value);
-    if (!declared.ok) return declared;
-    scope.set(statement.name, { value: declared.value });
-    return { ok: true, value: null };
-  }
+  if (statement.kind === "assignIndex") return elementWrite(statement, env, evaluatorOf(env, run));
+
+  if (statement.kind === "let") return declare(statement, env, scope, run);
 
   const value = evaluateExpr(statement.value, env, run);
   if (!value.ok) return value;
@@ -295,4 +273,14 @@ export function evaluateProgram(body: Body): Result<number, TuffError> {
 }
 
 const steps: Steps = { expr: evaluateExpr, statement: execute };
+
+/**
+ * Gives the array helpers a way to evaluate expressions in the current blocks and loop budget.
+ * @param env The blocks being evaluated.
+ * @param run The loop budget shared by the run.
+ * @returns A function that evaluates one expression to a scalar.
+ */
+function evaluatorOf(env: Env, run: RunState): Evaluate {
+  return (expr) => evaluateExpr(expr, env, run);
+}
 
