@@ -1,4 +1,4 @@
-import type { DerefExpr, EnumDeclaration, LiteralExpr, NameExpr, RefExpr, StructDeclaration, VariantExpr } from "./atoms.ts";
+import type { DerefExpr, EnumDeclaration, LiteralExpr, NameExpr, RefExpr, StructDeclaration, ThisExpr, VariantExpr } from "./atoms.ts";
 import type { ArrayNode, BlockNode, CallNode, ChainNode, CompareNode, FieldInitNode, FieldNode, IfNode, IndexNode, IsNode, LinkNode, MatchCaseNode, MatchNode, NegateNode, NotNode, StructLiteralNode } from "./nodes.ts";
 import type {
     AssignNode,
@@ -14,7 +14,7 @@ import type {
 } from "./statement-nodes.ts";
 
 export type { CompareOp } from "../../lexer/tokens.ts";
-export type { DerefExpr, EnumDeclaration, FieldDeclaration, FunctionParam, LiteralExpr, NameExpr, Operand, RefExpr, Scalar, StructDeclaration, VariantExpr, VariantValue } from "./atoms.ts";
+export type { DerefExpr, EnumDeclaration, FieldDeclaration, FunctionParam, LiteralExpr, NameExpr, Operand, RefExpr, Scalar, StructDeclaration, ThisExpr, VariantExpr, VariantValue } from "./atoms.ts";
 export type { LinkOp } from "./nodes.ts";
 
 /** An array literal, `[a, b, c]`. */
@@ -57,6 +57,7 @@ export type IsExpr = IsNode<Expr>;
 export type Expr =
   | LiteralExpr
   | NameExpr
+  | ThisExpr
   | DerefExpr
   | NotExpr
   | NegateExpr

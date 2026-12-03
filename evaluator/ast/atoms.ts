@@ -139,3 +139,14 @@ export interface FunctionParam {
   /** Zero-based source index of the parameter's name. */
   position: number;
 }
+
+/** The name given to the record that a bare this evaluates to. It is not a valid identifier, so no declared struct can have it. */
+export const RECORD_NAME = "{this}";
+
+/** A bare this, which evaluates to a record of the names that the innermost block declares. */
+export interface ThisExpr {
+  /** Discriminant for bare this reads. */
+  kind: "this";
+  /** Zero-based source index of the this keyword. */
+  position: number;
+}

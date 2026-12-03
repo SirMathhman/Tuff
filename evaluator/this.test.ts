@@ -19,8 +19,12 @@ test("this is a reserved word, so it cannot be declared", () => {
   if (!result.ok) expect(result.error.kind).toBe("invalid-source");
 });
 
-test("this must be followed by a dot and a name", () => {
-  const result = interpretTuff("let x = 1; this");
+test("this alone is the record of the names the innermost block declares", () => {
+  expect(interpretTuff("fn Wrapper() => { let x = 1; this }; Wrapper().x")).toEqual({ ok: true, value: 1 });
+});
+
+test("this followed by a dot must be followed by a name", () => {
+  const result = interpretTuff("let x = 1; this.");
   expect(result.ok).toBe(false);
 
   if (!result.ok) {
@@ -63,4 +67,19 @@ test("this.x does not see a let declared after it, as name does not", () => {
     expect(local.error.kind).toBe(plain.error.kind);
     expect(local.error.message).toBe(plain.error.message);
   }
+});
+
+test("a nested block's record holds only the names that block declares", () => {
+  expect(interpretTuff("fn Wrapper() => { let x = 1; { let y = 2; this } }; Wrapper().y")).toEqual({ ok: true, value: 2 });
+  expect(interpretTuff("fn Wrapper() => { let x = 1; { let y = 2; this } }; Wrapper().x").ok).toBe(false);
+});
+
+test("a record read from a name keeps the block's fields", () => {
+  expect(interpretTuff("fn Wrapper() => { let x = 1; this }; let w = Wrapper(); w.x")).toEqual({ ok: true, value: 1 });
+});
+
+test("a record cannot be used as a single value", () => {
+  const result = interpretTuff("fn Wrapper() => { let x = 1; this }; Wrapper()");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("invalid-source");
 });

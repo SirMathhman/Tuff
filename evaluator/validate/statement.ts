@@ -1,15 +1,15 @@
 import { type Result } from "../../core/result.ts";
 import { type TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, Body, IfStatement, LetStatement, Statement, WhileStatement } from "../ast/ast.ts";
+import type { BlockStatement, Body, Expr, IfStatement, LetStatement, Statement, WhileStatement } from "../ast/ast.ts";
 import { checkAssign, checkAssignThrough, referenceTarget } from "./base/assignment";
 import { alreadyDeclared } from "./base/collection-errors";
 import { checkCondition } from "./base/condition";
 import { annotatedReference } from "./base/errors";
-import { withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./base/scope";
+import { withScope, type CheckExpr, type Scopes, type StaticScope, type Type, type ValueType } from "./base/scope";
 import { checkAssignPlace } from "./collection/place";
 import { checkEnumDeclaration } from "./collection/enum";
 import { checkStructDeclaration } from "./collection/struct";
-import { checkCall, declaredType } from "./collection/value";
+import { checkCall, checkValue, declaredType } from "./collection/value";
 import { checkFunctionDeclaration } from "./function/declaration";
 
 /**
@@ -124,7 +124,7 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
     case "typeAlias":
       return { ok: true, value: null };
     case "fn":
-      return checkFunctionDeclaration(statement, scope, scopes, check);
+      return checkFunctionDeclaration(statement, scope, scopes, check, (expr, inner) => checkTyped(expr, inner, check));
     case "block":
       return checkBlockStatement(statement, scopes, check);
     case "if":
@@ -142,12 +142,37 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
  * @returns Ok with the body's type, or Err describing the first failure in source order.
  */
 export function checkBody(body: Body, scopes: Scopes, check: CheckExpr): Result<ValueType, TuffError> {
+  return checkBodyWith(body, scopes, check, check);
+}
+
+/**
+ * Checks an expression and gives its full type, which may be an array or a struct. A block gives the type of its final expression.
+ * @param expr The expression.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param check Checks scalar expressions.
+ * @returns Ok with the expression's type, or Err describing the first failure.
+ */
+export function checkTyped(expr: Expr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
+  if (expr.kind === "block") return checkBodyWith(expr.body, scopes, check, (inner, innerScopes) => checkTyped(inner, innerScopes, check));
+  return checkValue(expr, scopes, check);
+}
+
+/**
+ * Checks a body like checkBody, but finds the type of its final expression with a given checker, so that a body can give an
+ * array or struct type as well as a scalar one.
+ * @param body The body.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param check Checks the statements' expressions.
+ * @param result Finds the type of the final expression.
+ * @returns Ok with the body's type, or Err describing the first failure in source order.
+ */
+export function checkBodyWith<T>(body: Body, scopes: Scopes, check: CheckExpr, result: (expr: Expr, scopes: Scopes) => Result<T, TuffError>): Result<T, TuffError> {
   return withScope(scopes, (scope) => {
     for (const statement of body.statements) {
       const done = checkStatement(statement, scope, scopes, check);
       if (!done.ok) return done;
     }
-    return check(body.result, scopes);
+    return result(body.result, scopes);
   });
 }
 

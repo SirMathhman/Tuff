@@ -37,6 +37,7 @@ import { placeType } from "./place";
 import { thisScopes } from "../base/this-scope";
 import { recursiveInferred } from "../base/function-errors";
 import { isPending } from "../base/pending";
+import { recordType } from "../base/this-scope";
 
 /**
  * Checks the value of a declaration or a struct field that is not annotated by a scalar: an array literal takes its inferred type,
@@ -52,6 +53,7 @@ export function checkValue(expr: Expr, scopes: Scopes, check: CheckExpr): Result
   if (expr.kind === "structLiteral") return structLiteralType(expr, scopes, check);
   if (expr.kind === "field") return placeType(expr, scopes, check);
   if (expr.kind === "call") return callType(expr, scopes, check);
+  if (expr.kind === "this") return { ok: true, value: recordType(scopes) };
 
   if (expr.kind === "name") {
     const binding = lookupStatic(thisScopes(scopes, expr.scope), expr.name);

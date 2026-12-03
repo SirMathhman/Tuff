@@ -1,7 +1,8 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { IdentifierToken, ThisToken, Token } from "../../../lexer/tokens.ts";
-import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, NameExpr, Statement } from "../../ast/ast.ts";
+import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, LetStatement, NameExpr, Statement, ThisExpr } from "../../ast/ast.ts";
+import type { NameScope } from "../../ast/atoms.ts";
 import { valueAndSemicolon } from "../base/assignment";
 import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
@@ -102,32 +103,64 @@ export function startsModulePath(tokens: Token[], index: number): boolean {
 }
 
 /**
- * Parses `this.name` and the accessors that follow it. The name is read from the blocks in scope, but not from an imported module.
+ * Parses `this`. Followed by a dot and a name, it reads that name and the accessors that follow it; the name is read from the blocks in
+ * scope, but not from an imported module. Written alone, it is the record of the innermost block's names.
  * @param cursor The read position, at the this keyword.
  * @param token The this keyword's token.
  * @param parseExpression Parses each index.
- * @returns Ok with the local read and its accessors, or Err if no name follows the dot.
+ * @returns Ok with the record or the local read and its accessors, or Err if a dot is not followed by a name.
  */
 export function localChain(cursor: Cursor, token: ThisToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
   const dot = cursor.tokens[cursor.index + 1];
+
+  if (dot?.kind !== "dot") {
+    cursor.index++;
+    const record: ThisExpr = { kind: "this", position: token.position };
+    return { ok: true, value: record };
+  }
+
   const nameToken = cursor.tokens[cursor.index + 2];
 
-  if (dot?.kind !== "dot" || nameToken?.kind !== "identifier") {
-    return invalidSource(dot?.position ?? cursor.sourceLength, {
+  if (nameToken?.kind !== "identifier") {
+    return invalidSource(nameToken?.position ?? dot.position, {
       message: 'Expected ".name" after "this".',
-      context: `${describeFound(dot)} where a dot and a name should follow "this" at position ${token.position}`,
-      why: '"this" reads a name declared in the current block, so it must be followed by a dot and that name.',
-      fix: 'Write the name after the dot, such as this.x.',
+      context: `${describeFound(nameToken)} where a name should follow the dot after "this" at position ${token.position}`,
+      why: '"this.name" reads a name declared in a block in scope, so the dot must be followed by that name.',
+      fix: 'Write the name after the dot, such as this.x, or write this alone for the record of the block\'s names.',
     });
   }
 
   if (startsCall(cursor.tokens, cursor.index + 2)) {
     cursor.index += 2;
-    return callOperand(cursor, nameToken, parseExpression, "this");
+    return callChain(cursor, nameToken, parseExpression, "this");
   }
   cursor.index += 3;
   const base: NameExpr = { kind: "name", name: nameToken.name, position: nameToken.position, scope: "this" };
   return chainFrom(cursor, base, parseExpression);
+}
+
+/** The hidden name that a call followed by accessors is bound to while the accessors read it. A user cannot write it. */
+const CALL_RESULT = "#call";
+
+/**
+ * Parses a call and any accessors that follow it. A call with accessors, such as Wrapper().x, becomes a block that binds the call's
+ * result to a hidden name and then reads the accessors from that name. A call without accessors is the call itself.
+ * @param cursor The read position, at the called name's token.
+ * @param nameToken The called name's token.
+ * @param parseExpression Parses each argument and index.
+ * @param scope How the called name is written.
+ * @returns Ok with the call, or the block that reads its accessors, or Err describing the failure.
+ */
+export function callChain(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression, scope: NameScope): Result<Expr, TuffError> {
+  const call = callOperand(cursor, nameToken, parseExpression, scope);
+  if (!call.ok) return call;
+  if (cursor.tokens[cursor.index]?.kind !== "dot" && !isBracket(cursor.tokens, cursor.index, "[")) return call;
+
+  const base: NameExpr = { kind: "name", name: CALL_RESULT, position: nameToken.position, scope: "visible" };
+  const read = chainFrom(cursor, base, parseExpression);
+  if (!read.ok) return read;
+  const bound: LetStatement = { kind: "let", name: CALL_RESULT, value: call.value, mutable: false, exported: false, position: nameToken.position, namePosition: nameToken.position };
+  return { ok: true, value: { kind: "block", body: { statements: [bound], result: read.value } } };
 }
 
 /**

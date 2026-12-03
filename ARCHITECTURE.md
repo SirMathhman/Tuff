@@ -38,7 +38,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Body**: zero or more statements followed by one final expression, which gives the body its value. A block expression is a body in braces. The program is a body without braces.
 - **Scope**: the bindings declared by one body. A nested body sees enclosing names and may shadow them. An assignment updates the innermost binding of its name.
-- **This read**: `this.name` reads a name in scope, as `name` does, from the nearest enclosing body that declares it. A module is imported, not declared by a body, so `this.lib` is an error. `this` is a reserved word, so it cannot name a declaration.
+- **This read**: `this.name` reads a name in scope, as `name` does, from the nearest enclosing body that declares it. A module is imported, not declared by a body, so `this.lib` is an error. Bare `this` is a record of the values the innermost block declares, with each name as a field. A nested block's record holds only its own names. `this` is a reserved word, so it cannot name a declaration.
 - **AST**: the tree of expressions, statements and bodies that parsing produces. Validation computes types over it without changing it, and evaluation reads the AST, never tokens.
 
 ### Operators
@@ -241,7 +241,6 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Let a call that returns an array or struct be assigned with `=`, used in a struct literal field, and read by field, as a name holding one can be.
 - Let a body return a reference to a parameter's field or element, and read fields through a reference parameter.
 - Let a reference result be used wherever a reference is accepted, not only in `let`.
-- Let a function with an inferred result return an array or struct, as one with a declared result type can.
 - Make arithmetic exact for every type: BigInt for `U64` and `I64`, integer division that computes the remainder first.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
 - Make scalars, arrays, structs and references one tagged union with a `kind` field, and keep struct declarations apart from values in the environment. Keep one range-error and one index-error builder for `core/` and validation.

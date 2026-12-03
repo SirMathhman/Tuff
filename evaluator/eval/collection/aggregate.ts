@@ -1,7 +1,8 @@
 import { type Result } from "../../../core/result";
 import { internalError, type TuffError } from "../../../core/tuff-error";
+import { RECORD_NAME } from "../../ast/atoms";
 import type { Expr, FieldExpr, Operand } from "../../ast/ast";
-import { isArray, isModule, isStruct, lookup, type Env, type ModuleValue, type StructValue, type Value } from "../runtime/env";
+import { isArray, isModule, isScalarValue, isStruct, lookup, type Env, type ModuleValue, type Scope, type StructValue, type Value } from "../runtime/env";
 
 /**
  * Reports a state that the validator should have ruled out, so the interpreter itself is wrong.
@@ -66,6 +67,21 @@ export function structOf(expr: Expr, position: number, env: Env): Result<StructV
   if (!held.ok) return held;
   if (!isStruct(held.value)) return defect(position, "A field is read from a value that is not a struct.", "Check the declaration of the value.");
   return { ok: true, value: held.value };
+}
+
+/**
+ * Gives the record that a bare this evaluates to: a struct whose fields are copies of the values the innermost block declares.
+ * @param env The blocks being evaluated, outermost first.
+ * @returns The record.
+ */
+export function recordValue(env: Env): StructValue {
+  const innermost: Scope = env[env.length - 1] ?? new Map();
+  const fields = new Map<string, Value>();
+
+  for (const [name, binding] of innermost) {
+    if (isScalarValue(binding.value) || isArray(binding.value) || isStruct(binding.value)) fields.set(name, copyOf(binding.value));
+  }
+  return { kind: "struct", name: RECORD_NAME, fields };
 }
 
 /**

@@ -24,6 +24,7 @@ import { checkBody } from "./statement.ts";
 import { chainType, compareType, ifType, negateType, notType } from "./types/operator";
 import { isType } from "./types/is";
 import { thisScopes } from "./base/this-scope";
+import { recordType } from "./base/this-scope";
 
 /**
  * Finds the type of a literal, and checks that a suffixed literal holds a value its type can store.
@@ -154,6 +155,8 @@ export function checkExpr(expr: Expr, scopes: Scopes): Result<ValueType, TuffErr
       return literalType(expr);
     case "name":
       return nameType(expr, scopes);
+    case "this":
+      return aggregateAsValue(recordType(scopes), expr.position);
     case "deref":
       return derefType(expr, scopes);
     case "not":

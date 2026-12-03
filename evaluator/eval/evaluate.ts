@@ -6,7 +6,7 @@ import { structAsScalar } from "./collection/aggregate";
 import { arrayAsScalar, elementRead } from "./collection/array";
 import { assignPlace, fieldRead } from "./collection/place";
 import { aggregateDeclaration } from "./collection/struct";
-import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
+import { executeBlock, executeIf, executeWhile, storeBody, type Steps } from "./control.ts";
 import { isValue } from "./is.ts";
 import { exitCodeOf, variantOf } from "./enum.ts";
 import { callScalar, storedValue, type Evaluators } from "./function.ts";
@@ -116,6 +116,8 @@ export function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operan
 
     case "name":
       return nameValue(expr, env);
+    case "this":
+      return structAsScalar(expr.position, "this");
     case "index":
       return elementRead(expr, env, evaluatorOf(env, run));
     case "field":
@@ -282,6 +284,7 @@ const steps: Steps = { expr: evaluateExpr, statement: execute };
 const evaluators: Evaluators = {
   scalar: evaluateExpr,
   aggregate: (expr, annotation, position, env, run) => aggregateDeclaration(expr, annotation, position, env, evaluatorOf(env, run)),
+  body: (body, annotation, position, env, run) => storeBody(body, annotation, position, env, run, steps, evaluators),
 };
 
 /**

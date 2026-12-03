@@ -1,9 +1,11 @@
 import { type Result } from "../../core/result.ts";
 import type { TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, Expr, IfStatement, Operand, Statement, WhileStatement } from "../ast/ast.ts";
+import type { TypeAnnotation } from "../ast/annotation.ts";
+import type { BlockStatement, Body, Expr, IfStatement, Operand, Statement, WhileStatement } from "../ast/ast.ts";
 import { budgetExhausted, MAX_ITERATIONS, type RunState } from "./budget.ts";
-import { type Env, type Scope } from "./runtime/env";
+import { type Env, type Scope, type Value } from "./runtime/env";
 import { booleanOf } from "./runtime/operators";
+import { storedValue, type Evaluators } from "./function.ts";
 
 /**
  * The expression and statement runners that the control functions call, passed in so this module does not import evaluate.ts.
@@ -88,3 +90,28 @@ export function executeWhile(statement: WhileStatement, env: Env, run: RunState,
 }
 
 
+
+/**
+ * Evaluates a braced block that is stored as a value: its statements in a new block, then its final expression stored with the
+ * annotation, so that an array or struct result is kept whole.
+ * @param body The statements and final expression.
+ * @param annotation The annotation of the storing declaration, if any.
+ * @param position Zero-based source index of the declaration.
+ * @param env The blocks being evaluated, outermost first.
+ * @param run The loop budget shared by the run.
+ * @param steps The expression and statement runners.
+ * @param evaluators The evaluators that the stored final expression uses.
+ * @returns Ok with the stored value, or Err describing the failure.
+ */
+export function storeBody(body: Body, annotation: TypeAnnotation | undefined, position: number, env: Env, run: RunState, steps: Steps, evaluators: Evaluators): Result<Value, TuffError> {
+  const scope: Scope = new Map();
+  env.push(scope);
+
+  for (const statement of body.statements) {
+    const done = steps.statement(statement, env, scope, run);
+    if (!done.ok) return done;
+  }
+  const result = storedValue(body.result, annotation, position, env, run, evaluators);
+  env.pop();
+  return result;
+}

@@ -1,13 +1,16 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { TypeAnnotation } from "../../ast/annotation";
-import type { FunctionDeclaration } from "../../ast/ast";
+import type { Expr, FunctionDeclaration } from "../../ast/ast";
 import { alreadyDeclared } from "../base/collection-errors";
 import { annotationMismatch } from "../base/errors";
 import { returnMutability, returnNotReferenceParam } from "../base/function-errors";
-import { sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope } from "../base/scope";
+import { sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope, type Type } from "../base/scope";
 import { fitValue } from "../collection/value";
 import { resolveAnnotation } from "../types/resolve";
+
+/** Gives the full type of an expression in the given blocks, which may be an array or a struct. */
+type TypedExpr = (expr: Expr, scopes: Scopes) => Result<Type, TuffError>;
 
 /**
  * Resolves the type a parameter or result declares, and keeps whether it is a reference.
@@ -70,7 +73,7 @@ function checkReferenceBody(statement: FunctionDeclaration, result: SignatureTyp
  * @param paramScope The block holding the parameters, which the body sees.
  * @param scope The block that receives the function's name.
  * @param scopes The enclosing blocks, outermost first.
- * @param check Checks the body.
+ * @param typed Gives the type of the body, which may be an array or a struct.
  * @returns Ok after binding the name, or Err describing the failure in the body.
  */
 function checkInferredBody(
@@ -79,10 +82,10 @@ function checkInferredBody(
   paramScope: StaticScope,
   scope: StaticScope,
   scopes: Scopes,
-  check: CheckExpr,
+  typed: TypedExpr,
 ): Result<null, TuffError> {
   const pending: StaticScope = new Map([[statement.name, { kind: "pending" }]]);
-  const inferred = check(statement.body, [...scopes, pending, paramScope]);
+  const inferred = typed(statement.body, [...scopes, pending, paramScope]);
   if (!inferred.ok) return inferred;
   const result: SignatureType = { name: statement.name, type: inferred.value, reference: undefined };
   scope.set(statement.name, { kind: "function", params, result, resultParam: undefined });
@@ -96,9 +99,10 @@ function checkInferredBody(
  * @param scope The block that receives the function's name.
  * @param scopes The enclosing blocks, outermost first.
  * @param check Checks scalar expressions in the body.
+ * @param typed Gives the type of an inferred body, which may be an array or a struct.
  * @returns Ok after binding the name, or Err describing the first failure.
  */
-export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: StaticScope, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: StaticScope, scopes: Scopes, check: CheckExpr, typed: TypedExpr): Result<null, TuffError> {
   if (scope.has(statement.name)) return alreadyDeclared(statement.name, statement.position);
 
   const params: SignatureType[] = [];
@@ -114,7 +118,7 @@ export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: 
     if (paramScope.has(param.name)) return alreadyDeclared(param.name, statement.params[index]?.position ?? statement.position);
     paramScope.set(param.name, parameterBinding(param));
   }
-  if (statement.returnType === undefined) return checkInferredBody(statement, params, paramScope, scope, scopes, check);
+  if (statement.returnType === undefined) return checkInferredBody(statement, params, paramScope, scope, scopes, typed);
 
   const result = signatureType(statement.name, statement.returnType, scopes);
   if (!result.ok) return result;

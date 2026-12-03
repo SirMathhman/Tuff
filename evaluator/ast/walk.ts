@@ -10,6 +10,7 @@ export function childExprs(expr: Expr): Expr[] {
   switch (expr.kind) {
     case "literal":
     case "name":
+    case "this":
     case "deref":
     case "variant":
     case "block":
