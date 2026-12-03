@@ -1,16 +1,19 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { Token } from "../../lexer/tokenize.ts";
-import type { Statement } from "../ast/ast.ts";
+import type { IfToken } from "../../lexer/tokenize.ts";
+import type { BlockStatement, Statement } from "../ast/ast.ts";
 import {
   describeFound,
+  ifShape,
   isCloser,
   MAX_NESTING,
+  startsBlockStatement,
   type Cursor,
   type ParseExpression,
   type StaticScope,
   type Typed,
 } from "./cursor.ts";
+import { condition, expectElse } from "./conditional.ts";
 import { reference, type ParsedReference } from "./reference.ts";
 import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
 import { nestingError } from "./errors.ts";
@@ -150,9 +153,10 @@ function declaration(cursor: Cursor, scope: StaticScope, parseExpression: ParseE
 }
 
 /**
- * Reports whether the next tokens start a statement: a let declaration, an assignment `name =`, or `*name =`.
+ * Reports whether the next tokens start a statement: a let declaration, an assignment `name =`, `*name =`,
+ * a block statement, or an if whose branches are statement blocks.
  * @param cursor The read position.
- * @returns True if the next statement is a declaration or an assignment.
+ * @returns True if the next statement is a declaration, an assignment, a block or an if statement.
  */
 export function startsStatement(cursor: Cursor): boolean {
   const token = cursor.tokens[cursor.index];
@@ -164,11 +168,12 @@ export function startsStatement(cursor: Cursor): boolean {
     return cursor.tokens[cursor.index + 2]?.kind === "equals";
   }
   if (token?.kind === "brace" && token.brace === "{") return startsBlockStatement(cursor);
+  if (token?.kind === "if") return ifShape(cursor.tokens, cursor.index) !== "expression";
   return false;
 }
 
 /**
- * Parses one statement: a let declaration or an assignment.
+ * Parses one statement: a let declaration, an assignment, a block statement or an if statement.
  * @param cursor The read position, at the start of the statement.
  * @param scope The scope that receives a declared name.
  * @param parseExpression Parses declared and assigned values.
@@ -179,53 +184,8 @@ export function statement(cursor: Cursor, scope: StaticScope, parseExpression: P
   if (token?.kind === "identifier") return assignment(cursor, token, parseExpression);
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
+  if (token?.kind === "if") return ifStatement(cursor, token, parseExpression);
   return declaration(cursor, scope, parseExpression);
-}
-
-/**
- * Finds the brace that closes the brace opened at an index.
- * @param tokens The tokens being parsed.
- * @param open Index of the opening brace.
- * @returns The index of the matching closing brace, or undefined if the source never closes it.
- */
-function closingBraceOf(tokens: Token[], open: number): number | undefined {
-  let depth = 0;
-
-  for (let i = open; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token?.kind !== "brace") continue;
-
-    if (token.brace === "{") depth++;
-    else {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Reports whether a block ends with a statement: a semicolon comes right before its closing brace,
- * or the block ends with a nested block that does.
- * @param tokens The tokens being parsed.
- * @param close Index of the block's closing brace.
- * @returns True if the block ends as a statement.
- */
-function endsAsStatement(tokens: Token[], close: number): boolean {
-  const before = tokens[close - 1];
-  if (before?.kind === "semicolon") return true;
-  if (before?.kind === "brace" && before.brace === "}") return endsAsStatement(tokens, close - 1);
-  return false;
-}
-
-/**
- * Reports whether the brace at the cursor opens a block statement rather than a block expression.
- * @param cursor The read position, at the opening brace.
- * @returns True if the block ends as a statement.
- */
-function startsBlockStatement(cursor: Cursor): boolean {
-  const close = closingBraceOf(cursor.tokens, cursor.index);
-  return close !== undefined && endsAsStatement(cursor.tokens, close);
 }
 
 /**
@@ -257,7 +217,7 @@ export function parseStatements(
  * @param parseExpression Parses declared, assigned and trailing values.
  * @returns Ok with the block statement, or Err describing the failure.
  */
-function blockStatement(cursor: Cursor, parseExpression: ParseExpression): Result<Statement, TuffError> {
+function blockStatement(cursor: Cursor, parseExpression: ParseExpression): Result<BlockStatement, TuffError> {
   const open = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
   if (cursor.depth >= MAX_NESTING) return nestingError(open);
   cursor.index++;
@@ -284,4 +244,45 @@ function blockStatement(cursor: Cursor, parseExpression: ParseExpression): Resul
   cursor.depth--;
   cursor.scopes.pop();
   return { ok: true, value: { kind: "block", statements, position: open } };
+}
+
+/**
+ * Parses an `if` statement whose two branches are statement blocks. It runs one block and produces no value.
+ * @param cursor The read position, at the `if` keyword.
+ * @param token The `if` keyword token.
+ * @param parseExpression Parses the condition and the statements inside the blocks.
+ * @returns Ok with the if statement, or Err if its branches are mixed or malformed.
+ */
+function ifStatement(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Statement, TuffError> {
+  if (ifShape(cursor.tokens, cursor.index) === "mixed") {
+    return invalidSource(token.position, {
+      message: 'The branches of "if" mix a statement block with an expression.',
+      context: `the "if" at position ${token.position}, whose branches are a statement block and an expression`,
+      why: "An if used as a statement produces no value, so an expression branch would have its value thrown away.",
+      fix: 'Make both branches statement blocks that end with ";", or make both branches expressions without a block statement.',
+    });
+  }
+  cursor.index++;
+  const test = condition(cursor, token, parseExpression);
+  if (!test.ok) return test;
+
+  const then = blockStatement(cursor, parseExpression);
+  if (!then.ok) return then;
+
+  const elseCheck = expectElse(cursor, token);
+  if (!elseCheck.ok) return elseCheck;
+
+  const otherwise = blockStatement(cursor, parseExpression);
+  if (!otherwise.ok) return otherwise;
+
+  return {
+    ok: true,
+    value: {
+      kind: "if",
+      condition: test.value.expr,
+      then: then.value,
+      otherwise: otherwise.value,
+      position: token.position,
+    },
+  };
 }

@@ -250,3 +250,22 @@ test("interpretTuff runs a braced statement that has no value", () => {
   expect(interpretTuff(nested(1000))).toEqual({ ok: true, value: 1 });
   expect(interpretTuff(nested(1001)).ok).toBe(false);
 });
+
+test("interpretTuff runs an if statement whose branches are both statement blocks", () => {
+  expect(interpretTuff("let mut x = 0; if (true) { x = 1; } else { x = 2; } x")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("let mut x = 0; if (false) { x = 1; } else { x = 2; } x")).toEqual({ ok: true, value: 2 });
+});
+
+test("interpretTuff rejects an if statement whose branches mix a statement block and an expression", () => {
+  expect(interpretTuff("let mut x = 0; if (true) { x = 1; } else 2; x")).toEqual({
+    ok: false,
+    error: {
+      kind: "invalid-source",
+      position: 15,
+      message: 'The branches of "if" mix a statement block with an expression.',
+      context: 'the "if" at position 15, whose branches are a statement block and an expression',
+      why: "An if used as a statement produces no value, so an expression branch would have its value thrown away.",
+      fix: 'Make both branches statement blocks that end with ";", or make both branches expressions without a block statement.',
+    },
+  });
+});

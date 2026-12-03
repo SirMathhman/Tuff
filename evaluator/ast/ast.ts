@@ -169,8 +169,22 @@ export interface BlockStatement {
   position: number;
 }
 
+/** An if whose branches are both block statements. It runs one of them and produces no value. */
+export interface IfStatement {
+  /** Discriminant for if statements. */
+  kind: "if";
+  /** The boolean condition. */
+  condition: Expr;
+  /** The block run when the condition is true. */
+  then: BlockStatement;
+  /** The block run when the condition is false. */
+  otherwise: BlockStatement;
+  /** Zero-based source index of the `if` keyword. */
+  position: number;
+}
+
 /** One statement of a body. */
-export type Statement = LetStatement | AssignStatement | AssignThroughStatement | BlockStatement;
+export type Statement = LetStatement | AssignStatement | AssignThroughStatement | BlockStatement | IfStatement;
 
 /** Statements followed by the final expression that gives the body its value. */
 export interface Body {

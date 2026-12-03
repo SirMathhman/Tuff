@@ -11,7 +11,7 @@ import { nestingError } from "./errors.ts";
  * @param parseExpression Parses the condition.
  * @returns Ok with the typed condition, or Err describing the failure.
  */
-function condition(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function condition(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
   const open = cursor.tokens[cursor.index];
 
   if (open?.kind !== "paren" || open.paren !== "(") {
@@ -50,13 +50,12 @@ function condition(cursor: Cursor, token: IfToken, parseExpression: ParseExpress
 }
 
 /**
- * Parses the `else` keyword and the branch that follows it.
+ * Consumes the `else` keyword that must follow the first branch of an `if`.
  * @param cursor The read position, at the token after the first branch.
  * @param token The `if` keyword token, for the error context.
- * @param parseExpression Parses the branch.
- * @returns Ok with the typed else branch, or Err describing the failure.
+ * @returns Ok when the else keyword was consumed, or Err if it is missing.
  */
-function elseBranch(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function expectElse(cursor: Cursor, token: IfToken): Result<null, TuffError> {
   const elseToken = cursor.tokens[cursor.index];
 
   if (elseToken?.kind !== "else") {
@@ -68,6 +67,19 @@ function elseBranch(cursor: Cursor, token: IfToken, parseExpression: ParseExpres
     });
   }
   cursor.index++;
+  return { ok: true, value: null };
+}
+
+/**
+ * Parses the `else` keyword and the branch that follows it.
+ * @param cursor The read position, at the token after the first branch.
+ * @param token The `if` keyword token, for the error context.
+ * @param parseExpression Parses the branch.
+ * @returns Ok with the typed else branch, or Err describing the failure.
+ */
+function elseBranch(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+  const elseCheck = expectElse(cursor, token);
+  if (!elseCheck.ok) return elseCheck;
   return parseExpression(cursor);
 }
 

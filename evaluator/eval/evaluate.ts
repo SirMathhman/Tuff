@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, Body, ChainExpr, Expr, IfExpr, Scalar, Statement } from "../ast/ast.ts";
+import type { BlockStatement, Body, ChainExpr, Expr, IfExpr, IfStatement, Scalar, Statement } from "../ast/ast.ts";
 import { type Env, isReference, lookup, type Scope } from "./env.ts";
 import { applyLink, booleanOf, compareScalars } from "./operators.ts";
 
@@ -158,6 +158,20 @@ function executeBlock(statement: BlockStatement, env: Env): Result<null, TuffErr
 }
 
 /**
+ * Runs an if statement: its condition, then only the block that the condition selects.
+ * @param statement The if statement.
+ * @param env The blocks being evaluated, outermost first.
+ * @returns Ok when the selected block ran, or Err describing the failure.
+ */
+function executeIf(statement: IfStatement, env: Env): Result<null, TuffError> {
+  const test = evaluateExpr(statement.condition, env);
+  if (!test.ok) return test;
+  const selected = booleanOf(test.value, statement.position, "if");
+  if (!selected.ok) return selected;
+  return executeBlock(selected.value ? statement.then : statement.otherwise, env);
+}
+
+/**
  * Runs one statement in the innermost block.
  * @param statement The statement to run.
  * @param env The blocks being evaluated, outermost first.
@@ -166,6 +180,7 @@ function executeBlock(statement: BlockStatement, env: Env): Result<null, TuffErr
  */
 function execute(statement: Statement, env: Env, scope: Scope): Result<null, TuffError> {
   if (statement.kind === "block") return executeBlock(statement, env);
+  if (statement.kind === "if") return executeIf(statement, env);
 
   if (statement.kind === "let") {
     if (statement.value.kind === "ref") {
