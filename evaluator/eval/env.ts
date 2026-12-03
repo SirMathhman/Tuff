@@ -29,7 +29,7 @@ export type Env = Scope[];
  * @returns True if the value is a reference.
  */
 export function isReference(value: Value): value is Reference {
-  return typeof value === "object";
+  return typeof value === "object" && "target" in value;
 }
 
 /**

@@ -1,7 +1,8 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { AmpersandToken, IdentifierToken, LetToken, NotToken, Token } from "../../lexer/tokens.ts";
+import type { AmpersandToken, IdentifierToken, LetToken, NotToken, OpToken, Token } from "../../lexer/tokens.ts";
 import type { Expr } from "../ast/ast.ts";
+import { numOf } from "../ast/numeric.ts";
 import { block } from "./block.ts";
 import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "./cursor.ts";
 import { ifOperand } from "./conditional.ts";
@@ -119,6 +120,20 @@ export function negation(cursor: Cursor, token: NotToken, parseExpression: Parse
 }
 
 /**
+ * Parses `-` and the operand that follows it, as a negation of a number.
+ * @param cursor The read position, at the minus sign.
+ * @param token The minus sign token.
+ * @param parseExpression Parses the expression inside a group.
+ * @returns Ok with the negation, or Err describing the failure.
+ */
+export function negate(cursor: Cursor, token: OpToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
+  cursor.index++;
+  const inner = operand(cursor, parseExpression);
+  if (!inner.ok) return inner;
+  return { ok: true, value: { kind: "negate", operand: inner.value, position: token.position } };
+}
+
+/**
  * Parses one operand: a literal, a name, a dereference, a negation, a group, a conditional or a match.
  * @param cursor The read position.
  * @param parseExpression Parses the expression inside a group or conditional.
@@ -130,6 +145,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
 
   if (token && closer) return groupOperand(cursor, token, closer, parseExpression);
   if (token?.kind === "not") return negation(cursor, token, parseExpression);
+  if (token?.kind === "op" && token.op === "-") return negate(cursor, token, parseExpression);
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
   if (token?.kind === "identifier") return nameOperand(cursor, token);
   if (token?.kind === "if") return ifOperand(cursor, token, parseExpression);
@@ -139,7 +155,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
 
   if (token?.kind === "bool") {
     cursor.index++;
-    return { ok: true, value: { kind: "literal", value: token.value } };
+    return { ok: true, value: { kind: "literal", value: token.value, position: token.position } };
   }
 
   if (token?.kind !== "number") {
@@ -151,5 +167,5 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
     });
   }
   cursor.index++;
-  return { ok: true, value: { kind: "literal", value: token.value } };
+  return { ok: true, value: { kind: "literal", value: numOf(token), position: token.position } };
 }

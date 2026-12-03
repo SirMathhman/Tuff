@@ -2,8 +2,12 @@ import type { CompareOp } from "../../lexer/tokens.ts";
 
 export type { CompareOp };
 
-/** A plain value: an integer or a boolean. */
-export type Scalar = number | boolean;
+import type { Num } from "./numeric.ts";
+
+export type { Num, NumType } from "./numeric.ts";
+
+/** A plain value: a number, which carries its type, or a boolean. */
+export type Scalar = Num | boolean;
 
 /** The operator joining one link of a chain. */
 export type LinkOp = "+" | "-" | "*" | "/" | "&&" | "||";
@@ -24,6 +28,18 @@ export interface LiteralExpr {
   kind: "literal";
   /** The literal's value. */
   value: Scalar;
+  /** Zero-based source index of the literal. */
+  position: number;
+}
+
+/** A negation of a number, `-operand`, which keeps the operand's type. */
+export interface NegateExpr {
+  /** Discriminant for negations of numbers. */
+  kind: "negate";
+  /** The negated operand. */
+  operand: Expr;
+  /** Zero-based source index of the minus sign. */
+  position: number;
 }
 
 /** A read of a name bound to a scalar. */
@@ -132,6 +148,7 @@ export type Expr =
   | NameExpr
   | DerefExpr
   | NotExpr
+  | NegateExpr
   | ChainExpr
   | CompareExpr
   | BlockExpr

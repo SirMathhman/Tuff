@@ -4,6 +4,7 @@ import type { MatchToken } from "../../../lexer/tokens.ts";
 import type { Expr, MatchCase, Scalar } from "../../ast/ast.ts";
 import { type Cursor, describeFound, MAX_NESTING, type ParseExpression } from "../cursor.ts";
 import { nestingError } from "../errors.ts";
+import { numOf } from "../../ast/numeric.ts";
 
 /** The cases of a match and the position of the brace that closes them. */
 interface CaseList {
@@ -70,7 +71,8 @@ function pattern(cursor: Cursor): Result<Scalar | "_", TuffError> {
     });
   }
   cursor.index++;
-  return { ok: true, value: token.value };
+  if (token.kind === "bool") return { ok: true, value: token.value };
+  return { ok: true, value: numOf(token) };
 }
 
 /**

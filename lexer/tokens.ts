@@ -1,10 +1,18 @@
 
 /** A decimal integer literal. */
+/** The type suffix a number literal may carry, such as the U8 in 100U8. */
+export type NumSuffix = "U8" | "U16" | "U32" | "U64" | "I8" | "I16" | "I32" | "I64";
+
+/**
+ *
+ */
 export interface NumberToken {
   /** Discriminant for number tokens. */
   kind: "number";
   /** The integer value of the literal. */
   value: number;
+  /** The type suffix, if the literal has one. */
+  suffix?: NumSuffix;
   /** Zero-based index where the literal starts. */
   position: number;
 }

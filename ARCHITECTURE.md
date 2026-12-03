@@ -6,13 +6,21 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 ### Values
 
-- **Number**: an integer literal or an arithmetic result, held as a safe integer.
+- **Number**: an integer with a type, described under Numbers below.
 - **Boolean**: `true` or `false`. A separate type: it never converts to a number, and a number never converts to a boolean.
 - **Scalar**: a number or a boolean. Expressions produce scalars.
 - **Reference**: a value that aliases another binding, made by `&name` (shared) or `&mut name` (mutable, which requires a `let mut` target). It points at the binding itself, not a copy.
 - **Value**: a scalar or a reference. A binding holds a value.
 - **Dereference**: `*name` reads the scalar that a reference points at. A reference is never a scalar, so it cannot be used as one without `*`.
-- **Exit code**: a safe integer, negative values included. A program whose result is a boolean exits with 1 for `true` and 0 for `false`. Mapping to the operating system's status range is the CLI's job.
+- **Exit code**: an integer of any number type, negative values included. A program whose result is a boolean exits with 1 for `true` and 0 for `false`. Mapping to the operating system's status range is the CLI's job.
+
+### Numbers
+
+- **Number type**: `Int`, the default, or a fixed-width type named by a literal's suffix, as in `100U8`: `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. Each type has an inclusive range. `Int` holds the safe integers. The 64-bit types keep their full ranges, which decide widening and literal checks, but a value beyond the safe integers is an error, so in practice they hold only those.
+- **Widening**: two numbers of different types combine at the narrowest fixed-width type that holds both ranges. `Int` adopts the other operand's type. If no type holds both, the expression is a static error.
+- **Assignment**: an assignment keeps the declared type of its name. An `Int` converts to that type when its value fits, and any other type must match exactly.
+- **Overflow**: a result, or a conversion, outside its type's range is a run-time error. A literal outside its suffix's range is a static error.
+- **Negation**: `-x` keeps the type of `x`, and it binds tighter than any binary operator.
 
 ### Statements
 
@@ -31,15 +39,15 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Operators
 
 - **Precedence chain**: from loosest to tightest, `||`, `&&`, one comparison, `+ -`, `* /`, then operands. Operands are literals, names, `!`, `*name`, groups, and the `if` and `match` expressions. Each level is one function.
-- **Comparison**: `== != < <= > >=`. Ordering requires numbers. Equality requires both sides to have the same type. A comparison cannot be chained, so `1 < 2 < 3` is an error.
+- **Comparison**: `== != < <= > >=`. Ordering requires numbers. Equality requires two booleans or two numbers, and numbers compare at their common type, so `1U8 == 1I8` is true. A comparison cannot be chained, so `1 < 2 < 3` is an error.
 - **Logic**: `&&`, `||`, and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so an error on either side is reported.
-- **Arithmetic**: `+ - * /` require numbers. Division truncates toward zero. A divisor that is the literal `0` is rejected before evaluation. Any other zero divisor is a run-time error.
+- **Arithmetic**: `+ - * /` require numbers that have a common type, and the result has that type. Division truncates toward zero. A divisor that is the literal `0` is rejected before evaluation. Any other zero divisor is a run-time error.
 - **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both the name and the value must be numbers. A boolean name is an error. It is the only compound operator so far.
 
 ### Matches
 
 - **Match**: `match (value) { case pattern => body; ... }`, an expression whose value is the body of the first case whose pattern equals the value, or of the `_` case. The value is a scalar, and only the chosen body is evaluated. A match is never a statement, so `match (...) { ... };` at statement position is an error.
-- **Pattern**: a literal of the value's own type, or `_`, which matches any value.
+- **Pattern**: a literal that has a common type with the value, or `_`, which matches any value.
 - **Coverage**: a match is valid only when it has a `_` case, or when a boolean value has both a `true` case and a `false` case. Every case body must produce the same type.
 
 ## Invariants
@@ -55,10 +63,11 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Typing
 
 - Validation computes each expression's type in source order. The parser never assigns a type.
-- A binding's type is the type of its declaration, and it never changes. An assignment, or `*name = ...;`, must supply a value of that type.
-- Arithmetic and ordering take numbers. `&&`, `||` and `!` take booleans. Equality takes two values of the same type.
+- A binding's type is the type of its declaration, and it never changes. An assignment, or `*name = ...;`, must supply a value of that type, or an `Int` that converts to it.
+- Each number's type is decided by validation from its literals and operators. Evaluation computes values in the type it is given and never chooses one.
+- Arithmetic and ordering take numbers. `&&`, `||` and `!` take booleans. Equality takes two values of the same kind.
 - A reference is never a scalar. `*` reads exactly one level, so a reference to a reference cannot be read as a scalar.
-- A match's patterns have the scrutinee's type, and a pattern after `_`, or a repeated literal, is an error.
+- A match's patterns must have a common type with the scrutinee, and a pattern after `_`, or a repeated literal, is an error.
 
 ### References and bodies
 
@@ -77,27 +86,28 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - The interpreter never throws. Every failure is a returned `Err`.
 - One iteration budget is shared by every loop in a run, so nested loops cannot multiply it. Exhausting it returns `Err`, and a loop never runs forever.
 - Every structured error has four fields: `message` (what failed), `context` (the token, name or operands at the position), `why` (why it occurred), and `fix` (how the source can be corrected).
-- An exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
+- An exit code is never `NaN`, infinite, or unsafe. Arithmetic or a conversion that leaves its type's range returns `Err` with kind `overflow`, and no value is ever rounded to fit.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 
 ### Boundaries
 
 - The core has no dependency on Bun, the filesystem, or the process environment.
+- The number model lives in `evaluator/ast/numeric.ts`, which the parser, validator and evaluator all import.
 - Each layer imports only from the layers listed under Structure. No file imports from a layer that depends on it.
 
 ## Structure
 
 The layers form one acyclic dependency direction, from the bottom up:
 
-- `core/`: `Result`, the structured error union, and its constructors. Imports nothing from the project.
-- `lexer/`: turns source text into tokens. The token types live in `lexer/tokens.ts`, and `tokenize.ts` holds only the scanner. Imports `core/`.
-- `evaluator/ast/`: the node types shared by parsing, validation and evaluation, and `walk.ts`, the one traversal. Imports `lexer/` types only.
-- `evaluator/parse/`: turns tokens into an AST, checking only syntax and the shape rules that choose a node kind, one module per grammar level. Features with several files get a folder, such as `match/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
-- `evaluator/validate/`: checks a parsed AST before evaluation: names, mutability, references, types, match coverage and literal division by zero. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/eval/`.
-- `evaluator/eval/`: turns a validated AST into a scalar, with the runtime environment, operators and the loop budget. `control.ts` holds the block, if and while runners and reaches the evaluators only through the `Steps` interface. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/validate/`.
-- `interpreter.ts`: composes the stages in order: tokenize, parse, validate, evaluate. `index.ts` re-exports it. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
+- `core/`: `Result` and the structured error union with its constructors. Imports nothing from the project.
+- `lexer/`: turns source text into tokens, with the token types in `tokens.ts`. Imports `core/`.
+- `evaluator/ast/`: the node types shared by parsing, validation and evaluation, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
+- `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. One module per grammar level; features with several files get a folder, such as `match/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
+- `evaluator/validate/`: computes each expression's type and checks names, mutability, references, match coverage and literal division by zero. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/eval/`.
+- `evaluator/eval/`: turns a validated AST into a value, with the environment, operators and loop budget. `control.ts` reaches the evaluators only through the `Steps` interface. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/validate/`.
+- `interpreter.ts`: composes tokenize, parse, validate and evaluate. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
-Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` receives the evaluators through `Steps`.
+Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` receives the evaluators through `Steps`.
 
 ### Limits
 
@@ -109,14 +119,15 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 
 ## Potential Problems
 
-- Integer literals and arithmetic are exact only within 2^53, because the evaluator uses JavaScript numbers.
+- Values are exact only within 2^53, because the evaluator uses JavaScript numbers. `U64` and `I64` reach beyond that, so until BigInt backs them, their literals and results are rejected or inexact.
+- A reference is recognized by a `target` field. A new value shape with that field would be misread.
 - New layers and import rules must be added to `architecture.test.ts`, or they go unchecked.
-- Expression and block parsing recurse. Nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
-- Aliasing is unchecked: several `&mut` references to one binding may coexist, and a plain assignment changes a value under any live reference.
+- Expression and block parsing recurse, capped at 1,000 levels, so deeper input returns an `Err`.
+- Aliasing is unchecked: several `&mut` references to one binding may coexist.
 - Both operands of `&&` and `||` are always evaluated, which is safe only while expressions have no side effects.
-- A block's or if's statement role depends on a token before its closing brace, and for an if on both branches, so a stray `;` silently changes meaning. Each decision rescans matching braces at every statement start. Precompute them once per parse.
-- Static errors (parse, semantic and literal division errors) win over run-time errors, even when a run-time error comes earlier in the source.
-- The semantic checker and the division check each visit every node kind, so a new node kind must be handled in both places, or its divisions go unchecked. Division by zero is also checked at run time, so the two checks can disagree if constant folding runs before validation. Keep folding out of the parser.
+- A block's or if's statement role depends on tokens before its closing brace, so a stray `;` silently changes meaning. Precompute matching braces once per parse.
+- Static errors win over run-time errors, even when a run-time error comes earlier in the source.
+- The semantic checker and the division check each visit every node kind, so a new kind must be handled in both or its divisions go unchecked. Keep constant folding out of the parser.
 
 ## Security Concerns
 
@@ -128,16 +139,15 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 
 ## Future Work
 
-- Replace the recursive expression parsing with precedence climbing, so the nesting cap is no longer needed.
-- Give grouping a single token kind that records its opener and closer, so each grouping rule is written once.
+- Replace recursive expression parsing with precedence climbing, and give grouping one token kind that records its opener and closer, so the nesting cap and each grouping rule are written once.
 - Accept `else if` chains as nested if statements at statement position, so their classification and errors match the source.
-- Parse bodies, program and block statements through one shared body parser, and run block and body scopes through one evaluator helper.
+- Share one body parser and one evaluator helper for bodies, and one child list per node kind for the walk and the semantic checker.
 - Decide whether aliasing needs rules, such as one `&mut` per binding at a time, and add them if so.
 - Add `-=`, `*=` and `/=`, and `*name += value;` through a `&mut` reference, each with the number-only check that `+=` uses.
-- Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
-- Make integer division exact for every safe integer: compute the remainder first, then divide it out, so no rounding happens.
+- Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
+- Make arithmetic exact for every type: BigInt for `U64` and `I64`, integer division that computes the remainder first.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
-- Let the semantic checker take each node's children from `childExprs` in `walk.ts`, so each node kind's children are listed once.
+- Make values a tagged union with a `kind` field, so a reference is never recognized by a field name, and keep one range-error builder for `core/` and validation.
 
 ## Performance
 

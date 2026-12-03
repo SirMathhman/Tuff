@@ -12,7 +12,7 @@ test('interpretTuff("1 + 2") returns Ok(3)', () => {
 test("interpretTuff rejects empty and non-digit source", () => {
   expect(interpretTuff("").ok).toBe(false);
   expect(interpretTuff("1a").ok).toBe(false);
-  expect(interpretTuff("-1").ok).toBe(false);
+  expect(interpretTuff("-1")).toEqual({ ok: true, value: -1 });
 });
 
 test("interpretTuff does not limit the exit code", () => {

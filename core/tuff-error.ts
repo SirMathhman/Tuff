@@ -100,3 +100,23 @@ export function divisionByZero(position: number): Err<TuffError> {
     fix: "Change the divisor to a non-zero number.",
   });
 }
+
+/**
+ * Builds an overflow failure for a value outside the range of its numeric type.
+ * @param position Zero-based source index of the operation that produced the value.
+ * @param subject The value or operation, for the message.
+ * @param type The type whose range was exceeded.
+ * @param min The smallest value the type holds.
+ * @param max The largest value the type holds.
+ * @returns A failed Result describing the out-of-range value.
+ */
+export function outOfRange(position: number, subject: string, type: string, min: number, max: number): Err<TuffError> {
+  return fail({
+    kind: "overflow",
+    position,
+    message: `${subject} is outside the range of ${type}, which holds ${min} to ${max}.`,
+    context: `the ${type} at position ${position}`,
+    why: `A ${type} holds only the values from ${min} to ${max}, so a value outside that range cannot be stored in it.`,
+    fix: `Keep the value between ${min} and ${max}, or use a wider type.`,
+  });
+}

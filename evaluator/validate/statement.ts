@@ -2,7 +2,7 @@ import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { BlockStatement, Body, Expr, IfStatement, LetStatement, Statement, WhileStatement } from "../ast/ast.ts";
 import { checkAssign, checkAssignThrough, referenceTarget } from "./assignment.ts";
-import { withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./scope.ts";
+import { kindOf, withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./scope.ts";
 
 /**
  * Checks the condition of an `if` or `while`: it must be a boolean.
@@ -25,7 +25,7 @@ export function checkCondition(
 
   if (found.value !== "boolean") {
     return invalidSource(position, {
-      message: `The condition of "${keyword}" must be a boolean, but it is a ${found.value}.`,
+      message: `The condition of "${keyword}" must be a boolean, but it is a ${kindOf(found.value)}.`,
       context: `the "${keyword}" at position ${position}`,
       why: "A condition chooses a path only by a boolean, and a number does not convert to one.",
       fix: `Compare the number to get a boolean, such as ${keyword} (x != 0).`,

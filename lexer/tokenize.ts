@@ -1,4 +1,4 @@
-import type { Token } from "./tokens.ts";
+import type { NumberToken, NumSuffix, Token } from "./tokens.ts";
 import { type Result } from "../core/result.ts";
 import { invalidSource, overflow, type TuffError } from "../core/tuff-error.ts";
 
@@ -76,6 +76,14 @@ function scanNumber(source: string, start: number): Result<Scan, TuffError> {
   while (i < source.length && /\d/.test(source[i] ?? "")) i++;
   const value = Number(source.slice(start, i));
   if (!Number.isSafeInteger(value)) return overflow(start, "The number literal");
+
+  // The longest suffix is four characters, so only that much of the rest of the source is examined.
+  const suffix = /^(U|I)(8|16|32|64)(?![A-Za-z0-9_])/.exec(source.slice(i, i + 4));
+
+  if (suffix) {
+    const token: NumberToken = { kind: "number", value, suffix: suffix[0] as NumSuffix, position: start };
+    return { ok: true, value: { token, next: i + suffix[0].length } };
+  }
   return { ok: true, value: { token: { kind: "number", value, position: start }, next: i } };
 }
 

@@ -1,7 +1,18 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../ast/ast.ts";
-import { lookupStatic, type CheckExpr, type ReferenceBinding, type Scopes, type ScalarBinding, type StaticBinding } from "./scope.ts";
+import { commonType } from "../ast/numeric.ts";
+import { noSharedType } from "./errors.ts";
+import {
+  lookupStatic,
+  typeName,
+  type CheckExpr,
+  type ReferenceBinding,
+  type Scopes,
+  type ScalarBinding,
+  type StaticBinding,
+  type ValueType,
+} from "./scope.ts";
 
 /**
  * Finds the binding that a `&name` or `&mut name` points at, and checks that a mutable reference names a let mut.
@@ -30,6 +41,35 @@ export function referenceTarget(ref: RefExpr, scopes: Scopes): Result<StaticBind
     });
   }
   return { ok: true, value: binding };
+}
+
+/**
+ * Reports whether a value may be stored in a binding of a type. A binding keeps the type of its declaration, so a value
+ * must have that type, except that an Int converts to any number type.
+ * @param target The binding's type.
+ * @param value The stored value's type.
+ * @returns True if the value may be stored.
+ */
+function storable(target: ValueType, value: ValueType): boolean {
+  if (target === "boolean" || value === "boolean") return target === value;
+  return value === target || value === "Int";
+}
+
+/**
+ * Reports a value whose type cannot be stored in a binding of another type.
+ * @param name The name being assigned.
+ * @param target The binding's type.
+ * @param value The stored value's type.
+ * @param position Zero-based source index of the name.
+ * @returns A failed Result describing the mismatch.
+ */
+function notStorable(name: string, target: ValueType, value: ValueType, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `Name "${name}" holds a ${typeName(target)}, so it cannot be assigned a ${typeName(value)}.`,
+    context: `the assignment to "${name}" at position ${position}`,
+    why: "A name's type is fixed by its declaration, so an assignment must supply that type, or a plain number that converts to it.",
+    fix: `Assign a ${typeName(target)} to "${name}", or declare a new name for the ${typeName(value)}.`,
+  });
 }
 
 /**
@@ -71,7 +111,7 @@ function addedOperand(value: Expr): Expr {
 }
 
 /**
- * Checks the `+=` form: the name must hold a number, and the value added must be a number.
+ * Checks the `+=` form: the name must hold a number, the value added must be a number, and the sum must keep the name's type.
  * @param statement The compound assignment.
  * @param binding The scalar the name holds, already known to be mutable.
  * @param scopes The enclosing blocks.
@@ -79,10 +119,14 @@ function addedOperand(value: Expr): Expr {
  * @returns Ok if the assignment is valid, or Err describing the failure.
  */
 function checkCompound(statement: AssignStatement, binding: ScalarBinding, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
-  if (binding.type !== "number") return compoundOfBoolean(statement);
+  if (binding.type === "boolean") return compoundOfBoolean(statement);
   const operand = check(addedOperand(statement.value), scopes);
   if (!operand.ok) return operand;
-  if (operand.value !== "number") return compoundOfNonNumber(statement);
+  if (operand.value === "boolean") return compoundOfNonNumber(statement);
+
+  const sum = commonType(binding.type, operand.value);
+  if (sum === undefined) return noSharedType(binding.type, operand.value, statement.position, "+=");
+  if (sum !== binding.type) return notStorable(statement.name, binding.type, sum, statement.position);
   return { ok: true, value: null };
 }
 
@@ -127,15 +171,7 @@ export function checkAssign(statement: AssignStatement, scopes: Scopes, check: C
 
   const value = check(statement.value, scopes);
   if (!value.ok) return value;
-
-  if (binding.type !== value.value) {
-    return invalidSource(statement.position, {
-      message: `Name "${statement.name}" holds a ${binding.type}, so it cannot be assigned a ${value.value}.`,
-      context: `the assignment to "${statement.name}" at position ${statement.position}`,
-      why: "A name's type is fixed by its declaration, so an assignment must supply the same type.",
-      fix: `Assign a ${binding.type} to "${statement.name}", or declare a new name for the ${value.value}.`,
-    });
-  }
+  if (!storable(binding.type, value.value)) return notStorable(statement.name, binding.type, value.value, statement.position);
   return { ok: true, value: null };
 }
 
@@ -159,7 +195,7 @@ function writableReference(statement: AssignThroughStatement, scopes: Scopes): R
 
   if (binding.kind === "scalar") {
     return invalidSource(statement.position, {
-      message: `Name "${statement.name}" holds a ${binding.type}, not a reference.`,
+      message: `Name "${statement.name}" holds a ${typeName(binding.type)}, not a reference.`,
       context: `the "*" applied to "${statement.name}" at position ${statement.position}`,
       why: '"*" assigns through a reference, and this name holds a value instead.',
       fix: `Assign to "${statement.name}" directly, such as ${statement.name} = 1;, or bind a reference with let r = &mut ${statement.name};.`,
@@ -202,13 +238,14 @@ export function checkAssignThrough(statement: AssignThroughStatement, scopes: Sc
     });
   }
 
-  if (target.type !== value.value) {
+  if (!storable(target.type, value.value)) {
     return invalidSource(statement.position, {
-      message: `Reference "${statement.name}" points at a ${target.type}, so it cannot be assigned a ${value.value}.`,
+      message: `Reference "${statement.name}" points at a ${typeName(target.type)}, so it cannot be assigned a ${typeName(value.value)}.`,
       context: at,
-      why: "The target keeps the type of its declaration, so the assigned value must match it.",
-      fix: `Assign a ${target.type} through "${statement.name}", or point the reference at a ${value.value}.`,
+      why: "The target keeps the type of its declaration, so the assigned value must match it, or be a plain number that converts to it.",
+      fix: `Assign a ${typeName(target.type)} through "${statement.name}", or point the reference at a ${typeName(value.value)}.`,
     });
   }
   return { ok: true, value: null };
 }
+

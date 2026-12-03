@@ -14,7 +14,7 @@ export function validateDivisors(body: Body): Result<null, TuffError> {
     if (expr.kind !== "chain") continue;
 
     for (const link of expr.links) {
-      if (link.op === "/" && link.operand.kind === "literal" && link.operand.value === 0) {
+      if (link.op === "/" && link.operand.kind === "literal" && typeof link.operand.value !== "boolean" && link.operand.value.value === 0) {
         return divisionByZero(link.position);
       }
     }

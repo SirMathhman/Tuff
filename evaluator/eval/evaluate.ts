@@ -1,8 +1,8 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import type { Body, ChainExpr, Expr, IfExpr, MatchExpr, Scalar, Statement } from "../ast/ast.ts";
-import { type Env, isReference, lookup, type Scope } from "./env.ts";
-import { applyLink, booleanOf, compareScalars } from "./operators.ts";
+import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, MatchExpr, NegateExpr, Scalar, Statement } from "../ast/ast.ts";
+import { type Env, isReference, lookup, type Scope, type Value } from "./env.ts";
+import { applyLink, booleanOf, compareScalars, convertTo, negateValue, sameScalar } from "./operators.ts";
 import { type RunState } from "./budget.ts";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
 
@@ -100,7 +100,7 @@ function conditionalValue(expr: IfExpr, env: Env, run: RunState): Result<Scalar,
 function matchValue(expr: MatchExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
   const scrutinee = evaluateExpr(expr.scrutinee, env, run);
   if (!scrutinee.ok) return scrutinee;
-  const chosen = expr.cases.find((c) => c.pattern === "_" || c.pattern === scrutinee.value);
+  const chosen = expr.cases.find((c) => c.pattern === "_" || sameScalar(c.pattern, scrutinee.value));
 
   if (chosen === undefined) {
     return internalError(expr.position, {
@@ -111,6 +111,34 @@ function matchValue(expr: MatchExpr, env: Env, run: RunState): Result<Scalar, Tu
     });
   }
   return evaluateExpr(chosen.body, env, run);
+}
+
+/**
+ * Evaluates a comparison: both operands, then the comparison itself.
+ * @param expr The comparison.
+ * @param env The blocks being evaluated, outermost first.
+ * @param run The loop budget shared by the run.
+ * @returns Ok with the boolean, or Err describing the failure.
+ */
+function comparedValue(expr: CompareExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+  const left = evaluateExpr(expr.left, env, run);
+  if (!left.ok) return left;
+  const right = evaluateExpr(expr.right, env, run);
+  if (!right.ok) return right;
+  return compareScalars(left.value, right.value, expr.op, expr.position);
+}
+
+/**
+ * Evaluates a negation of a number, which keeps the operand's type.
+ * @param expr The negation.
+ * @param env The blocks being evaluated, outermost first.
+ * @param run The loop budget shared by the run.
+ * @returns Ok with the negated value, or Err if it is outside the operand's range.
+ */
+function negatedValue(expr: NegateExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+  const inner = evaluateExpr(expr.operand, env, run);
+  if (!inner.ok) return inner;
+  return negateValue(inner.value, expr.position);
 }
 
 /**
@@ -142,6 +170,9 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
     case "deref":
       return dereferenceValue(expr.name, expr.position, env);
 
+    case "negate":
+      return negatedValue(expr, env, run);
+
     case "not": {
       const inner = evaluateExpr(expr.operand, env, run);
       if (!inner.ok) return inner;
@@ -152,13 +183,8 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
     case "chain":
       return chainValue(expr, env, run);
 
-    case "compare": {
-      const left = evaluateExpr(expr.left, env, run);
-      if (!left.ok) return left;
-      const right = evaluateExpr(expr.right, env, run);
-      if (!right.ok) return right;
-      return compareScalars(left.value, right.value, expr.op, expr.position);
-    }
+    case "compare":
+      return comparedValue(expr, env, run);
     case "block":
       return evaluateBody(expr.body, env, run);
 
@@ -167,6 +193,18 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
     case "match":
       return matchValue(expr, env, run);
   }
+}
+
+/**
+ * Converts a value to the type of the binding it is stored in, so a variable keeps the type of its declaration.
+ * @param current What the binding holds now.
+ * @param value The value being stored.
+ * @param position Zero-based source index of the assignment.
+ * @returns Ok with the value to store, or Err if it is outside the binding's range.
+ */
+function conformed(current: Value, value: Scalar, position: number): Result<Scalar, TuffError> {
+  if (isReference(current) || typeof current === "boolean" || typeof value === "boolean") return { ok: true, value };
+  return convertTo(value, current.type, position);
 }
 
 /**
@@ -201,7 +239,9 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
   if (binding === undefined) return missingName(statement.position, statement.name);
 
   if (statement.kind === "assign") {
-    binding.value = value.value;
+    const stored = conformed(binding.value, value.value, statement.position);
+    if (!stored.ok) return stored;
+    binding.value = stored.value;
     return { ok: true, value: null };
   }
 
@@ -213,7 +253,9 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
       fix: `Assign to "${statement.name}" directly, or bind a reference with let r = &mut ${statement.name};.`,
     });
   }
-  binding.value.target.value = value.value;
+  const stored = conformed(binding.value.target.value, value.value, statement.position);
+  if (!stored.ok) return stored;
+  binding.value.target.value = stored.value;
   return { ok: true, value: null };
 }
 
@@ -246,7 +288,7 @@ export function evaluateBody(body: Body, env: Env, run: RunState): Result<Scalar
 export function evaluateProgram(body: Body): Result<number, TuffError> {
   const result = evaluateBody(body, [], { iterations: 0 });
   if (!result.ok) return result;
-  const exitCode = typeof result.value === "boolean" ? (result.value ? 1 : 0) : result.value;
+  const exitCode = typeof result.value === "boolean" ? (result.value ? 1 : 0) : result.value.value;
   return { ok: true, value: exitCode };
 }
 

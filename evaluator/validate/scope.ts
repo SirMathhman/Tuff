@@ -1,9 +1,29 @@
 import type { Result } from "../../core/result.ts";
 import type { TuffError } from "../../core/tuff-error.ts";
 import type { Expr } from "../ast/ast.ts";
+import type { NumType } from "../ast/numeric.ts";
 
-/** The type of a scalar: a number or a boolean. */
-export type ValueType = "number" | "boolean";
+/** The type of a value: a boolean, or a number type. */
+export type ValueType = "boolean" | NumType;
+
+/**
+ * Names the kind of a value for an error message: boolean, or number for any number type.
+ * @param type The value's type.
+ * @returns "boolean" or "number".
+ */
+export function kindOf(type: ValueType): "boolean" | "number" {
+  return type === "boolean" ? "boolean" : "number";
+}
+
+/**
+ * Names a type for an error message: boolean, number for Int, or the suffix name of a fixed-width type.
+ * @param type The type.
+ * @returns The name shown to the user.
+ */
+export function typeName(type: ValueType): string {
+  if (type === "boolean") return "boolean";
+  return type === "Int" ? "number" : type;
+}
 
 /** A name bound to a scalar of a fixed type. */
 export interface ScalarBinding {
