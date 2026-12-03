@@ -159,7 +159,7 @@ The layers form one acyclic dependency direction, bottom up:
 - `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
 - `interpreter.ts`: composes the four phases and exposes `interpretTuff` for one source and `interpretTuffModules` for an entry module. A future `cli/` maps results to exit codes; the library never touches process state.
 
-Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` and function calls receive the evaluators through `Steps` and `Evaluators`.
+Lookahead lives in `evaluator/parse/lookahead/shape.ts`. Recursion across files passes functions in: parsers take the expression parser, validators take the checker, and evaluators take `Steps` and `Evaluators`.
 
 ### Enums
 
