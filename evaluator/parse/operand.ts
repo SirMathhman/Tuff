@@ -4,6 +4,7 @@ import type { AmpersandToken, IdentifierToken, LetToken, NotToken, Token } from 
 import { block } from "./block.ts";
 import { type Cursor, describeFound, isCloser, lookupStatic, MAX_NESTING, type ParseExpression, type Typed } from "./cursor.ts";
 import { ifOperand } from "./conditional.ts";
+import { matchOperand } from "./match/match.ts";
 import { nestingError, typeMismatch } from "./errors.ts";
 import { dereference } from "./reference.ts";
 
@@ -159,6 +160,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
   if (token?.kind === "identifier") return nameOperand(cursor, token);
   if (token?.kind === "if") return ifOperand(cursor, token, parseExpression);
+  if (token?.kind === "match") return matchOperand(cursor, token, parseExpression);
   if (token?.kind === "let") return misplacedLet(token);
   if (token?.kind === "ampersand") return misplacedAmpersand(token);
 

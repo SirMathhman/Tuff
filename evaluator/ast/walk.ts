@@ -32,6 +32,10 @@ function expressionInto(expr: Expr, out: Expr[]): void {
       expressionInto(expr.then, out);
       expressionInto(expr.otherwise, out);
       return;
+    case "match":
+      expressionInto(expr.scrutinee, out);
+      for (const matchCase of expr.cases) expressionInto(matchCase.body, out);
+      return;
   }
 }
 

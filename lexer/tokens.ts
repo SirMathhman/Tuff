@@ -1,0 +1,229 @@
+
+/** A decimal integer literal. */
+export interface NumberToken {
+  /** Discriminant for number tokens. */
+  kind: "number";
+  /** The integer value of the literal. */
+  value: number;
+  /** Zero-based index where the literal starts. */
+  position: number;
+}
+
+/** An arithmetic operator. */
+export interface OpToken {
+  /** Discriminant for operator tokens. */
+  kind: "op";
+  /** The operator character. */
+  op: "+" | "-" | "*" | "/";
+  /** Zero-based index of the operator. */
+  position: number;
+}
+
+/** A parenthesis used for grouping. */
+export interface ParenToken {
+  /** Discriminant for parenthesis tokens. */
+  kind: "paren";
+  /** The parenthesis character. */
+  paren: "(" | ")";
+  /** Zero-based index of the parenthesis. */
+  position: number;
+}
+
+/** A brace used for grouping. */
+export interface BraceToken {
+  /** Discriminant for brace tokens. */
+  kind: "brace";
+  /** The brace character. */
+  brace: "{" | "}";
+  /** Zero-based index of the brace. */
+  position: number;
+}
+
+/** A name that a let declaration binds or an expression refers to. */
+export interface IdentifierToken {
+  /** Discriminant for identifier tokens. */
+  kind: "identifier";
+  /** The name as written in the source. */
+  name: string;
+  /** Zero-based index where the name starts. */
+  position: number;
+}
+
+/** The reserved word that starts a declaration. */
+export interface LetToken {
+  /** Discriminant for let tokens. */
+  kind: "let";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+
+/** The reserved word that makes a declared name assignable. */
+export interface MutToken {
+  /** Discriminant for mut tokens. */
+  kind: "mut";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+
+/** The equals sign that separates a declared name from its value. */
+export interface EqualsToken {
+  /** Discriminant for equals tokens. */
+  kind: "equals";
+  /** Zero-based index of the equals sign. */
+  position: number;
+}
+
+/** The `+=` that adds a value to a let mut name. */
+export interface CompoundAssignToken {
+  /** Discriminant for compound assignment tokens. */
+  kind: "compoundAssign";
+  /** The operator the assignment applies, which is always addition. */
+  op: "+";
+  /** Zero-based index of the plus sign. */
+  position: number;
+}
+
+/** The semicolon that ends a declaration. */
+export interface SemicolonToken {
+  /** Discriminant for semicolon tokens. */
+  kind: "semicolon";
+  /** Zero-based index of the semicolon. */
+  position: number;
+}
+
+/** The ampersand that starts a reference. */
+export interface AmpersandToken {
+  /** Discriminant for ampersand tokens. */
+  kind: "ampersand";
+  /** Zero-based index of the ampersand. */
+  position: number;
+}
+
+/** A boolean literal, `true` or `false`. */
+export interface BoolToken {
+  /** Discriminant for boolean tokens. */
+  kind: "bool";
+  /** The value of the literal. */
+  value: boolean;
+  /** Zero-based index where the literal starts. */
+  position: number;
+}
+
+/** A comparison operator. */
+export interface CompareToken {
+  /** Discriminant for comparison tokens. */
+  kind: "compare";
+  /** The comparison operator. */
+  op: CompareOp;
+  /** Zero-based index where the operator starts. */
+  position: number;
+}
+
+/** A short-circuit logical operator. */
+export interface LogicToken {
+  /** Discriminant for logical tokens. */
+  kind: "logic";
+  /** The logical operator. */
+  op: "&&" | "||";
+  /** Zero-based index where the operator starts. */
+  position: number;
+}
+
+/** The logical negation prefix. */
+export interface NotToken {
+  /** Discriminant for negation tokens. */
+  kind: "not";
+  /** Zero-based index of the exclamation mark. */
+  position: number;
+}
+
+/** The keyword that starts a conditional expression. */
+export interface IfToken {
+  /** Discriminant for if tokens. */
+  kind: "if";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+
+/** The keyword that introduces the branch a conditional takes when its condition is false. */
+export interface ElseToken {
+  /** Discriminant for else tokens. */
+  kind: "else";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+
+/** The keyword that starts a while loop. */
+export interface WhileToken {
+  /** Discriminant for while tokens. */
+  kind: "while";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+
+/** A comparison operator. */
+export type CompareOp = "==" | "!=" | "<" | "<=" | ">" | ">=";
+
+/** The keyword that starts a match expression. */
+export interface MatchToken {
+  /** Discriminant for match tokens. */
+  kind: "match";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+/** The keyword that starts one case of a match. */
+export interface CaseToken {
+  /** Discriminant for case tokens. */
+  kind: "case";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+/** The arrow that separates a case pattern from its body. */
+export interface ArrowToken {
+  /** Discriminant for arrow tokens. */
+  kind: "arrow";
+  /** Zero-based index of the equals sign. */
+  position: number;
+}
+/** A lexical token. */
+export type Token =
+  | NumberToken
+  | OpToken
+  | CompoundAssignToken
+  | ParenToken
+  | BraceToken
+  | IdentifierToken
+  | LetToken
+  | MutToken
+  | EqualsToken
+  | SemicolonToken
+  | AmpersandToken
+  | BoolToken
+  | CompareToken
+  | LogicToken
+  | NotToken
+  | IfToken
+  | ElseToken
+  | WhileToken
+  | MatchToken
+  | CaseToken
+  | ArrowToken;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

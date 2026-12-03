@@ -1,171 +1,7 @@
+export * from "./tokens.ts";
+import type { Token } from "./tokens.ts";
 import { type Result } from "../core/result.ts";
 import { invalidSource, overflow, type TuffError } from "../core/tuff-error.ts";
-
-/** A decimal integer literal. */
-export interface NumberToken {
-  /** Discriminant for number tokens. */
-  kind: "number";
-  /** The integer value of the literal. */
-  value: number;
-  /** Zero-based index where the literal starts. */
-  position: number;
-}
-/** An arithmetic operator. */
-export interface OpToken {
-  /** Discriminant for operator tokens. */
-  kind: "op";
-  /** The operator character. */
-  op: "+" | "-" | "*" | "/";
-  /** Zero-based index of the operator. */
-  position: number;
-}
-/** A parenthesis used for grouping. */
-export interface ParenToken {
-  /** Discriminant for parenthesis tokens. */
-  kind: "paren";
-  /** The parenthesis character. */
-  paren: "(" | ")";
-  /** Zero-based index of the parenthesis. */
-  position: number;
-}
-/** A brace used for grouping. */
-export interface BraceToken {
-  /** Discriminant for brace tokens. */
-  kind: "brace";
-  /** The brace character. */
-  brace: "{" | "}";
-  /** Zero-based index of the brace. */
-  position: number;
-}
-/** A name that a let declaration binds or an expression refers to. */
-export interface IdentifierToken {
-  /** Discriminant for identifier tokens. */
-  kind: "identifier";
-  /** The name as written in the source. */
-  name: string;
-  /** Zero-based index where the name starts. */
-  position: number;
-}
-/** The reserved word that starts a declaration. */
-export interface LetToken {
-  /** Discriminant for let tokens. */
-  kind: "let";
-  /** Zero-based index where the keyword starts. */
-  position: number;
-}
-/** The reserved word that makes a declared name assignable. */
-export interface MutToken {
-  /** Discriminant for mut tokens. */
-  kind: "mut";
-  /** Zero-based index where the keyword starts. */
-  position: number;
-}
-/** The equals sign that separates a declared name from its value. */
-export interface EqualsToken {
-  /** Discriminant for equals tokens. */
-  kind: "equals";
-  /** Zero-based index of the equals sign. */
-  position: number;
-}
-/** The `+=` that adds a value to a let mut name. */
-export interface CompoundAssignToken {
-  /** Discriminant for compound assignment tokens. */
-  kind: "compoundAssign";
-  /** The operator the assignment applies, which is always addition. */
-  op: "+";
-  /** Zero-based index of the plus sign. */
-  position: number;
-}
-/** The semicolon that ends a declaration. */
-export interface SemicolonToken {
-  /** Discriminant for semicolon tokens. */
-  kind: "semicolon";
-  /** Zero-based index of the semicolon. */
-  position: number;
-}
-/** The ampersand that starts a reference. */
-export interface AmpersandToken {
-  /** Discriminant for ampersand tokens. */
-  kind: "ampersand";
-  /** Zero-based index of the ampersand. */
-  position: number;
-}
-/** A boolean literal, `true` or `false`. */
-export interface BoolToken {
-  /** Discriminant for boolean tokens. */
-  kind: "bool";
-  /** The value of the literal. */
-  value: boolean;
-  /** Zero-based index where the literal starts. */
-  position: number;
-}
-/** A comparison operator. */
-export type CompareOp = "==" | "!=" | "<" | "<=" | ">" | ">=";
-/** A comparison operator. */
-export interface CompareToken {
-  /** Discriminant for comparison tokens. */
-  kind: "compare";
-  /** The comparison operator. */
-  op: CompareOp;
-  /** Zero-based index where the operator starts. */
-  position: number;
-}
-/** A short-circuit logical operator. */
-export interface LogicToken {
-  /** Discriminant for logical tokens. */
-  kind: "logic";
-  /** The logical operator. */
-  op: "&&" | "||";
-  /** Zero-based index where the operator starts. */
-  position: number;
-}
-/** The logical negation prefix. */
-export interface NotToken {
-  /** Discriminant for negation tokens. */
-  kind: "not";
-  /** Zero-based index of the exclamation mark. */
-  position: number;
-}
-/** The keyword that starts a conditional expression. */
-export interface IfToken {
-  /** Discriminant for if tokens. */
-  kind: "if";
-  /** Zero-based index where the keyword starts. */
-  position: number;
-}
-/** The keyword that introduces the branch a conditional takes when its condition is false. */
-export interface ElseToken {
-  /** Discriminant for else tokens. */
-  kind: "else";
-  /** Zero-based index where the keyword starts. */
-  position: number;
-}
-/** The keyword that starts a while loop. */
-export interface WhileToken {
-  /** Discriminant for while tokens. */
-  kind: "while";
-  /** Zero-based index where the keyword starts. */
-  position: number;
-}
-/** A lexical token. */
-export type Token =
-  | NumberToken
-  | OpToken
-  | CompoundAssignToken
-  | ParenToken
-  | BraceToken
-  | IdentifierToken
-  | LetToken
-  | MutToken
-  | EqualsToken
-  | SemicolonToken
-  | AmpersandToken
-  | BoolToken
-  | CompareToken
-  | LogicToken
-  | NotToken
-  | IfToken
-  | ElseToken | WhileToken;
 
 /**
  * Splits Tuff source into tokens, skipping whitespace.
@@ -259,6 +95,8 @@ function scanWord(source: string, start: number): Scan {
     : name === "if" ? { kind: "if", position: start }
     : name === "else" ? { kind: "else", position: start }
     : name === "while" ? { kind: "while", position: start }
+    : name === "match" ? { kind: "match", position: start }
+    : name === "case" ? { kind: "case", position: start }
     : name === "true" || name === "false" ? { kind: "bool", value: name === "true", position: start }
     : { kind: "identifier", name, position: start };
   return { token, next: i };
@@ -278,6 +116,7 @@ function twoCharToken(source: string, i: number): Scan | undefined {
   }
   if (pair === "&&" || pair === "||") return { token: { kind: "logic", op: pair, position: i }, next: i + 2 };
   if (pair === "+=") return { token: { kind: "compoundAssign", op: "+", position: i }, next: i + 2 };
+  if (pair === "=>") return { token: { kind: "arrow", position: i }, next: i + 2 };
   return undefined;
 }
 

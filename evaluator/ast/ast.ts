@@ -102,6 +102,28 @@ export interface IfExpr {
   position: number;
 }
 
+/** One case of a match: a literal to compare with, or "_" for any value, and the expression it gives. */
+export interface MatchCase {
+  /** The literal the scrutinee must equal, or "_" to match any value. */
+  pattern: Scalar | "_";
+  /** The expression the case evaluates when it matches. */
+  body: Expr;
+  /** Zero-based source index of the pattern. */
+  position: number;
+}
+
+/** A match on a scalar, which runs the body of the first case whose pattern matches. */
+export interface MatchExpr {
+  /** Discriminant for match expressions. */
+  kind: "match";
+  /** The value compared with each pattern. */
+  scrutinee: Expr;
+  /** The cases, tried in order. */
+  cases: MatchCase[];
+  /** Zero-based source index of the match keyword. */
+  position: number;
+}
+
 /** A parsed expression. The parser has checked its types, so evaluation only computes values. */
 export type Expr =
   | LiteralExpr
@@ -111,7 +133,8 @@ export type Expr =
   | ChainExpr
   | CompareExpr
   | BlockExpr
-  | IfExpr;
+  | IfExpr
+  | MatchExpr;
 
 /** A `&name` or `&mut name` value in a let declaration. */
 export interface RefExpr {

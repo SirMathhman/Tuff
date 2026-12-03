@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { Body, ChainExpr, Expr, IfExpr, Scalar, Statement } from "../ast/ast.ts";
+import type { Body, ChainExpr, Expr, IfExpr, MatchExpr, Scalar, Statement } from "../ast/ast.ts";
 import { type Env, isReference, lookup, type Scope } from "./env.ts";
 import { applyLink, booleanOf, compareScalars } from "./operators.ts";
 import { type RunState } from "./budget.ts";
@@ -91,6 +91,29 @@ function conditionalValue(expr: IfExpr, env: Env, run: RunState): Result<Scalar,
 }
 
 /**
+ * Evaluates a match: its scrutinee, then only the body of the first case whose pattern matches.
+ * @param expr The match expression.
+ * @param env The blocks being evaluated.
+ * @param run The loop budget shared by the run.
+ * @returns Ok with the chosen body's value, or Err describing the failure.
+ */
+function matchValue(expr: MatchExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+  const scrutinee = evaluateExpr(expr.scrutinee, env, run);
+  if (!scrutinee.ok) return scrutinee;
+  const chosen = expr.cases.find((c) => c.pattern === "_" || c.pattern === scrutinee.value);
+
+  if (chosen === undefined) {
+    return invalidSource(expr.position, {
+      message: "No case of the match matches the value.",
+      context: `the match at position ${expr.position}`,
+      why: "The parser requires a _ case, or both boolean cases, so every value should match; this means the AST is inconsistent.",
+      fix: "Add a case with _ to the match.",
+    });
+  }
+  return evaluateExpr(chosen.body, env, run);
+}
+
+/**
  * Evaluates one expression. A conditional evaluates only the branch that its condition selects.
  * @param expr The expression to evaluate.
  * @param env The blocks being evaluated, outermost first.
@@ -141,6 +164,8 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
 
     case "if":
       return conditionalValue(expr, env, run);
+    case "match":
+      return matchValue(expr, env, run);
   }
 }
 
