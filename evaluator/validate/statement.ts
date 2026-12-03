@@ -5,7 +5,7 @@ import { checkAssign, checkAssignThrough, referenceTarget } from "./base/assignm
 import { alreadyDeclared } from "./base/collection-errors";
 import { checkCondition } from "./base/condition";
 import { annotatedReference } from "./base/errors";
-import { parameterScopes, withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./base/scope";
+import { withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./base/scope";
 import { checkAssignPlace } from "./collection/place";
 import { checkEnumDeclaration } from "./collection/enum";
 import { checkStructDeclaration } from "./collection/struct";
@@ -142,25 +142,13 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
  * @returns Ok with the body's type, or Err describing the first failure in source order.
  */
 export function checkBody(body: Body, scopes: Scopes, check: CheckExpr): Result<ValueType, TuffError> {
-  const parameters = parameterScopes.get(body);
-  if (parameters !== undefined) return checkStatements(body, parameters, scopes, check);
-  return withScope(scopes, (scope) => checkStatements(body, scope, scopes, check));
-}
-
-/**
- * Checks the statements of a body in a given block, then its final expression.
- * @param body The body.
- * @param scope The block that receives the body's declarations, which is the last of scopes.
- * @param scopes The enclosing blocks, outermost first, ending with scope.
- * @param check Checks expressions, including the final expression.
- * @returns Ok with the body's type, or Err describing the first failure in source order.
- */
-function checkStatements(body: Body, scope: StaticScope, scopes: Scopes, check: CheckExpr): Result<ValueType, TuffError> {
-  for (const statement of body.statements) {
-    const done = checkStatement(statement, scope, scopes, check);
-    if (!done.ok) return done;
-  }
-  return check(body.result, scopes);
+  return withScope(scopes, (scope) => {
+    for (const statement of body.statements) {
+      const done = checkStatement(statement, scope, scopes, check);
+      if (!done.ok) return done;
+    }
+    return check(body.result, scopes);
+  });
 }
 
 /** A checked module: its block of names, and the type of its final expression. */

@@ -1,6 +1,5 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
-import { visibleScopes } from "../../ast/atoms";
 import type { CallArg, CallExpr, Expr, LetStatement, StructLiteralExpr } from "../../ast/ast";
 import { referenceTarget } from "../base/assignment";
 import { duplicateField, missingFields, undeclaredName, unknownField } from "../base/collection-errors";
@@ -35,6 +34,7 @@ import { unknownType } from "../types/errors";
 import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { inferredArray } from "./array";
 import { placeType } from "./place";
+import { thisScopes } from "../base/this-scope";
 
 /**
  * Checks the value of a declaration or a struct field that is not annotated by a scalar: an array literal takes its inferred type,
@@ -52,7 +52,7 @@ export function checkValue(expr: Expr, scopes: Scopes, check: CheckExpr): Result
   if (expr.kind === "call") return callType(expr, scopes, check);
 
   if (expr.kind === "name") {
-    const binding = lookupStatic(visibleScopes(scopes, expr.scope), expr.name);
+    const binding = lookupStatic(thisScopes(scopes, expr.scope), expr.name);
     if (binding?.kind === "scalar" && typeof binding.type === "object") return { ok: true, value: binding.type };
   }
   return check(expr, scopes);

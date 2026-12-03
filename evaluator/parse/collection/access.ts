@@ -101,7 +101,7 @@ export function startsModulePath(tokens: Token[], index: number): boolean {
 }
 
 /**
- * Parses `this.name` and the accessors that follow it. The name is read from the innermost block only.
+ * Parses `this.name` and the accessors that follow it. The name is read from the blocks in scope, but not from an imported module.
  * @param cursor The read position, at the this keyword.
  * @param token The this keyword's token.
  * @param parseExpression Parses each index.
@@ -120,7 +120,7 @@ export function localChain(cursor: Cursor, token: ThisToken, parseExpression: Pa
     });
   }
   cursor.index += 3;
-  const base: NameExpr = { kind: "name", name: nameToken.name, position: nameToken.position, scope: "innermost" };
+  const base: NameExpr = { kind: "name", name: nameToken.name, position: nameToken.position, scope: "this" };
   return chainFrom(cursor, base, parseExpression);
 }
 

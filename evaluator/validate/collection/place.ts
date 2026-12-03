@@ -1,6 +1,5 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
-import { visibleScopes } from "../../ast/atoms";
 import type { AssignPlaceStatement, Expr, FieldExpr, IndexExpr, NameExpr } from "../../ast/ast";
 import { notStorable, storable } from "../base/assignment";
 import { aggregateAssignment, fieldOfNonStruct, immutableField, immutableName, referenceAsPlace, undeclaredName, unknownField } from "../base/collection-errors";
@@ -10,6 +9,7 @@ import {
 import { moduleAssignment, moduleAsValue, unknownExport } from "../base/module-errors";
 import { isArrayType, isStructType, lookupModule, lookupStatic, type CheckExpr, type ModuleBinding, type Scopes, type Type, type ValueType } from "../base/scope";
 import { checkIndex } from "./array";
+import { thisScopes } from "../base/this-scope";
 
 /**
  * Describes a place as written, for messages: a name, or a name with its fields and elements, such as pt.arr[...].
@@ -30,7 +30,7 @@ export function describePlace(expr: Expr): string {
  * @returns Ok with the type, or Err if the name is undeclared or holds a reference.
  */
 function namePlace(expr: NameExpr, outer: Scopes): Result<Type, TuffError> {
-  const scopes = visibleScopes(outer, expr.scope);
+  const scopes = thisScopes(outer, expr.scope);
   if (lookupModule(scopes, expr.name) !== undefined) return moduleAsValue(expr.name, expr.position);
   const binding = lookupStatic(scopes, expr.name);
   if (binding === undefined) return undeclaredName(expr.name, expr.position);
@@ -45,7 +45,7 @@ function namePlace(expr: NameExpr, outer: Scopes): Result<Type, TuffError> {
  * @returns The module, or undefined if the base is not a name bound to a module.
  */
 function moduleOf(expr: FieldExpr, scopes: Scopes): ModuleBinding | undefined {
-  return expr.base.kind === "name" ? lookupModule(visibleScopes(scopes, expr.base.scope), expr.base.name) : undefined;
+  return expr.base.kind === "name" ? lookupModule(thisScopes(scopes, expr.base.scope), expr.base.name) : undefined;
 }
 
 /**

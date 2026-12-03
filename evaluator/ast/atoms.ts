@@ -69,8 +69,8 @@ export interface LiteralExpr {
   position: number;
 }
 
-/** Which blocks a name read searches: every enclosing block, or only the innermost, as for this.name. */
-export type NameScope = "visible" | "innermost";
+/** How a name read is written: a plain name, or this.name, which reads a name in scope but not an imported module. */
+export type NameScope = "visible" | "this";
 
 /** A read of a name, which holds a scalar, an array or a struct. */
 export interface NameExpr {
@@ -80,18 +80,8 @@ export interface NameExpr {
   name: string;
   /** Zero-based source index of the name. */
   position: number;
-  /** Whether the read searches every enclosing block, or only the innermost one. */
+  /** How the read is written, which decides whether an imported module may be read. */
   scope: NameScope;
-}
-
-/**
- * Narrows the blocks a name read searches: a read with scope "innermost" sees only the last block.
- * @param scopes The enclosing blocks, outermost first.
- * @param scope Which blocks the read searches.
- * @returns The blocks to search.
- */
-export function visibleScopes<S>(scopes: S[], scope: NameScope): S[] {
-  return scope === "innermost" ? scopes.slice(-1) : scopes;
 }
 
 /** A read of the scalar that a reference points at, `*name`. */

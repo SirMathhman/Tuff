@@ -1,7 +1,7 @@
 import type { Result } from "../../../core/result";
 import type { TuffError } from "../../../core/tuff-error";
 import type { DeclaredType } from "../../ast/annotation";
-import type { Body, Expr } from "../../ast/ast";
+import type { Expr } from "../../ast/ast";
 import type { NumType } from "../../ast/numeric";
 
 /** The type of a scalar value: a boolean, or a number type. */
@@ -193,12 +193,6 @@ export type Scopes = StaticScope[];
 
 /** Checks an expression in its scopes and returns the value type it produces. */
 export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffError>;
-
-/**
- * The block of a function body that shares the function's parameters, so that the body sees them as its innermost names. A body found
- * here declares its lets in that block, rather than in a new block of its own.
- */
-export const parameterScopes = new WeakMap<Body, StaticScope>();
 
 /**
  * Finds the value binding for a name, searching from the innermost block outward. A struct, enum or function declared under the name is
