@@ -1,6 +1,6 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
-import type { Expr, FieldDeclaration, FunctionDeclaration, Operand } from "../../ast/ast";
+import type { EnumDeclaration, Expr, FieldDeclaration, FunctionDeclaration, Operand, StructDeclaration } from "../../ast/ast";
 
 /** A reference to another binding, created by `&name` or `&mut name`. */
 export interface Reference {
@@ -32,6 +32,8 @@ export interface StructValue {
   functions?: Map<string, FunctionValue>;
   /** For a record returned by a call, the declaration of the function that returned it. A type test with a function name compares it. */
   origin?: FunctionDeclaration;
+  /** For a declared struct, its declaration, which identifies the struct type. Absent for a record of a block. */
+  declaration?: StructDeclaration;
 }
 
 /** A struct declared in a block. Its name is bound to it so that literals can give their fields their declared types. */
@@ -42,6 +44,18 @@ export interface Definition {
   name: string;
   /** The fields as declared, with their types. */
   fields: FieldDeclaration[];
+  /** The declaration itself, which identifies the struct type. */
+  declaration: StructDeclaration;
+  /** The blocks enclosing the declaration, outermost first. A field's type name is resolved in them. */
+  scope: Env;
+}
+
+/** An enum declared in a block, bound so that a variant can name the declaration it belongs to. */
+export interface Enumeration {
+  /** Discriminant for enum declarations. */
+  kind: "enumeration";
+  /** The declaration itself, which identifies the enum type. */
+  declaration: EnumDeclaration;
 }
 
 /** A function declared in a block, with the blocks it was declared in. Those blocks are shared, so it sees their current values. */
@@ -63,7 +77,7 @@ export interface ModuleValue {
 }
 
 /** What a binding holds: a scalar, an array, a struct, a reference, a struct declaration, a function or a module. */
-export type Value = Operand | ArrayValue | StructValue | Reference | Definition | FunctionValue | ModuleValue;
+export type Value = Operand | ArrayValue | StructValue | Reference | Definition | Enumeration | FunctionValue | ModuleValue;
 
 /** A value bound by a let declaration, at evaluation time. */
 export interface Binding {
@@ -111,6 +125,15 @@ export function isStruct(value: Value): value is StructValue {
  */
 export function isDefinition(value: Value): value is Definition {
   return typeof value === "object" && "kind" in value && value.kind === "definition";
+}
+
+/**
+ * Reports whether a held value is an enum declaration.
+ * @param value The value to check.
+ * @returns True if the value is an enum declaration.
+ */
+export function isEnumeration(value: Value): value is Enumeration {
+  return typeof value === "object" && "kind" in value && value.kind === "enumeration";
 }
 
 /**

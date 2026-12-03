@@ -1,13 +1,13 @@
-import { type Result } from "../../core/result.ts";
-import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import { declaredOf } from "../ast/annotation.ts";
-import type { IsExpr, Operand } from "../ast/ast.ts";
-import { isNum, RECORD_NAME } from "../ast/atoms.ts";
-import { fits } from "../ast/numeric.ts";
-import { type RunState } from "./budget.ts";
-import { storedValue, type Evaluators } from "./function.ts";
-import { matchesShape } from "./record-shape.ts";
-import { isDefinition, isFunction, isScalarValue, isStruct, lookup, type Env, type StructValue } from "./runtime/env.ts";
+import { type Result } from "../../../core/result";
+import { internalError, type TuffError } from "../../../core/tuff-error";
+import { declaredOf } from "../../ast/annotation";
+import type { IsExpr, Operand } from "../../ast/ast";
+import { isNum, RECORD_NAME } from "../../ast/atoms";
+import { fits } from "../../ast/numeric";
+import { type RunState } from "../budget";
+import { storedValue, type Evaluators } from "../function";
+import { matchesShape } from "./record-shape";
+import { isDefinition, isFunction, isScalarValue, isStruct, lookup, type Env, type StructValue } from "../runtime/env";
 
 /**
  * Evaluates a type test. A number is true when it lies within the range of the number type named, and a boolean is true when
@@ -72,6 +72,6 @@ function recordIs(expr: IsExpr, record: StructValue, env: Env): Result<Operand, 
     });
   }
   if (isFunction(binding.value)) return { ok: true, value: record.origin === binding.value.declaration };
-  if (isDefinition(binding.value)) return { ok: true, value: matchesShape(record, binding.value.fields) };
+  if (isDefinition(binding.value)) return { ok: true, value: matchesShape(record, binding.value) };
   return { ok: true, value: false };
 }

@@ -85,7 +85,7 @@ export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: 
     if (!value.ok) return value;
     fields.set(init.name, value.value);
   }
-  return { ok: true, value: { kind: "struct", name: expr.name, fields } };
+  return { ok: true, value: { kind: "struct", name: expr.name, fields, declaration: definition.value.declaration } };
 }
 
 /**

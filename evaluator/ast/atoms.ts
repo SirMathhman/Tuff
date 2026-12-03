@@ -9,6 +9,8 @@ export interface VariantValue {
   enum: string;
   /** The name of the variant. */
   variant: string;
+  /** The declaration of the enum the variant was named in, set when the variant is evaluated. Two variants share an enum type only when they share it. */
+  declaration?: EnumDeclaration;
 }
 
 /** A plain value: a number, which carries its type, a boolean, or a variant of an enum. */

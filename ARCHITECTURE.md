@@ -48,7 +48,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Logic**: `&&`, `||` and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so either side's error is reported.
 - **Arithmetic**: `+ - * /` require numbers with a common type, and the result has it. Division truncates toward zero. A literal `0` divisor is rejected before evaluation; any other zero divisor is a run-time error.
 - **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both must be numbers. It is the only compound operator so far.
-- **Type test**: `value is Name` is a boolean at the comparison level, and it does not chain. The operand is a number, a boolean, or a bare `this` record. Name is a number type, Bool, a function or a struct. A number fits Name's range, and a record matches a function that returned it or a struct with the same field names and types. Any other pairing is false.
+- **Type test**: `value is Name` is a boolean at the comparison level, and it does not chain. The operand is a number, a boolean, or a bare `this` record. Name is a number type, Bool, a function or a struct. A number fits Name's range, and a record matches a function that returned it, or a struct with the same field names and types, where each enum or struct field type is the declaration the struct names. Any other pairing is false.
 
 ### Matches
 
@@ -170,9 +170,9 @@ The layers form one acyclic dependency direction, bottom up:
 - `evaluator/ast/`: node types, declared types in `annotation.ts`, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
 - `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
-- `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `operations.ts` holds the operator and conditional expressions; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
+- `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `type/` holds type tests and record shape matching; `operations.ts` holds the operator and conditional expressions; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
 - `modules/`: loads an entry and the modules it reads, once each, in dependency order, and rejects cycles. Imports `evaluator/`, `lexer/` and `core/`.
-- `interpreter.ts`: composes the phases and exposes `interpretTuff` and `interpretTuffModules`. A future `cli/` maps results to exit codes.
+- `interpreter.ts`: composes the phases and exposes `interpretTuff` and `interpretTuffModules`.
 
 Lookahead lives in `evaluator/parse/lookahead/shape.ts`. Recursion across files passes functions in: parsers take the expression parser, validators take the checker, and evaluators take `Steps` and `Evaluators`.
 

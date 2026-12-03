@@ -119,7 +119,7 @@ export function exportRead(expr: FieldExpr, module: ModuleValue): Result<Operand
 export function copyOf(value: Value): Value {
   if (isStruct(value)) {
     const fields = new Map<string, Value>([...value.fields].map(([name, field]): [string, Value] => [name, copyOf(field)]));
-    return { kind: "struct", name: value.name, fields, functions: value.functions, origin: value.origin };
+    return { kind: "struct", name: value.name, fields, functions: value.functions, origin: value.origin, declaration: value.declaration };
   }
   if (isArray(value)) return { kind: "array", elements: [...value.elements] };
   return value;

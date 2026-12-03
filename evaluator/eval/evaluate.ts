@@ -8,7 +8,7 @@ import { arrayAsScalar, elementRead } from "./collection/array";
 import { assignPlace, fieldRead } from "./collection/place";
 import { aggregateDeclaration } from "./collection/struct";
 import { executeBlock, executeIf, executeWhile, storeBody, type Steps } from "./control.ts";
-import { isValue } from "./is.ts";
+import { isValue } from "./type/is";
 import { exitCodeOf, variantOf } from "./enum.ts";
 import { callScalar, storedValue, type Evaluators } from "./function.ts";
 import { isReference, lookup, type Env, type Evaluate, type Scope } from "./runtime/env";
@@ -35,7 +35,7 @@ export function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operan
     case "field":
       return fieldRead(expr, env);
     case "variant":
-      return { ok: true, value: variantOf(expr) };
+      return { ok: true, value: variantOf(expr, env) };
     case "structLiteral":
       return structAsScalar(expr.position, "The struct literal");
     case "call":
@@ -105,10 +105,15 @@ export function execute(statement: Statement, env: Env, scope: Scope, run: RunSt
   if (statement.kind === "assignPlace") return assignPlace(statement, env, evaluatorOf(env, run));
 
   if (statement.kind === "struct") {
-    scope.set(statement.name, { value: { kind: "definition", name: statement.name, fields: statement.fields } });
+    scope.set(statement.name, { value: { kind: "definition", name: statement.name, fields: statement.fields, declaration: statement, scope: [...env] } });
     return { ok: true, value: null };
   }
-  if (statement.kind === "enum" || statement.kind === "typeAlias") return { ok: true, value: null };
+
+  if (statement.kind === "enum") {
+    scope.set(statement.name, { value: { kind: "enumeration", declaration: statement } });
+    return { ok: true, value: null };
+  }
+  if (statement.kind === "typeAlias") return { ok: true, value: null };
 
   if (statement.kind === "let") return declare(statement, env, scope, run);
 

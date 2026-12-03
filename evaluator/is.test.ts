@@ -70,3 +70,7 @@ test("is rejects an array as its operand", () => {
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.kind).toBe("invalid-source");
 });
+
+test("a record's enum field matches a struct's field only when both name the same enum declaration", () => {
+  expect(interpretTuff("enum Color { Red, Blue } struct Pair { c : Color } fn make() => { enum Color { Red, Blue } let c : Color = Color::Red; this }; make() is Pair")).toEqual({ ok: true, value: 0 });
+});
