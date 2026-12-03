@@ -140,6 +140,13 @@ export interface ElseToken {
   /** Zero-based index where the keyword starts. */
   position: number;
 }
+/** The keyword that starts a while loop. */
+export interface WhileToken {
+  /** Discriminant for while tokens. */
+  kind: "while";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
 /** A lexical token. */
 export type Token =
   | NumberToken
@@ -158,7 +165,7 @@ export type Token =
   | LogicToken
   | NotToken
   | IfToken
-  | ElseToken;
+  | ElseToken | WhileToken;
 
 /**
  * Splits Tuff source into tokens, skipping whitespace.
@@ -247,11 +254,11 @@ function scanWord(source: string, start: number): Scan {
   let i = start;
   while (i < source.length && /[A-Za-z0-9_]/.test(source[i] ?? "")) i++;
   const name = source.slice(start, i);
-  const token: Token =
-    name === "let" ? { kind: "let", position: start }
+  const token: Token = name === "let" ? { kind: "let", position: start }
     : name === "mut" ? { kind: "mut", position: start }
     : name === "if" ? { kind: "if", position: start }
     : name === "else" ? { kind: "else", position: start }
+    : name === "while" ? { kind: "while", position: start }
     : name === "true" || name === "false" ? { kind: "bool", value: name === "true", position: start }
     : { kind: "identifier", name, position: start };
   return { token, next: i };

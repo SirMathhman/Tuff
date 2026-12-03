@@ -1,25 +1,26 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { IfToken } from "../../lexer/tokenize.ts";
+import type { IfToken, WhileToken } from "../../lexer/tokenize.ts";
+import type { BlockStatement, Statement } from "../ast/ast.ts";
 import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression, type Typed } from "./cursor.ts";
 import { nestingError } from "./errors.ts";
 
 /**
- * Parses the parenthesized condition of an `if`, and checks that it is a boolean.
- * @param cursor The read position, just past the `if` keyword.
- * @param token The `if` keyword token.
+ * Parses the parenthesized condition of an `if` or `while`, and checks that it is a boolean.
+ * @param cursor The read position, just past the keyword.
+ * @param token The `if` or `while` keyword token.
  * @param parseExpression Parses the condition.
  * @returns Ok with the typed condition, or Err describing the failure.
  */
-export function condition(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
+export function condition(cursor: Cursor, token: IfToken | WhileToken, parseExpression: ParseExpression): Result<Typed, TuffError> {
   const open = cursor.tokens[cursor.index];
 
   if (open?.kind !== "paren" || open.paren !== "(") {
     return invalidSource(open?.position ?? cursor.sourceLength, {
-      message: 'Expected "(" after "if".',
+      message: `Expected "(" after "${token.kind}".`,
       context: `${describeFound(open)} where the condition should open`,
-      why: "The condition of an if must be written in parentheses so it is separated from the branches.",
-      fix: "Write the condition in parentheses, such as if (x < 2) 1 else 2.",
+      why: `The condition of ${token.kind} must be written in parentheses so it is separated from the rest.`,
+      fix: `Write the condition in parentheses, such as ${token.kind} (x < 2).`,
     });
   }
   cursor.index++;
@@ -30,20 +31,20 @@ export function condition(cursor: Cursor, token: IfToken, parseExpression: Parse
 
   if (!isCloser(close, ")")) {
     return invalidSource(close?.position ?? cursor.sourceLength, {
-      message: 'Expected ")" to close the condition of "if".',
+      message: `Expected ")" to close the condition of "${token.kind}".`,
       context: `${describeFound(close)} where the condition should end`,
-      why: "The parentheses around the condition must be closed before the first branch begins.",
-      fix: 'Add ")" after the condition, such as if (x < 2) 1 else 2.',
+      why: "The parentheses around the condition must be closed before the next part begins.",
+      fix: `Add ")" after the condition, such as ${token.kind} (x < 2).`,
     });
   }
   cursor.index++;
 
   if (parsed.value.type !== "boolean") {
     return invalidSource(token.position, {
-      message: 'The condition of "if" must be a boolean, but it is a number.',
-      context: `the "if" at position ${token.position}`,
-      why: "A conditional chooses a branch only by a boolean, and a number does not convert to one.",
-      fix: "Compare the number to get a boolean, such as if (x != 0) ... else ....",
+      message: `The condition of "${token.kind}" must be a boolean, but it is a number.`,
+      context: `the "${token.kind}" at position ${token.position}`,
+      why: "A condition chooses a path only by a boolean, and a number does not convert to one.",
+      fix: `Compare the number to get a boolean, such as ${token.kind} (x != 0).`,
     });
   }
   return parsed;
@@ -137,4 +138,37 @@ export function ifOperand(cursor: Cursor, token: IfToken, parseExpression: Parse
   const result = conditional(cursor, token, parseExpression);
   cursor.depth--;
   return result;
+}
+
+/**
+ * Parses a while loop: a parenthesized boolean condition, then a block of statements that runs while it holds.
+ * @param cursor The read position, at the `while` keyword.
+ * @param token The `while` keyword token.
+ * @param parseExpression Parses the condition.
+ * @param parseBlock Parses the body block, which must start at an opening brace.
+ * @returns Ok with the while statement, or Err describing the failure.
+ */
+export function whileStatement(
+  cursor: Cursor,
+  token: WhileToken,
+  parseExpression: ParseExpression,
+  parseBlock: (cursor: Cursor) => Result<BlockStatement, TuffError>,
+): Result<Statement, TuffError> {
+  cursor.index++;
+  const test = condition(cursor, token, parseExpression);
+  if (!test.ok) return test;
+
+  const open = cursor.tokens[cursor.index];
+
+  if (open?.kind !== "brace" || open.brace !== "{") {
+    return invalidSource(open?.position ?? cursor.sourceLength, {
+      message: 'Expected "{" to start the body of "while".',
+      context: `${describeFound(open)} where the loop body should open`,
+      why: "The body of a while is a block of statements that runs on each iteration.",
+      fix: "Write the body in braces after the condition, such as while (x < 2) { x += 1; }.",
+    });
+  }
+  const body = parseBlock(cursor);
+  if (!body.ok) return body;
+  return { ok: true, value: { kind: "while", condition: test.value.expr, body: body.value, position: token.position } };
 }

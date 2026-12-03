@@ -115,6 +115,8 @@ export function describeFound(token: Token | undefined): string {
       return 'the keyword "if"';
     case "else":
       return 'the keyword "else"';
+    case "while":
+      return 'the keyword "while"';
     case "bool":
       return `the keyword "${token.value}"`;
     case "equals":

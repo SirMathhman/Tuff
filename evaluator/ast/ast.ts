@@ -185,8 +185,20 @@ export interface IfStatement {
   position: number;
 }
 
+/** A while loop. It runs its body while the condition holds and produces no value. */
+export interface WhileStatement {
+  /** Discriminant for while statements. */
+  kind: "while";
+  /** The boolean condition, checked before each run of the body. */
+  condition: Expr;
+  /** The block run on each iteration. */
+  body: BlockStatement;
+  /** Zero-based source index of the while keyword. */
+  position: number;
+}
+
 /** One statement of a body. */
-export type Statement = LetStatement | AssignStatement | AssignThroughStatement | BlockStatement | IfStatement;
+export type Statement = LetStatement | AssignStatement | AssignThroughStatement | BlockStatement | IfStatement | WhileStatement;
 
 /** Statements followed by the final expression that gives the body its value. */
 export interface Body {

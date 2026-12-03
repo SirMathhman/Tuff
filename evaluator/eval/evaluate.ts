@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, Body, ChainExpr, Expr, IfExpr, IfStatement, Scalar, Statement } from "../ast/ast.ts";
+import type { BlockStatement, Body, ChainExpr, Expr, IfExpr, IfStatement, Scalar, Statement, WhileStatement } from "../ast/ast.ts";
 import { type Env, isReference, lookup, type Scope } from "./env.ts";
 import { applyLink, booleanOf, compareScalars } from "./operators.ts";
 
@@ -171,6 +171,43 @@ function executeIf(statement: IfStatement, env: Env): Result<null, TuffError> {
   return executeBlock(selected.value ? statement.then : statement.otherwise, env);
 }
 
+/** The most iterations one while loop may run, so a loop that never ends returns an error instead of hanging. */
+const MAX_ITERATIONS = 1_000_000;
+
+/**
+ * Reports a while loop that is still running after its iteration budget.
+ * @param position Zero-based source index of the while keyword.
+ * @returns A failed Result describing the exhausted budget.
+ */
+function budgetExhausted(position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `The while loop runs more than ${MAX_ITERATIONS} iterations.`,
+    context: `the "while" at position ${position}`,
+    why: "A loop whose condition never becomes false would never end, so each loop has an iteration budget.",
+    fix: "Make the condition false sooner by changing a value the body assigns.",
+  });
+}
+
+/**
+ * Runs a while loop: its condition, then its body, until the condition is false or the budget is spent.
+ * @param statement The while statement.
+ * @param env The blocks being evaluated, outermost first.
+ * @returns Ok when the loop ends, or Err describing the failure.
+ */
+function executeWhile(statement: WhileStatement, env: Env): Result<null, TuffError> {
+  for (let i = 0; i < MAX_ITERATIONS; i++) {
+    const test = evaluateExpr(statement.condition, env);
+    if (!test.ok) return test;
+    const holds = booleanOf(test.value, statement.position, "while");
+    if (!holds.ok) return holds;
+    if (!holds.value) return { ok: true, value: null };
+
+    const ran = executeBlock(statement.body, env);
+    if (!ran.ok) return ran;
+  }
+  return budgetExhausted(statement.position);
+}
+
 /**
  * Runs one statement in the innermost block.
  * @param statement The statement to run.
@@ -181,6 +218,7 @@ function executeIf(statement: IfStatement, env: Env): Result<null, TuffError> {
 function execute(statement: Statement, env: Env, scope: Scope): Result<null, TuffError> {
   if (statement.kind === "block") return executeBlock(statement, env);
   if (statement.kind === "if") return executeIf(statement, env);
+  if (statement.kind === "while") return executeWhile(statement, env);
 
   if (statement.kind === "let") {
     if (statement.value.kind === "ref") {

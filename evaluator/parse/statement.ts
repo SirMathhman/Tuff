@@ -11,7 +11,7 @@ import {
   type StaticScope,
   type Typed,
 } from "./cursor.ts";
-import { condition, expectElse } from "./conditional.ts";
+import { condition, expectElse, whileStatement } from "./conditional.ts";
 import { reference, type ParsedReference } from "./reference.ts";
 import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
 import { nestingError } from "./errors.ts";
@@ -168,6 +168,7 @@ export function startsStatement(cursor: Cursor): boolean {
   }
   if (token?.kind === "brace" && token.brace === "{") return startsBlockStatement(cursor);
   if (token?.kind === "if") return ifShape(cursor.tokens, cursor.index) !== "expression";
+  if (token?.kind === "while") return true;
   return false;
 }
 
@@ -184,6 +185,7 @@ export function statement(cursor: Cursor, scope: StaticScope, parseExpression: P
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
   if (token?.kind === "if") return ifStatement(cursor, token, parseExpression);
+  if (token?.kind === "while") return whileStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));
   return declaration(cursor, scope, parseExpression);
 }
 
