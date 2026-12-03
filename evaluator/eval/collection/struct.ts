@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type TypeAnnotation } from "../../ast/annotation";
-import type { Expr, FieldDeclaration, LetStatement, StructLiteralExpr } from "../../ast/ast";
+import type { Expr, FieldDeclaration, StructLiteralExpr } from "../../ast/ast";
 import { isArray, isDefinition, isStruct, lookup, type Definition, type Env, type Evaluate, type StructValue, type Value } from "../env";
 import { annotatedValue } from "../operators";
 import { copyOf, defect, heldValue } from "./aggregate";
@@ -86,22 +86,23 @@ export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: 
 }
 
 /**
- * Evaluates the value of a let declaration that is an aggregate: an array or struct literal, or a copy of an array or struct that a
- * name or field holds. A scalar value gives undefined, so the caller evaluates it as a scalar.
- * @param statement The let statement.
- * @param value The declared value, which is not a reference.
+ * Evaluates a value that is an aggregate: an array or struct literal, or a copy of an array or struct that a name or field holds.
+ * A scalar value gives undefined, so the caller evaluates it as a scalar.
+ * @param value The value, which is not a reference or a call.
+ * @param annotation The annotation of the declaration or parameter that stores it, if any.
+ * @param position Zero-based source index of the declaration or argument.
  * @param env The blocks being evaluated.
  * @param evaluate Evaluates the elements and fields of a literal.
  * @returns Ok with the aggregate, or undefined for a scalar, or Err describing the failure.
  */
-export function aggregateDeclaration(statement: LetStatement, value: Expr, env: Env, evaluate: Evaluate): Result<Value | undefined, TuffError> {
+export function aggregateDeclaration(value: Expr, annotation: TypeAnnotation | undefined, position: number, env: Env, evaluate: Evaluate): Result<Value | undefined, TuffError> {
   if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate);
-  if (value.kind === "array") return arrayValueOf(value, statement.annotation, statement.position, env, evaluate);
+  if (value.kind === "array") return arrayValueOf(value, annotation, position, env, evaluate);
   if (value.kind !== "name" && value.kind !== "field") return { ok: true, value: undefined };
 
-  const held = heldValue(value, statement.position, env);
+  const held = heldValue(value, position, env);
   if (!held.ok) return held;
-  if (isArray(held.value)) return arrayValueOf(value, statement.annotation, statement.position, env, evaluate);
+  if (isArray(held.value)) return arrayValueOf(value, annotation, position, env, evaluate);
   if (isStruct(held.value)) return { ok: true, value: copyOf(held.value) };
   return { ok: true, value: undefined };
 }

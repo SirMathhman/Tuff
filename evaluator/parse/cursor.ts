@@ -48,6 +48,7 @@ export function describeFound(token: Token | undefined): string {
     case "while":
     case "match":
     case "struct":
+    case "fn":
     case "case":
       return `the keyword "${token.kind}"`;
     case "number":

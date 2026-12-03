@@ -11,6 +11,8 @@ export interface TypeAnnotation {
   position: number;
   /** For an array type such as [I32; 3], the number of elements. Absent for a single value. */
   length?: number;
+  /** For a reference type such as &I32 or &mut I32, whether it may be assigned through. Absent for a value type. */
+  reference?: "shared" | "mutable";
 }
 
 /**

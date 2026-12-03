@@ -1,9 +1,9 @@
 import type { CompareOp } from "../../lexer/tokens.ts";
 import type { TypeAnnotation } from "./annotation.ts";
-import type { DerefExpr, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration } from "./atoms.ts";
+import type { DerefExpr, FunctionParam, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration } from "./atoms.ts";
 
 export type { CompareOp };
-export type { DerefExpr, FieldDeclaration, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration } from "./atoms.ts";
+export type { DerefExpr, FieldDeclaration, FunctionParam, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration } from "./atoms.ts";
 
 /** An array literal, `[a, b, c]`, whose elements are expressions of one type. */
 export interface ArrayExpr {
@@ -58,6 +58,21 @@ export interface StructLiteralExpr {
   /** The fields given, in the order written. */
   fields: FieldInit[];
   /** Zero-based source index of the struct's name. */
+  position: number;
+}
+
+/** An argument of a call: a value, or a reference for a parameter that takes one. */
+export type CallArg = Expr | RefExpr;
+
+/** A call of a declared function, `name(arg, ...)`, which gives the function's result. */
+export interface CallExpr {
+  /** Discriminant for calls. */
+  kind: "call";
+  /** The function's name. */
+  name: string;
+  /** The arguments, in the order of the parameters. */
+  args: CallArg[];
+  /** Zero-based source index of the function's name. */
   position: number;
 }
 
@@ -179,7 +194,8 @@ export type Expr =
   | ArrayExpr
   | IndexExpr
   | FieldExpr
-  | StructLiteralExpr;
+  | StructLiteralExpr
+  | CallExpr;
 
 /** A let declaration binding a name to a value or a reference. */
 export interface LetStatement {
@@ -237,6 +253,22 @@ export interface AssignPlaceStatement {
   position: number;
 }
 
+/** A function declaration, `fn name(params) : Type => body;`, which binds the name to the function in its block. */
+export interface FunctionDeclaration {
+  /** Discriminant for function declarations. */
+  kind: "fn";
+  /** The function's name. */
+  name: string;
+  /** The parameters, in order. */
+  params: FunctionParam[];
+  /** The type the body must give, which may be a reference type. */
+  returnType: TypeAnnotation;
+  /** The expression the function gives. It may name the parameters and any name visible where the function is declared. */
+  body: Expr;
+  /** Zero-based source index of the fn keyword. */
+  position: number;
+}
+
 /** A braced block used as a statement. It runs its statements in its own scope and produces no value. */
 export interface BlockStatement {
   /** Discriminant for block statements. */
@@ -280,6 +312,7 @@ export type Statement =
   | AssignThroughStatement
   | AssignPlaceStatement
   | StructDeclaration
+  | FunctionDeclaration
   | BlockStatement
   | IfStatement
   | WhileStatement;

@@ -1,6 +1,7 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type {
+    CallExpr,
     DerefExpr,
     Expr,
     FieldExpr,
@@ -12,7 +13,7 @@ import type {
 import { fits, rangeOf } from "../ast/numeric.ts";
 import { aggregateAsValue, scalarType, undeclaredName } from "./collection/errors.ts";
 import { placeType } from "./collection/place";
-import { structLiteralType } from "./collection/value";
+import { callType, structLiteralType } from "./collection/value";
 import { arrayAsValue, literalOutOfRange } from "./errors.ts";
 import { checkMatch } from "./match.ts";
 import { kindOf, lookupDefinition, lookupStatic, type Scopes, type ValueType } from "./scope.ts";
@@ -122,6 +123,18 @@ function structLiteralAsValue(expr: StructLiteralExpr, scopes: Scopes): Result<V
 }
 
 /**
+ * Finds the scalar type of a call, which must not give an array or a struct.
+ * @param expr The call.
+ * @param scopes The enclosing blocks.
+ * @returns Ok with the scalar type, or Err if the call gives an array, a struct or a reference.
+ */
+function callAsScalar(expr: CallExpr, scopes: Scopes): Result<ValueType, TuffError> {
+  const type = callType(expr, scopes, checkExpr);
+  if (!type.ok) return type;
+  return scalarType(type.value, expr.position);
+}
+
+/**
  * Checks an expression in its scopes and returns the type it produces. Every branch is checked, even one that never runs.
  * @param expr The expression.
  * @param scopes The enclosing blocks, outermost first.
@@ -156,6 +169,8 @@ export function checkExpr(expr: Expr, scopes: Scopes): Result<ValueType, TuffErr
       return scalarPlace(expr, scopes);
     case "structLiteral":
       return structLiteralAsValue(expr, scopes);
+    case "call":
+      return callAsScalar(expr, scopes);
   }
 }
 

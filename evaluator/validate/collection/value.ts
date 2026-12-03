@@ -1,22 +1,38 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
-import type { Expr, LetStatement, StructLiteralExpr } from "../../ast/ast";
+import type { CallArg, CallExpr, Expr, LetStatement, StructLiteralExpr } from "../../ast/ast";
 import { annotationMismatch, arrayLengthMismatch, emptyArray } from "../errors";
 import {
     isArrayType,
     isStructType,
     lookupDefinition,
+    lookupFunction,
     lookupStatic,
+    sameType,
     type ArrayType,
     type CheckExpr,
     type Scopes,
+    type SignatureType,
+    type StaticBinding,
     type StructType,
     type Type,
 } from "../scope";
+import { referenceTarget } from "../assignment";
+import {
+    arityMismatch,
+    notAFunction,
+    referenceAnnotationOnValue,
+    referenceArgumentMissing,
+    referenceResultAsValue,
+    referenceToReference,
+    referenceTypeMismatch,
+    sharedArgumentForMutable,
+    valueArgumentReference,
+} from "../function-errors";
 import { unknownType } from "../types/errors";
 import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { inferredArray } from "./array";
-import { duplicateField, missingFields, unknownField } from "./errors";
+import { duplicateField, missingFields, undeclaredName, unknownField } from "./errors";
 import { placeType } from "./place";
 
 /**
@@ -32,6 +48,7 @@ export function checkValue(expr: Expr, scopes: Scopes, check: CheckExpr): Result
   if (expr.kind === "array") return inferredArray(expr, scopes, check);
   if (expr.kind === "structLiteral") return structLiteralType(expr, scopes, check);
   if (expr.kind === "field") return placeType(expr, scopes, check);
+  if (expr.kind === "call") return callType(expr, scopes, check);
 
   if (expr.kind === "name") {
     const binding = lookupStatic(scopes, expr.name);
@@ -152,8 +169,104 @@ export function structLiteralType(expr: StructLiteralExpr, scopes: Scopes, check
 export function declaredType(statement: LetStatement, value: Expr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
   const annotation = statement.annotation;
   if (annotation === undefined) return checkValue(value, scopes, check);
+  if (annotation.reference !== undefined) return referenceAnnotationOnValue(statement.name, annotation.position);
 
   const annotated = resolveAnnotation(annotation, scopes);
   if (!annotated.ok) return annotated;
   return fitValue(statement.name, statement.position, annotated.value, value, scopes, check);
+}
+
+/** The result of checking a call: its type and, for a reference result, the binding that the reference points at. */
+export interface CallResult {
+  /** The type of the result, or of the value a reference result points at. */
+  type: Type;
+  /** For a reference result, whether it is shared (&) or mutable (&mut). Absent for a value. */
+  reference?: "shared" | "mutable";
+  /** For a reference result, the binding the reference points at, which is the binding of the argument it was given. */
+  target?: StaticBinding;
+}
+
+/**
+ * Checks one argument against its parameter. A value parameter takes a value that fits its type. A reference parameter takes a
+ * reference of the same type, with the mutability it asks for, and gives the binding the reference points at.
+ * @param param The parameter.
+ * @param arg The argument.
+ * @param call The call, for positions.
+ * @param scopes The enclosing blocks.
+ * @param check Checks scalar expressions.
+ * @returns Ok with the binding a reference parameter points at, or undefined for a value, or Err describing the failure.
+ */
+function argumentBinding(param: SignatureType, arg: CallArg, call: CallExpr, scopes: Scopes, check: CheckExpr): Result<StaticBinding | undefined, TuffError> {
+  if (param.reference === undefined) {
+    if (arg.kind === "ref") return valueArgumentReference(param.name, call.position);
+    const fitted = fitValue(param.name, call.position, param.type, arg, scopes, check);
+    if (!fitted.ok) return fitted;
+    return { ok: true, value: undefined };
+  }
+
+  if (arg.kind !== "ref") return referenceArgumentMissing(param.name, call.position);
+  if (param.reference === "mutable" && !arg.mutable) return sharedArgumentForMutable(param.name, call.position);
+  const target = referenceTarget(arg, scopes);
+  if (!target.ok) return target;
+  if (target.value.kind === "reference") return referenceToReference(param.name, arg.name, arg.position);
+  if (!referenceFits(param, target.value.type)) return referenceTypeMismatch(param.name, param.type, arg.name, target.value.type, arg.position);
+  return { ok: true, value: target.value };
+}
+
+/**
+ * Reports whether a reference parameter may point at a binding of a type. A shared reference accepts a number type that holds the
+ * binding's type, and an untyped Int binding is accepted by any number type, as a value is. A mutable reference needs the same type,
+ * so that a write through it keeps the binding's range.
+ * @param param The reference parameter.
+ * @param target The type of the binding the argument names.
+ * @returns True if the binding may be passed to the parameter.
+ */
+function referenceFits(param: SignatureType, target: Type): boolean {
+  if (param.reference === "shared" && typeof param.type === "string" && typeof target === "string") return accepts(param.type, target);
+  return sameType(param.type, target);
+}
+
+/**
+ * Checks a call: the name must be a declared function, the arguments must match its parameters in number and kind, and the
+ * result is the function's result type.
+ * @param expr The call.
+ * @param scopes The enclosing blocks.
+ * @param check Checks scalar expressions.
+ * @returns Ok with the call's result, or Err describing the first failure.
+ */
+export function checkCall(expr: CallExpr, scopes: Scopes, check: CheckExpr): Result<CallResult, TuffError> {
+  const callee = lookupFunction(scopes, expr.name);
+
+  if (callee === undefined) {
+    return lookupStatic(scopes, expr.name) === undefined ? undeclaredName(expr.name, expr.position) : notAFunction(expr.name, expr.position);
+  }
+  if (expr.args.length !== callee.params.length) return arityMismatch(expr.name, callee.params.length, expr.args.length, expr.position);
+
+  const targets: (StaticBinding | undefined)[] = [];
+
+  for (const [index, param] of callee.params.entries()) {
+    const arg = expr.args[index];
+    if (arg === undefined) return arityMismatch(expr.name, callee.params.length, expr.args.length, expr.position);
+    const target = argumentBinding(param, arg, expr, scopes, check);
+    if (!target.ok) return target;
+    targets.push(target.value);
+  }
+
+  if (callee.result.reference === undefined) return { ok: true, value: { type: callee.result.type } };
+  const target = callee.resultParam === undefined ? undefined : targets[callee.resultParam];
+  return { ok: true, value: { type: callee.result.type, reference: callee.result.reference, target } };
+}
+
+/**
+ * Finds the type of a call used as a value. A reference result cannot be used as a value, so it is reported here.
+ * @param expr The call.
+ * @param scopes The enclosing blocks.
+ * @param check Checks scalar expressions.
+ * @returns Ok with the result's type, or Err describing the failure.
+ */
+export function callType(expr: CallExpr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
+  const called = checkCall(expr, scopes, check);
+  if (!called.ok) return called;
+  if (called.value.reference !== undefined) return referenceResultAsValue(expr.name, expr.position);
+  return { ok: true, value: called.value.type };
 }

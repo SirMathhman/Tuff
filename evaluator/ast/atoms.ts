@@ -69,3 +69,13 @@ export interface StructDeclaration {
   /** Zero-based source index of the struct keyword. */
   position: number;
 }
+
+/** One parameter of a function: its name, and the type it takes, which may be a reference. */
+export interface FunctionParam {
+  /** The parameter's name, bound inside the function's body. */
+  name: string;
+  /** The type written after the colon, which may be a reference type such as &I32. */
+  annotation: TypeAnnotation;
+  /** Zero-based source index of the parameter's name. */
+  position: number;
+}

@@ -172,7 +172,15 @@ export interface WhileToken {
 /** A comparison operator. */
 export type CompareOp = "==" | "!=" | "<" | "<=" | ">" | ">=";
 
-/** The keyword that starts a match expression. */
+/** The keyword that starts a function declaration. */
+export interface FnToken {
+  /** Discriminant for fn tokens. */
+  kind: "fn";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+
+/** The keyword that starts a struct declaration. */
 export interface StructToken {
   /** Discriminant for struct tokens. */
   kind: "struct";
@@ -257,6 +265,7 @@ export type Token =
   | WhileToken
   | MatchToken
   | StructToken
+  | FnToken
   | DotToken
   | CaseToken
   | ArrowToken;

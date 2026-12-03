@@ -5,7 +5,8 @@ import { checkAssign, checkAssignThrough, referenceTarget } from "./assignment.t
 import { alreadyDeclared } from "./collection/errors.ts";
 import { checkAssignPlace } from "./collection/place";
 import { checkStructDeclaration } from "./collection/struct";
-import { declaredType } from "./collection/value";
+import { checkCall, declaredType } from "./collection/value";
+import { checkFunctionDeclaration } from "./function";
 import { annotatedReference } from "./errors.ts";
 import { kindOf, withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./scope.ts";
 
@@ -49,6 +50,18 @@ export function checkCondition(
  */
 function checkLet(statement: LetStatement, scope: StaticScope, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
   if (scope.has(statement.name)) return alreadyDeclared(statement.name, statement.namePosition);
+
+  if (statement.value.kind === "call") {
+    const called = checkCall(statement.value, scopes, check);
+    if (!called.ok) return called;
+    const { reference, target } = called.value;
+
+    if (reference !== undefined && target !== undefined) {
+      if (statement.annotation !== undefined) return annotatedReference(statement.name, statement.annotation.position);
+      scope.set(statement.name, { kind: "reference", mutable: statement.mutable, refMutable: reference === "mutable", target });
+      return { ok: true, value: null };
+    }
+  }
 
   if (statement.value.kind === "ref") {
     if (statement.annotation !== undefined) return annotatedReference(statement.name, statement.annotation.position);
@@ -134,6 +147,8 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
       return checkAssignPlace(statement, scopes, check);
     case "struct":
       return checkStructDeclaration(statement, scope, scopes);
+    case "fn":
+      return checkFunctionDeclaration(statement, scope, scopes, check);
     case "block":
       return checkBlockStatement(statement, scopes, check);
     case "if":

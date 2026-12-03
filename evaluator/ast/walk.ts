@@ -21,6 +21,8 @@ export function childExprs(expr: Expr): Expr[] {
       return [expr.base];
     case "structLiteral":
       return expr.fields.map((init) => init.value);
+    case "call":
+      return expr.args.filter((arg): arg is Expr => arg.kind !== "ref");
     case "not":
     case "negate":
       return [expr.operand];
@@ -69,6 +71,9 @@ function statementInto(statement: Statement, out: Expr[]): void {
       expressionInto(statement.value, out);
       return;
     case "struct":
+      return;
+    case "fn":
+      expressionInto(statement.body, out);
       return;
     case "block":
       for (const inner of statement.statements) statementInto(inner, out);

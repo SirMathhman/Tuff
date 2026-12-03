@@ -11,6 +11,7 @@ import { nestingError } from "../errors";
 import { arrayOperand } from "../collection/array";
 import { accessChain } from "../collection/access";
 import { startsStructLiteral, structLiteral } from "../collection/struct";
+import { callOperand, startsCall } from "../collection/call";
 import { dereference } from "./reference";
 
 /**
@@ -141,6 +142,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
 
   if (token?.kind === "identifier") {
+    if (startsCall(cursor.tokens, cursor.index)) return callOperand(cursor, token, parseExpression);
     return startsStructLiteral(cursor.tokens, cursor.index) ? structLiteral(cursor, token, parseExpression) : accessChain(cursor, token, parseExpression);
   }
   if (token?.kind === "bracket" && token.bracket === "[") return arrayOperand(cursor, token, parseExpression);

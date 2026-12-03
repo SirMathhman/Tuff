@@ -11,6 +11,31 @@ import { describeFound, type Cursor } from "../cursor.ts";
 export function annotation(cursor: Cursor): Result<TypeAnnotation | undefined, TuffError> {
   if (cursor.tokens[cursor.index]?.kind !== "colon") return { ok: true, value: undefined };
   cursor.index++;
+  const reference = referenceMarker(cursor);
+  const value = valueType(cursor);
+  if (!value.ok || reference === undefined) return value;
+  return { ok: true, value: { ...value.value, reference } };
+}
+
+/**
+ * Reads an optional reference marker, `&` or `&mut`, before a type.
+ * @param cursor The read position, at the token after the colon.
+ * @returns "shared" for `&`, "mutable" for `&mut`, or undefined if no marker is written. The cursor moves past the marker.
+ */
+function referenceMarker(cursor: Cursor): "shared" | "mutable" | undefined {
+  if (cursor.tokens[cursor.index]?.kind !== "ampersand") return undefined;
+  cursor.index++;
+  if (cursor.tokens[cursor.index]?.kind !== "mut") return "shared";
+  cursor.index++;
+  return "mutable";
+}
+
+/**
+ * Parses a value type: an array type, or a type name.
+ * @param cursor The read position, after any reference marker.
+ * @returns Ok with the annotation, or Err if the type written is malformed.
+ */
+function valueType(cursor: Cursor): Result<TypeAnnotation, TuffError> {
   if (cursor.tokens[cursor.index]?.kind === "bracket") return arrayAnnotation(cursor);
 
   const typeToken = cursor.tokens[cursor.index];

@@ -10,6 +10,7 @@ import { ifShape, startsBlockStatement } from "./lookahead/shape.ts";
 import { annotation } from "./types/annotation";
 import { startsPlaceAssignment, placeAssignment } from "./collection/access";
 import { structDeclaration } from "./collection/struct";
+import { functionDeclaration } from "./function";
 
 /** The `let`, optional `mut`, name, and name position at the start of a declaration. */
 interface DeclarationHead {
@@ -106,7 +107,7 @@ export function startsStatement(cursor: Cursor): boolean {
   if (token?.kind === "identifier") {
     return next?.kind === "equals" || next?.kind === "compoundAssign" || startsPlaceAssignment(cursor.tokens, cursor.index);
   }
-  if (token?.kind === "struct") return true;
+  if (token?.kind === "struct" || token?.kind === "fn") return true;
 
   if (token?.kind === "op" && token.op === "*" && next?.kind === "identifier") {
     return cursor.tokens[cursor.index + 2]?.kind === "equals";
@@ -132,6 +133,7 @@ export function statement(cursor: Cursor, parseExpression: ParseExpression): Res
       : assignment(cursor, token, parseExpression);
   }
   if (token?.kind === "struct") return structDeclaration(cursor);
+  if (token?.kind === "fn") return functionDeclaration(cursor, parseExpression);
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
   if (token?.kind === "if") return ifStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));

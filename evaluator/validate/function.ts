@@ -1,0 +1,101 @@
+import { type Result } from "../../core/result.ts";
+import { type TuffError } from "../../core/tuff-error.ts";
+import type { TypeAnnotation } from "../ast/annotation.ts";
+import type { FunctionDeclaration } from "../ast/ast.ts";
+import { alreadyDeclared } from "./collection/errors.ts";
+import { fitValue } from "./collection/value.ts";
+import { annotationMismatch } from "./errors.ts";
+import { returnMutability, returnNotReferenceParam } from "./function-errors.ts";
+import { sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope } from "./scope.ts";
+import { resolveAnnotation } from "./types/resolve.ts";
+
+/**
+ * Resolves the type a parameter or result declares, and keeps whether it is a reference.
+ * @param name The parameter's name, or the function's name for its result.
+ * @param annotation The annotation written.
+ * @param scopes The enclosing blocks, which hold the struct declarations.
+ * @returns Ok with the signature type, or Err if the type is not declared.
+ */
+function signatureType(name: string, annotation: TypeAnnotation, scopes: Scopes): Result<SignatureType, TuffError> {
+  const type = resolveAnnotation(annotation, scopes);
+  if (!type.ok) return type;
+  return { ok: true, value: { name, type: type.value, reference: annotation.reference } };
+}
+
+/**
+ * Finds the parameter that a function's body names, when the function returns a reference.
+ * @param statement The function declaration.
+ * @returns The index of that parameter, or undefined if the result is not a reference or the body names no parameter.
+ */
+function resultParamOf(statement: FunctionDeclaration): number | undefined {
+  if (statement.returnType.reference === undefined || statement.body.kind !== "name") return undefined;
+  const name = statement.body.name;
+  const index = statement.params.findIndex((param) => param.name === name);
+  return index < 0 ? undefined : index;
+}
+
+/**
+ * Gives the name a parameter has inside the body: a value of its type, or a reference to a value of its type.
+ * @param param The parameter's type.
+ * @returns The binding the body sees.
+ */
+function parameterBinding(param: SignatureType): StaticBinding {
+  if (param.reference === undefined) return { kind: "scalar", mutable: false, type: param.type };
+  const mutable = param.reference === "mutable";
+  return { kind: "reference", mutable: false, refMutable: mutable, target: { kind: "scalar", mutable, type: param.type } };
+}
+
+/**
+ * Checks a reference-returning body: it must be a reference parameter, of the result's type and with at least its mutability.
+ * @param statement The function declaration.
+ * @param result The declared result.
+ * @param params The parameters' types.
+ * @param resultParam The index of the parameter the body names, if any.
+ * @returns Ok if the body is valid, or Err describing the failure.
+ */
+function checkReferenceBody(statement: FunctionDeclaration, result: SignatureType, params: SignatureType[], resultParam: number | undefined): Result<null, TuffError> {
+  const param = resultParam === undefined ? undefined : params[resultParam];
+  if (param === undefined || param.reference === undefined) return returnNotReferenceParam(statement.name, statement.position);
+  if (result.reference === "mutable" && param.reference !== "mutable") return returnMutability(statement.name, statement.position);
+  if (!sameType(result.type, param.type)) return annotationMismatch(statement.name, result.type, param.type, statement.position);
+  return { ok: true, value: null };
+}
+
+/**
+ * Checks a function declaration: its parameter and result types, and its body, which must give the result type. The name is bound
+ * before the body is checked, so the body may call the function itself.
+ * @param statement The function declaration.
+ * @param scope The block that receives the function's name.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param check Checks scalar expressions in the body.
+ * @returns Ok after binding the name, or Err describing the first failure.
+ */
+export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: StaticScope, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+  if (scope.has(statement.name)) return alreadyDeclared(statement.name, statement.position);
+
+  const params: SignatureType[] = [];
+
+  for (const param of statement.params) {
+    const type = signatureType(param.name, param.annotation, scopes);
+    if (!type.ok) return type;
+    params.push(type.value);
+  }
+  const result = signatureType(statement.name, statement.returnType, scopes);
+  if (!result.ok) return result;
+
+  const resultParam = resultParamOf(statement);
+  const callable: FunctionBinding = { kind: "function", params, result: result.value, resultParam };
+  scope.set(statement.name, callable);
+
+  const paramScope: StaticScope = new Map();
+
+  for (const [index, param] of params.entries()) {
+    if (paramScope.has(param.name)) return alreadyDeclared(param.name, statement.params[index]?.position ?? statement.position);
+    paramScope.set(param.name, parameterBinding(param));
+  }
+
+  if (result.value.reference !== undefined) return checkReferenceBody(statement, result.value, params, resultParam);
+  const fitted = fitValue(statement.name, statement.position, result.value.type, statement.body, [...scopes, paramScope], check);
+  if (!fitted.ok) return fitted;
+  return { ok: true, value: null };
+}

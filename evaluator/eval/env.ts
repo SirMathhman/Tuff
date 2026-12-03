@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { type TuffError } from "../../core/tuff-error.ts";
-import type { Expr, FieldDeclaration, Scalar } from "../ast/ast.ts";
+import type { Expr, FieldDeclaration, FunctionDeclaration, Scalar } from "../ast/ast.ts";
 
 /** A reference to another binding, created by `&name` or `&mut name`. */
 export interface Reference {
@@ -40,8 +40,18 @@ export interface Definition {
   fields: FieldDeclaration[];
 }
 
-/** What a binding holds: a scalar, an array, a struct, a reference to another binding, or a struct declaration. */
-export type Value = Scalar | ArrayValue | StructValue | Reference | Definition;
+/** A function declared in a block, with the blocks it was declared in. Those blocks are shared, so it sees their current values. */
+export interface FunctionValue {
+  /** Discriminant for function declarations. */
+  kind: "function";
+  /** The declaration: its parameters, result type and body. */
+  declaration: FunctionDeclaration;
+  /** The blocks enclosing the declaration, outermost first. */
+  captured: Env;
+}
+
+/** What a binding holds: a scalar, an array, a struct, a reference, a struct declaration or a function. */
+export type Value = Scalar | ArrayValue | StructValue | Reference | Definition | FunctionValue;
 
 /** A value bound by a let declaration, at evaluation time. */
 export interface Binding {
@@ -92,7 +102,16 @@ export function isDefinition(value: Value): value is Definition {
 }
 
 /**
- * Reports whether a held value is a scalar, a number or a boolean, rather than an array, struct, reference or declaration.
+ * Reports whether a held value is a function.
+ * @param value The value to check.
+ * @returns True if the value is a function.
+ */
+export function isFunction(value: Value): value is FunctionValue {
+  return typeof value === "object" && "kind" in value && value.kind === "function";
+}
+
+/**
+ * Reports whether a held value is a scalar, a number or a boolean, rather than an array, struct, reference, declaration or function.
  * @param value The value to check.
  * @returns True if the value is a scalar.
  */

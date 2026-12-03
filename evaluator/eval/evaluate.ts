@@ -9,7 +9,8 @@ import { aggregateDeclaration } from "./collection/struct";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
 import { type Evaluate } from "./env";
 import { type Env, isReference, lookup, type Scope } from "./env.ts";
-import { annotatedValue, applyLink, booleanOf, compareScalars, negateValue, sameScalar } from "./operators.ts";
+import { applyLink, booleanOf, compareScalars, negateValue, sameScalar } from "./operators.ts";
+import { callScalar, storedValue, type Evaluators } from "./function.ts";
 import { conformed, dereferenceValue, missingName, nameValue } from "./store.ts";
 
 /**
@@ -120,6 +121,8 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
       return fieldRead(expr, env);
     case "structLiteral":
       return structAsScalar(expr.position, "The struct literal");
+    case "call":
+      return callScalar(expr, env, run, evaluators);
     case "deref":
       return dereferenceValue(expr.name, expr.position, env);
 
@@ -176,19 +179,9 @@ function declare(statement: LetStatement, env: Env, scope: Scope, run: RunState)
     return { ok: true, value: null };
   }
 
-  const aggregate = aggregateDeclaration(statement, statement.value, env, evaluatorOf(env, run));
-  if (!aggregate.ok) return aggregate;
-
-  if (aggregate.value !== undefined) {
-    scope.set(statement.name, { value: aggregate.value });
-    return { ok: true, value: null };
-  }
-
-  const value = evaluateExpr(statement.value, env, run);
+  const value = storedValue(statement.value, statement.annotation, statement.position, env, run, evaluators);
   if (!value.ok) return value;
-  const declared = annotatedValue(statement.annotation, value.value, statement.position);
-  if (!declared.ok) return declared;
-  scope.set(statement.name, { value: declared.value });
+  scope.set(statement.name, { value: value.value });
   return { ok: true, value: null };
 }
 
@@ -213,6 +206,11 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
   }
 
   if (statement.kind === "let") return declare(statement, env, scope, run);
+
+  if (statement.kind === "fn") {
+    scope.set(statement.name, { value: { kind: "function", declaration: statement, captured: [...env] } });
+    return { ok: true, value: null };
+  }
 
   const value = evaluateExpr(statement.value, env, run);
   if (!value.ok) return value;
@@ -267,13 +265,19 @@ export function evaluateBody(body: Body, env: Env, run: RunState): Result<Scalar
  * @returns Ok with the exit code, or Err describing the failure.
  */
 export function evaluateProgram(body: Body): Result<number, TuffError> {
-  const result = evaluateBody(body, [], { iterations: 0 });
+  const result = evaluateBody(body, [], { iterations: 0, depth: 0 });
   if (!result.ok) return result;
   const exitCode = typeof result.value === "boolean" ? (result.value ? 1 : 0) : result.value.value;
   return { ok: true, value: exitCode };
 }
 
 const steps: Steps = { expr: evaluateExpr, statement: execute };
+
+/** The evaluators that function calls use to evaluate their arguments and bodies. */
+const evaluators: Evaluators = {
+  scalar: evaluateExpr,
+  aggregate: (expr, annotation, position, env, run) => aggregateDeclaration(expr, annotation, position, env, evaluatorOf(env, run)),
+};
 
 /**
  * Gives the array helpers a way to evaluate expressions in the current blocks and loop budget.

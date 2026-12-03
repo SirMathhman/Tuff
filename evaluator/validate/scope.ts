@@ -121,8 +121,30 @@ export interface DefinitionBinding {
   type: StructType;
 }
 
-/** Any name declared in a block: a value, a reference or a struct type. */
-export type StaticEntry = StaticBinding | DefinitionBinding;
+/** One parameter or result of a function: its type, and for a reference, whether it may be assigned through. */
+export interface SignatureType {
+  /** The parameter's name, or the function's name for its result. */
+  name: string;
+  /** The type of the value, or of the value a reference points at. */
+  type: Type;
+  /** For a reference type, whether it is shared (&) or mutable (&mut). Absent for a value. */
+  reference?: "shared" | "mutable";
+}
+
+/** A function declared in a block: its parameter and result types. Its name is a callable, not a value. */
+export interface FunctionBinding {
+  /** Discriminant for function names. */
+  kind: "function";
+  /** The parameters, in order. */
+  params: SignatureType[];
+  /** The result type. */
+  result: SignatureType;
+  /** For a reference result, the index of the parameter that the result refers to. */
+  resultParam?: number;
+}
+
+/** Any name declared in a block: a value, a reference, a struct type or a function. */
+export type StaticEntry = StaticBinding | DefinitionBinding | FunctionBinding;
 
 /** Names declared by one block, keyed by name. */
 export type StaticScope = Map<string, StaticEntry>;
@@ -134,8 +156,8 @@ export type Scopes = StaticScope[];
 export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffError>;
 
 /**
- * Finds the value binding for a name, searching from the innermost block outward. A struct declared under the name is not a
- * value, so finding one gives no binding.
+ * Finds the value binding for a name, searching from the innermost block outward. A struct or function declared under the name is
+ * not a value, so finding one gives no binding.
  * @param scopes The enclosing blocks, outermost first.
  * @param name The name to look up.
  * @returns The binding, or undefined if no enclosing block declares a value under the name.
@@ -143,9 +165,35 @@ export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffEr
 export function lookupStatic(scopes: Scopes, name: string): StaticBinding | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const entry = scopes[i]?.get(name);
-    if (entry !== undefined) return entry.kind === "definition" ? undefined : entry;
+    if (entry !== undefined) return entry.kind === "definition" || entry.kind === "function" ? undefined : entry;
   }
   return undefined;
+}
+
+/**
+ * Finds the function declared under a name, searching from the innermost block outward.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param name The name to look up.
+ * @returns The function, or undefined if the innermost declaration of the name is not a function.
+ */
+export function lookupFunction(scopes: Scopes, name: string): FunctionBinding | undefined {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const entry = scopes[i]?.get(name);
+    if (entry !== undefined) return entry.kind === "function" ? entry : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Reports whether two types are the same: the same scalar, arrays of the same element type and length, or the same struct.
+ * @param a The first type.
+ * @param b The second type.
+ * @returns True if the types are the same.
+ */
+export function sameType(a: Type, b: Type): boolean {
+  if (isArrayType(a)) return isArrayType(b) && a.length === b.length && a.element === b.element;
+  if (isStructType(a)) return isStructType(b) && a.name === b.name;
+  return a === b;
 }
 
 /**

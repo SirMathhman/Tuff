@@ -3,6 +3,7 @@ import { type TuffError } from "../../../core/tuff-error";
 import type { StructDeclaration } from "../../ast/ast";
 import { resolveAnnotation } from "../types/resolve";
 import type { Scopes, StaticScope, StructField, StructType } from "../scope";
+import { referenceField } from "../function-errors";
 import { alreadyDeclared, duplicateFieldDeclaration } from "./errors";
 
 /**
@@ -20,6 +21,7 @@ export function checkStructDeclaration(statement: StructDeclaration, scope: Stat
   for (const declaration of statement.fields) {
     if (fields.has(declaration.name)) return duplicateFieldDeclaration(statement.name, declaration.name, declaration.position);
 
+    if (declaration.annotation.reference !== undefined) return referenceField(statement.name, declaration.name, declaration.position);
     const type = resolveAnnotation(declaration.annotation, scopes);
     if (!type.ok) return type;
     fields.set(declaration.name, { type: type.value, mutable: declaration.mutable });

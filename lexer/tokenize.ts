@@ -104,6 +104,7 @@ function scanWord(source: string, start: number): Scan {
     : name === "while" ? { kind: "while", position: start }
     : name === "match" ? { kind: "match", position: start }
     : name === "struct" ? { kind: "struct", position: start }
+    : name === "fn" ? { kind: "fn", position: start }
     : name === "case" ? { kind: "case", position: start }
     : name === "true" || name === "false" ? { kind: "bool", value: name === "true", position: start }
     : { kind: "identifier", name, position: start };
