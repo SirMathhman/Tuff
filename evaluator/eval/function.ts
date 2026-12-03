@@ -2,6 +2,7 @@ import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { TypeAnnotation } from "../ast/annotation.ts";
 import type { Body, CallArg, CallExpr, Expr, FunctionDeclaration, FunctionParam, Operand } from "../ast/ast.ts";
+import { RECORD_NAME } from "../ast/atoms.ts";
 import { callBudgetExhausted, callDepthExceeded, MAX_CALL_DEPTH, MAX_ITERATIONS, type RunState } from "./budget.ts";
 import { recordValue } from "./collection/aggregate";
 import { isFunction, isReference, isScalarValue, isStruct, lookup, type Env, type FunctionValue, type Scope, type Value } from "./runtime/env";
@@ -159,6 +160,10 @@ export function callFunction(expr: CallExpr, env: Env, run: RunState, evaluators
   run.depth++;
   const result = resultOf(declaration, [...callee.captured, scope], run, evaluators);
   run.depth--;
+
+  if (result.ok && isStruct(result.value) && result.value.name === RECORD_NAME) {
+    return { ok: true, value: { ...result.value, origin: declaration } };
+  }
   return result;
 }
 

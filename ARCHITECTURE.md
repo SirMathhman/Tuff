@@ -44,11 +44,11 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Operators
 
 - **Precedence chain**: from loosest to tightest, `||`, `&&`, one comparison, `+ -`, `* /`, then operands. Operands are literals, names, `!`, `*name`, groups, and the `if` and `match` expressions. Each level is one function.
-- **Comparison**: `== != < <= > >=`. Ordering requires numbers. Equality requires two booleans, two numbers, or two variants of one enum. Numbers compare at their common type, so `1U8 == 1I8` is true. A comparison cannot be chained, so `1 < 2 < 3` is an error.
-- **Logic**: `&&`, `||`, and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so an error on either side is reported.
-- **Arithmetic**: `+ - * /` require numbers that have a common type, and the result has that type. Division truncates toward zero. A divisor that is the literal `0` is rejected before evaluation. Any other zero divisor is a run-time error.
-- **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both the name and the value must be numbers. A boolean name is an error. It is the only compound operator so far.
-- **Type test**: `value is Name` is a boolean at the comparison level, and it does not chain. The operand is a number or a boolean, and Name is a number type or Bool. A number is true when it lies within the range of Name, a boolean is true when Name is Bool, and any other pairing is false.
+- **Comparison**: `== != < <= > >=`. Ordering requires numbers; equality requires two values of one kind: booleans, numbers, or one enum's variants. Numbers compare at their common type, so `1U8 == 1I8` is true. Comparisons do not chain: `1 < 2 < 3` is an error.
+- **Logic**: `&&`, `||` and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so either side's error is reported.
+- **Arithmetic**: `+ - * /` require numbers with a common type, and the result has it. Division truncates toward zero. A literal `0` divisor is rejected before evaluation; any other zero divisor is a run-time error.
+- **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both must be numbers. It is the only compound operator so far.
+- **Type test**: `value is Name` is a boolean at the comparison level, and it does not chain. The operand is a number, a boolean, or a bare `this` record. Name is a number type, Bool, a function or a struct. A number fits Name's range, and a record matches a function that returned it or a struct with the same field names and types. Any other pairing is false.
 
 ### Matches
 
@@ -85,7 +85,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Entry**: a list of one or more names. The first names a top-level module, and each further name names a module nested in the one before. Interpretation starts at that module, and runs only the modules that it reads.
 - **Empty entry**: an empty list names no module, and so does a path whose key the map does not hold. A read of such a key is also a `module` error, and it spells the path as `lib::bar`, never as the key `lib/bar`.
 - **Export**: `out let name = value;` at the top level of a module makes a number, boolean or enum value readable from other modules. `out` must come directly before `let`, so a nested declaration cannot be exported.
-- **Module read**: `name.field` reads the export `field` of the module keyed `name`, and `outer::inner.field` reads the export of the nested module keyed `outer/inner`. A module runs once, after the modules it reads. Only a read that resolves to a module in scope loads that module, so a struct or let of the same name shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
+- **Module read**: `name.field` reads the export `field` of the module keyed `name`, and `outer::inner.field` reads the export of the nested module keyed `outer/inner`. A module runs once, after the modules it reads. Only a read resolving to a module in scope loads it, so a same-named struct or let shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
 
 ### Type aliases
 
@@ -146,10 +146,10 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Failure
 
 - The interpreter never throws. Every failure is a returned `Err`.
-- One work budget is shared by every loop-body run and every function call in a run, so nested loops and nested calls cannot multiply it. Exhausting it returns `Err`, and no program runs forever.
-- Calls nest up to a fixed depth, which also returns `Err`, so a function that never reaches its base case fails rather than overflowing the stack.
+- One work budget is shared by every loop-body run and function call, so nesting cannot multiply it. Exhausting it returns `Err`, so no program runs forever.
+- Calls nest up to a fixed depth, and a deeper call returns `Err` rather than overflowing the stack.
 - Every structured error has four fields: `message` (what failed), `context` (the token, name or operands at the position), `why` (why it occurred), and `fix` (how the source can be corrected).
-- An exit code is never `NaN`, infinite, or unsafe. Arithmetic or a conversion that leaves its type's range returns `Err` with kind `overflow`, and no value is ever rounded to fit.
+- An exit code is never `NaN`, infinite or unsafe. A result or conversion outside its type's range returns `Err` with kind `overflow`, never a rounded value.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
 - Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors. A read of a missing module, such as `lib::bar.x`, is one of these. An error inside a module names that module in its context, as well as the position.

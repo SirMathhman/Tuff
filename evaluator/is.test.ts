@@ -44,3 +44,29 @@ test("is does not chain with a comparison", () => {
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.kind).toBe("invalid-source");
 });
+
+test("a record is a function name's record when the function returned it", () => {
+  expect(interpretTuff("fn Wrapper() => this; let instance = Wrapper(); instance is Wrapper")).toEqual({ ok: true, value: 1 });
+});
+
+test("a record is not the record of a different function", () => {
+  expect(interpretTuff("fn Wrapper() => this; fn Other() => this; let instance = Wrapper(); instance is Other")).toEqual({ ok: true, value: 0 });
+});
+
+test("a number is not a function's record", () => {
+  expect(interpretTuff("fn Wrapper() => this; let x = 1; x is Wrapper")).toEqual({ ok: true, value: 0 });
+});
+
+test("a record matches a struct whose fields have the same names and types", () => {
+  expect(interpretTuff("struct P { x : I32 } fn Wrapper() => { let x : I32 = 1; this }; let r = Wrapper(); r is P")).toEqual({ ok: true, value: 1 });
+});
+
+test("a record does not match a struct whose field types differ", () => {
+  expect(interpretTuff("struct P { x : I32 } fn Wrapper() => { let x = 1; this }; let r = Wrapper(); r is P")).toEqual({ ok: true, value: 0 });
+});
+
+test("is rejects an array as its operand", () => {
+  const result = interpretTuff("let a = [1, 2]; a is I32");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("invalid-source");
+});

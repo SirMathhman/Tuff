@@ -30,6 +30,8 @@ export interface StructValue {
   fields: Map<string, Value>;
   /** For a record of a block, the functions that the block declares, keyed by name, which a method call reaches. Absent for a declared struct. */
   functions?: Map<string, FunctionValue>;
+  /** For a record returned by a call, the declaration of the function that returned it. A type test with a function name compares it. */
+  origin?: FunctionDeclaration;
 }
 
 /** A struct declared in a block. Its name is bound to it so that literals can give their fields their declared types. */

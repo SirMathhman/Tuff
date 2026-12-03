@@ -52,7 +52,7 @@ export function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operan
       return chainValue(expr, evaluatorOf(env, run));
 
     case "is":
-      return isValue(expr, (operand) => evaluateExpr(operand, env, run));
+      return isValue(expr, env, run, evaluators);
     case "compare":
       return comparedValue(expr, evaluatorOf(env, run));
     case "block":
