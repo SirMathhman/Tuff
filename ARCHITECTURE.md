@@ -156,7 +156,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 The layers form one acyclic dependency direction, bottom up:
 
 - `core/`: `Result` and the structured error union with its constructors. Imports nothing from the project.
-- `lexer/`: turns source text into tokens, with the token types in `tokens.ts`. Imports `core/`.
+- `lexer/`: turns source text into tokens, with the token types in `tokens/`, grouped by kind, and `tokens.ts` holding the `Token` union. Imports `core/`.
 - `evaluator/ast/`: node types, declared types in `annotation.ts`, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
 - `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
