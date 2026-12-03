@@ -30,3 +30,29 @@ test("interpretTuffModules rejects a module name that contains a slash", () => {
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.kind).toBe("module");
 });
+
+test("interpretTuffModules reads an export of another module with module.name", () => {
+  expect(interpretTuffModules(["main"], { main: "lib.x", lib: "out let x = 100;" })).toEqual({ ok: true, value: 100 });
+});
+
+test("interpretTuffModules rejects a read of a declaration that the module does not mark out", () => {
+  const result = interpretTuffModules(["main"], { main: "lib.x", lib: "let x = 100;" });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.message).toContain("does not export");
+});
+
+test("interpretTuffModules rejects an assignment to an export of another module", () => {
+  const result = interpretTuffModules(["main"], { main: "lib.x = 5; 1", lib: "out let mut x = 100;" });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.message).toContain("cannot be assigned");
+});
+
+test("interpretTuffModules rejects modules that read one another in a cycle", () => {
+  const result = interpretTuffModules(["main"], { main: "lib.x", lib: "out let x = main.y; " });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("module");
+});
+
+test("interpretTuffModules reads an export into a let declaration", () => {
+  expect(interpretTuffModules(["main"], { main: "let y = lib.x; y + 1", lib: "out let x = 100;" })).toEqual({ ok: true, value: 101 });
+});

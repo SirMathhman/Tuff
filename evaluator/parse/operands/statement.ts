@@ -64,9 +64,10 @@ function declaredValue(cursor: Cursor, parseExpression: ParseExpression): Result
  * Parses one let declaration, with an optional `mut`.
  * @param cursor The read position, at the let keyword.
  * @param parseExpression Parses the declared value.
+ * @param exported Whether the declaration was marked out.
  * @returns Ok with the statement, or Err describing the failure.
  */
-function declaration(cursor: Cursor, parseExpression: ParseExpression): Result<Statement, TuffError> {
+function declaration(cursor: Cursor, parseExpression: ParseExpression, exported: boolean): Result<Statement, TuffError> {
   const head = declarationHead(cursor);
   if (!head.ok) return head;
   const { name, mutable, position, namePosition } = head.value;
@@ -91,7 +92,7 @@ function declaration(cursor: Cursor, parseExpression: ParseExpression): Result<S
     `End the declaration with ";", such as let ${name} = 1;.`,
   );
   if (!value.ok) return value;
-  return { ok: true, value: { kind: "let", name, value: value.value, mutable, position, namePosition, annotation: declared.value } };
+  return { ok: true, value: { kind: "let", name, value: value.value, mutable, exported, position, namePosition, annotation: declared.value } };
 }
 
 /**
@@ -102,7 +103,7 @@ function declaration(cursor: Cursor, parseExpression: ParseExpression): Result<S
  */
 export function startsStatement(cursor: Cursor): boolean {
   const token = cursor.tokens[cursor.index];
-  if (token?.kind === "let") return true;
+  if (token?.kind === "let" || token?.kind === "out") return true;
   const next = cursor.tokens[cursor.index + 1];
 
   if (token?.kind === "identifier") {
@@ -140,7 +141,39 @@ export function statement(cursor: Cursor, parseExpression: ParseExpression): Res
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
   if (token?.kind === "if") return ifStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));
   if (token?.kind === "while") return whileStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));
-  return declaration(cursor, parseExpression);
+  if (token?.kind === "out") return exportedDeclaration(cursor, parseExpression);
+  return declaration(cursor, parseExpression, false);
+}
+
+/**
+ * Parses an exported declaration, `out let name = value;`, which only a module's top level may hold.
+ * @param cursor The read position, at the out keyword.
+ * @param parseExpression Parses the declared value.
+ * @returns Ok with the let statement, or Err if out is nested or does not precede let.
+ */
+function exportedDeclaration(cursor: Cursor, parseExpression: ParseExpression): Result<Statement, TuffError> {
+  const out = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
+
+  if (cursor.depth > 0) {
+    return invalidSource(out, {
+      message: '"out" marks a declaration at the top level of a module, and this one is nested.',
+      context: `the "out" at position ${out}`,
+      why: "Other modules can read only the top-level declarations of a module, so a nested declaration cannot be exported.",
+      fix: 'Remove the "out", or move the declaration to the top level of the module.',
+    });
+  }
+  const next = cursor.tokens[cursor.index + 1];
+
+  if (next?.kind !== "let") {
+    return invalidSource(next?.position ?? cursor.sourceLength, {
+      message: 'Expected "let" after "out".',
+      context: `${describeFound(next)} where "let" should follow "out"`,
+      why: 'Only a let declaration can be exported, so "out" must come directly before "let".',
+      fix: 'Write the declaration as "out let name = value;".',
+    });
+  }
+  cursor.index++;
+  return declaration(cursor, parseExpression, true);
 }
 
 /**

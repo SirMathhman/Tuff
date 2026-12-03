@@ -148,3 +148,31 @@ export function checkBody(body: Body, scopes: Scopes, check: CheckExpr): Result<
     return check(body.result, scopes);
   });
 }
+
+/** A checked module: its block of names, and the type of its final expression. */
+interface ModuleCheck {
+  /** The module's block, which holds its declarations. */
+  scope: StaticScope;
+  /** The type of the module's final expression. */
+  type: ValueType;
+}
+
+/**
+ * Checks a module's body in a block that shares the module's imports, and gives back that block so that its exports can be read.
+ * @param body The module's body.
+ * @param imports The block that holds the modules the body reads.
+ * @param check Checks expressions, including the final expression.
+ * @returns Ok with the module's block and the type of its final expression, or Err describing the first failure.
+ */
+export function checkModuleBody(body: Body, imports: StaticScope, check: CheckExpr): Result<ModuleCheck, TuffError> {
+  const scopes: Scopes = [imports];
+  return withScope(scopes, (scope) => {
+    for (const statement of body.statements) {
+      const done = checkStatement(statement, scope, scopes, check);
+      if (!done.ok) return done;
+    }
+    const type = check(body.result, scopes);
+    if (!type.ok) return type;
+    return { ok: true, value: { scope, type: type.value } };
+  });
+}

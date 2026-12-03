@@ -6,7 +6,8 @@ import { aggregateAssignment, fieldOfNonStruct, immutableField, immutableName, r
 import {
     notAnArray
 } from "../base/errors";
-import { isArrayType, isStructType, lookupStatic, type CheckExpr, type Scopes, type Type, type ValueType } from "../base/scope";
+import { moduleAssignment, moduleAsValue, unknownExport } from "../base/module-errors";
+import { isArrayType, isStructType, lookupModule, lookupStatic, type CheckExpr, type ModuleBinding, type Scopes, type Type, type ValueType } from "../base/scope";
 import { checkIndex } from "./array";
 
 /**
@@ -28,10 +29,33 @@ export function describePlace(expr: Expr): string {
  * @returns Ok with the type, or Err if the name is undeclared or holds a reference.
  */
 function namePlace(expr: NameExpr, scopes: Scopes): Result<Type, TuffError> {
+  if (lookupModule(scopes, expr.name) !== undefined) return moduleAsValue(expr.name, expr.position);
   const binding = lookupStatic(scopes, expr.name);
   if (binding === undefined) return undeclaredName(expr.name, expr.position);
   if (binding.kind === "reference") return referenceAsPlace(expr.name, expr.position);
   return { ok: true, value: binding.type };
+}
+
+/**
+ * Finds the module that a field read names, as in lib.x where lib is a module.
+ * @param expr The field read.
+ * @param scopes The enclosing blocks.
+ * @returns The module, or undefined if the base is not a name bound to a module.
+ */
+function moduleOf(expr: FieldExpr, scopes: Scopes): ModuleBinding | undefined {
+  return expr.base.kind === "name" ? lookupModule(scopes, expr.base.name) : undefined;
+}
+
+/**
+ * Finds the type of an export read from a module, `module.name`.
+ * @param expr The field read.
+ * @param module The module read.
+ * @returns Ok with the export's type, or Err if the module does not export the name.
+ */
+function exportPlace(expr: FieldExpr, module: ModuleBinding): Result<Type, TuffError> {
+  const type = module.exports.get(expr.name);
+  if (type === undefined) return unknownExport(describePlace(expr.base), expr.name, expr.position);
+  return { ok: true, value: type };
 }
 
 /**
@@ -42,6 +66,9 @@ function namePlace(expr: NameExpr, scopes: Scopes): Result<Type, TuffError> {
  * @returns Ok with the field's type, or Err if the base is not a struct or has no such field.
  */
 function fieldPlace(expr: FieldExpr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
+  const module = moduleOf(expr, scopes);
+  if (module !== undefined) return exportPlace(expr, module);
+
   const base = placeType(expr.base, scopes, check);
   if (!base.ok) return base;
   if (!isStructType(base.value)) return fieldOfNonStruct(describePlace(expr.base), base.value, expr.position);
@@ -117,6 +144,9 @@ function checkMutablePlace(expr: Expr, scopes: Scopes, check: CheckExpr): Result
  * @returns Ok if the assignment is valid, or Err describing the failure.
  */
 export function checkAssignPlace(statement: AssignPlaceStatement, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+  if (statement.target.kind === "field" && moduleOf(statement.target, scopes) !== undefined) {
+    return moduleAssignment(describePlace(statement.target), statement.position);
+  }
   const target = placeType(statement.target, scopes, check);
   if (!target.ok) return target;
   const subject = describePlace(statement.target);

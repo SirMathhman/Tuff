@@ -50,8 +50,16 @@ export interface FunctionValue {
   captured: Env;
 }
 
-/** What a binding holds: a scalar, an array, a struct, a reference, a struct declaration or a function. */
-export type Value = Operand | ArrayValue | StructValue | Reference | Definition | FunctionValue;
+/** A module read by a program: the exports it declares, each with its value. */
+export interface ModuleValue {
+  /** Discriminant for modules. */
+  kind: "module";
+  /** The exported values, keyed by name. */
+  exports: Map<string, Operand>;
+}
+
+/** What a binding holds: a scalar, an array, a struct, a reference, a struct declaration, a function or a module. */
+export type Value = Operand | ArrayValue | StructValue | Reference | Definition | FunctionValue | ModuleValue;
 
 /** A value bound by a let declaration, at evaluation time. */
 export interface Binding {
@@ -108,6 +116,15 @@ export function isDefinition(value: Value): value is Definition {
  */
 export function isFunction(value: Value): value is FunctionValue {
   return typeof value === "object" && "kind" in value && value.kind === "function";
+}
+
+/**
+ * Reports whether a held value is a module.
+ * @param value The value to check.
+ * @returns True if the value is a module.
+ */
+export function isModule(value: Value): value is ModuleValue {
+  return typeof value === "object" && "kind" in value && value.kind === "module";
 }
 
 /**

@@ -247,6 +247,13 @@ export interface EnumToken {
   /** Zero-based index where the keyword starts. */
   position: number;
 }
+/** The keyword that marks a top-level let declaration as an export of its module. */
+export interface OutToken {
+  /** Discriminant for out tokens. */
+  kind: "out";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
 /** The double colon that separates an enum name from one of its variants. */
 export interface DoubleColonToken {
   /** Discriminant for double colon tokens. */
@@ -284,4 +291,5 @@ export type Token =
   | CaseToken
   | ArrowToken
   | EnumToken
+  | OutToken
   | DoubleColonToken;

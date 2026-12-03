@@ -80,8 +80,10 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Modules
 
 - **Module**: a named Tuff source, held by the caller in a map from key to source. A module's key is its path, its names joined with `/`. A name contains no `/`, so each path has exactly one key.
-- **Entry**: a list of one or more names. The first names a top-level module, and each further name names a module nested in the one before. Interpretation starts at that module and reads no other source.
+- **Entry**: a list of one or more names. The first names a top-level module, and each further name names a module nested in the one before. Interpretation starts at that module, and runs only the modules that it reads.
 - **Empty entry**: an empty list names no module, and so does a path whose key the map does not hold. Both are `module` errors.
+- **Export**: `out let name = value;` at the top level of a module makes a number, boolean or enum value readable from other modules. `out` must come directly before `let`, so a nested declaration cannot be exported.
+- **Module read**: `name.field` reads the export `field` of the module keyed `name`. A module runs once, after the modules it reads, and only a name followed by a dot loads its module. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
 
 ## Invariants
 
@@ -139,7 +141,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic or a conversion that leaves its type's range returns `Err` with kind `overflow`, and no value is ever rounded to fit.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
-- Errors about the caller's module map, such as an empty entry list or a path with no source, have kind `module`, carry no source position, and are never `invalid-source` errors.
+- Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors.
 
 ### Boundaries
 
@@ -157,13 +159,17 @@ The layers form one acyclic dependency direction, bottom up:
 - `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
 - `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
-- `interpreter.ts`: composes the four phases and exposes `interpretTuff` for one source and `interpretTuffModules` for an entry module. A future `cli/` maps results to exit codes; the library never touches process state.
+- `interpreter.ts`: composes the four phases and exposes `interpretTuff` for one source and `interpretTuffModules` for an entry module, which runs each module it reads once, in dependency order. A future `cli/` maps results to exit codes; the library never touches process state.
 
 Lookahead lives in `evaluator/parse/lookahead/shape.ts`. Recursion across files passes functions in: parsers take the expression parser, validators take the checker, and evaluators take `Steps` and `Evaluators`.
 
 ### Enums
 
 Declarations parse in `parse/collection/enum.ts`. Validation sits in `validate/collection/enum.ts`, with its errors in `validate/base/enum-errors.ts`, and enum types live in `validate/base/scope.ts`. Evaluation sits in `eval/enum.ts`, which gives variant values and the exit code of a program.
+
+### Modules
+
+Module runs sit in `eval/module.ts`, which gives the exports their values. Module validation sits in `validate/program.ts`, with its errors in `validate/base/module-errors.ts`. The loader that runs modules in dependency order and rejects cycles is in `interpreter.ts`.
 
 ### Syntax tree
 
@@ -192,6 +198,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Static errors win over run-time errors, even when a run-time error comes earlier in the source.
 - The semantic checker and the division check each visit every node kind, so a new kind must be handled in both or its divisions go unchecked. Keep constant folding out of the parser.
 - A struct literal is recognized only when a field name follows the brace, so an empty struct cannot be built, and the error reported for `Name {}` is misleading.
+- An error inside an imported module gives a position in that module's source and does not name the module. A name followed by a dot loads the module of that name even when a local declaration shadows it.
 
 ## Security Concerns
 
@@ -211,7 +218,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Accept an empty struct literal, `Name {}`, for a struct with no fields.
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
 - Move the shared `sharedEnum` helper from `validate/types/operator.ts` into `validate/base/`, where `match.ts` and the operator checks can both import it.
-- Let modules import one another. The import graph must be acyclic, checked before evaluation, and each imported name must resolve to a module in the map.
+- Export structs, enums, arrays and functions from a module, and read a nested module by its path.
 
 ### Functions
 

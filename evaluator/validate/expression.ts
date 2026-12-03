@@ -13,8 +13,9 @@ import type {
 import { fits, rangeOf } from "../ast/numeric.ts";
 import { aggregateAsValue, scalarType, undeclaredName } from "./base/collection-errors";
 import { enumTypeAsValue } from "./base/enum-errors";
+import { moduleAsValue } from "./base/module-errors";
 import { arrayAsValue, literalOutOfRange } from "./base/errors";
-import { kindOf, lookupDefinition, lookupEnum, lookupStatic, type Scopes, type ValueType } from "./base/scope";
+import { kindOf, lookupDefinition, lookupEnum, lookupModule, lookupStatic, type Scopes, type ValueType } from "./base/scope";
 import { variantType } from "./collection/enum";
 import { placeType } from "./collection/place";
 import { callType, structLiteralType } from "./collection/value";
@@ -48,6 +49,7 @@ function nameType(expr: NameExpr, scopes: Scopes): Result<ValueType, TuffError> 
   const struct = lookupDefinition(scopes, expr.name);
   if (struct !== undefined) return aggregateAsValue(struct, expr.position);
   if (lookupEnum(scopes, expr.name) !== undefined) return enumTypeAsValue(expr.name, expr.position);
+  if (lookupModule(scopes, expr.name) !== undefined) return moduleAsValue(expr.name, expr.position);
 
   const binding = lookupStatic(scopes, expr.name);
   if (binding === undefined) return undeclaredName(expr.name, expr.position);

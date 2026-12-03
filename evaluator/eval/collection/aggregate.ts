@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result";
 import { internalError, type TuffError } from "../../../core/tuff-error";
-import type { Expr } from "../../ast/ast";
-import { isArray, isStruct, lookup, type Env, type StructValue, type Value } from "../runtime/env";
+import type { Expr, FieldExpr, Operand } from "../../ast/ast";
+import { isArray, isModule, isStruct, lookup, type Env, type ModuleValue, type StructValue, type Value } from "../runtime/env";
 
 /**
  * Reports a state that the validator should have ruled out, so the interpreter itself is wrong.
@@ -44,6 +44,8 @@ export function heldValue(expr: Expr, position: number, env: Env): Result<Value,
     return { ok: true, value: binding.value };
   }
   if (expr.kind !== "field") return defect(position, "The expression does not name a stored value.", "Read the value through a name or a field.");
+  const module = moduleOfRead(expr, env);
+  if (module !== undefined) return exportRead(expr, module);
 
   const holder = structOf(expr.base, position, env);
   if (!holder.ok) return holder;
@@ -64,6 +66,30 @@ export function structOf(expr: Expr, position: number, env: Env): Result<StructV
   if (!held.ok) return held;
   if (!isStruct(held.value)) return defect(position, "A field is read from a value that is not a struct.", "Check the declaration of the value.");
   return { ok: true, value: held.value };
+}
+
+/**
+ * Finds the module that a field read names, as in lib.x where lib is a module.
+ * @param expr The field read.
+ * @param env The blocks being evaluated.
+ * @returns The module, or undefined if the base is not a name bound to a module.
+ */
+export function moduleOfRead(expr: FieldExpr, env: Env): ModuleValue | undefined {
+  if (expr.base.kind !== "name") return undefined;
+  const binding = lookup(env, expr.base.name);
+  return binding !== undefined && isModule(binding.value) ? binding.value : undefined;
+}
+
+/**
+ * Reads an export of a module, `module.name`. The validator has checked that the module exports the name.
+ * @param expr The field read.
+ * @param module The module read.
+ * @returns Ok with the exported value, or Err if the module has no such export.
+ */
+export function exportRead(expr: FieldExpr, module: ModuleValue): Result<Operand, TuffError> {
+  const value = module.exports.get(expr.name);
+  if (value === undefined) return defect(expr.position, `The module does not export "${expr.name}".`, "Check the name of the export.");
+  return { ok: true, value };
 }
 
 /**

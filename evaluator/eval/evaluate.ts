@@ -108,7 +108,7 @@ function negatedValue(expr: NegateExpr, env: Env, run: RunState): Result<Operand
  * @param run The loop budget shared by the run.
  * @returns Ok with the value, or Err describing the failure.
  */
-function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operand, TuffError> {
+export function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operand, TuffError> {
   switch (expr.kind) {
     case "literal":
       return { ok: true, value: expr.value };
@@ -195,7 +195,7 @@ function declare(statement: LetStatement, env: Env, scope: Scope, run: RunState)
  * @param run The loop budget shared by the run.
  * @returns Ok when the statement ran, or Err describing the failure.
  */
-function execute(statement: Statement, env: Env, scope: Scope, run: RunState): Result<null, TuffError> {
+export function execute(statement: Statement, env: Env, scope: Scope, run: RunState): Result<null, TuffError> {
   if (statement.kind === "block") return executeBlock(statement, env, run, steps);
   if (statement.kind === "if") return executeIf(statement, env, run, steps);
   if (statement.kind === "while") return executeWhile(statement, env, run, steps);

@@ -174,8 +174,16 @@ export interface FunctionBinding {
   resultParam?: number;
 }
 
-/** Any name declared in a block: a value, a reference, a struct type or a function. */
-export type StaticEntry = StaticBinding | DefinitionBinding | EnumBinding | FunctionBinding;
+/** A module read by a program: its exports, each with the type of its value. Its name is a module, not a value. */
+export interface ModuleBinding {
+  /** Discriminant for module names. */
+  kind: "module";
+  /** The exports of the module, keyed by name. */
+  exports: Map<string, ValueType>;
+}
+
+/** Any name declared in a block: a value, a reference, a struct type, a function or a module. */
+export type StaticEntry = StaticBinding | DefinitionBinding | EnumBinding | FunctionBinding | ModuleBinding;
 
 /** Names declared by one block, keyed by name. */
 export type StaticScope = Map<string, StaticEntry>;
@@ -196,7 +204,7 @@ export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffEr
 export function lookupStatic(scopes: Scopes, name: string): StaticBinding | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const entry = scopes[i]?.get(name);
-    if (entry !== undefined) return entry.kind === "definition" || entry.kind === "function" || entry.kind === "enumeration" ? undefined : entry;
+    if (entry !== undefined) return entry.kind === "definition" || entry.kind === "function" || entry.kind === "enumeration" || entry.kind === "module" ? undefined : entry;
   }
   return undefined;
 }
@@ -211,6 +219,20 @@ export function lookupEnum(scopes: Scopes, name: string): EnumType | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const entry = scopes[i]?.get(name);
     if (entry !== undefined) return entry.kind === "enumeration" ? entry.type : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the module read under a name, searching from the innermost block outward. A value declared under the same name shadows it.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param name The name to look up.
+ * @returns The module, or undefined if the innermost declaration of the name is not a module.
+ */
+export function lookupModule(scopes: Scopes, name: string): ModuleBinding | undefined {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const entry = scopes[i]?.get(name);
+    if (entry !== undefined) return entry.kind === "module" ? entry : undefined;
   }
   return undefined;
 }

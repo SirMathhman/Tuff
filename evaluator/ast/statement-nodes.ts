@@ -11,6 +11,8 @@ export interface LetNode<V> {
   value: V;
   /** Whether the name was declared with let mut. */
   mutable: boolean;
+  /** Whether the declaration is marked out, so that other modules can read it. */
+  exported: boolean;
   /** Zero-based source index of the let keyword. */
   position: number;
   /** Zero-based source index of the declared name. */
