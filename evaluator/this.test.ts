@@ -107,3 +107,7 @@ test("a method call names a function that the record does not declare", () => {
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.message).toContain('has no function "missing"');
 });
+
+test("a method call reaches the record's function, not a same-named function in an inner block", () => {
+  expect(interpretTuff("fn Container() => { fn get() => 1; this }; { fn get() => 2; Container().get() }")).toEqual({ ok: true, value: 1 });
+});

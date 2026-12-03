@@ -141,6 +141,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - A call is checked against its signature before evaluation, including argument count, types and mutability.
 - A call is charged to the run's budget like a loop-body run, so exponential recursion stops with `Err` and cannot hang.
 - A function with an inferred result is not in scope inside its own body, even when an enclosing block declares a function of the same name, so a call there is a static error.
+- A method call's record is a hidden binding. The AST marks it as hidden, so no identifier can name it and no error shows it.
 
 ### Failure
 
@@ -152,7 +153,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
 - Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors. A read of a missing module, such as `lib::bar.x`, is one of these. An error inside a module names that module in its context, as well as the position.
-- Errors never show a hidden name such as `#call`; they name the source expression instead.
+- Errors never show a hidden name; they name the source expression instead.
 
 ### Boundaries
 
@@ -193,7 +194,7 @@ Declarations parse in `parse/collection/alias.ts`. The resolution pass sits in `
 
 ### Functions
 
-Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`.
+Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`. Method calls parse in `parse/collection/access.ts`, and assignment targets in `parse/collection/assign-place.ts`.
 
 ### Limits
 

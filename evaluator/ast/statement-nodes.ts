@@ -13,6 +13,8 @@ export interface LetNode<V> {
   mutable: boolean;
   /** Whether the declaration is marked out, so that other modules can read it. */
   exported: boolean;
+  /** Whether the name is a hidden binding that the parser made, which no identifier can spell. */
+  hidden?: true;
   /** Zero-based source index of the let keyword. */
   position: number;
   /** Zero-based source index of the declared name. */

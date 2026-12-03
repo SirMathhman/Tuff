@@ -240,7 +240,7 @@ function referenceFits(param: SignatureType, target: Type): boolean {
  */
 function calleeOf(expr: CallExpr, scopes: Scopes): FunctionBinding | undefined {
   if (expr.receiver === undefined) return lookupFunction(thisScopes(scopes, expr.scope), expr.name);
-  const record = lookupStatic(scopes, expr.receiver.name);
+  const record = lookupStatic(thisScopes(scopes, expr.receiver.scope), expr.receiver.name);
   if (record?.kind !== "scalar" || !isStructType(record.type)) return undefined;
   return record.type.functions?.get(expr.name);
 }

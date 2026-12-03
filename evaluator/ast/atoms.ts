@@ -82,6 +82,8 @@ export interface NameExpr {
   position: number;
   /** How the read is written, which decides whether an imported module may be read. */
   scope: NameScope;
+  /** Whether the name is a hidden binding that the parser made, such as the record of a method call, which no identifier can spell. */
+  hidden?: true;
 }
 
 /** A read of the scalar that a reference points at, `*name`. */

@@ -133,7 +133,7 @@ export function callChain(cursor: Cursor, nameToken: IdentifierToken, parseExpre
   const call = callOperand(cursor, nameToken, parseExpression, scope);
   if (!call.ok) return call;
   const hidden = `${nameToken.name}()`;
-  const receiver: NameExpr = { kind: "name", name: hidden, position: nameToken.position, scope: "visible" };
+  const receiver: NameExpr = { kind: "name", name: hidden, position: nameToken.position, scope: "visible", hidden: true };
   const method = methodCall(cursor, receiver, parseExpression);
   if (!method.ok) return method;
 
@@ -141,7 +141,7 @@ export function callChain(cursor: Cursor, nameToken: IdentifierToken, parseExpre
   if (!accessed) return call;
   const read = chainFrom(cursor, method.value ?? receiver, parseExpression);
   if (!read.ok) return read;
-  const bound: LetStatement = { kind: "let", name: hidden, value: call.value, mutable: false, exported: false, position: nameToken.position, namePosition: nameToken.position };
+  const bound: LetStatement = { kind: "let", name: hidden, value: call.value, mutable: false, exported: false, position: nameToken.position, namePosition: nameToken.position, hidden: true };
   return { ok: true, value: { kind: "block", body: { statements: [bound], result: read.value } } };
 }
 
