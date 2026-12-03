@@ -44,7 +44,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Operators
 
 - **Precedence chain**: from loosest to tightest, `||`, `&&`, one comparison, `+ -`, `* /`, then operands. Operands are literals, names, `!`, `*name`, groups, and the `if` and `match` expressions.
-- **Comparison**: `== != < <= > >=`. Ordering requires numbers; equality requires two values of one kind: booleans, numbers, or one enum's variants. Numbers compare at their common type, so `1U8 == 1I8` is true. Comparisons do not chain: `1 < 2 < 3` is an error.
+- **Comparison**: `== != < <= > >=`. Ordering requires numbers; equality requires two values of one kind: booleans, numbers, or one enum's variants. Numbers compare at their common type: `1U8 == 1I8` is true. Comparisons do not chain: `1 < 2 < 3` is an error.
 - **Logic**: `&&`, `||` and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so either side's error is reported.
 - **Arithmetic**: `+ - * /` require numbers with a common type, and the result has it. Division truncates toward zero. A literal `0` divisor is rejected before evaluation; any other zero divisor is a run-time error.
 - **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both must be numbers. It is the only compound operator so far.
