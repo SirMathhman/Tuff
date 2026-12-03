@@ -26,7 +26,9 @@ function isBrace(tokens: Token[], index: number, brace: "{" | "}"): boolean {
  * @returns True if the name starts a struct literal.
  */
 export function startsStructLiteral(tokens: Token[], index: number): boolean {
-  return isBrace(tokens, index + 1, "{") && tokens[index + 2]?.kind === "identifier" && tokens[index + 3]?.kind === "colon";
+  if (!isBrace(tokens, index + 1, "{")) return false;
+  if (isBrace(tokens, index + 2, "}")) return true;
+  return tokens[index + 2]?.kind === "identifier" && tokens[index + 3]?.kind === "colon";
 }
 
 /**
@@ -157,16 +159,9 @@ export function structLiteral(cursor: Cursor, nameToken: IdentifierToken, parseE
   if (cursor.depth >= MAX_NESTING) return nestingError(nameToken.position);
   cursor.index += 2;
   cursor.depth++;
-  const fields: FieldInit[] = [];
-
-  for (;;) {
-    const init = fieldInit(cursor, parseExpression);
-    if (!init.ok) return finish(cursor, init);
-    fields.push(init.value);
-    if (cursor.tokens[cursor.index]?.kind !== "comma") break;
-    cursor.index++;
-  }
+  const fields = fieldInits(cursor, parseExpression);
   cursor.depth--;
+  if (!fields.ok) return fields;
 
   if (!isBrace(cursor.tokens, cursor.index, "}")) {
     return invalidSource(cursor.tokens[cursor.index]?.position ?? cursor.sourceLength, {
@@ -177,17 +172,26 @@ export function structLiteral(cursor: Cursor, nameToken: IdentifierToken, parseE
     });
   }
   cursor.index++;
-  const literal: StructLiteralExpr = { kind: "structLiteral", name: nameToken.name, fields, position: nameToken.position };
+  const literal: StructLiteralExpr = { kind: "structLiteral", name: nameToken.name, fields: fields.value, position: nameToken.position };
   return { ok: true, value: literal };
 }
 
 /**
- * Leaves the literal's nesting depth before returning a failure from inside it.
- * @param cursor The read position, whose depth is restored.
- * @param failed The failed result.
- * @returns The same failed result.
+ * Parses the comma-separated field initialisers of a struct literal, up to but not including the closing brace. An empty
+ * literal gives none, and validation reports any field it leaves out.
+ * @param cursor The read position, just past the opening brace.
+ * @param parseExpression Parses each field value.
+ * @returns Ok with the initialisers, or Err describing the failure.
  */
-function finish<T>(cursor: Cursor, failed: Result<T, TuffError>): Result<never, TuffError> {
-  cursor.depth--;
-  return failed as Result<never, TuffError>;
+function fieldInits(cursor: Cursor, parseExpression: ParseExpression): Result<FieldInit[], TuffError> {
+  const fields: FieldInit[] = [];
+  if (isBrace(cursor.tokens, cursor.index, "}")) return { ok: true, value: fields };
+
+  for (;;) {
+    const init = fieldInit(cursor, parseExpression);
+    if (!init.ok) return init;
+    fields.push(init.value);
+    if (cursor.tokens[cursor.index]?.kind !== "comma") return { ok: true, value: fields };
+    cursor.index++;
+  }
 }

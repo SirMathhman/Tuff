@@ -1,9 +1,9 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { NameExpr, Scalar } from "../ast/ast.ts";
-import { structAsScalar } from "./aggregate.ts";
-import { isArray, isReference, isScalarValue, type Env, lookup, type Value } from "./env.ts";
-import { arrayAsScalar } from "./array.ts";
+import { structAsScalar } from "./collection/aggregate";
+import { arrayAsScalar } from "./collection/array";
+import { isArray, isReference, isScalarValue, lookup, type Env, type Value } from "./env.ts";
 import { convertTo } from "./operators.ts";
 
 /**

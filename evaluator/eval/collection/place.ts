@@ -1,9 +1,9 @@
-import { type Result } from "../../core/result.ts";
-import { type TuffError } from "../../core/tuff-error.ts";
-import type { AssignPlaceStatement, FieldExpr, IndexExpr, Scalar } from "../ast/ast.ts";
-import { defect, structOf } from "./aggregate.ts";
-import { arrayOf, slotOf, storedScalar, type Evaluate } from "./array.ts";
-import { type Env, isScalarValue } from "./env.ts";
+import { type Result } from "../../../core/result";
+import { type TuffError } from "../../../core/tuff-error";
+import type { AssignPlaceStatement, FieldExpr, IndexExpr, Scalar } from "../../ast/ast";
+import { type Env, type Evaluate, isScalarValue } from "../env";
+import { defect, structOf } from "./aggregate";
+import { arrayOf, slotOf, storedScalar } from "./array";
 
 /**
  * Evaluates a field read, `base.name`, which must hold a scalar: an array or struct field is not a single value.

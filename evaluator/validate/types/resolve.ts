@@ -5,8 +5,8 @@ import type { Expr } from "../../ast/ast";
 import { contains, fits, isNumType, rangeOf } from "../../ast/numeric";
 import { annotatedOutOfRange, annotationMismatch } from "../errors";
 import { lookupDefinition, type ArrayType, type Scopes, type Type, type ValueType } from "../scope";
+import { arrayOfStruct, unknownType } from "./errors";
 import { plainInteger } from "./integer";
-import { arrayOfStruct, unknownType } from "../collection/errors";
 
 /**
  * Gives the scalar type that a type name stands for: Bool is boolean, a number type is itself, and any other name is not a scalar.

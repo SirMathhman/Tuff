@@ -1,4 +1,6 @@
-import type { FieldDeclaration, Scalar } from "../ast/ast.ts";
+import { type Result } from "../../core/result.ts";
+import { type TuffError } from "../../core/tuff-error.ts";
+import type { Expr, FieldDeclaration, Scalar } from "../ast/ast.ts";
 
 /** A reference to another binding, created by `&name` or `&mut name`. */
 export interface Reference {
@@ -111,3 +113,7 @@ export function lookup(env: Env, name: string): Binding | undefined {
   }
   return undefined;
 }
+
+/** Evaluates one expression to a scalar, in the blocks and loop budget of the caller. */
+export type Evaluate = (expr: Expr) => Result<Scalar, TuffError>;
+

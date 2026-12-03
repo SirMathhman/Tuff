@@ -1,14 +1,15 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, LetStatement, MatchExpr, NegateExpr, NotExpr, Scalar, Statement } from "../ast/ast.ts";
-import { arrayAsScalar, elementRead, type Evaluate } from "./array.ts";
-import { structAsScalar } from "./aggregate.ts";
-import { type Env, isReference, lookup, type Scope } from "./env.ts";
-import { applyLink, booleanOf, compareScalars, negateValue, sameScalar, annotatedValue } from "./operators.ts";
-import { assignPlace, fieldRead } from "./place.ts";
-import { aggregateDeclaration } from "./struct.ts";
 import { type RunState } from "./budget.ts";
+import { structAsScalar } from "./collection/aggregate";
+import { arrayAsScalar, elementRead } from "./collection/array";
+import { assignPlace, fieldRead } from "./collection/place";
+import { aggregateDeclaration } from "./collection/struct";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
+import { type Evaluate } from "./env";
+import { type Env, isReference, lookup, type Scope } from "./env.ts";
+import { annotatedValue, applyLink, booleanOf, compareScalars, negateValue, sameScalar } from "./operators.ts";
 import { conformed, dereferenceValue, missingName, nameValue } from "./store.ts";
 
 /**

@@ -1,11 +1,11 @@
-import { type Result } from "../../core/result.ts";
-import { type TuffError } from "../../core/tuff-error.ts";
-import { declaredOf, type TypeAnnotation } from "../ast/annotation.ts";
-import type { Expr, FieldDeclaration, LetStatement, StructLiteralExpr } from "../ast/ast.ts";
-import { copyOf, defect, heldValue } from "./aggregate.ts";
-import { arrayValueOf, type Evaluate } from "./array.ts";
-import { isArray, isDefinition, isStruct, lookup, type Definition, type Env, type StructValue, type Value } from "./env.ts";
-import { annotatedValue } from "./operators.ts";
+import { type Result } from "../../../core/result";
+import { type TuffError } from "../../../core/tuff-error";
+import { declaredOf, type TypeAnnotation } from "../../ast/annotation";
+import type { Expr, FieldDeclaration, LetStatement, StructLiteralExpr } from "../../ast/ast";
+import { isArray, isDefinition, isStruct, lookup, type Definition, type Env, type Evaluate, type StructValue, type Value } from "../env";
+import { annotatedValue } from "../operators";
+import { copyOf, defect, heldValue } from "./aggregate";
+import { arrayValueOf } from "./array";
 
 /**
  * Finds the struct declaration that a name refers to.

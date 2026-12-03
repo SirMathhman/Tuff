@@ -53,7 +53,7 @@ export function startsPlaceAssignment(tokens: Token[], index: number): boolean {
     next = end;
     accessors++;
   }
-  return accessors > 0 && tokens[next]?.kind === "equals";
+  return accessors > 0 && (tokens[next]?.kind === "equals" || tokens[next]?.kind === "compoundAssign");
 }
 
 /**
@@ -158,6 +158,17 @@ export function placeAssignment(cursor: Cursor, token: IdentifierToken, parseExp
       context: `the assignment at position ${token.position}`,
       why: "Only a field or an element of a struct or array can be assigned through a place like this.",
       fix: `Assign to "${token.name}" directly, such as ${token.name} = 1;.`,
+    });
+  }
+
+  const operator = cursor.tokens[cursor.index];
+
+  if (operator?.kind === "compoundAssign") {
+    return invalidSource(operator.position, {
+      message: `"+=" works only on a name, but this assignment is to a field or an element.`,
+      context: `the "+=" at position ${operator.position}`,
+      why: "A compound assignment adds to a name that holds a number, and fields and elements are assigned with = only.",
+      fix: `Write the sum with =, such as ${token.name}.x = ${token.name}.x + 1;.`,
     });
   }
 

@@ -1,14 +1,11 @@
-import { type Result } from "../../core/result.ts";
-import { outOfBounds, type TuffError } from "../../core/tuff-error.ts";
-import { declaredOf, type DeclaredType, type TypeAnnotation } from "../ast/annotation.ts";
-import type { Expr, IndexExpr, Scalar } from "../ast/ast.ts";
-import { commonType, type NumType } from "../ast/numeric.ts";
-import { defect, heldValue } from "./aggregate.ts";
-import { type ArrayValue, type Env, isArray } from "./env.ts";
-import { convertTo } from "./operators.ts";
-
-/** Evaluates one expression to a scalar, in the blocks and loop budget of the caller. */
-export type Evaluate = (expr: Expr) => Result<Scalar, TuffError>;
+import { type Result } from "../../../core/result";
+import { outOfBounds, type TuffError } from "../../../core/tuff-error";
+import { declaredOf, type DeclaredType, type TypeAnnotation } from "../../ast/annotation";
+import type { Expr, IndexExpr, Scalar } from "../../ast/ast";
+import { commonType, type NumType } from "../../ast/numeric";
+import { type ArrayValue, type Env, type Evaluate, isArray } from "../env";
+import { convertTo } from "../operators";
+import { defect, heldValue } from "./aggregate";
 
 /**
  * Reports an array read where a single value is needed. The validator keeps arrays out of scalar expressions, so reaching

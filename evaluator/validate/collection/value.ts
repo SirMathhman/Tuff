@@ -1,22 +1,23 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { Expr, LetStatement, StructLiteralExpr } from "../../ast/ast";
-import { placeType } from "../collection/place";
-import { inferredArray } from "../collection/array";
-import { arrayLengthMismatch, annotationMismatch, emptyArray } from "../errors";
+import { annotationMismatch, arrayLengthMismatch, emptyArray } from "../errors";
 import {
-  isArrayType,
-  isStructType,
-  lookupDefinition,
-  lookupStatic,
-  type ArrayType,
-  type CheckExpr,
-  type Scopes,
-  type StructType,
-  type Type,
+    isArrayType,
+    isStructType,
+    lookupDefinition,
+    lookupStatic,
+    type ArrayType,
+    type CheckExpr,
+    type Scopes,
+    type StructType,
+    type Type,
 } from "../scope";
-import { accepts, fitScalar, resolveAnnotation } from "./resolve";
-import { duplicateField, missingFields, unknownField, unknownType } from "../collection/errors";
+import { unknownType } from "../types/errors";
+import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
+import { inferredArray } from "./array";
+import { duplicateField, missingFields, unknownField } from "./errors";
+import { placeType } from "./place";
 
 /**
  * Checks the value of a declaration or a struct field that is not annotated by a scalar: an array literal takes its inferred type,

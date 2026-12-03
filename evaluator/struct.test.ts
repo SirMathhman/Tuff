@@ -93,3 +93,11 @@ test("interpretTuff assigns an element of an array field that is mut", () => {
     value: 9,
   });
 });
+
+test("interpretTuff accepts a struct with no fields and a literal with no fields", () => {
+  expect(interpretTuff("struct E { } let e : E = E { }; 0")).toEqual({ ok: true, value: 0 });
+});
+
+test("interpretTuff rejects a struct literal that leaves out a field of a struct that has fields", () => {
+  expect(interpretTuff("struct P { x : I32 } let p : P = P { }; 0")).toMatchObject({ ok: false, error: { kind: "invalid-source" } });
+});

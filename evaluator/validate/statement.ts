@@ -1,13 +1,13 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { BlockStatement, Body, Expr, IfStatement, LetStatement, Statement, WhileStatement } from "../ast/ast.ts";
+import { checkAssign, checkAssignThrough, referenceTarget } from "./assignment.ts";
+import { alreadyDeclared } from "./collection/errors.ts";
 import { checkAssignPlace } from "./collection/place";
 import { checkStructDeclaration } from "./collection/struct";
-import { checkAssign, checkAssignThrough, referenceTarget } from "./assignment.ts";
-import { declaredType } from "./types/value";
+import { declaredType } from "./collection/value";
 import { annotatedReference } from "./errors.ts";
 import { kindOf, withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./scope.ts";
-import { alreadyDeclared } from "./collection/errors.ts";
 
 /**
  * Checks the condition of an `if` or `while`: it must be a boolean.

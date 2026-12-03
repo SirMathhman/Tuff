@@ -11,7 +11,8 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Scalar**: a number or a boolean. Operators take and produce scalars.
 - **Reference**: a value that aliases another binding, made by `&name` (shared) or `&mut name` (mutable, which requires a `let mut` target). It points at the binding itself, not a copy.
 - **Array**: a fixed-length sequence of scalars that all share one element type. The length is part of the type. It is written `[1, 2, 3]` or annotated `[I32; 3]`, read as `a[i]`, and an element is replaced with `a[i] = v;` under `let mut`. A `let` that names an array copies it, and no operator takes a whole array.
-- **Value**: a scalar, an array, or a reference. A binding holds a value.
+- **Struct**: a named set of typed fields, described under Structs below.
+- **Value**: a scalar, an array, a struct, or a reference. A binding holds a value.
 - **Dereference**: `*name` reads the scalar that a reference points at. A reference is never a scalar, so it cannot be used as one without `*`.
 - **Exit code**: an integer of any number type, negative values included. A program whose result is a boolean exits with 1 for `true` and 0 for `false`. Mapping to the operating system's status range is the CLI's job.
 
@@ -52,6 +53,14 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Pattern**: a literal that has a common type with the value, or `_`, which matches any value.
 - **Coverage**: a match is valid only when it has a `_` case, or when a boolean value has both a `true` case and a `false` case. Every case body must produce the same type.
 
+### Structs
+
+- **Declaration**: `struct Name { [mut] field : Type, ... }` is a statement in any block, and its name is bound in that block only. A field's type is a number type, `Bool`, an array type, or a struct declared earlier in an enclosing or the same block. Field names are distinct, and a struct never contains itself, so its size is finite.
+- **Literal**: `Name { field : value, ... }` gives every field exactly once, in any order. Each value takes its field's declared type, as an annotation does.
+- **Read**: `a.b.c` reads a field. A field that holds a scalar is an operand like any name. A struct is never a single value, so it cannot be an operand, a condition, a match scrutinee, or an element.
+- **Copy**: a `let` that names a struct, or a field holding one, copies it, including every part of it.
+- **Assignment**: `place = value;` stores into a name, field or element chain. The root must be `let mut`, and every field on the path must be declared `mut`.
+
 ## Invariants
 
 ### Pipeline
@@ -67,7 +76,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - Validation computes each expression's type in source order. The parser never assigns a type.
 - A binding's type is the type of its declaration, and it never changes. An assignment, or `*name = ...;`, must supply a value of that type, or an `Int` that converts to it.
 - Each number's type is decided by validation from its literals, operators and annotations. Evaluation computes values in the type it is given and never chooses one.
-- The parser checks that the name after a colon is a declared type, so an unknown type name is a syntax error. Validation then checks the annotation against the value.
+- The parser accepts any identifier after a colon as a type name. Validation resolves it to a number type, `Bool`, or a struct declared in an enclosing block, and reports an unknown name as an invalid-source error before evaluation.
 - Arithmetic and ordering take numbers. `&&`, `||` and `!` take booleans. Equality takes two values of the same kind.
 - A reference is never a scalar. `*` reads exactly one level, so a reference to a reference cannot be read as a scalar.
 - An array's element type is one type for every element, and its length is part of its type. A `let` naming an array copies it.
@@ -84,6 +93,13 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - An if statement needs both branches to be block statements. A mix of a block statement and an expression is an error, never an expression.
 - A reference names a declared binding in the same or an enclosing body, so it never outlives its target. `&` and `&mut` take a declared name only.
 - `*name = ...;` is valid only when `name` holds a `&mut` reference to a binding that holds a scalar.
+
+### Struct rules
+
+- A struct name and a let name share one namespace per block, so a second declaration of either is an error.
+- A struct name is a type only. Using it as a value is a static error, and a struct declared later in a block is not visible earlier in it.
+- A struct value always matches its declaration. A missing or extra field at run time is an internal error, because validation rules it out.
+- A copy made by `let` or by a literal is independent of its source, so changing one never changes the other.
 
 ### Failure
 
@@ -107,16 +123,16 @@ The layers form one acyclic dependency direction, from the bottom up:
 - `core/`: `Result` and the structured error union with its constructors. Imports nothing from the project.
 - `lexer/`: turns source text into tokens, with the token types in `tokens.ts`. Imports `core/`.
 - `evaluator/ast/`: node types, declared types in `annotation.ts`, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
-- `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. One module per grammar level; a feature with several files gets a folder, such as `match/`, `collection/`, `types/` or `operands/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
-- `evaluator/validate/`: computes each expression's type and checks names, mutability, references, arrays, match coverage and literal division by zero, with the same folder rule. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/eval/`.
-- `evaluator/eval/`: turns a validated AST into a value, with the environment, operators, arrays, the store and the loop budget. `control.ts` reaches the evaluators only through the `Steps` interface. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/validate/`.
+- `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. One module per grammar level; features with several files get a folder, such as `collection/` or `operands/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
+- `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Imports `evaluator/ast/` and `core/`, never parse or eval. Inside it, `types/` never imports `collection/`, and `collection/` may import `types/`.
+- `evaluator/eval/`: turns a validated AST into a value. The root holds the environment, operators, store and loop budget; `collection/` holds arrays, structs, places and copies. `Evaluate` and `Env` live in the root. Imports `evaluator/ast/` and `core/`, never parse or validate.
 - `interpreter.ts`: composes tokenize, parse, validate and evaluate. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
 Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` receives the evaluators through `Steps`.
 
 ### Limits
 
-Files stay under 300 lines, functions under 50, and folders hold at most 10 files and 10 subdirectories. ESLint enforces the line and function limits, and the structure check enforces the folder limits and import cycles.
+Files stay under 300 lines, functions under 50, and folders hold at most 10 files and 10 subdirectories. ESLint enforces the line and function limits. The structure check enforces the folder limits and rejects import cycles between files. It does not yet detect cycles between folders, so a folder dependency must be kept acyclic by review.
 
 ### Tests
 
@@ -132,11 +148,13 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - A block's or if's statement role depends on tokens before its closing brace, so a stray `;` silently changes meaning. Precompute matching braces once per parse.
 - Static errors win over run-time errors, even when a run-time error comes earlier in the source.
 - The semantic checker and the division check each visit every node kind, so a new kind must be handled in both or its divisions go unchecked. Keep constant folding out of the parser.
+- A struct literal is recognized only when a field name follows the brace, so an empty struct cannot be built, and the error reported for `Name {}` is misleading.
+- Compound assignment reaches names only. `place += value;` fails in the parser with a message about a block that ends with an expression, which hides the real cause.
 
 ## Security Concerns
 
 - **Untrusted input**: source text may come from a file, a command argument, or later from a network client or model. Treat all of it as hostile.
-- **Resource exhaustion**: one run-wide iteration budget bounds all loops, and recursion depth is capped by the parser's nesting limit. Array literals are bounded by source length; any future repeat form, such as `[0; n]`, must cap `n` before allocating. Missing: a bound on memory, since declarations are limited only by source length.
+- **Resource exhaustion**: one run-wide iteration budget bounds all loops, and recursion depth is capped by the parser's nesting limit. Array literals are bounded by source length; any future repeat form, such as `[0; n]`, must cap `n` before allocating. Struct nesting is finite because a struct may not contain itself. Missing: a bound on memory, since declarations are limited only by source length.
 - **Data exposure**: error messages must not echo unbounded source or environment values. Missing: names are not length-limited, and echoed names are not truncated.
 - **State changes**: the interpreter must not perform I/O. Any future effect, such as a file write or network call, must go through an explicit capability passed in by the CLI, never a global. Missing: no capability model exists.
 - **Prompt injection**: if a model generates Tuff source, the source is data to be parsed, never instructions to the CLI. Missing: no such path exists yet, and the boundary must be documented when it does.
@@ -147,16 +165,18 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Accept `else if` chains as nested if statements at statement position, so their classification and errors match the source.
 - Share one body parser and one evaluator helper for bodies, and one child list per node kind for the walk and the semantic checker.
 - Decide whether aliasing needs rules, such as one `&mut` per binding at a time, and add them if so.
-- Add `-=`, `*=` and `/=`, and `*name += value;` through a `&mut` reference, each with the number-only check that `+=` uses.
+- Add `-=`, `*=`, `/=`, and `place += value;` for names, fields and elements, plus `*name += value;` through a `&mut` reference, each with the number-only check that `+=` uses.
+- Accept an empty struct literal, `Name {}`, for a struct with no fields.
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
 - Make arithmetic exact for every type: BigInt for `U64` and `I64`, integer division that computes the remainder first.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
-- Make scalars, arrays and references one tagged union with a `kind` field, so no value is recognized by a field name, and keep one range-error and one index-error builder for `core/` and validation.
+- Make scalars, arrays, structs and references one tagged union with a `kind` field, and keep struct declarations apart from values in the environment. Keep one range-error and one index-error builder for `core/` and validation.
 
 ## Performance
 
 - Parsing: a recursive-descent parser can overflow the stack on deeply nested input. Keep the depth limit until the parser is iterative.
 - Arrays: element reads and writes take constant time, but a `let` that copies an array costs its length. Measure copies before adding sharing.
+- Structs: a `let` or a literal copies every part of a struct, so a deeply nested struct costs its full size at each copy. Measure before adding sharing.
 - Evaluation: one run-wide budget of 1,000,000 loop-body runs stops every while. The scope allocated for each iteration should be profiled before it is optimized.
 - Validation: two linear passes over the AST before evaluation, the semantic checks and the division check. Keep each pass linear, and merge them only if a profiler shows the second pass costs time.
 - Startup: Bun starts quickly, so the CLI is unlikely to be a bottleneck. Measure with a profiler before optimizing.
