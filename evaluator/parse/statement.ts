@@ -1,6 +1,5 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { IfToken } from "../../lexer/tokenize.ts";
 import type { BlockStatement, Statement } from "../ast/ast.ts";
 import {
   describeFound,
@@ -11,7 +10,7 @@ import {
   type StaticScope,
   type Typed,
 } from "./cursor.ts";
-import { condition, expectElse, whileStatement } from "./conditional.ts";
+import { whileStatement, ifStatement } from "./conditional.ts";
 import { reference, type ParsedReference } from "./reference.ts";
 import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
 import { nestingError } from "./errors.ts";
@@ -184,7 +183,7 @@ export function statement(cursor: Cursor, scope: StaticScope, parseExpression: P
   if (token?.kind === "identifier") return assignment(cursor, token, parseExpression);
   if (token?.kind === "op") return dereferenceAssignment(cursor, parseExpression);
   if (token?.kind === "brace") return blockStatement(cursor, parseExpression);
-  if (token?.kind === "if") return ifStatement(cursor, token, parseExpression);
+  if (token?.kind === "if") return ifStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));
   if (token?.kind === "while") return whileStatement(cursor, token, parseExpression, (c) => blockStatement(c, parseExpression));
   return declaration(cursor, scope, parseExpression);
 }
@@ -245,56 +244,4 @@ function blockStatement(cursor: Cursor, parseExpression: ParseExpression): Resul
   cursor.depth--;
   cursor.scopes.pop();
   return { ok: true, value: { kind: "block", statements, position: open } };
-}
-
-/**
- * Parses an `if` statement whose two branches are statement blocks. It runs one block and produces no value.
- * @param cursor The read position, at the `if` keyword.
- * @param token The `if` keyword token.
- * @param parseExpression Parses the condition and the statements inside the blocks.
- * @returns Ok with the if statement, or Err if its branches are mixed or malformed.
- */
-function ifStatement(cursor: Cursor, token: IfToken, parseExpression: ParseExpression): Result<Statement, TuffError> {
-  const shape = ifShape(cursor.tokens, cursor.index);
-
-  if (shape === "elseIf") {
-    return invalidSource(token.position, {
-      message: 'An "else if" chain cannot be a statement.',
-      context: `the "if" at position ${token.position}, whose else branch is another "if"`,
-      why: "A statement if needs both branches to be statement blocks, and an else if makes its else branch an if.",
-      fix: 'Write the else branch as a block in braces that ends with ";", such as else { x = 2; }.',
-    });
-  }
-
-  if (shape === "mixed") {
-    return invalidSource(token.position, {
-      message: 'The branches of "if" mix a statement block with an expression.',
-      context: `the "if" at position ${token.position}, whose branches are a statement block and an expression`,
-      why: "An if used as a statement produces no value, so an expression branch would have its value thrown away.",
-      fix: 'Make both branches statement blocks that end with ";", or make both branches expressions without a block statement.',
-    });
-  }
-  cursor.index++;
-  const test = condition(cursor, token, parseExpression);
-  if (!test.ok) return test;
-
-  const then = blockStatement(cursor, parseExpression);
-  if (!then.ok) return then;
-
-  const elseCheck = expectElse(cursor, token);
-  if (!elseCheck.ok) return elseCheck;
-
-  const otherwise = blockStatement(cursor, parseExpression);
-  if (!otherwise.ok) return otherwise;
-
-  return {
-    ok: true,
-    value: {
-      kind: "if",
-      condition: test.value.expr,
-      then: then.value,
-      otherwise: otherwise.value,
-      position: token.position,
-    },
-  };
 }

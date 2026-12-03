@@ -17,9 +17,10 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Statements
 
 - **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block used as an expression.
-- **Statement**: a `let` declaration, an assignment `name = ...;` or `name += ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, a block statement, or an if statement.
+- **Statement**: a `let` declaration, an assignment `name = ...;` or `name += ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, a block statement, an if statement, or a while statement.
 - **Block statement**: a braced `{ ... }` at statement position that holds only statements. It runs in its own scope and produces no value. Its closing brace comes right after a `;`, or after a nested block statement that ends the same way.
 - **If statement**: `if (cond) { ... } else { ... }` at statement position whose two branches are both block statements. It runs one branch and produces no value. An `if` without `else`, or with an expression branch, is an expression instead.
+- **While statement**: `while (cond) { ... }` at statement position. The condition must be a boolean, checked before each run of the block, which is a block statement. The loop runs until the condition is false or the run-wide iteration budget is spent. It produces no value and is never an expression.
 
 ### Scopes
 
@@ -55,6 +56,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - A body is zero or more statements followed by a final expression. A body without one is an error.
 - A block statement has no final expression, so an expression inside it is an error. A brace at statement position that does not end with `;` is a block expression instead.
 - A block statement opens its own scope, which is popped when the block ends. Its declarations are not visible after it.
+- A `while` at statement position is always a statement, so its braces never produce a value.
 - The statement-or-expression decision for a block looks only at the tokens before its matching closing brace. For an if, it looks only at the if's own branches, never at tokens after the last branch.
 - An if statement needs both branches to be block statements. A mix of a block statement and an expression is an error, never an expression.
 - A reference names a declared binding in the same or an enclosing body, so it never outlives its target. `&` and `&mut` take a declared name only.
@@ -63,6 +65,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Failure
 
 - The interpreter never throws. Every failure is a returned `Err`.
+- One iteration budget is shared by every loop in a run, so nested loops cannot multiply it. Exhausting it returns `Err`, and a loop never runs forever.
 - Every structured error has four fields: `message` (what failed), `context` (the token, name or operands at the position), `why` (why it occurred), and `fix` (how the source can be corrected).
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
@@ -80,27 +83,30 @@ The layers form one acyclic dependency direction, from the bottom up:
 - `lexer/`: turns source text into tokens. Imports `core/`.
 - `evaluator/ast/`: the node types shared by parsing and evaluation. Imports `lexer/` types only.
 - `evaluator/parse/`: turns tokens into a checked AST, one module per grammar level. Imports `lexer/`, `evaluator/ast/` and `core/`.
-- `evaluator/eval/`: turns an AST into a scalar, with the runtime environment and operators. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/`.
+- `evaluator/eval/`: turns an AST into a scalar, with the runtime environment, operators and the loop budget. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/`.
 - `interpreter.ts`: composes the stages. `index.ts` re-exports it. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
 Brace and if-shape lookahead, which decides statement roles before parsing, lives in `evaluator/parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Only `evaluator/parse/` recurses across files, and only through an expression parser passed in as a function, so no file cycle exists. Each file stays under 300 lines and each function under 50 lines. Each folder holds at most 10 files and 10 subdirectories.
+
+### Tests
+
+Tests sit beside the code they exercise, in the folder of the feature they cover, such as `evaluator/loop.test.ts`. `interpreter.test.ts` at the root holds end-to-end tests of the whole pipeline. When a test file nears 300 lines, its new tests go into a sibling file rather than growing it. The layer check covers source files only.
 
 ## Potential Problems
 
 - Integer literals and arithmetic are exact only within 2^53, because the evaluator uses JavaScript numbers.
 - The layer rules live in `architecture.test.ts`. A new layer or import rule must be added there, or it goes unchecked.
 - Expression and block parsing recurse. Nesting is capped at 1,000 levels, so deeper input returns an `Err` instead of exhausting the stack.
-- A block's scope is not popped when its parse fails. Harmless today, since the parse ends, but fix it before adding error recovery.
+- Block scopes are not popped when a parse or evaluation fails. Harmless today, since the error ends the run, but fix it before adding error recovery.
 - Aliasing is unchecked: several `&mut` references to one binding may coexist, and a plain assignment changes a value under any live reference.
 - Both operands of `&&` and `||` are always evaluated, which is safe only while expressions have no side effects.
 - Evaluation's defensive checks report a parser bug as a user-facing invalid-source error, which misleads the reader.
 - A block's or if's statement role depends on a token before its closing brace, and for an if on both branches, so a stray `;` silently changes meaning. Each decision rescans matching braces at every statement start. Precompute them once per parse.
-- Evaluation's scope push and pop skip the pop when a statement fails. Harmless while errors end evaluation, but it blocks error recovery.
 
 ## Security Concerns
 
 - **Untrusted input**: source text may come from a file, a command argument, or later from a network client or model. Treat all of it as hostile.
-- **Resource exhaustion**: a future evaluator must bound loop iterations, recursion depth, and memory. Missing: no loop exists yet, and declarations are bounded only by source length.
+- **Resource exhaustion**: one run-wide iteration budget bounds all loops, and recursion depth is capped by the parser's nesting limit. Missing: a bound on memory, since declarations are limited only by source length.
 - **Data exposure**: error messages must not echo unbounded source or environment values. Missing: names are not length-limited, and echoed names are not truncated.
 - **State changes**: the interpreter must not perform I/O. Any future effect, such as a file write or network call, must go through an explicit capability passed in by the CLI, never a global. Missing: no capability model exists.
 - **Prompt injection**: if a model generates Tuff source, the source is data to be parsed, never instructions to the CLI. Missing: no such path exists yet, and the boundary must be documented when it does.
@@ -115,9 +121,10 @@ Brace and if-shape lookahead, which decides statement roles before parsing, live
 - Add `-=`, `*=` and `/=`, and `*name += value;` through a `&mut` reference, each with the number-only check that `+=` uses.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Make integer division exact for every safe integer: compute the remainder first, then divide it out, so no rounding happens.
+- Add `break` and `continue`, and decide whether `while` can also be an expression.
 
 ## Performance
 
 - Parsing: a recursive-descent parser can overflow the stack on deeply nested input. Keep the depth limit until the parser is iterative.
-- Evaluation: unbounded loops in Tuff programs can run indefinitely. An iteration budget is needed.
+- Evaluation: one run-wide budget of 1,000,000 loop-body runs stops every while. The scope allocated for each iteration should be profiled before it is optimized.
 - Startup: Bun starts quickly, so the CLI is unlikely to be a bottleneck. Measure with a profiler before optimizing.
