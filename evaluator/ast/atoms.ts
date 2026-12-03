@@ -1,15 +1,67 @@
 import type { TypeAnnotation } from "./annotation.ts";
 import type { Num } from "./numeric.ts";
 
-/** A plain value: a number, which carries its type, or a boolean. */
-export type Scalar = Num | boolean;
+/** One value of an enum: the enum's name and the variant chosen. Two variants are equal only when both names match. */
+export interface VariantValue {
+  /** Discriminant for enum values. */
+  kind: "variant";
+  /** The name of the enum the variant belongs to. */
+  enum: string;
+  /** The name of the variant. */
+  variant: string;
+}
+
+/** A plain value: a number, which carries its type, a boolean, or a variant of an enum. */
+export type Scalar = Num | boolean | VariantValue;
+
+/**
+ * Reports whether a scalar is a number, which is neither a boolean nor a variant.
+ * @param value The scalar.
+ * @returns True if the scalar is a number.
+ */
+export function isNum(value: Scalar): value is Num {
+  return typeof value === "object" && !("kind" in value);
+}
+
+/**
+ * Reports whether a scalar is a variant of an enum.
+ * @param value The scalar.
+ * @returns True if the scalar is a variant.
+ */
+export function isVariantValue(value: Scalar): value is VariantValue {
+  return typeof value === "object" && "kind" in value;
+}
+
+/** A reference to one variant of an enum, `Name::Variant`, which gives that variant as a value. */
+export interface VariantExpr {
+  /** Discriminant for variant references. */
+  kind: "variant";
+  /** The enum's name. */
+  enumName: string;
+  /** The variant's name. */
+  variant: string;
+  /** Zero-based source index of the enum's name. */
+  position: number;
+}
+
+/** An enum declaration, which names a type and lists its variants. */
+export interface EnumDeclaration {
+  /** Discriminant for enum declarations. */
+  kind: "enum";
+  /** The enum's name. */
+  name: string;
+  /** The variants, in declaration order. */
+  variants: string[];
+  /** Zero-based source index of the enum keyword. */
+  position: number;
+}
 
 /** A number or boolean literal. */
 export interface LiteralExpr {
   /** Discriminant for literals. */
   kind: "literal";
-  /** The literal's value. */
-  value: Scalar;
+  /** The literal's value: a number, which carries its type, or a boolean. Enum variants are named by VariantExpr instead. */
+  value: Num | boolean;
   /** Zero-based source index of the literal. */
   position: number;
 }

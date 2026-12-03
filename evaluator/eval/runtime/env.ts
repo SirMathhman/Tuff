@@ -111,12 +111,12 @@ export function isFunction(value: Value): value is FunctionValue {
 }
 
 /**
- * Reports whether a held value is a scalar, a number or a boolean, rather than an array, struct, reference, declaration or function.
+ * Reports whether a held value is a scalar, a number, a boolean or an enum variant, rather than an array, struct, reference, declaration or function.
  * @param value The value to check.
  * @returns True if the value is a scalar.
  */
 export function isScalarValue(value: Value): value is Scalar {
-  return typeof value === "boolean" || !("kind" in value);
+  return typeof value === "boolean" || !("kind" in value) || value.kind === "variant";
 }
 
 /**

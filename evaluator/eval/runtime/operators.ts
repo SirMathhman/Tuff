@@ -2,18 +2,19 @@ import { type Result } from "../../../core/result";
 import { divisionByZero, internalError, invalidSource, outOfRange, overflow, type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type TypeAnnotation } from "../../ast/annotation";
 import type { CompareOp, Link, Scalar } from "../../ast/ast";
+import { isNum, isVariantValue } from "../../ast/atoms";
 import { commonType, fits, rangeOf, type Num, type NumType } from "../../ast/numeric";
 
 /**
  * Narrows a scalar to a number for an arithmetic or ordering operator.
- * The validator checks operand types, so a boolean here means the AST was built wrongly.
+ * The validator checks operand types, so a boolean or an enum variant here means the AST was built wrongly.
  * @param value The operand's value.
  * @param position Zero-based source index of the operator.
  * @param op The operator, for the error message.
- * @returns Ok with the number, or Err if the value is a boolean.
+ * @returns Ok with the number, or Err if the value is not a number.
  */
 function numberOf(value: Scalar, position: number, op: string): Result<Num, TuffError> {
-  if (typeof value !== "boolean") return { ok: true, value };
+  if (isNum(value)) return { ok: true, value };
   return invalidSource(position, {
     message: `"${op}" needs numbers, but one of its operands is a boolean.`,
     context: `the "${op}" operator at position ${position}`,
@@ -157,6 +158,8 @@ export function negateValue(operand: Scalar, position: number): Result<Scalar, T
  * @returns Ok with the boolean result, or Err if the operands cannot be compared.
  */
 export function compareScalars(left: Scalar, right: Scalar, op: CompareOp, position: number): Result<Scalar, TuffError> {
+  if (isVariantValue(left) || isVariantValue(right)) return { ok: true, value: sameScalar(left, right) === (op !== "!=") };
+
   if (typeof left === "boolean" || typeof right === "boolean") {
     if (op === "==") return { ok: true, value: left === right };
     if (op === "!=") return { ok: true, value: left !== right };
@@ -190,6 +193,9 @@ export function compareScalars(left: Scalar, right: Scalar, op: CompareOp, posit
  * @returns True if they hold the same value.
  */
 export function sameScalar(left: Scalar, right: Scalar): boolean {
+  if (isVariantValue(left) || isVariantValue(right)) {
+    return isVariantValue(left) && isVariantValue(right) && left.enum === right.enum && left.variant === right.variant;
+  }
   if (typeof left === "boolean" || typeof right === "boolean") return left === right;
   if (commonType(left.type, right.type) === undefined) return false;
   return left.value === right.value;
@@ -203,7 +209,7 @@ export function sameScalar(left: Scalar, right: Scalar): boolean {
  * @returns Ok with the value to bind, or Err if it is outside the annotated type's range.
  */
 export function annotatedValue(annotation: TypeAnnotation | undefined, value: Scalar, position: number): Result<Scalar, TuffError> {
-  if (annotation === undefined || typeof value === "boolean") return { ok: true, value };
+  if (annotation === undefined || !isNum(value)) return { ok: true, value };
   const type = declaredOf(annotation.name);
   if (type === undefined || type === "Bool") return { ok: true, value };
   return convertTo(value, type, position);

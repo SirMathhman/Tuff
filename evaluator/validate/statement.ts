@@ -7,6 +7,7 @@ import { checkCondition } from "./base/condition";
 import { annotatedReference } from "./base/errors";
 import { withScope, type CheckExpr, type Scopes, type StaticScope, type ValueType } from "./base/scope";
 import { checkAssignPlace } from "./collection/place";
+import { checkEnumDeclaration } from "./collection/enum";
 import { checkStructDeclaration } from "./collection/struct";
 import { checkCall, declaredType } from "./collection/value";
 import { checkFunctionDeclaration } from "./function/declaration";
@@ -118,6 +119,8 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
       return checkAssignPlace(statement, scopes, check);
     case "struct":
       return checkStructDeclaration(statement, scope, scopes);
+    case "enum":
+      return checkEnumDeclaration(statement, scope);
     case "fn":
       return checkFunctionDeclaration(statement, scope, scopes, check);
     case "block":

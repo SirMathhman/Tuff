@@ -2,8 +2,9 @@ import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { ArrayExpr, Expr } from "../../ast/ast";
 import { commonType } from "../../ast/numeric";
+import { enumArray } from "../base/enum-errors";
 import { emptyArray, indexNotNumber, indexOutOfRange, mixedArray, noSharedType } from "../base/errors";
-import { kindOf, type ArrayType, type CheckExpr, type Scopes, type ValueType } from "../base/scope";
+import { isEnumType, kindOf, type ArrayType, type CheckExpr, type ScalarType, type Scopes } from "../base/scope";
 import { literalNumber } from "../types/integer";
 
 /**
@@ -18,7 +19,7 @@ import { literalNumber } from "../types/integer";
 export function checkIndex(index: Expr, length: number, position: number, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
   const found = check(index, scopes);
   if (!found.ok) return found;
-  if (found.value === "boolean") return indexNotNumber(position);
+  if (found.value === "boolean" || isEnumType(found.value)) return indexNotNumber(position);
 
   const literal = literalNumber(index);
 
@@ -36,7 +37,7 @@ export function checkIndex(index: Expr, length: number, position: number, scopes
  * @param position Zero-based source index of the array literal.
  * @returns Ok with the combined element type, or Err if the elements cannot share a type.
  */
-function elementType(current: ValueType | undefined, found: ValueType, position: number): Result<ValueType, TuffError> {
+function elementType(current: ScalarType | undefined, found: ScalarType, position: number): Result<ScalarType, TuffError> {
   if (current === undefined) return { ok: true, value: found };
   if (kindOf(current) !== kindOf(found)) return mixedArray(position);
   if (current === "boolean" || found === "boolean") return { ok: true, value: "boolean" };
@@ -54,11 +55,12 @@ function elementType(current: ValueType | undefined, found: ValueType, position:
  * @returns Ok with the array type, or Err describing the first failure.
  */
 export function inferredArray(expr: ArrayExpr, scopes: Scopes, check: CheckExpr): Result<ArrayType, TuffError> {
-  let element: ValueType | undefined;
+  let element: ScalarType | undefined;
 
   for (const item of expr.elements) {
     const found = check(item, scopes);
     if (!found.ok) return found;
+    if (isEnumType(found.value)) return enumArray(expr.position);
     const next = elementType(element, found.value, expr.position);
     if (!next.ok) return next;
     element = next.value;

@@ -1,6 +1,7 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { NameExpr, Scalar } from "../ast/ast.ts";
+import { isNum } from "../ast/atoms.ts";
 import { structAsScalar } from "./collection/aggregate";
 import { arrayAsScalar } from "./collection/array";
 import { isArray, isReference, isScalarValue, lookup, type Env, type Value } from "./runtime/env";
@@ -88,7 +89,7 @@ export function dereferenceValue(name: string, position: number, env: Env): Resu
  * @returns Ok with the value to store, or Err if it is outside the binding's range.
  */
 export function conformed(current: Value, value: Scalar, position: number): Result<Scalar, TuffError> {
-  if (!isScalarValue(current) || typeof current === "boolean" || typeof value === "boolean") return { ok: true, value };
+  if (!isScalarValue(current) || !isNum(current) || !isNum(value)) return { ok: true, value };
   return convertTo(value, current.type, position);
 }
 

@@ -240,6 +240,20 @@ export interface ColonToken {
   /** Zero-based index of the colon. */
   position: number;
 }
+/** The keyword that starts an enum declaration. */
+export interface EnumToken {
+  /** Discriminant for enum tokens. */
+  kind: "enum";
+  /** Zero-based index where the keyword starts. */
+  position: number;
+}
+/** The double colon that separates an enum name from one of its variants. */
+export interface DoubleColonToken {
+  /** Discriminant for double colon tokens. */
+  kind: "doubleColon";
+  /** Zero-based index of the first colon. */
+  position: number;
+}
 /** A lexical token. */
 export type Token =
   | NumberToken
@@ -268,23 +282,6 @@ export type Token =
   | FnToken
   | DotToken
   | CaseToken
-  | ArrowToken;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+  | ArrowToken
+  | EnumToken
+  | DoubleColonToken;

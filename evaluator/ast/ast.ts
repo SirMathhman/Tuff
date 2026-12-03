@@ -1,4 +1,4 @@
-import type { DerefExpr, LiteralExpr, NameExpr, RefExpr, StructDeclaration } from "./atoms.ts";
+import type { DerefExpr, EnumDeclaration, LiteralExpr, NameExpr, RefExpr, StructDeclaration, VariantExpr } from "./atoms.ts";
 import type { ArrayNode, BlockNode, CallNode, ChainNode, CompareNode, FieldInitNode, FieldNode, IfNode, IndexNode, LinkNode, MatchCaseNode, MatchNode, NegateNode, NotNode, StructLiteralNode } from "./nodes.ts";
 import type {
     AssignNode,
@@ -13,7 +13,7 @@ import type {
 } from "./statement-nodes.ts";
 
 export type { CompareOp } from "../../lexer/tokens.ts";
-export type { DerefExpr, FieldDeclaration, FunctionParam, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration } from "./atoms.ts";
+export type { DerefExpr, EnumDeclaration, FieldDeclaration, FunctionParam, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration, VariantExpr, VariantValue } from "./atoms.ts";
 export type { LinkOp } from "./nodes.ts";
 
 /** An array literal, `[a, b, c]`. */
@@ -65,7 +65,8 @@ export type Expr =
   | IndexExpr
   | FieldExpr
   | StructLiteralExpr
-  | CallExpr;
+  | CallExpr
+  | VariantExpr;
 
 /** A let declaration binding a name to a value or a reference. */
 export type LetStatement = LetNode<Expr | RefExpr>;
@@ -91,6 +92,7 @@ export type Statement =
   | AssignThroughStatement
   | AssignPlaceStatement
   | StructDeclaration
+  | EnumDeclaration
   | FunctionDeclaration
   | BlockStatement
   | IfStatement

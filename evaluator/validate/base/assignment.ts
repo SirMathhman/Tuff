@@ -2,9 +2,11 @@ import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../../ast/ast";
 import { commonType } from "../../ast/numeric";
+import { enumAssignment, enumOperator } from "./enum-errors";
 import { aggregateAsValue } from "./collection-errors";
 import { noSharedType } from "./errors";
 import {
+    isEnumType,
     lookupStatic,
     typeName,
     type CheckExpr,
@@ -67,6 +69,7 @@ export function storable(target: Type, value: ValueType): boolean {
  * @returns A failed Result describing the mismatch.
  */
 export function notStorable(name: string, target: Type, value: ValueType, position: number): Result<never, TuffError> {
+  if (isEnumType(target)) return enumAssignment(name, target.name, position);
   return invalidSource(position, {
     message: `Name "${name}" holds a ${typeName(target)}, so it cannot be assigned a ${typeName(value)}.`,
     context: `the assignment to "${name}" at position ${position}`,
@@ -122,10 +125,12 @@ function addedOperand(value: Expr): Expr {
  * @returns Ok if the assignment is valid, or Err describing the failure.
  */
 function checkCompound(statement: AssignStatement, binding: ScalarBinding, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+  if (isEnumType(binding.type)) return enumOperator("+=", binding.type.name, statement.position);
   if (typeof binding.type === "object") return aggregateAsValue(binding.type, statement.position);
   if (binding.type === "boolean") return compoundOfBoolean(statement);
   const operand = check(addedOperand(statement.value), scopes);
   if (!operand.ok) return operand;
+  if (isEnumType(operand.value)) return enumOperator("+=", operand.value.name, statement.position);
   if (operand.value === "boolean") return compoundOfNonNumber(statement);
 
   const sum = commonType(binding.type, operand.value);
@@ -241,6 +246,8 @@ export function checkAssignThrough(statement: AssignThroughStatement, scopes: Sc
       fix: "Point the reference at a binding that holds a value.",
     });
   }
+
+  if (isEnumType(target.type)) return enumAssignment(statement.name, target.type.name, statement.position);
 
   if (!storable(target.type, value.value)) {
     return invalidSource(statement.position, {

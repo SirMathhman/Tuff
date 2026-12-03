@@ -2,7 +2,7 @@ import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type TypeAnnotation } from "../../ast/annotation";
 import type { Expr, FieldDeclaration, StructLiteralExpr } from "../../ast/ast";
-import { isArray, isDefinition, isStruct, lookup, type Definition, type Env, type Evaluate, type StructValue, type Value } from "../runtime/env";
+import { isArray, isDefinition, isScalarValue, isStruct, lookup, type Definition, type Env, type Evaluate, type StructValue, type Value } from "../runtime/env";
 import { annotatedValue } from "../runtime/operators";
 import { copyOf, defect, heldValue } from "./aggregate";
 import { arrayValueOf } from "./array";
@@ -24,18 +24,21 @@ function definitionOf(name: string, position: number, env: Env): Result<Definiti
 }
 
 /**
- * Evaluates a field that holds a struct: a literal of that struct, or a copy of a struct that a name or field holds.
+ * Evaluates a field whose type is a struct or an enum: a literal of that struct, a copy of a struct that a name or field holds,
+ * or an enum variant, whether written directly or held by a name or field.
  * @param value The value given.
  * @param position Zero-based source index of the field's initialiser.
  * @param env The blocks being evaluated.
- * @param evaluate Evaluates the literal's fields.
- * @returns Ok with the struct value, or Err describing the failure.
+ * @param evaluate Evaluates the literal's fields and variants.
+ * @returns Ok with the value, or Err describing the failure.
  */
-function nestedStruct(value: Expr, position: number, env: Env, evaluate: Evaluate): Result<Value, TuffError> {
+function nestedValue(value: Expr, position: number, env: Env, evaluate: Evaluate): Result<Value, TuffError> {
   if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate);
+  if (value.kind === "variant") return evaluate(value);
 
   const held = heldValue(value, position, env);
   if (!held.ok) return held;
+  if (isScalarValue(held.value)) return { ok: true, value: held.value };
   if (!isStruct(held.value)) return defect(position, "A struct field is given a value that is not a struct.", "Check the struct declaration.");
   return { ok: true, value: copyOf(held.value) };
 }
@@ -52,7 +55,7 @@ function nestedStruct(value: Expr, position: number, env: Env, evaluate: Evaluat
 function fieldValue(declaration: FieldDeclaration, value: Expr, position: number, env: Env, evaluate: Evaluate): Result<Value, TuffError> {
   const annotation: TypeAnnotation = declaration.annotation;
   if (annotation.length !== undefined) return arrayValueOf(value, annotation, position, env, evaluate);
-  if (declaredOf(annotation.name) === undefined) return nestedStruct(value, position, env, evaluate);
+  if (declaredOf(annotation.name) === undefined) return nestedValue(value, position, env, evaluate);
 
   const scalar = evaluate(value);
   if (!scalar.ok) return scalar;

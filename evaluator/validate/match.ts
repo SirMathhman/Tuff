@@ -1,22 +1,55 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { MatchCase, MatchExpr, Scalar } from "../ast/ast.ts";
-import { commonType, fits, rangeOf } from "../ast/numeric.ts";
+import type { MatchCase, MatchExpr, Scalar, VariantValue } from "../ast/ast.ts";
+import { isVariantValue } from "../ast/atoms.ts";
+import { commonType, fits, rangeOf, type Num } from "../ast/numeric.ts";
+import { uncoveredVariants, unknownVariant, patternOfOtherEnum } from "./base/enum-errors";
 import { literalOutOfRange, noSharedType } from "./base/errors";
-import { kindOf, type CheckExpr, type Scopes, type ValueType } from "./base/scope";
+import { isEnumType, kindOf, type CheckExpr, type Scopes, type ValueType } from "./base/scope";
+import { sharedEnum } from "./types/operator";
 
 /**
  * Reports the type of a pattern's literal.
- * @param value The literal.
+ * @param value The literal, which is a number or a boolean.
  * @returns "boolean" for a boolean, otherwise the number's type.
  */
-function patternType(value: Scalar): ValueType {
+function patternType(value: Num | boolean): ValueType {
   return typeof value === "boolean" ? "boolean" : value.type;
 }
 
 /**
+ * Reports a case pattern whose kind differs from the value matched.
+ * @param position Zero-based source index of the case.
+ * @param found The kind of the pattern.
+ * @param scrutinee The type of the value being matched.
+ * @returns A failed Result describing the mismatch.
+ */
+function patternKindMismatch(position: number, found: string, scrutinee: ValueType): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `A case pattern is a ${found}, but the value to match is a ${kindOf(scrutinee)}.`,
+    context: `the pattern at position ${position}`,
+    why: "A case can match only a value of its own type, so the comparison could never succeed.",
+    fix: `Write a ${kindOf(scrutinee)} pattern, or match a ${found} value.`,
+  });
+}
+
+/**
+ * Checks a variant pattern: the value matched must be an enum, the variant must belong to it, and the variant must be one it declares.
+ * @param position Zero-based source index of the case.
+ * @param pattern The variant the case names.
+ * @param scrutinee The type of the value being matched.
+ * @returns Ok if the pattern fits, or Err describing the mismatch.
+ */
+function checkVariant(position: number, pattern: VariantValue, scrutinee: ValueType): Result<null, TuffError> {
+  if (!isEnumType(scrutinee)) return patternKindMismatch(position, "enum", scrutinee);
+  if (pattern.enum !== scrutinee.name) return patternOfOtherEnum(pattern.enum, scrutinee.name, position);
+  if (!scrutinee.variants.includes(pattern.variant)) return unknownVariant(scrutinee.name, pattern.variant, scrutinee.variants, position);
+  return { ok: true, value: null };
+}
+
+/**
  * Checks that a case's pattern has the scrutinee's kind, that a number pattern fits its own type, and that the two number
- * types share a common type. The wildcard _ fits any value.
+ * types share a common type. The wildcard _ fits any value, and a variant pattern must name a variant of the enum matched.
  * @param matchCase The case.
  * @param scrutinee The type of the value being matched.
  * @returns Ok if the pattern fits, or Err describing the mismatch.
@@ -24,17 +57,11 @@ function patternType(value: Scalar): ValueType {
 function checkPattern(matchCase: MatchCase, scrutinee: ValueType): Result<null, TuffError> {
   const literal = matchCase.pattern;
   if (literal === "_") return { ok: true, value: null };
-  const type = patternType(literal);
+  if (isVariantValue(literal)) return checkVariant(matchCase.position, literal, scrutinee);
 
-  if (kindOf(type) !== kindOf(scrutinee)) {
-    return invalidSource(matchCase.position, {
-      message: `A case pattern is a ${kindOf(type)}, but the value to match is a ${kindOf(scrutinee)}.`,
-      context: `the pattern at position ${matchCase.position}`,
-      why: "A case can match only a value of its own type, so the comparison could never succeed.",
-      fix: `Write a ${kindOf(scrutinee)} pattern, or match a ${kindOf(type)} value.`,
-    });
-  }
-  if (typeof literal === "boolean" || scrutinee === "boolean") return { ok: true, value: null };
+  const type = patternType(literal);
+  if (kindOf(type) !== kindOf(scrutinee)) return patternKindMismatch(matchCase.position, kindOf(type), scrutinee);
+  if (typeof literal === "boolean" || scrutinee === "boolean" || isEnumType(scrutinee)) return { ok: true, value: null };
 
   const range = rangeOf(literal.type);
 
@@ -88,8 +115,34 @@ function unreachable(matchCase: MatchCase): Result<never, TuffError> {
 }
 
 /**
- * Combines the type of the cases so far with the type of the next case's body. Every body must share a kind, and number
- * bodies widen to a common type.
+ * Names a pattern for the set of patterns seen so far: a literal by its value, or a variant by its enum and name.
+ * @param pattern The literal or variant, which is not the wildcard.
+ * @returns The key.
+ */
+function keyOf(pattern: Scalar): string {
+  if (isVariantValue(pattern)) return `${pattern.enum}::${pattern.variant}`;
+  return `${typeof pattern === "boolean" ? pattern : pattern.value}`;
+}
+
+/**
+ * Checks that the cases cover every value of the scrutinee, when no _ case does: every variant of an enum, or both booleans.
+ * @param expr The match.
+ * @param scrutinee The type of the value being matched.
+ * @param seen The keys of the patterns the cases name.
+ * @returns Ok if every value has a case, or Err naming what is missing.
+ */
+function coverage(expr: MatchExpr, scrutinee: ValueType, seen: Set<string>): Result<null, TuffError> {
+  if (isEnumType(scrutinee)) {
+    const missing = scrutinee.variants.filter((variant) => !seen.has(`${scrutinee.name}::${variant}`));
+    return missing.length === 0 ? { ok: true, value: null } : uncoveredVariants(scrutinee.name, missing, expr.closing);
+  }
+  if (scrutinee === "boolean" && seen.has("true") && seen.has("false")) return { ok: true, value: null };
+  return uncovered(expr);
+}
+
+/**
+ * Combines the type of the cases so far with the type of the next case's body. Every body must share a kind, enum bodies must
+ * name the same enum, and number bodies widen to a common type.
  * @param type The combined type so far, or undefined before the first case.
  * @param next The next body's type.
  * @param position Zero-based source index of the case.
@@ -106,6 +159,7 @@ function combineBodies(type: ValueType | undefined, next: ValueType, position: n
       fix: `Make this case produce a ${kindOf(type)}, or make every case produce a ${kindOf(next)}.`,
     });
   }
+  if (isEnumType(type) || isEnumType(next)) return sharedEnum(type, next, position);
   if (type === "boolean" || next === "boolean") return { ok: true, value: "boolean" };
   const shared = commonType(type, next);
   if (shared === undefined) return noSharedType(type, next, position, "match");
@@ -136,7 +190,7 @@ export function checkMatch(expr: MatchExpr, scopes: Scopes, check: CheckExpr): R
     const body = check(matchCase.body, scopes);
     if (!body.ok) return body;
 
-    const key = matchCase.pattern === "_" ? "_" : `${typeof matchCase.pattern === "boolean" ? matchCase.pattern : matchCase.pattern.value}`;
+    const key = matchCase.pattern === "_" ? "_" : keyOf(matchCase.pattern);
     if (seenWildcard || (matchCase.pattern !== "_" && seen.has(key))) return unreachable(matchCase);
 
     const combined = combineBodies(type, body.value, matchCase.position);
@@ -146,7 +200,10 @@ export function checkMatch(expr: MatchExpr, scopes: Scopes, check: CheckExpr): R
     else seen.add(key);
   }
 
-  const covered = seenWildcard || (scrutinee.value === "boolean" && seen.has("true") && seen.has("false"));
-  if (!covered || type === undefined) return uncovered(expr);
+  if (!seenWildcard) {
+    const covered = coverage(expr, scrutinee.value, seen);
+    if (!covered.ok) return covered;
+  }
+  if (type === undefined) return uncovered(expr);
   return { ok: true, value: type };
 }

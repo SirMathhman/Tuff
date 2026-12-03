@@ -2,6 +2,7 @@ import { type Result } from "../../../core/result";
 import { outOfBounds, type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type DeclaredType, type TypeAnnotation } from "../../ast/annotation";
 import type { Expr, IndexExpr, Scalar } from "../../ast/ast";
+import { isNum } from "../../ast/atoms";
 import { commonType, type NumType } from "../../ast/numeric";
 import { type ArrayValue, type Env, type Evaluate, isArray } from "../runtime/env";
 import { convertTo } from "../runtime/operators";
@@ -28,7 +29,7 @@ function sharedElementType(scalars: Scalar[], position: number): Result<NumType 
   let type: NumType | "boolean" | undefined;
 
   for (const scalar of scalars) {
-    const next = typeof scalar === "boolean" ? "boolean" : scalar.type;
+    const next = isNum(scalar) ? scalar.type : "boolean";
 
     if (type === undefined) {
       type = next;
@@ -61,7 +62,7 @@ export function convertElements(scalars: Scalar[], target: DeclaredType | undefi
   const elements: Scalar[] = [];
 
   for (const scalar of scalars) {
-    if (typeof scalar === "boolean") return defect(position, "An array mixes booleans with numbers.", "Make every element the same kind.");
+    if (!isNum(scalar)) return defect(position, "An array mixes booleans with numbers.", "Make every element the same kind.");
     const converted = convertTo(scalar, shared.value, position);
     if (!converted.ok) return converted;
     elements.push(converted.value);
@@ -121,7 +122,7 @@ export function arrayOf(expr: Expr, position: number, env: Env): Result<ArrayVal
  * @returns Ok with the slot, or Err if the index is outside the array.
  */
 export function slotOf(array: ArrayValue, index: Scalar, position: number): Result<number, TuffError> {
-  if (typeof index === "boolean") return defect(position, "An index is a boolean.", "Use a number as the index.");
+  if (!isNum(index)) return defect(position, "An index is a boolean.", "Use a number as the index.");
   const slot = index.value;
   if (!Number.isInteger(slot) || slot < 0 || slot >= array.elements.length) return outOfBounds(position, slot, array.elements.length);
   return { ok: true, value: slot };
@@ -135,7 +136,7 @@ export function slotOf(array: ArrayValue, index: Scalar, position: number): Resu
  * @returns Ok with the value to store, or Err if it is outside the slot's type.
  */
 export function storedScalar(current: Scalar, incoming: Scalar, position: number): Result<Scalar, TuffError> {
-  if (typeof current === "boolean" || typeof incoming === "boolean") return { ok: true, value: incoming };
+  if (!isNum(current) || !isNum(incoming)) return { ok: true, value: incoming };
   return convertTo(incoming, current.type, position);
 }
 

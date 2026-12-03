@@ -5,6 +5,7 @@ import type { Expr, MatchCase, Scalar } from "../../ast/ast.ts";
 import { numOf } from "../../ast/numeric.ts";
 import { type Cursor, describeFound, MAX_NESTING, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
+import { startsVariant, variantNamed } from "../collection/enum";
 
 /** The cases of a match and the position of the brace that closes them. */
 interface CaseList {
@@ -62,12 +63,14 @@ function pattern(cursor: Cursor): Result<Scalar | "_", TuffError> {
     return { ok: true, value: "_" };
   }
 
+  if (token?.kind === "identifier" && startsVariant(cursor.tokens, cursor.index)) return variantNamed(cursor, token);
+
   if (token?.kind !== "number" && token?.kind !== "bool") {
     return invalidSource(token?.position ?? cursor.sourceLength, {
-      message: "Expected a pattern: a number, true, false or _.",
+      message: "Expected a pattern: a number, true, false, a variant such as Color::Red, or _.",
       context: `${describeFound(token)} where a pattern should be`,
-      why: "A case compares the value with a literal, or matches any value with _.",
-      fix: 'Write true, false, a number, or _ after "case".',
+      why: "A case compares the value with a literal or a variant, or matches any value with _.",
+      fix: 'Write true, false, a number, a variant such as Color::Red, or _ after "case".',
     });
   }
   cursor.index++;

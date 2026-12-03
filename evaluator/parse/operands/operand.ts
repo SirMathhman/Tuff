@@ -9,6 +9,7 @@ import { dereference } from "../base/reference";
 import { accessChain } from "../collection/access";
 import { arrayOperand } from "../collection/array";
 import { callOperand, startsCall } from "../collection/call";
+import { startsVariant, variantOperand } from "../collection/enum";
 import { startsStructLiteral, structLiteral } from "../collection/struct";
 import { matchOperand } from "../match/match";
 import { block } from "./block";
@@ -142,6 +143,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "op" && token.op === "*") return dereference(cursor);
 
   if (token?.kind === "identifier") {
+    if (startsVariant(cursor.tokens, cursor.index)) return variantOperand(cursor, token);
     if (startsCall(cursor.tokens, cursor.index)) return callOperand(cursor, token, parseExpression);
     return startsStructLiteral(cursor.tokens, cursor.index) ? structLiteral(cursor, token, parseExpression) : accessChain(cursor, token, parseExpression);
   }

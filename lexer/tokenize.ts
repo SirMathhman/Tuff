@@ -106,6 +106,7 @@ function scanWord(source: string, start: number): Scan {
     : name === "struct" ? { kind: "struct", position: start }
     : name === "fn" ? { kind: "fn", position: start }
     : name === "case" ? { kind: "case", position: start }
+    : name === "enum" ? { kind: "enum", position: start }
     : name === "true" || name === "false" ? { kind: "bool", value: name === "true", position: start }
     : { kind: "identifier", name, position: start };
   return { token, next: i };
@@ -126,6 +127,7 @@ function twoCharToken(source: string, i: number): Scan | undefined {
   if (pair === "&&" || pair === "||") return { token: { kind: "logic", op: pair, position: i }, next: i + 2 };
   if (pair === "+=") return { token: { kind: "compoundAssign", op: "+", position: i }, next: i + 2 };
   if (pair === "=>") return { token: { kind: "arrow", position: i }, next: i + 2 };
+  if (pair === "::") return { token: { kind: "doubleColon", position: i }, next: i + 2 };
   return undefined;
 }
 

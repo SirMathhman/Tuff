@@ -123,7 +123,7 @@ export function checkAssignPlace(statement: AssignPlaceStatement, scopes: Scopes
 
   const mutable = checkMutablePlace(statement.target, scopes, check);
   if (!mutable.ok) return mutable;
-  if (typeof target.value === "object") return aggregateAssignment(subject, target.value, statement.position);
+  if (isArrayType(target.value) || isStructType(target.value)) return aggregateAssignment(subject, target.value, statement.position);
 
   const value = check(statement.value, scopes);
   if (!value.ok) return value;

@@ -5,14 +5,27 @@ import type { Expr } from "../../ast/ast";
 import type { NumType } from "../../ast/numeric";
 
 /** The type of a scalar value: a boolean, or a number type. */
-export type ValueType = "boolean" | NumType;
+export type ScalarType = "boolean" | NumType;
 
-/** The type of a fixed-length array: the type of every element, and how many there are. */
+/** The type of an enum: its name, and its variants in declaration order. Two enum types are the same when their names match. */
+export interface EnumType {
+  /** Discriminant for enum types. */
+  kind: "enum";
+  /** The name the enum was declared with. */
+  name: string;
+  /** The variant names, in declaration order. */
+  variants: string[];
+}
+
+/** The type of a value that an expression produces: a scalar, or a value of an enum. */
+export type ValueType = ScalarType | EnumType;
+
+/** The type of a fixed-length array: the type of every element, and how many there are. Enum values are not stored in arrays. */
 export interface ArrayType {
   /** Discriminant for array types. */
   kind: "array";
   /** The type of every element. */
-  element: ValueType;
+  element: ScalarType;
   /** The number of elements. */
   length: number;
 }
@@ -35,7 +48,7 @@ export interface StructType {
   fields: Map<string, StructField>;
 }
 
-/** The type of any value that a name can hold: a scalar, an array or a struct. */
+/** The type of any value that a name can hold: a scalar, an enum value, an array or a struct. */
 export type Type = ValueType | ArrayType | StructType;
 
 /**
@@ -57,33 +70,43 @@ export function isStructType(type: Type): type is StructType {
 }
 
 /**
+ * Reports whether a type is an enum type.
+ * @param type The type.
+ * @returns True for an enum type.
+ */
+export function isEnumType(type: Type): type is EnumType {
+  return typeof type === "object" && type.kind === "enum";
+}
+
+/**
  * Gives the value type that a declared type stands for: Bool is boolean, and a number type is itself.
  * @param type The type written in an annotation.
  * @returns The matching value type.
  */
-export function valueTypeOf(type: DeclaredType): ValueType {
+export function valueTypeOf(type: DeclaredType): ScalarType {
   return type === "Bool" ? "boolean" : type;
 }
 
 /**
- * Names the kind of a value for an error message: boolean, number for any number type, array or struct.
+ * Names the kind of a value for an error message: boolean, number for any number type, enum, array or struct.
  * @param type The value's type.
- * @returns "boolean", "number", "array" or "struct".
+ * @returns "boolean", "number", "enum", "array" or "struct".
  */
-export function kindOf(type: Type): "boolean" | "number" | "array" | "struct" {
+export function kindOf(type: Type): "boolean" | "number" | "enum" | "array" | "struct" {
   if (isArrayType(type)) return "array";
   if (isStructType(type)) return "struct";
+  if (isEnumType(type)) return "enum";
   return type === "boolean" ? "boolean" : "number";
 }
 
 /**
- * Names a type for an error message: boolean, number for Int, the suffix name of a fixed-width type, an array type, or a struct's name.
+ * Names a type for an error message: boolean, number for Int, the suffix name of a fixed-width type, an array type, or a struct's or enum's name.
  * @param type The type.
  * @returns The name shown to the user.
  */
 export function typeName(type: Type): string {
   if (isArrayType(type)) return `[${typeName(type.element)}; ${type.length}]`;
-  if (isStructType(type)) return type.name;
+  if (isStructType(type) || isEnumType(type)) return type.name;
   if (type === "boolean") return "boolean";
   return type === "Int" ? "number" : type;
 }
@@ -121,6 +144,14 @@ export interface DefinitionBinding {
   type: StructType;
 }
 
+/** An enum declared in a block. Its name is a type, and its variants are reached as Name::Variant. */
+export interface EnumBinding {
+  /** Discriminant for enum declarations. */
+  kind: "enumeration";
+  /** The enum's type. */
+  type: EnumType;
+}
+
 /** One parameter or result of a function: its type, and for a reference, whether it may be assigned through. */
 export interface SignatureType {
   /** The parameter's name, or the function's name for its result. */
@@ -144,7 +175,7 @@ export interface FunctionBinding {
 }
 
 /** Any name declared in a block: a value, a reference, a struct type or a function. */
-export type StaticEntry = StaticBinding | DefinitionBinding | FunctionBinding;
+export type StaticEntry = StaticBinding | DefinitionBinding | EnumBinding | FunctionBinding;
 
 /** Names declared by one block, keyed by name. */
 export type StaticScope = Map<string, StaticEntry>;
@@ -152,11 +183,11 @@ export type StaticScope = Map<string, StaticEntry>;
 /** The blocks enclosing a node, outermost first. */
 export type Scopes = StaticScope[];
 
-/** Checks an expression in its scopes and returns the scalar type it produces. */
+/** Checks an expression in its scopes and returns the value type it produces. */
 export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffError>;
 
 /**
- * Finds the value binding for a name, searching from the innermost block outward. A struct or function declared under the name is
+ * Finds the value binding for a name, searching from the innermost block outward. A struct, enum or function declared under the name is
  * not a value, so finding one gives no binding.
  * @param scopes The enclosing blocks, outermost first.
  * @param name The name to look up.
@@ -165,7 +196,21 @@ export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffEr
 export function lookupStatic(scopes: Scopes, name: string): StaticBinding | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const entry = scopes[i]?.get(name);
-    if (entry !== undefined) return entry.kind === "definition" || entry.kind === "function" ? undefined : entry;
+    if (entry !== undefined) return entry.kind === "definition" || entry.kind === "function" || entry.kind === "enumeration" ? undefined : entry;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the enum declared under a name, searching from the innermost block outward.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param name The name to look up.
+ * @returns The enum type, or undefined if the innermost declaration of the name is not an enum.
+ */
+export function lookupEnum(scopes: Scopes, name: string): EnumType | undefined {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const entry = scopes[i]?.get(name);
+    if (entry !== undefined) return entry.kind === "enumeration" ? entry.type : undefined;
   }
   return undefined;
 }
@@ -185,7 +230,7 @@ export function lookupFunction(scopes: Scopes, name: string): FunctionBinding | 
 }
 
 /**
- * Reports whether two types are the same: the same scalar, arrays of the same element type and length, or the same struct.
+ * Reports whether two types are the same: the same scalar, arrays of the same element type and length, or the same struct or enum.
  * @param a The first type.
  * @param b The second type.
  * @returns True if the types are the same.
@@ -193,6 +238,7 @@ export function lookupFunction(scopes: Scopes, name: string): FunctionBinding | 
 export function sameType(a: Type, b: Type): boolean {
   if (isArrayType(a)) return isArrayType(b) && a.length === b.length && a.element === b.element;
   if (isStructType(a)) return isStructType(b) && a.name === b.name;
+  if (isEnumType(a)) return isEnumType(b) && a.name === b.name;
   return a === b;
 }
 

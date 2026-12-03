@@ -11,6 +11,7 @@ export function childExprs(expr: Expr): Expr[] {
     case "literal":
     case "name":
     case "deref":
+    case "variant":
     case "block":
       return [];
     case "array":
@@ -71,6 +72,7 @@ function statementInto(statement: Statement, out: Expr[]): void {
       expressionInto(statement.value, out);
       return;
     case "struct":
+    case "enum":
       return;
     case "fn":
       expressionInto(statement.body, out);

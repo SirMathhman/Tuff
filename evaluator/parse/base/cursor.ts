@@ -50,7 +50,9 @@ export function describeFound(token: Token | undefined): string {
     case "struct":
     case "fn":
     case "case":
+    case "enum":
       return `the keyword "${token.kind}"`;
+    case "doubleColon": return 'the "::"';
     case "number":
       return "a number";
     case "op":

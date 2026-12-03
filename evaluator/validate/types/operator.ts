@@ -3,8 +3,21 @@ import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { ChainExpr, CompareExpr, Expr, IfExpr, LinkOp, LiteralExpr, NegateExpr, NotExpr } from "../../ast/ast.ts";
 import { commonType, fits, rangeOf } from "../../ast/numeric.ts";
 import { checkCondition } from "../base/condition.ts";
+import { differentEnums, enumOperator } from "../base/enum-errors";
 import { literalOutOfRange, negatedBoolean, noSharedType, typeMismatch } from "../base/errors";
-import { kindOf, type Scopes, type ValueType } from "../base/scope";
+import { isEnumType, kindOf, sameType, typeName, type Scopes, type ValueType } from "../base/scope";
+
+/**
+ * Gives the type that two values share when one of them is an enum value: the same enum, or an error naming the two enums.
+ * @param a The first value's type.
+ * @param b The second value's type.
+ * @param position Zero-based source index of the construct that joins the values.
+ * @returns Ok with the shared enum type, or Err if the two are different enums.
+ */
+export function sharedEnum(a: ValueType, b: ValueType, position: number): Result<ValueType, TuffError> {
+  if (sameType(a, b)) return { ok: true, value: a };
+  return differentEnums(typeName(a), typeName(b), position);
+}
 
 /**
  * Reports the type that an operator gives two operands: booleans for && and ||, and a shared number type for arithmetic.
@@ -20,6 +33,8 @@ export function combine(left: ValueType, right: ValueType, op: LinkOp, position:
     if (right !== "boolean") return typeMismatch(right, "boolean", position, op);
     return { ok: true, value: "boolean" };
   }
+  if (isEnumType(left)) return enumOperator(op, left.name, position);
+  if (isEnumType(right)) return enumOperator(op, right.name, position);
   if (left === "boolean") return typeMismatch(left, "number", position, op);
   if (right === "boolean") return typeMismatch(right, "number", position, op);
 
@@ -41,6 +56,8 @@ export function compareType(expr: CompareExpr, scopes: Scopes, check: (expr: Exp
   const right = check(expr.right, scopes);
   if (!right.ok) return right;
 
+  if (isEnumType(left.value) || isEnumType(right.value)) return compareEnums(expr, left.value, right.value);
+
   if (expr.op !== "==" && expr.op !== "!=") {
     if (left.value === "boolean" || right.value === "boolean") {
       return invalidSource(expr.position, {
@@ -51,17 +68,42 @@ export function compareType(expr: CompareExpr, scopes: Scopes, check: (expr: Exp
       });
     }
   } else if (kindOf(left.value) !== kindOf(right.value)) {
-    return invalidSource(expr.position, {
-      message: `"${expr.op}" needs both sides to have the same type, but found a ${kindOf(left.value)} and a ${kindOf(right.value)}.`,
-      context: `the "${expr.op}" comparison at position ${expr.position}`,
-      why: "Equality is defined only between two values of the same kind, so a number never equals a boolean.",
-      fix: "Compare two numbers, or two booleans.",
-    });
+    return kindMismatch(expr, left.value, right.value);
   }
 
   if (left.value !== "boolean" && right.value !== "boolean" && commonType(left.value, right.value) === undefined) {
     return noSharedType(left.value, right.value, expr.position, expr.op);
   }
+  return { ok: true, value: "boolean" };
+}
+
+/**
+ * Reports an equality between two values of different kinds, such as a number and a boolean.
+ * @param expr The comparison.
+ * @param left The left operand's type.
+ * @param right The right operand's type.
+ * @returns A failed Result describing the mismatch.
+ */
+function kindMismatch(expr: CompareExpr, left: ValueType, right: ValueType): Result<never, TuffError> {
+  return invalidSource(expr.position, {
+    message: `"${expr.op}" needs both sides to have the same type, but found a ${kindOf(left)} and a ${kindOf(right)}.`,
+    context: `the "${expr.op}" comparison at position ${expr.position}`,
+    why: "Equality is defined only between two values of the same kind, so a number never equals a boolean.",
+    fix: "Compare two numbers, two booleans, or two variants of one enum.",
+  });
+}
+
+/**
+ * Checks a comparison in which one side is an enum value: only == and != apply, and both sides must be the same enum.
+ * @param expr The comparison.
+ * @param left The left operand's type.
+ * @param right The right operand's type.
+ * @returns Ok with the boolean type, or Err if the operands are not variants of one enum.
+ */
+function compareEnums(expr: CompareExpr, left: ValueType, right: ValueType): Result<ValueType, TuffError> {
+  if (kindOf(left) !== kindOf(right)) return kindMismatch(expr, left, right);
+  if (expr.op !== "==" && expr.op !== "!=") return enumOperator(expr.op, typeName(left), expr.position);
+  if (!sameType(left, right)) return differentEnums(typeName(left), typeName(right), expr.position);
   return { ok: true, value: "boolean" };
 }
 
@@ -112,6 +154,7 @@ export function negateType(expr: NegateExpr, scopes: Scopes, check: (expr: Expr,
   if (expr.operand.kind === "literal" && typeof expr.operand.value !== "boolean") return negatedLiteral(expr, expr.operand);
   const inner = check(expr.operand, scopes);
   if (!inner.ok) return inner;
+  if (isEnumType(inner.value)) return enumOperator("-", inner.value.name, expr.position);
   if (inner.value === "boolean") return negatedBoolean(expr.position);
   return { ok: true, value: inner.value };
 }
@@ -158,6 +201,7 @@ export function ifType(expr: IfExpr, scopes: Scopes, check: (expr: Expr, scopes:
       fix: "Make both branches produce a number, or both produce a boolean.",
     });
   }
+  if (isEnumType(then.value) || isEnumType(otherwise.value)) return sharedEnum(then.value, otherwise.value, expr.position);
   if (then.value === "boolean" || otherwise.value === "boolean") return { ok: true, value: "boolean" };
   const shared = commonType(then.value, otherwise.value);
   if (shared === undefined) return noSharedType(then.value, otherwise.value, expr.position, "if");

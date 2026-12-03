@@ -7,6 +7,7 @@ import { arrayAsScalar, elementRead } from "./collection/array";
 import { assignPlace, fieldRead } from "./collection/place";
 import { aggregateDeclaration } from "./collection/struct";
 import { executeBlock, executeIf, executeWhile, type Steps } from "./control.ts";
+import { exitCodeOf, variantOf } from "./enum.ts";
 import { callScalar, storedValue, type Evaluators } from "./function.ts";
 import { isReference, lookup, type Env, type Evaluate, type Scope } from "./runtime/env";
 import { applyLink, booleanOf, compareScalars, negateValue, sameScalar } from "./runtime/operators";
@@ -118,6 +119,8 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
       return elementRead(expr, env, evaluatorOf(env, run));
     case "field":
       return fieldRead(expr, env);
+    case "variant":
+      return { ok: true, value: variantOf(expr) };
     case "structLiteral":
       return structAsScalar(expr.position, "The struct literal");
     case "call":
@@ -203,6 +206,7 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
     scope.set(statement.name, { value: { kind: "definition", name: statement.name, fields: statement.fields } });
     return { ok: true, value: null };
   }
+  if (statement.kind === "enum") return { ok: true, value: null };
 
   if (statement.kind === "let") return declare(statement, env, scope, run);
 
@@ -266,8 +270,7 @@ export function evaluateBody(body: Body, env: Env, run: RunState): Result<Scalar
 export function evaluateProgram(body: Body): Result<number, TuffError> {
   const result = evaluateBody(body, [], { iterations: 0, depth: 0 });
   if (!result.ok) return result;
-  const exitCode = typeof result.value === "boolean" ? (result.value ? 1 : 0) : result.value.value;
-  return { ok: true, value: exitCode };
+  return exitCodeOf(result.value);
 }
 
 const steps: Steps = { expr: evaluateExpr, statement: execute };
