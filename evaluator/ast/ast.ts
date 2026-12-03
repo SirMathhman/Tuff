@@ -1,4 +1,4 @@
-import type { CompareOp } from "../../lexer/tokenize";
+import type { CompareOp } from "../../lexer/tokens.ts";
 
 export type { CompareOp };
 

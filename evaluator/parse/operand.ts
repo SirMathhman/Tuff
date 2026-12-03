@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { AmpersandToken, IdentifierToken, LetToken, NotToken, Token } from "../../lexer/tokenize.ts";
+import type { AmpersandToken, IdentifierToken, LetToken, NotToken, Token } from "../../lexer/tokens.ts";
 import { block } from "./block.ts";
 import { type Cursor, describeFound, isCloser, lookupStatic, MAX_NESTING, type ParseExpression, type Typed } from "./cursor.ts";
 import { ifOperand } from "./conditional.ts";

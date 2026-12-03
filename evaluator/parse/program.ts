@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { Token } from "../../lexer/tokenize.ts";
+import type { Token } from "../../lexer/tokens.ts";
 import { program, type ParsedBody } from "./block.ts";
 import { type Cursor } from "./cursor.ts";
 import { expression } from "./expression.ts";

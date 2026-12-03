@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { IfToken, WhileToken } from "../../lexer/tokenize.ts";
+import type { IfToken, WhileToken } from "../../lexer/tokens.ts";
 import type { BlockStatement, Statement } from "../ast/ast.ts";
 import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression, type Typed } from "./cursor.ts";
 import { nestingError } from "./errors.ts";

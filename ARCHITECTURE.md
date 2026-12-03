@@ -30,18 +30,25 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 ### Operators
 
-- **Precedence chain**: from loosest to tightest, `||`, `&&`, one comparison, `+ -`, `* /`, then operands. Operands are literals, names, `!`, `*name`, and groups. Each level is one function.
+- **Precedence chain**: from loosest to tightest, `||`, `&&`, one comparison, `+ -`, `* /`, then operands. Operands are literals, names, `!`, `*name`, groups, and the `if` and `match` expressions. Each level is one function.
 - **Comparison**: `== != < <= > >=`. Ordering requires numbers. Equality requires both sides to have the same type. A comparison cannot be chained, so `1 < 2 < 3` is an error.
 - **Logic**: `&&`, `||`, and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so an error on either side is reported.
 - **Arithmetic**: `+ - * /` require numbers. Division truncates toward zero. A divisor that is the literal `0` is rejected before evaluation. Any other zero divisor is a run-time error.
 - **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both the name and the value must be numbers. A boolean name is an error. It is the only compound operator so far.
+
+### Matches
+
+- **Match**: `match (value) { case pattern => body; ... }`, an expression whose value is the body of the first case whose pattern equals the value, or of the `_` case. The value is a scalar, and only the chosen body is evaluated. A match is never a statement, so `match (...) { ... };` at statement position is an error.
+- **Pattern**: a literal of the value's own type, or `_`, which matches any value.
+- **Coverage**: a match parses only when it has a `_` case, or when a boolean value has both a `true` case and a `false` case. Every case body must produce the same type.
 
 ## Invariants
 
 ### Pipeline
 
 - Source is tokenized, parsed into an AST with every type and name checked, validated, and only then evaluated. Validation and evaluation never see tokens.
-- Validation rejects a division by the literal `0` on every path, including an untaken `if` branch, a `while` body that never runs, and an unreached block. Only that check runs before evaluation.
+- Validation visits every expression through the one walk in `evaluator/ast/walk.ts`, so a new node kind is added there and nowhere else.
+- Validation rejects a division by the literal `0` on every path, including an untaken `if` branch, an untaken `match` case, a `while` body that never runs, and an unreached block. Only that check runs before evaluation.
 - Any other division by zero is lazy: it fails only when evaluation reaches it, so an untaken branch never fails for it.
 - Name and reference checks during evaluation are defensive fallbacks. Reaching one means the parser has a bug, not that the user wrote bad source.
 
@@ -50,6 +57,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - A binding's type is the type of its declaration, and it never changes. An assignment, or `*name = ...;`, must supply a value of that type.
 - Arithmetic and ordering take numbers. `&&`, `||` and `!` take booleans. Equality takes two values of the same type.
 - A reference is never a scalar. `*` reads exactly one level, so a reference to a reference cannot be read as a scalar.
+- A match's patterns have the scrutinee's type, and a pattern after `_`, or a repeated literal, is an error.
 
 ### References and bodies
 
@@ -81,14 +89,14 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 The layers form one acyclic dependency direction, from the bottom up:
 
 - `core/`: `Result`, the structured error union, and its constructors. Imports nothing from the project.
-- `lexer/`: turns source text into tokens. Imports `core/`.
-- `evaluator/ast/`: the node types shared by parsing and evaluation. Imports `lexer/` types only.
-- `evaluator/parse/`: turns tokens into a checked AST, one module per grammar level. Imports `lexer/`, `evaluator/ast/` and `core/`.
+- `lexer/`: turns source text into tokens. The token types live in `lexer/tokens.ts`, and `tokenize.ts` holds only the scanner. Imports `core/`.
+- `evaluator/ast/`: the node types shared by parsing and evaluation, and `walk.ts`, the one traversal. Imports `lexer/` types only.
+- `evaluator/parse/`: turns tokens into a checked AST, one module per grammar level. Features with several files get a folder, such as `match/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: checks a parsed AST before evaluation, such as rejecting a literal division by zero. Visits every node on every path. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/eval/`.
 - `evaluator/eval/`: turns an AST into a scalar, with the runtime environment, operators and the loop budget. `control.ts` holds the block, if and while runners and reaches the evaluators only through the `Steps` interface. Imports `evaluator/ast/` and `core/`. Never imports `evaluator/parse/` or `evaluator/validate/`.
 - `interpreter.ts`: composes the stages in order: tokenize, parse, validate, evaluate. `index.ts` re-exports it. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
 
-Brace and if-shape lookahead, which decides statement roles before parsing, lives in `evaluator/parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Cross-file recursion is avoided by passing functions in: the parser receives its expression parser, and `control.ts` receives the evaluators through `Steps`. No file cycle exists. Each file stays under 300 lines and each function under 50 lines. Each folder holds at most 10 files and 10 subdirectories.
+Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`, so `statement.ts` and `conditional.ts` share it without importing each other. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, and `control.ts` receives the evaluators through `Steps`. Files stay under 300 lines, functions under 50, and folders hold at most 10 files and 10 subdirectories.
 
 ### Tests
 
@@ -126,7 +134,6 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
 - Make integer division exact for every safe integer: compute the remainder first, then divide it out, so no rounding happens.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
-- Move the AST traversal into `evaluator/ast/`, so validation and any later pass share one walk over every node kind.
 
 ## Performance
 

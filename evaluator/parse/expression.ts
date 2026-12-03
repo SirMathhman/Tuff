@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { CompareToken, LogicToken, OpToken, Token } from "../../lexer/tokenize.ts";
+import type { CompareToken, LogicToken, OpToken, Token } from "../../lexer/tokens.ts";
 import type { Link } from "../ast/ast.ts";
 import { type Cursor, type Typed, type ValueType } from "./cursor.ts";
 import { typeMismatch } from "./errors.ts";

@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result";
 import { invalidSource, type TuffError } from "../../core/tuff-error";
-import type { Token } from "../../lexer/tokenize";
+import type { Token } from "../../lexer/tokens.ts";
 import type { Body } from "../ast/ast.ts";
 import { describeFound, isCloser, type Cursor, type ParseExpression, type StaticScope, type ValueType } from "./cursor.ts";
 import { parseStatements } from "./statement.ts";

@@ -1,4 +1,3 @@
-export * from "./tokens.ts";
 import type { Token } from "./tokens.ts";
 import { type Result } from "../core/result.ts";
 import { invalidSource, overflow, type TuffError } from "../core/tuff-error.ts";

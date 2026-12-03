@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result";
 import { type TuffError } from "../../core/tuff-error";
-import type { Token } from "../../lexer/tokenize";
+import type { Token } from "../../lexer/tokens.ts";
 import type { Expr } from "../ast/ast.ts";
 
 /** The type of a scalar: a number or a boolean. */

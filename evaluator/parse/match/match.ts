@@ -1,6 +1,6 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
-import type { MatchToken } from "../../../lexer/tokenize.ts";
+import type { MatchToken } from "../../../lexer/tokens.ts";
 import type { MatchCase, Scalar } from "../../ast/ast.ts";
 import { type Cursor, describeFound, MAX_NESTING, type ParseExpression, type Typed, type ValueType } from "../cursor.ts";
 import { nestingError } from "../errors.ts";
