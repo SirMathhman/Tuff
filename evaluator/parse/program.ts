@@ -18,11 +18,12 @@ export function parseProgram(tokens: Token[], sourceLength: number): Result<Pars
   const leftover = tokens[cursor.index];
 
   if (leftover) {
-    return invalidSource(
-      leftover.position,
-      "This token follows a complete expression, so the source has no operator or group to combine it with.",
-      "Remove the token, or add the operator or group that should combine with it.",
-    );
+    return invalidSource(leftover.position, {
+      message: "This token follows a complete expression.",
+      context: `the token at position ${leftover.position}`,
+      why: "The source is one expression, so a token after it has nothing to combine with.",
+      fix: "Remove the token, or add the operator or group that should combine with it.",
+    });
   }
   return result;
 }

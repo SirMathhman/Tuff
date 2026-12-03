@@ -39,6 +39,8 @@ test("interpretTuff points a mismatched closer back to its opener", () => {
       kind: "invalid-source",
       position: 4,
       message: "Expected '}' to close the group opened at position 0, but found a different token.",
+      context: "the group opened at position 0",
+      why: "A group must end with its matching bracket, so '}' is required before the next token.",
       fix: "Add '}' where the group should end, or remove the unmatched opener.",
     },
   });
@@ -200,7 +202,9 @@ test("interpretTuff names a boolean keyword that is used as a name", () => {
     error: {
       kind: "invalid-source",
       position: 4,
-      message: 'Expected a name after "let", but found the keyword "true".',
+      message: 'Expected a name after "let".',
+      context: 'the keyword "true" where a name should follow "let"',
+      why: "A declaration binds a name, and only a name made of letters, digits and underscores can be bound.",
       fix: 'Write a name made of letters, digits and underscores, not starting with a digit, between "let" and "=".',
     },
   });

@@ -24,8 +24,8 @@ export default tseslint.config(
       "jsdoc/require-param": "error",
       "jsdoc/require-returns": "error",
       "padding-line-between-statements": ["error", { blankLine: "always", prev: "*", next: "block-like" }],
-      "max-lines": ["warn", { max: 300 }],
-      "max-lines-per-function": ["warn", { max: 50 }],
+      "max-lines": ["error", { max: 300 }],
+      "max-lines-per-function": ["error", { max: 50 }],
       "no-restricted-syntax": [
         "error",
         { selector: "ThrowStatement", message: "Return an Err instead of throwing." },

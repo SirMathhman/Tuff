@@ -2,7 +2,7 @@ import { type Result } from "../../core/result";
 import { invalidSource, type TuffError } from "../../core/tuff-error";
 import type { Token } from "../../lexer/tokenize";
 import type { Body, Statement } from "../ast/ast.ts";
-import { isCloser, type Cursor, type ParseExpression, type StaticScope, type ValueType } from "./cursor.ts";
+import { describeFound, isCloser, type Cursor, type ParseExpression, type StaticScope, type ValueType } from "./cursor.ts";
 import { startsStatement, statement } from "./statement";
 
 /** A parsed body and the type of its final expression. */
@@ -40,11 +40,12 @@ function body(
   const next = cursor.tokens[cursor.index];
 
   if (atEnd(next)) {
-    return invalidSource(
-      next?.position ?? cursor.sourceLength,
-      "This body ends without a final expression, so it has no value.",
-      "Add an expression as the last item, such as a number or a name declared with let.",
-    );
+    return invalidSource(next?.position ?? cursor.sourceLength, {
+      message: "This body ends without a final expression.",
+      context: `${describeFound(next)} where the final expression should be`,
+      why: "A body has a value only through its final expression, so a body of statements alone has none.",
+      fix: "Add an expression as the last item, such as a number or a name declared with let.",
+    });
   }
 
   const result = parseExpression(cursor);
@@ -54,11 +55,12 @@ function body(
   const after = cursor.tokens[cursor.index];
 
   if (after?.kind === "semicolon") {
-    return invalidSource(
-      after.position,
-      'Only let declarations and assignments may come before the final expression, so ";" cannot follow an expression here.',
-      'Remove the expression, or declare it with "let name = ...;".',
-    );
+    return invalidSource(after.position, {
+      message: 'A ";" follows the final expression of a body.',
+      context: `the ";" at position ${after.position}`,
+      why: 'Only let declarations and assignments end with ";", and the final expression does not.',
+      fix: 'Remove the ";", or declare the value with "let name = ...;" before it.',
+    });
   }
   return {
     ok: true,

@@ -1,6 +1,6 @@
-import { type Result } from "../../core/result";
-import { fail, invalidSource, overflow, type TuffError } from "../../core/tuff-error";
-import type { CompareOp } from "../../lexer/tokenize";
+import { type Result } from "../../core/result.ts";
+import { fail, invalidSource, overflow, type TuffError } from "../../core/tuff-error.ts";
+import type { CompareOp } from "../../lexer/tokenize.ts";
 import type { Link, Scalar } from "../ast/ast.ts";
 
 /**
@@ -13,11 +13,12 @@ import type { Link, Scalar } from "../ast/ast.ts";
  */
 function numberOf(value: Scalar, position: number, op: string): Result<number, TuffError> {
   if (typeof value === "number") return { ok: true, value };
-  return invalidSource(
-    position,
-    `"${op}" needs numbers, but one of its operands is a boolean.`,
-    "Use a number here, or combine booleans with && and ||.",
-  );
+  return invalidSource(position, {
+    message: `"${op}" needs numbers, but one of its operands is a boolean.`,
+    context: `the "${op}" operator at position ${position}`,
+    why: "Arithmetic and ordering operators work only on numbers.",
+    fix: "Use a number here, or combine booleans with && and ||.",
+  });
 }
 
 /**
@@ -30,11 +31,12 @@ function numberOf(value: Scalar, position: number, op: string): Result<number, T
  */
 export function booleanOf(value: Scalar, position: number, op: string): Result<boolean, TuffError> {
   if (typeof value === "boolean") return { ok: true, value };
-  return invalidSource(
-    position,
-    `"${op}" needs booleans, but one of its operands is a number.`,
-    "Compare the number with == or != to get a boolean, such as x != 0.",
-  );
+  return invalidSource(position, {
+    message: `"${op}" needs booleans, but one of its operands is a number.`,
+    context: `the "${op}" operator at position ${position}`,
+    why: "Logical operators and conditions work only on booleans.",
+    fix: "Compare the number with == or != to get a boolean, such as x != 0.",
+  });
 }
 
 /**
@@ -55,6 +57,8 @@ function arithmetic(left: Scalar, right: Scalar, link: Link): Result<Scalar, Tuf
       kind: "division-by-zero",
       position: link.position,
       message: "The divisor is zero, and division by zero is undefined.",
+      context: `the "/" operator at position ${link.position} with a divisor of 0`,
+      why: "A quotient needs a non-zero divisor, because no number multiplied by zero gives a non-zero dividend.",
       fix: "Change the divisor to a non-zero number.",
     });
   }

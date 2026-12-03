@@ -1,13 +1,20 @@
 import type { Err } from "./result.ts";
 
-/** A position in the source with a message and a fix. */
-export interface SourceError {
+/** The four parts every error states: what it is, what caused it, why it occurred, and how to fix it. */
+export interface ErrorParts {
+  /** What the error is, in one sentence. */
+  message: string;
+  /** The construct, token or value that caused the error. */
+  context: string;
+  /** Why it occurred, in one sentence. */
+  why: string;
+  /** How to fix it, as one imperative sentence. */
+  fix: string;
+}
+/** A position in the source with the four parts of an error. */
+export interface SourceError extends ErrorParts {
   /** Zero-based index of the offending character in the source. */
   position: number;
-  /** What failed and why, in one or two sentences. */
-  message: string;
-  /** How to fix the source, as one imperative sentence. */
-  fix: string;
 }
 /** Source text that is not a valid Tuff expression. */
 export interface InvalidSourceError extends SourceError {
@@ -39,12 +46,11 @@ export function fail(error: TuffError): Err<TuffError> {
 /**
  * Builds an invalid-source failure.
  * @param position Zero-based source index of the problem.
- * @param message What failed and why.
- * @param fix How to fix the source.
+ * @param parts The four parts of the error.
  * @returns A failed Result describing the invalid source.
  */
-export function invalidSource(position: number, message: string, fix: string): Err<TuffError> {
-  return fail({ kind: "invalid-source", position, message, fix });
+export function invalidSource(position: number, parts: ErrorParts): Err<TuffError> {
+  return fail({ kind: "invalid-source", position, ...parts });
 }
 
 /**
@@ -57,7 +63,9 @@ export function overflow(position: number, subject: string): Err<TuffError> {
   return fail({
     kind: "overflow",
     position,
-    message: `${subject} is outside the safe integer range (-(2^53 - 1) to 2^53 - 1), so it cannot be represented exactly.`,
+    message: `${subject} is outside the safe integer range (-(2^53 - 1) to 2^53 - 1).`,
+    context: subject,
+    why: "JavaScript numbers hold integers exactly only within that range, so a larger result would be wrong.",
     fix: "Use smaller numbers, or split the calculation so every intermediate result stays in that range.",
   });
 }

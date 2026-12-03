@@ -160,68 +160,123 @@ export function tokenize(source: string): Result<Token[], TuffError> {
   let i = 0;
 
   while (i < source.length) {
-    const c = source[i] ?? "";
-
-    if (/\s/.test(c)) {
+    if (/\s/.test(source[i] ?? "")) {
       i++;
-    } else if (/\d/.test(c)) {
-      const start = i;
-      while (i < source.length && /\d/.test(source[i] ?? "")) i++;
-      const value = Number(source.slice(start, i));
-      if (!Number.isSafeInteger(value)) return overflow(start, "The number literal");
-      tokens.push({ kind: "number", value, position: start });
-    } else if (/[A-Za-z_]/.test(c)) {
-      const start = i;
-      while (i < source.length && /[A-Za-z0-9_]/.test(source[i] ?? "")) i++;
-      const name = source.slice(start, i);
-      if (name === "let") tokens.push({ kind: "let", position: start });
-      else if (name === "mut") tokens.push({ kind: "mut", position: start });
-      else if (name === "if") tokens.push({ kind: "if", position: start });
-      else if (name === "else") tokens.push({ kind: "else", position: start });
-      else if (name === "true" || name === "false") tokens.push({ kind: "bool", value: name === "true", position: start });
-      else tokens.push({ kind: "identifier", name, position: start });
-    } else if (c === "+" || c === "-" || c === "*" || c === "/") {
-      tokens.push({ kind: "op", op: c, position: i });
-      i++;
-    } else if (c === "(" || c === ")") {
-      tokens.push({ kind: "paren", paren: c, position: i });
-      i++;
-    } else if (c === "{" || c === "}") {
-      tokens.push({ kind: "brace", brace: c, position: i });
-      i++;
-    } else if (["==", "!=", "<=", ">="].includes(source.slice(i, i + 2))) {
-      tokens.push({ kind: "compare", op: source.slice(i, i + 2) as CompareOp, position: i });
-      i += 2;
-    } else if (c === "<" || c === ">") {
-      tokens.push({ kind: "compare", op: c, position: i });
-      i++;
-    } else if (c === "!") {
-      tokens.push({ kind: "not", position: i });
-      i++;
-    } else if (c === "=") {
-      tokens.push({ kind: "equals", position: i });
-      i++;
-    } else if (c === ";") {
-      tokens.push({ kind: "semicolon", position: i });
-      i++;
-    } else if (c === "&" && source[i + 1] === "&") {
-      tokens.push({ kind: "logic", op: "&&", position: i });
-      i += 2;
-    } else if (c === "&") {
-      tokens.push({ kind: "ampersand", position: i });
-      i++;
-    } else if (c === "|" && source[i + 1] === "|") {
-      tokens.push({ kind: "logic", op: "||", position: i });
-      i += 2;
-    } else if (c === "|") {
-      return invalidSource(i, 'Expected "||", but found a single "|".', 'Write "||" for logical or, or remove the "|".');
-    } else {
-      return invalidSource(
-        i,
-        `Unexpected character "${c}". Only digits, letters, _, + - * /, =, ;, &, !, <, >, parentheses and braces are allowed.`,
-        "Remove the character, or replace it with a permitted one.",
-      );
+      continue;
     }
+    const scanned = scanToken(source, i);
+    if (!scanned.ok) return scanned;
+    tokens.push(scanned.value.token);
+    i = scanned.value.next;
   }
   return { ok: true, value: tokens };
+}
+
+/** One token read from the source, and the index just past it. */
+interface Scan {
+  /** The token that was read. */
+  token: Token;
+  /** Index of the first character after the token. */
+  next: number;
+}
+
+/**
+ * Reads the token that starts at a non-whitespace character.
+ * @param source The Tuff source.
+ * @param i Index of the first character of the token.
+ * @returns Ok with the token and the index after it, or Err for an invalid character or overflowing literal.
+ */
+function scanToken(source: string, i: number): Result<Scan, TuffError> {
+  const c = source[i] ?? "";
+  if (/\d/.test(c)) return scanNumber(source, i);
+  if (/[A-Za-z_]/.test(c)) return { ok: true, value: scanWord(source, i) };
+
+  const pair = twoCharToken(source, i);
+  if (pair !== undefined) return { ok: true, value: pair };
+
+  const single = singleCharToken(c, i);
+  if (single !== undefined) return { ok: true, value: { token: single, next: i + 1 } };
+
+  if (c === "|") {
+    return invalidSource(i, {
+      message: 'Found a single "|", which Tuff does not use.',
+      context: `the "|" at position ${i}`,
+      why: 'Tuff writes logical or as "||", so a single "|" has no meaning.',
+      fix: 'Write "||" for logical or, or remove the "|".',
+    });
+  }
+  return invalidSource(i, {
+    message: `Unexpected character "${c}".`,
+    context: `the character "${c}" at position ${i}`,
+    why: "Tuff source may contain only digits, letters, _, + - * /, =, ;, &, !, <, >, parentheses and braces.",
+    fix: "Remove the character, or replace it with a permitted one.",
+  });
+}
+
+/**
+ * Reads a decimal integer literal.
+ * @param source The Tuff source.
+ * @param start Index of the first digit.
+ * @returns Ok with the number token, or Err if the literal is outside the safe integer range.
+ */
+function scanNumber(source: string, start: number): Result<Scan, TuffError> {
+  let i = start;
+  while (i < source.length && /\d/.test(source[i] ?? "")) i++;
+  const value = Number(source.slice(start, i));
+  if (!Number.isSafeInteger(value)) return overflow(start, "The number literal");
+  return { ok: true, value: { token: { kind: "number", value, position: start }, next: i } };
+}
+
+/**
+ * Reads a name, or one of the keywords that share its spelling.
+ * @param source The Tuff source.
+ * @param start Index of the first letter or underscore.
+ * @returns The keyword or identifier token and the index after it.
+ */
+function scanWord(source: string, start: number): Scan {
+  let i = start;
+  while (i < source.length && /[A-Za-z0-9_]/.test(source[i] ?? "")) i++;
+  const name = source.slice(start, i);
+  const token: Token =
+    name === "let" ? { kind: "let", position: start }
+    : name === "mut" ? { kind: "mut", position: start }
+    : name === "if" ? { kind: "if", position: start }
+    : name === "else" ? { kind: "else", position: start }
+    : name === "true" || name === "false" ? { kind: "bool", value: name === "true", position: start }
+    : { kind: "identifier", name, position: start };
+  return { token, next: i };
+}
+
+/**
+ * Reads a two-character operator, if one starts at the index.
+ * @param source The Tuff source.
+ * @param i Index of the first character.
+ * @returns The token and the index after it, or undefined if no two-character operator starts here.
+ */
+function twoCharToken(source: string, i: number): Scan | undefined {
+  const pair = source.slice(i, i + 2);
+
+  if (pair === "==" || pair === "!=" || pair === "<=" || pair === ">=") {
+    return { token: { kind: "compare", op: pair, position: i }, next: i + 2 };
+  }
+  if (pair === "&&" || pair === "||") return { token: { kind: "logic", op: pair, position: i }, next: i + 2 };
+  return undefined;
+}
+
+/**
+ * Builds the token for a single-character operator, bracket or punctuation mark.
+ * @param c The character.
+ * @param position Zero-based index of the character.
+ * @returns The token, or undefined if the character is not a single-character token.
+ */
+function singleCharToken(c: string, position: number): Token | undefined {
+  if (c === "+" || c === "-" || c === "*" || c === "/") return { kind: "op", op: c, position };
+  if (c === "(" || c === ")") return { kind: "paren", paren: c, position };
+  if (c === "{" || c === "}") return { kind: "brace", brace: c, position };
+  if (c === "<" || c === ">") return { kind: "compare", op: c, position };
+  if (c === "!") return { kind: "not", position };
+  if (c === "=") return { kind: "equals", position };
+  if (c === ";") return { kind: "semicolon", position };
+  if (c === "&") return { kind: "ampersand", position };
+  return undefined;
 }

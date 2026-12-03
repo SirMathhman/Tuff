@@ -53,7 +53,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Failure
 
 - The interpreter never throws. Every failure is a returned `Err`.
-- Every structured error has four parts: what failed, its context (the source position and the offending name, token or operands), why it failed, and how the source can be fixed.
+- Every structured error has four fields: `message` (what failed), `context` (the token, name or operands at the position), `why` (why it occurred), and `fix` (how the source can be corrected).
 - An exit code is never `NaN`, infinite, or unsafe. Arithmetic that leaves the safe-integer range returns `Err` with kind `overflow`.
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 
@@ -83,9 +83,7 @@ Only `parse/` recurses across files, and only through an expression parser passe
 - A block's scope is not popped when its parse fails. The failure ends the whole parse, so this is harmless today, but it must be fixed before any error recovery is added.
 - Aliasing is unchecked: several `&mut` references to one binding may coexist, and a plain assignment changes a value under any live reference.
 - Both operands of `&&` and `||` are always evaluated. This is safe only while expressions have no side effects, so it must be revisited before any expression can assign or call.
-- Error messages combine what failed and why into one string, so the four required parts are not separate fields.
 - Evaluation's defensive checks report a parser bug as a user-facing invalid-source error, which misleads the reader.
-- The parser has grown past its line limit, and the `evaluator/` folder is near its file limit.
 
 ## Security Concerns
 
@@ -97,14 +95,10 @@ Only `parse/` recurses across files, and only through an expression parser passe
 
 ## Future Work
 
-- Move the parser into `parse/` and the evaluator into `eval/`, with the shared types in `ast/`, as Structure describes. Move declarations with a ts-morph script, not by hand.
 - Replace the recursive expression parsing with precedence climbing, so the nesting cap is no longer needed.
 - Give grouping a single token kind that records its opener and closer, so each grouping rule is written once.
 - Decide whether aliasing needs rules, such as one `&mut` per binding at a time, and add them if so.
-- Give structured errors separate fields for what failed, context, why it failed, and fix.
 - Add a `cli/` layer that owns process arguments, stdin and stdout, and process exit codes. The library keeps no process access.
-- Add a dependency-direction check, and a directory-size check, since ESLint has neither rule.
-- Make the ESLint size limits errors rather than warnings.
 - Make integer division exact for every safe integer: compute the remainder first, then divide it out, so no rounding happens.
 
 ## Performance

@@ -1,16 +1,15 @@
-import { type Result } from "../../core/result";
-import { invalidSource, type TuffError } from "../../core/tuff-error";
-import { type IdentifierToken } from "../../lexer/tokenize";
+import { type Result } from "../../core/result.ts";
+import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { Statement } from "../ast/ast.ts";
 import {
   describeFound,
-  lookupStatic,
   type Cursor,
   type ParseExpression,
   type StaticScope,
   type Typed,
 } from "./cursor.ts";
-import { reference, resolveReference, type ParsedReference } from "./reference";
+import { reference, type ParsedReference } from "./reference.ts";
+import { assignment, dereferenceAssignment, valueAndSemicolon } from "./assignment.ts";
 
 /** A declared value that is a scalar expression. */
 interface ScalarDeclared {
@@ -31,35 +30,38 @@ interface ReferenceDeclared {
 /** The value of a declaration: a scalar expression, or a reference. */
 type Declared = ScalarDeclared | ReferenceDeclared;
 
+/** The `let`, optional `mut`, and name at the start of a declaration. */
+interface DeclarationHead {
+  /** The declared name. */
+  name: string;
+  /** Whether the name was declared with let mut. */
+  mutable: boolean;
+  /** Zero-based source index of the let keyword. */
+  position: number;
+}
+
 /**
- * Parses the value of a declaration or assignment and the semicolon that ends it.
- * @param cursor The read position, at the first token of the value.
- * @param parseValue Parses the value.
- * @param name The name being declared or assigned, for error messages.
- * @param fix How to end the statement, for the error message when the semicolon is missing.
- * @returns Ok with the value, or Err describing the failure.
+ * Parses the parts of a declaration before its `=`: the let keyword, an optional mut, and the name.
+ * @param cursor The read position, at the let keyword.
+ * @returns Ok with the declaration head, or Err if the name is missing or invalid.
  */
-function valueAndSemicolon<T>(
-  cursor: Cursor,
-  parseValue: (cursor: Cursor) => Result<T, TuffError>,
-  name: string,
-  fix: string,
-): Result<T, TuffError> {
-  const value = parseValue(cursor);
-  if (!value.ok) return value;
-
-  const semicolon = cursor.tokens[cursor.index];
-
-  if (semicolon?.kind !== "semicolon") {
-    return invalidSource(
-      semicolon?.position ?? cursor.sourceLength,
-      `Expected ";" after the value of "${name}".`,
-      fix,
-    );
-  }
-
+function declarationHead(cursor: Cursor): Result<DeclarationHead, TuffError> {
+  const position = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
   cursor.index++;
-  return value;
+  const mutable = cursor.tokens[cursor.index]?.kind === "mut";
+  if (mutable) cursor.index++;
+  const nameToken = cursor.tokens[cursor.index];
+
+  if (nameToken?.kind !== "identifier") {
+    return invalidSource(nameToken?.position ?? cursor.sourceLength, {
+      message: 'Expected a name after "let".',
+      context: `${describeFound(nameToken)} where a name should follow "let"`,
+      why: "A declaration binds a name, and only a name made of letters, digits and underscores can be bound.",
+      fix: 'Write a name made of letters, digits and underscores, not starting with a digit, between "let" and "=".',
+    });
+  }
+  cursor.index++;
+  return { ok: true, value: { name: nameToken.name, mutable, position } };
 }
 
 /**
@@ -80,6 +82,27 @@ function declaredValue(cursor: Cursor, parseExpression: ParseExpression): Result
 }
 
 /**
+ * Binds a declared name in the scope and builds the let statement for it.
+ * @param scope The scope that receives the name.
+ * @param head The declaration's let keyword, mut flag and name.
+ * @param value The declared value.
+ * @returns The let statement.
+ */
+function bindDeclared(scope: StaticScope, head: DeclarationHead, value: Declared): Statement {
+  if (value.kind === "scalar") {
+    scope.set(head.name, { kind: "scalar", mutable: head.mutable, type: value.typed.type });
+    return { kind: "let", name: head.name, value: value.typed.expr, position: head.position };
+  }
+  scope.set(head.name, {
+    kind: "reference",
+    mutable: head.mutable,
+    refMutable: value.ref.expr.mutable,
+    target: value.ref.target,
+  });
+  return { kind: "let", name: head.name, value: value.ref.expr, position: head.position };
+}
+
+/**
  * Parses one let declaration, with an optional `mut`, and binds its name in the scope.
  * @param cursor The read position, at the let keyword.
  * @param scope The scope that receives the name.
@@ -87,155 +110,39 @@ function declaredValue(cursor: Cursor, parseExpression: ParseExpression): Result
  * @returns Ok with the statement, or Err describing the failure.
  */
 function declaration(cursor: Cursor, scope: StaticScope, parseExpression: ParseExpression): Result<Statement, TuffError> {
-  const position = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
-  cursor.index++;
-  const mutable = cursor.tokens[cursor.index]?.kind === "mut";
-  if (mutable) cursor.index++;
-  const nameToken = cursor.tokens[cursor.index];
+  const head = declarationHead(cursor);
+  if (!head.ok) return head;
+  const { name } = head.value;
 
-  if (nameToken?.kind !== "identifier") {
-    return invalidSource(
-      nameToken?.position ?? cursor.sourceLength,
-      `Expected a name after "let", but found ${describeFound(nameToken)}.`,
-      'Write a name made of letters, digits and underscores, not starting with a digit, between "let" and "=".',
-    );
+  if (scope.has(name)) {
+    return invalidSource(cursor.tokens[cursor.index - 1]?.position ?? cursor.sourceLength, {
+      message: `Name "${name}" is already declared in this block.`,
+      context: `the second declaration of "${name}"`,
+      why: "A block binds each name once, so a second let would make the first one unreachable.",
+      fix: "Rename one of the declarations, or remove the duplicate.",
+    });
   }
 
-  if (scope.has(nameToken.name)) {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" is already declared in this block.`,
-      "Rename one of the declarations, or remove the duplicate.",
-    );
-  }
-
-  cursor.index++;
   const equals = cursor.tokens[cursor.index];
 
   if (equals?.kind !== "equals") {
-    return invalidSource(
-      equals?.position ?? cursor.sourceLength,
-      `Expected "=" after the name "${nameToken.name}".`,
-      `Write "=" and a value after the name, such as let ${nameToken.name} = 1;.`,
-    );
+    return invalidSource(equals?.position ?? cursor.sourceLength, {
+      message: `Expected "=" after the name "${name}".`,
+      context: `${describeFound(equals)} where "=" should follow "${name}"`,
+      why: "A declaration gives its name a value with =, and the value cannot be bound without it.",
+      fix: `Write "=" and a value after the name, such as let ${name} = 1;.`,
+    });
   }
 
   cursor.index++;
   const declared = valueAndSemicolon(
     cursor,
     (c) => declaredValue(c, parseExpression),
-    nameToken.name,
-    `End the declaration with ";", such as let ${nameToken.name} = 1;.`,
+    name,
+    `End the declaration with ";", such as let ${name} = 1;.`,
   );
   if (!declared.ok) return declared;
-
-  const { value } = declared;
-
-  if (value.kind === "scalar") {
-    scope.set(nameToken.name, { kind: "scalar", mutable, type: value.typed.type });
-    return { ok: true, value: { kind: "let", name: nameToken.name, value: value.typed.expr, position } };
-  }
-  scope.set(nameToken.name, {
-    kind: "reference",
-    mutable,
-    refMutable: value.ref.expr.mutable,
-    target: value.ref.target,
-  });
-  return { ok: true, value: { kind: "let", name: nameToken.name, value: value.ref.expr, position } };
-}
-
-/**
- * Parses one assignment `name = value;` to a let mut binding.
- * @param cursor The read position, at the name.
- * @param nameToken The identifier being assigned.
- * @param parseExpression Parses the assigned value.
- * @returns Ok with the statement, or Err describing the failure.
- */
-function assignment(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression): Result<Statement, TuffError> {
-  const binding = lookupStatic(cursor.scopes, nameToken.name);
-
-  if (binding === undefined) {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" is not declared.`,
-      `Declare it with "let mut ${nameToken.name} = ...;" in this block or an enclosing one before assigning to it.`,
-    );
-  }
-
-  if (!binding.mutable) {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" is immutable, so it cannot be assigned.`,
-      `Declare it with "let mut ${nameToken.name} = ...;" to allow assignment.`,
-    );
-  }
-
-  if (binding.kind === "reference") {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" holds a reference, so a plain assignment cannot replace it with a value.`,
-      `Assign through the reference with *${nameToken.name} = ...;, or declare a new name for the value.`,
-    );
-  }
-
-  cursor.index += 2;
-  const value = valueAndSemicolon(
-    cursor,
-    parseExpression,
-    nameToken.name,
-    `End the assignment with ";", such as ${nameToken.name} = 1;.`,
-  );
-  if (!value.ok) return value;
-
-  if (binding.type !== value.value.type) {
-    return invalidSource(
-      nameToken.position,
-      `Name "${nameToken.name}" holds a ${binding.type}, so it cannot be assigned a ${value.value.type}.`,
-      `Assign a ${binding.type} to "${nameToken.name}", or declare a new name for the ${value.value.type}.`,
-    );
-  }
-  return { ok: true, value: { kind: "assign", name: nameToken.name, value: value.value.expr, position: nameToken.position } };
-}
-
-/**
- * Parses one assignment through a mutable reference, `*name = value;`.
- * @param cursor The read position, at the star.
- * @param parseExpression Parses the assigned value.
- * @returns Ok with the statement, or Err describing the failure.
- */
-function dereferenceAssignment(cursor: Cursor, parseExpression: ParseExpression): Result<Statement, TuffError> {
-  cursor.index++;
-  const resolved = resolveReference(cursor, "write");
-  if (!resolved.ok) return resolved;
-
-  const { token, binding } = resolved.value;
-  cursor.index += 2;
-  const value = valueAndSemicolon(
-    cursor,
-    parseExpression,
-    token.name,
-    `End the assignment with ";", such as *${token.name} = 1;.`,
-  );
-  if (!value.ok) return value;
-
-  const target = binding.target;
-
-  if (target.kind === "reference") {
-    return invalidSource(
-      token.position,
-      `Reference "${token.name}" points at another reference, so a value cannot be assigned through it.`,
-      "Point the reference at a binding that holds a value.",
-    );
-  }
-
-  if (target.type !== value.value.type) {
-    return invalidSource(
-      token.position,
-      `Reference "${token.name}" points at a ${target.type}, so it cannot be assigned a ${value.value.type}.`,
-      `Assign a ${target.type} through "${token.name}", or point the reference at a ${value.value.type}.`,
-    );
-  }
-  return { ok: true, value: { kind: "assignThrough", name: token.name, value: value.value.expr, position: token.position } };
+  return { ok: true, value: bindDeclared(scope, head.value, declared.value) };
 }
 
 /**

@@ -2,7 +2,7 @@ import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
 import type { AmpersandToken, IdentifierToken, LetToken, NotToken, Token } from "../../lexer/tokenize.ts";
 import { block } from "./block.ts";
-import { type Cursor, isCloser, lookupStatic, MAX_NESTING, type ParseExpression, type Typed } from "./cursor.ts";
+import { type Cursor, describeFound, isCloser, lookupStatic, MAX_NESTING, type ParseExpression, type Typed } from "./cursor.ts";
 import { ifOperand } from "./conditional.ts";
 import { nestingError, typeMismatch } from "./errors.ts";
 import { dereference } from "./reference.ts";
@@ -57,11 +57,12 @@ export function groupOperand(
   const close = cursor.tokens[cursor.index];
 
   if (!isCloser(close, closer)) {
-    return invalidSource(
-      close?.position ?? cursor.sourceLength,
-      `Expected '${closer}' to close the group opened at position ${token.position}, but found a different token.`,
-      `Add '${closer}' where the group should end, or remove the unmatched opener.`,
-    );
+    return invalidSource(close?.position ?? cursor.sourceLength, {
+      message: `Expected '${closer}' to close the group opened at position ${token.position}, but found a different token.`,
+      context: `the group opened at position ${token.position}`,
+      why: `A group must end with its matching bracket, so '${closer}' is required before the next token.`,
+      fix: `Add '${closer}' where the group should end, or remove the unmatched opener.`,
+    });
   }
   cursor.index++;
   return inner;
@@ -77,19 +78,21 @@ export function nameOperand(cursor: Cursor, token: IdentifierToken): Result<Type
   const binding = lookupStatic(cursor.scopes, token.name);
 
   if (binding === undefined) {
-    return invalidSource(
-      token.position,
-      `Name "${token.name}" is not declared.`,
-      `Declare it with "let ${token.name} = ...;" in this block or an enclosing one before using it.`,
-    );
+    return invalidSource(token.position, {
+      message: `Name "${token.name}" is not declared.`,
+      context: `the name "${token.name}" at position ${token.position}`,
+      why: "A name can be used only after a let declaration binds it in this block or an enclosing one.",
+      fix: `Declare it with "let ${token.name} = ...;" in this block or an enclosing one before using it.`,
+    });
   }
 
   if (binding.kind === "reference") {
-    return invalidSource(
-      token.position,
-      `Name "${token.name}" holds a reference, and a reference cannot be used as a value.`,
-      `Read the value it points to with *${token.name}.`,
-    );
+    return invalidSource(token.position, {
+      message: `Name "${token.name}" holds a reference, and a reference cannot be used as a value.`,
+      context: `the name "${token.name}" at position ${token.position}`,
+      why: "A reference is an alias, not a value, so it cannot be combined with other values.",
+      fix: `Read the value it points to with *${token.name}.`,
+    });
   }
   cursor.index++;
   return { ok: true, value: { expr: { kind: "name", name: token.name, position: token.position }, type: binding.type } };
@@ -101,11 +104,12 @@ export function nameOperand(cursor: Cursor, token: IdentifierToken): Result<Type
  * @returns A failed Result explaining where let is allowed.
  */
 export function misplacedLet(token: LetToken): Result<Typed, TuffError> {
-  return invalidSource(
-    token.position,
-    '"let" starts a declaration, so it can only come at the start of a block or the program, not where a value is expected.',
-    "Move the declaration to the start of a block or the program, such as { let x = 1; x }.",
-  );
+  return invalidSource(token.position, {
+    message: '"let" starts a declaration, but a value is expected here.',
+    context: `the "let" at position ${token.position}`,
+    why: "A declaration is a statement, and statements may appear only at the start of a block or the program.",
+    fix: "Move the declaration to the start of a block or the program, such as { let x = 1; x }.",
+  });
 }
 
 /**
@@ -114,11 +118,12 @@ export function misplacedLet(token: LetToken): Result<Typed, TuffError> {
  * @returns A failed Result explaining where references may appear.
  */
 export function misplacedAmpersand(token: AmpersandToken): Result<Typed, TuffError> {
-  return invalidSource(
-    token.position,
-    'The "&" starts a reference, which can only be declared with let.',
-    "Declare the reference with let r = &x; and read it with *r.",
-  );
+  return invalidSource(token.position, {
+    message: 'The "&" starts a reference, which can only be declared with let, but a value is expected here.',
+    context: `the "&" at position ${token.position}`,
+    why: "A reference is created only in a let declaration, where it names a binding to point at.",
+    fix: "Declare the reference with let r = &x; and read it with *r.",
+  });
 }
 
 /**
@@ -163,11 +168,12 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   }
 
   if (token?.kind !== "number") {
-    return invalidSource(
-      token?.position ?? cursor.sourceLength,
-      "Expected a number, true or false, or a group here, but found an operator, a closing bracket, or the end of the source.",
-      "Insert a number, true or false, or a parenthesized or braced expression, at this position.",
-    );
+    return invalidSource(token?.position ?? cursor.sourceLength, {
+      message: "Expected a number, true or false, or a group here.",
+      context: `${describeFound(token)} where a value should start`,
+      why: "An operator, a closing bracket or the end of the source cannot begin a value.",
+      fix: "Insert a number, true or false, or a parenthesized or braced expression, at this position.",
+    });
   }
   cursor.index++;
   return { ok: true, value: { expr: { kind: "literal", value: token.value }, type: "number" } };

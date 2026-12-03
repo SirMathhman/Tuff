@@ -1,21 +1,22 @@
-import { type Result } from "../../core/result";
-import { invalidSource, type TuffError } from "../../core/tuff-error";
-import type { Body, ChainExpr, Expr, Scalar, Statement } from "../ast/ast.ts";
+import { type Result } from "../../core/result.ts";
+import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
+import type { Body, ChainExpr, Expr, IfExpr, Scalar, Statement } from "../ast/ast.ts";
 import { type Env, isReference, lookup, type Scope } from "./env.ts";
 import { applyLink, booleanOf, compareScalars } from "./operators.ts";
 
 /**
- * Reports a name that the parser should have rejected. Reaching this means the AST was built wrongly.
+ * Reports a name with no binding at evaluation time. The parser checks every name, so this means the AST is inconsistent.
  * @param position Zero-based source index of the name.
  * @param name The name that could not be found.
  * @returns A failed Result describing the missing name.
  */
 function missingName(position: number, name: string): Result<never, TuffError> {
-  return invalidSource(
-    position,
-    `Name "${name}" has no binding when the expression is evaluated, so the parser did not check it.`,
-    `Declare "${name}" with let in this block or an enclosing one before using it.`,
-  );
+  return invalidSource(position, {
+    message: `Name "${name}" has no binding when the expression is evaluated.`,
+    context: `the name "${name}" at position ${position}`,
+    why: "The parser checks that every name is declared before it is used, so the binding should exist here.",
+    fix: `Declare "${name}" with let in this block or an enclosing one before using it.`,
+  });
 }
 
 /**
@@ -30,20 +31,22 @@ function dereferenceValue(name: string, position: number, env: Env): Result<Scal
   if (binding === undefined) return missingName(position, name);
 
   if (!isReference(binding.value)) {
-    return invalidSource(
-      position,
-      `Name "${name}" does not hold a reference, so "*" has nothing to read.`,
-      `Remove the "*", or bind a reference to it with let r = &${name};.`,
-    );
+    return invalidSource(position, {
+      message: `Name "${name}" does not hold a reference, so "*" has nothing to read.`,
+      context: `the "*" applied to "${name}" at position ${position}`,
+      why: "Only a name bound to a reference can be dereferenced.",
+      fix: `Remove the "*", or bind a reference to it with let r = &${name};.`,
+    });
   }
   const target = binding.value.target.value;
 
   if (isReference(target)) {
-    return invalidSource(
-      position,
-      `Name "${name}" refers to a reference, and only a value can be read here.`,
-      "Point the reference at a binding that holds a value.",
-    );
+    return invalidSource(position, {
+      message: `Name "${name}" refers to a reference, and only a value can be read here.`,
+      context: `the "*" applied to "${name}" at position ${position}`,
+      why: "A reference points at a value, and a reference to a reference cannot be read as a value.",
+      fix: "Point the reference at a binding that holds a value.",
+    });
   }
   return { ok: true, value: target };
 }
@@ -70,12 +73,26 @@ function chainValue(expr: ChainExpr, env: Env): Result<Scalar, TuffError> {
 }
 
 /**
+ * Evaluates a conditional: its condition, then only the branch the condition selects.
+ * @param expr The conditional.
+ * @param env The blocks being evaluated.
+ * @returns Ok with the selected branch's value, or Err describing the failure.
+ */
+function conditionalValue(expr: IfExpr, env: Env): Result<Scalar, TuffError> {
+  const condition = evaluateExpr(expr.condition, env);
+  if (!condition.ok) return condition;
+  const selected = booleanOf(condition.value, expr.position, "if");
+  if (!selected.ok) return selected;
+  return evaluateExpr(selected.value ? expr.then : expr.otherwise, env);
+}
+
+/**
  * Evaluates one expression. A conditional evaluates only the branch that its condition selects.
  * @param expr The expression to evaluate.
  * @param env The blocks being evaluated, outermost first.
  * @returns Ok with the value, or Err describing the failure.
  */
-export function evaluateExpr(expr: Expr, env: Env): Result<Scalar, TuffError> {
+function evaluateExpr(expr: Expr, env: Env): Result<Scalar, TuffError> {
   switch (expr.kind) {
     case "literal":
       return { ok: true, value: expr.value };
@@ -85,11 +102,12 @@ export function evaluateExpr(expr: Expr, env: Env): Result<Scalar, TuffError> {
       if (binding === undefined) return missingName(expr.position, expr.name);
 
       if (isReference(binding.value)) {
-        return invalidSource(
-          expr.position,
-          `Name "${expr.name}" holds a reference, and a reference cannot be used as a value.`,
-          `Read the value it points to with *${expr.name}.`,
-        );
+        return invalidSource(expr.position, {
+          message: `Name "${expr.name}" holds a reference, and a reference cannot be used as a value.`,
+          context: `the name "${expr.name}" at position ${expr.position}`,
+          why: "A reference is an alias, not a value, so it cannot be combined with other values.",
+          fix: `Read the value it points to with *${expr.name}.`,
+        });
       }
       return { ok: true, value: binding.value };
     }
@@ -116,13 +134,8 @@ export function evaluateExpr(expr: Expr, env: Env): Result<Scalar, TuffError> {
     case "block":
       return evaluateBody(expr.body, env);
 
-    case "if": {
-      const condition = evaluateExpr(expr.condition, env);
-      if (!condition.ok) return condition;
-      const selected = booleanOf(condition.value, expr.position, "if");
-      if (!selected.ok) return selected;
-      return evaluateExpr(selected.value ? expr.then : expr.otherwise, env);
-    }
+    case "if":
+      return conditionalValue(expr, env);
   }
 }
 
@@ -158,11 +171,12 @@ function execute(statement: Statement, env: Env, scope: Scope): Result<null, Tuf
   }
 
   if (!isReference(binding.value)) {
-    return invalidSource(
-      statement.position,
-      `Name "${statement.name}" does not hold a reference, so "*" has nothing to assign through.`,
-      `Assign to "${statement.name}" directly, or bind a reference with let r = &mut ${statement.name};.`,
-    );
+    return invalidSource(statement.position, {
+      message: `Name "${statement.name}" does not hold a reference, so "*" has nothing to assign through.`,
+      context: `the assignment "*${statement.name} = ..." at position ${statement.position}`,
+      why: "Only a name bound to a reference can be assigned through with *.",
+      fix: `Assign to "${statement.name}" directly, or bind a reference with let r = &mut ${statement.name};.`,
+    });
   }
   binding.value.target.value = value.value;
   return { ok: true, value: null };

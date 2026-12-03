@@ -85,18 +85,20 @@ export function additive(cursor: Cursor): Result<Typed, TuffError> {
 export function compareTyped(left: Typed, right: Typed, token: CompareToken): Result<Typed, TuffError> {
   if (token.op !== "==" && token.op !== "!=") {
     if (left.type !== "number" || right.type !== "number") {
-      return invalidSource(
-        token.position,
-        `"${token.op}" orders numbers, but one of its operands is a boolean.`,
-        "Use == or != to compare booleans, or order numbers only.",
-      );
+      return invalidSource(token.position, {
+        message: `"${token.op}" orders numbers, but one of its operands is a boolean.`,
+        context: `the "${token.op}" comparison at position ${token.position}`,
+        why: "Ordering compares numbers from smallest to largest, and a boolean has no such order.",
+        fix: "Use == or != to compare booleans, or order numbers only.",
+      });
     }
   } else if (left.type !== right.type) {
-    return invalidSource(
-      token.position,
-      `"${token.op}" needs both sides to have the same type, but found a ${left.type} and a ${right.type}.`,
-      "Compare two numbers, or two booleans.",
-    );
+    return invalidSource(token.position, {
+      message: `"${token.op}" needs both sides to have the same type, but found a ${left.type} and a ${right.type}.`,
+      context: `the "${token.op}" comparison at position ${token.position}`,
+      why: "Equality is defined only between two values of the same type, so a number never equals a boolean.",
+      fix: "Compare two numbers, or two booleans.",
+    });
   }
   return {
     ok: true,
