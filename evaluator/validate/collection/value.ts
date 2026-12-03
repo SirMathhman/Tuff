@@ -35,6 +35,8 @@ import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { inferredArray } from "./array";
 import { placeType } from "./place";
 import { thisScopes } from "../base/this-scope";
+import { recursiveInferred } from "../base/function-errors";
+import { isPending } from "../base/pending";
 
 /**
  * Checks the value of a declaration or a struct field that is not annotated by a scalar: an array literal takes its inferred type,
@@ -236,9 +238,10 @@ function referenceFits(param: SignatureType, target: Type): boolean {
  * @returns Ok with the call's result, or Err describing the first failure.
  */
 export function checkCall(expr: CallExpr, scopes: Scopes, check: CheckExpr): Result<CallResult, TuffError> {
-  const callee = lookupFunction(scopes, expr.name);
+  const callee = lookupFunction(thisScopes(scopes, expr.scope), expr.name);
 
   if (callee === undefined) {
+    if (isPending(scopes, expr.name)) return recursiveInferred(expr.name, expr.position);
     return lookupStatic(scopes, expr.name) === undefined ? undeclaredName(expr.name, expr.position) : notAFunction(expr.name, expr.position);
   }
   if (expr.args.length !== callee.params.length) return arityMismatch(expr.name, callee.params.length, expr.args.length, expr.position);

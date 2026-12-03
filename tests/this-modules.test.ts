@@ -16,3 +16,7 @@ test("this.lib.x does not read a module imported only by an enclosing block", ()
 test("this.lib reads a value that shadows an imported module of the same name", () => {
   expect(interpretTuffModules(["main"], { main: "{ let lib = 1; this.lib }", lib: "out let x = 100;" })).toEqual({ ok: true, value: 1 });
 });
+
+test("this.lib() calls the function lib in scope, even when a module is named lib", () => {
+  expect(interpretTuffModules(["main"], { main: "fn lib() : I32 => 5; this.lib()", lib: "out let x = 1;" })).toEqual({ ok: true, value: 5 });
+});

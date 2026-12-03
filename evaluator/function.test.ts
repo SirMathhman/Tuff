@@ -56,3 +56,21 @@ test("a function without a result type may not call itself, since its type is no
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error.kind).toBe("invalid-source");
 });
+
+test("a function without a result type that calls itself is rejected even when an enclosing block declares a function of the same name", () => {
+  const result = interpretTuff("fn f() : I32 => 1; { fn f() => f(); f() }");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("invalid-source");
+});
+
+test("a recursive call in a function without a result type says the result type is not declared", () => {
+  const result = interpretTuff("fn f(n : I32) => f(n); f(1)");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.message).toContain("result type is not declared");
+});
+
+test("a function without a result type cannot return a reference parameter", () => {
+  const result = interpretTuff("fn pick(r : &I32) => r; 1");
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.error.kind).toBe("invalid-source");
+});

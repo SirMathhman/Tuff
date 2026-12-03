@@ -175,7 +175,22 @@ export function returnNotReferenceParam(name: string, position: number): Result<
 }
 
 /**
- * Reports a function that returns a mutable reference from a parameter that is only shared.
+ * Reports a call of a function, inside its own body, when the function's result type is inferred and so not yet known.
+ * @param name The function's name.
+ * @param position Zero-based source index of the call.
+ * @returns A failed Result describing the call.
+ */
+export function recursiveInferred(name: string, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `The function "${name}" calls itself, but its result type is not declared.`,
+    context: `the call of "${name}" at position ${position}`,
+    why: "A function without a declared result type takes its type from its body, and the body cannot use that type before it is known.",
+    fix: `Write the result type after the parameters, such as : I32, or remove the call of "${name}" from its own body.`,
+  });
+}
+
+/**
+ * Reports a return mutability mismatch between a body and its parameter.
  * @param name The function's name.
  * @param position Zero-based source index of the body.
  * @returns A failed Result describing the body.

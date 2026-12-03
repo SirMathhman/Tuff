@@ -147,7 +147,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "identifier") {
     if (startsModulePath(cursor.tokens, cursor.index)) return modulePathChain(cursor, token, parseExpression);
     if (startsVariant(cursor.tokens, cursor.index)) return variantOperand(cursor, token);
-    if (startsCall(cursor.tokens, cursor.index)) return callOperand(cursor, token, parseExpression);
+    if (startsCall(cursor.tokens, cursor.index)) return callOperand(cursor, token, parseExpression, "visible");
     return startsStructLiteral(cursor.tokens, cursor.index) ? structLiteral(cursor, token, parseExpression) : accessChain(cursor, token, parseExpression);
   }
   if (token?.kind === "bracket" && token.bracket === "[") return arrayOperand(cursor, token, parseExpression);

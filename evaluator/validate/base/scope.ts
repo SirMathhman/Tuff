@@ -182,8 +182,14 @@ export interface ModuleBinding {
   exports: Map<string, ValueType>;
 }
 
-/** Any name declared in a block: a value, a reference, a struct type, a function or a module. */
-export type StaticEntry = StaticBinding | DefinitionBinding | EnumBinding | FunctionBinding | ModuleBinding;
+/** A function whose result type is being inferred from its body. A call of it inside that body is a recursive call, which is rejected. */
+export interface PendingBinding {
+  /** Discriminant for a function whose result type is not yet known. */
+  kind: "pending";
+}
+
+/** Any name declared in a block: a value, a reference, a struct type, a function, a module or a function being inferred. */
+export type StaticEntry = StaticBinding | DefinitionBinding | EnumBinding | FunctionBinding | ModuleBinding | PendingBinding;
 
 /** Names declared by one block, keyed by name. */
 export type StaticScope = Map<string, StaticEntry>;
@@ -204,7 +210,7 @@ export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffEr
 export function lookupStatic(scopes: Scopes, name: string): StaticBinding | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const entry = scopes[i]?.get(name);
-    if (entry !== undefined) return entry.kind === "definition" || entry.kind === "function" || entry.kind === "enumeration" || entry.kind === "module" ? undefined : entry;
+    if (entry !== undefined) return entry.kind === "definition" || entry.kind === "function" || entry.kind === "enumeration" || entry.kind === "module" || entry.kind === "pending" ? undefined : entry;
   }
   return undefined;
 }

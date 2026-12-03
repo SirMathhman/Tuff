@@ -2,6 +2,7 @@ import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
 import type { CallArg, CallExpr, Expr } from "../../ast/ast.ts";
+import type { NameScope } from "../../ast/atoms.ts";
 import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
 import { reference } from "../base/reference";
@@ -52,9 +53,10 @@ function argumentList(cursor: Cursor, parseExpression: ParseExpression): Result<
  * @param cursor The read position, at the name.
  * @param nameToken The function's name token.
  * @param parseExpression Parses each expression argument.
+ * @param scope How the name is written: a plain name, or this.name.
  * @returns Ok with the call, or Err describing the failure.
  */
-export function callOperand(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression): Result<Expr, TuffError> {
+export function callOperand(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression, scope: NameScope): Result<Expr, TuffError> {
   if (cursor.depth >= MAX_NESTING) return nestingError(nameToken.position);
   cursor.index += 2;
   cursor.depth++;
@@ -72,6 +74,6 @@ export function callOperand(cursor: Cursor, nameToken: IdentifierToken, parseExp
     });
   }
   cursor.index++;
-  const call: CallExpr = { kind: "call", name: nameToken.name, args: args.value, position: nameToken.position };
+  const call: CallExpr = { kind: "call", name: nameToken.name, args: args.value, position: nameToken.position, scope };
   return { ok: true, value: call };
 }

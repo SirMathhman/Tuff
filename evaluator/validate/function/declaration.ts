@@ -62,8 +62,9 @@ function checkReferenceBody(statement: FunctionDeclaration, result: SignatureTyp
 }
 
 /**
- * Checks a function whose result type is inferred from its body. The body is checked before the function is bound, so a call of the
- * function inside its own body is not a name in scope and is rejected.
+ * Checks a function whose result type is inferred from its body. The body is checked before the function is bound, and the name is
+ * marked pending while it is checked, so a call of the function inside its own body is a recursive call and is rejected, even when an
+ * enclosing block declares a function of the same name.
  * @param statement The function declaration.
  * @param params The parameters' types.
  * @param paramScope The block holding the parameters, which the body sees.
@@ -80,7 +81,8 @@ function checkInferredBody(
   scopes: Scopes,
   check: CheckExpr,
 ): Result<null, TuffError> {
-  const inferred = check(statement.body, [...scopes, paramScope]);
+  const pending: StaticScope = new Map([[statement.name, { kind: "pending" }]]);
+  const inferred = check(statement.body, [...scopes, pending, paramScope]);
   if (!inferred.ok) return inferred;
   const result: SignatureType = { name: statement.name, type: inferred.value, reference: undefined };
   scope.set(statement.name, { kind: "function", params, result, resultParam: undefined });

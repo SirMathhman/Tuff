@@ -123,7 +123,7 @@ export function localChain(cursor: Cursor, token: ThisToken, parseExpression: Pa
 
   if (startsCall(cursor.tokens, cursor.index + 2)) {
     cursor.index += 2;
-    return callOperand(cursor, nameToken, parseExpression);
+    return callOperand(cursor, nameToken, parseExpression, "this");
   }
   cursor.index += 3;
   const base: NameExpr = { kind: "name", name: nameToken.name, position: nameToken.position, scope: "this" };

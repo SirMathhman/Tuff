@@ -77,7 +77,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Function**: `fn name(params) : Type => expression;` is a statement that binds the name to the function in its block. Its body is one expression that may name its parameters and any name visible where the function is declared.
 - **Parameter**: `name : Type` receives a copy. `name : &Type` shares the caller's binding, and `name : &mut Type` lets the body write through `*name`.
 - **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`. The `: Type` may be left out for a value, in which case the type is that of the body, which is checked before the function is bound. A reference result must be declared.
-- **Call**: `name(arg, ...)` gives one argument per parameter, in order. Recursion is allowed.
+- **Call**: `name(arg, ...)` gives one argument per parameter, in order. `this.name(arg, ...)` is the same call, made on a name in scope. Recursion is allowed, except for a function with an inferred result, whose type is not yet known inside its own body.
 
 ### Modules
 
@@ -140,6 +140,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - An argument for a reference parameter must name a binding with `&` or `&mut` whose type matches the parameter. A value argument must not use `&`.
 - A call is checked against its signature before evaluation, including argument count, types and mutability.
 - A call is charged to the run's budget like a loop-body run, so exponential recursion stops with `Err` and cannot hang.
+- A function with an inferred result is not in scope inside its own body, even when an enclosing block declares a function of the same name, so a call there is a static error.
 
 ### Failure
 
@@ -240,6 +241,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Let a call that returns an array or struct be assigned with `=`, used in a struct literal field, and read by field, as a name holding one can be.
 - Let a body return a reference to a parameter's field or element, and read fields through a reference parameter.
 - Let a reference result be used wherever a reference is accepted, not only in `let`.
+- Let a function with an inferred result return an array or struct, as one with a declared result type can.
 - Make arithmetic exact for every type: BigInt for `U64` and `I64`, integer division that computes the remainder first.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
 - Make scalars, arrays, structs and references one tagged union with a `kind` field, and keep struct declarations apart from values in the environment. Keep one range-error and one index-error builder for `core/` and validation.
