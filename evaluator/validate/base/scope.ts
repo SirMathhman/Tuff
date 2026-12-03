@@ -238,7 +238,7 @@ export function lookupFunction(scopes: Scopes, name: string): FunctionBinding | 
 export function sameType(a: Type, b: Type): boolean {
   if (isArrayType(a)) return isArrayType(b) && a.length === b.length && a.element === b.element;
   if (isStructType(a)) return isStructType(b) && a.name === b.name;
-  if (isEnumType(a)) return isEnumType(b) && a.name === b.name;
+  if (isEnumType(a)) return a === b;
   return a === b;
 }
 

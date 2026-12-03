@@ -97,22 +97,6 @@ export function differentEnums(left: string, right: string, position: number): R
 }
 
 /**
- * Reports a whole enum value assigned after its declaration, which the language does not allow.
- * @param name The name, field or reference assigned.
- * @param enumName The enum's name.
- * @param position Zero-based source index of the assignment.
- * @returns A failed Result describing the unsupported assignment.
- */
-export function enumAssignment(name: string, enumName: string, position: number): Result<never, TuffError> {
-  return invalidSource(position, {
-    message: `"${name}" holds a ${enumName}, and a whole ${enumName} value cannot be assigned to it after its declaration.`,
-    context: `the assignment to "${name}" at position ${position}`,
-    why: "Enum values are fixed when they are declared, so a later assignment of a whole value is not supported.",
-    fix: "Declare a new name with let for the new value, or give the enum value in the declaration.",
-  });
-}
-
-/**
  * Reports an array of enum values, which arrays do not hold.
  * @param position Zero-based source index of the array.
  * @returns A failed Result describing the unsupported array.

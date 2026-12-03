@@ -1,11 +1,11 @@
 import { type Result } from "../../core/result.ts";
 import { invalidSource, type TuffError } from "../../core/tuff-error.ts";
-import type { MatchCase, MatchExpr, Scalar, VariantValue } from "../ast/ast.ts";
+import type { MatchCase, MatchExpr, Operand, VariantValue } from "../ast/ast.ts";
 import { isVariantValue } from "../ast/atoms.ts";
 import { commonType, fits, rangeOf, type Num } from "../ast/numeric.ts";
-import { uncoveredVariants, unknownVariant, patternOfOtherEnum } from "./base/enum-errors";
+import { patternOfOtherEnum, uncoveredVariants, unknownEnum, unknownVariant } from "./base/enum-errors";
 import { literalOutOfRange, noSharedType } from "./base/errors";
-import { isEnumType, kindOf, type CheckExpr, type Scopes, type ValueType } from "./base/scope";
+import { isEnumType, kindOf, lookupEnum, type CheckExpr, type Scopes, type ValueType } from "./base/scope";
 import { sharedEnum } from "./types/operator";
 
 /**
@@ -38,11 +38,14 @@ function patternKindMismatch(position: number, found: string, scrutinee: ValueTy
  * @param position Zero-based source index of the case.
  * @param pattern The variant the case names.
  * @param scrutinee The type of the value being matched.
+ * @param scopes The enclosing blocks, which hold the enum declarations.
  * @returns Ok if the pattern fits, or Err describing the mismatch.
  */
-function checkVariant(position: number, pattern: VariantValue, scrutinee: ValueType): Result<null, TuffError> {
+function checkVariant(position: number, pattern: VariantValue, scrutinee: ValueType, scopes: Scopes): Result<null, TuffError> {
   if (!isEnumType(scrutinee)) return patternKindMismatch(position, "enum", scrutinee);
-  if (pattern.enum !== scrutinee.name) return patternOfOtherEnum(pattern.enum, scrutinee.name, position);
+  const declared = lookupEnum(scopes, pattern.enum);
+  if (declared === undefined) return unknownEnum(pattern.enum, position);
+  if (declared !== scrutinee) return patternOfOtherEnum(pattern.enum, scrutinee.name, position);
   if (!scrutinee.variants.includes(pattern.variant)) return unknownVariant(scrutinee.name, pattern.variant, scrutinee.variants, position);
   return { ok: true, value: null };
 }
@@ -52,12 +55,13 @@ function checkVariant(position: number, pattern: VariantValue, scrutinee: ValueT
  * types share a common type. The wildcard _ fits any value, and a variant pattern must name a variant of the enum matched.
  * @param matchCase The case.
  * @param scrutinee The type of the value being matched.
+ * @param scopes The enclosing blocks, which hold the enum declarations.
  * @returns Ok if the pattern fits, or Err describing the mismatch.
  */
-function checkPattern(matchCase: MatchCase, scrutinee: ValueType): Result<null, TuffError> {
+function checkPattern(matchCase: MatchCase, scrutinee: ValueType, scopes: Scopes): Result<null, TuffError> {
   const literal = matchCase.pattern;
   if (literal === "_") return { ok: true, value: null };
-  if (isVariantValue(literal)) return checkVariant(matchCase.position, literal, scrutinee);
+  if (isVariantValue(literal)) return checkVariant(matchCase.position, literal, scrutinee, scopes);
 
   const type = patternType(literal);
   if (kindOf(type) !== kindOf(scrutinee)) return patternKindMismatch(matchCase.position, kindOf(type), scrutinee);
@@ -119,7 +123,7 @@ function unreachable(matchCase: MatchCase): Result<never, TuffError> {
  * @param pattern The literal or variant, which is not the wildcard.
  * @returns The key.
  */
-function keyOf(pattern: Scalar): string {
+function keyOf(pattern: Operand): string {
   if (isVariantValue(pattern)) return `${pattern.enum}::${pattern.variant}`;
   return `${typeof pattern === "boolean" ? pattern : pattern.value}`;
 }
@@ -184,7 +188,7 @@ export function checkMatch(expr: MatchExpr, scopes: Scopes, check: CheckExpr): R
   let type: ValueType | undefined;
 
   for (const matchCase of expr.cases) {
-    const pattern = checkPattern(matchCase, scrutinee.value);
+    const pattern = checkPattern(matchCase, scrutinee.value, scopes);
     if (!pattern.ok) return pattern;
 
     const body = check(matchCase.body, scopes);

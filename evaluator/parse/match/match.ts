@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { MatchToken } from "../../../lexer/tokens.ts";
-import type { Expr, MatchCase, Scalar } from "../../ast/ast.ts";
+import type { Expr, MatchCase, Operand } from "../../ast/ast.ts";
 import { numOf } from "../../ast/numeric.ts";
 import { type Cursor, describeFound, MAX_NESTING, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
@@ -55,7 +55,7 @@ function scrutinee(cursor: Cursor, parseExpression: ParseExpression): Result<Exp
  * @param cursor The read position, at the pattern.
  * @returns Ok with the pattern, or Err if the token is not a literal or _.
  */
-function pattern(cursor: Cursor): Result<Scalar | "_", TuffError> {
+function pattern(cursor: Cursor): Result<Operand | "_", TuffError> {
   const token = cursor.tokens[cursor.index];
 
   if (token?.kind === "identifier" && token.name === "_") {

@@ -13,7 +13,7 @@ import type {
 } from "./statement-nodes.ts";
 
 export type { CompareOp } from "../../lexer/tokens.ts";
-export type { DerefExpr, EnumDeclaration, FieldDeclaration, FunctionParam, LiteralExpr, NameExpr, RefExpr, Scalar, StructDeclaration, VariantExpr, VariantValue } from "./atoms.ts";
+export type { DerefExpr, EnumDeclaration, FieldDeclaration, FunctionParam, LiteralExpr, NameExpr, Operand, RefExpr, Scalar, StructDeclaration, VariantExpr, VariantValue } from "./atoms.ts";
 export type { LinkOp } from "./nodes.ts";
 
 /** An array literal, `[a, b, c]`. */

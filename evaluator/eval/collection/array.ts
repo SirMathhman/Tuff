@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result";
 import { outOfBounds, type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type DeclaredType, type TypeAnnotation } from "../../ast/annotation";
-import type { Expr, IndexExpr, Scalar } from "../../ast/ast";
+import type { Expr, IndexExpr, Operand } from "../../ast/ast";
 import { isNum } from "../../ast/atoms";
 import { commonType, type NumType } from "../../ast/numeric";
 import { type ArrayValue, type Env, type Evaluate, isArray } from "../runtime/env";
@@ -25,7 +25,7 @@ export function arrayAsScalar(position: number, subject: string): Result<never, 
  * @param position Zero-based source index of the array.
  * @returns Ok with the shared type, or Err if the elements do not share one.
  */
-function sharedElementType(scalars: Scalar[], position: number): Result<NumType | "boolean", TuffError> {
+function sharedElementType(scalars: Operand[], position: number): Result<NumType | "boolean", TuffError> {
   let type: NumType | "boolean" | undefined;
 
   for (const scalar of scalars) {
@@ -53,13 +53,13 @@ function sharedElementType(scalars: Scalar[], position: number): Result<NumType 
  * @param position Zero-based source index of the array.
  * @returns Ok with the converted array, or Err if an element is outside the type's range.
  */
-export function convertElements(scalars: Scalar[], target: DeclaredType | undefined, position: number): Result<ArrayValue, TuffError> {
+export function convertElements(scalars: Operand[], target: DeclaredType | undefined, position: number): Result<ArrayValue, TuffError> {
   if (target === "Bool") return { ok: true, value: { kind: "array", elements: scalars } };
   const shared: Result<NumType | "boolean", TuffError> = target === undefined ? sharedElementType(scalars, position) : { ok: true, value: target };
   if (!shared.ok) return shared;
   if (shared.value === "boolean") return { ok: true, value: { kind: "array", elements: scalars } };
 
-  const elements: Scalar[] = [];
+  const elements: Operand[] = [];
 
   for (const scalar of scalars) {
     if (!isNum(scalar)) return defect(position, "An array mixes booleans with numbers.", "Make every element the same kind.");
@@ -84,7 +84,7 @@ export function arrayValueOf(value: Expr, annotation: TypeAnnotation | undefined
   const target = annotation === undefined ? undefined : declaredOf(annotation.name);
 
   if (value.kind === "array") {
-    const scalars: Scalar[] = [];
+    const scalars: Operand[] = [];
 
     for (const element of value.elements) {
       const evaluated = evaluate(element);
@@ -121,7 +121,7 @@ export function arrayOf(expr: Expr, position: number, env: Env): Result<ArrayVal
  * @param position Zero-based source index of the index expression.
  * @returns Ok with the slot, or Err if the index is outside the array.
  */
-export function slotOf(array: ArrayValue, index: Scalar, position: number): Result<number, TuffError> {
+export function slotOf(array: ArrayValue, index: Operand, position: number): Result<number, TuffError> {
   if (!isNum(index)) return defect(position, "An index is a boolean.", "Use a number as the index.");
   const slot = index.value;
   if (!Number.isInteger(slot) || slot < 0 || slot >= array.elements.length) return outOfBounds(position, slot, array.elements.length);
@@ -135,7 +135,7 @@ export function slotOf(array: ArrayValue, index: Scalar, position: number): Resu
  * @param position Zero-based source index of the assignment.
  * @returns Ok with the value to store, or Err if it is outside the slot's type.
  */
-export function storedScalar(current: Scalar, incoming: Scalar, position: number): Result<Scalar, TuffError> {
+export function storedScalar(current: Operand, incoming: Operand, position: number): Result<Operand, TuffError> {
   if (!isNum(current) || !isNum(incoming)) return { ok: true, value: incoming };
   return convertTo(incoming, current.type, position);
 }
@@ -147,7 +147,7 @@ export function storedScalar(current: Scalar, incoming: Scalar, position: number
  * @param evaluate Evaluates the index.
  * @returns Ok with the element, or Err if the index is outside the array.
  */
-export function elementRead(expr: IndexExpr, env: Env, evaluate: Evaluate): Result<Scalar, TuffError> {
+export function elementRead(expr: IndexExpr, env: Env, evaluate: Evaluate): Result<Operand, TuffError> {
   const array = arrayOf(expr.base, expr.position, env);
   if (!array.ok) return array;
   const index = evaluate(expr.index);

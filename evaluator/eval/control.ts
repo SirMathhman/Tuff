@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import type { TuffError } from "../../core/tuff-error.ts";
-import type { BlockStatement, Expr, IfStatement, Scalar, Statement, WhileStatement } from "../ast/ast.ts";
+import type { BlockStatement, Expr, IfStatement, Operand, Statement, WhileStatement } from "../ast/ast.ts";
 import { budgetExhausted, MAX_ITERATIONS, type RunState } from "./budget.ts";
 import { type Env, type Scope } from "./runtime/env";
 import { booleanOf } from "./runtime/operators";
@@ -10,7 +10,7 @@ import { booleanOf } from "./runtime/operators";
  */
 export interface Steps {
   /** Evaluates one expression. */
-  expr: (expr: Expr, env: Env, run: RunState) => Result<Scalar, TuffError>;
+  expr: (expr: Expr, env: Env, run: RunState) => Result<Operand, TuffError>;
   /** Runs one statement in the innermost scope. */
   statement: (statement: Statement, env: Env, scope: Scope, run: RunState) => Result<null, TuffError>;
 }

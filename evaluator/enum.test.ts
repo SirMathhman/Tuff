@@ -60,12 +60,17 @@ test("interpretTuff reports a program whose final value is an enum variant", () 
   expect(result.ok).toBe(false);
 });
 
-test("interpretTuff reports a whole enum value assigned after its declaration", () => {
-  const result = interpretTuff("enum Color { Red, Blue } let mut c : Color = Color::Red; c = Color::Blue; c == Color::Blue");
-  expect(result.ok).toBe(false);
+test("interpretTuff assigns a whole enum value to a let mut name and through a mutable reference", () => {
+  expect(interpretTuff("enum Color { Red, Blue } let mut c = Color::Red; c = Color::Blue; c == Color::Blue")).toEqual({ ok: true, value: 1 });
+  expect(interpretTuff("enum Color { Red, Blue } let mut c = Color::Red; let r = &mut c; *r = Color::Blue; c == Color::Blue")).toEqual({ ok: true, value: 1 });
 });
 
 test("interpretTuff reports an array of enum values", () => {
   const result = interpretTuff("enum Color { Red } let a : [Color; 1] = [Color::Red]; 1");
+  expect(result.ok).toBe(false);
+});
+
+test("interpretTuff reports an enum value assigned to a shadowing enum of the same name", () => {
+  const result = interpretTuff("enum C { A, B } let v : C = C::A; { enum C { X, Y } let mut w : C = C::X; w = v; 1 }");
   expect(result.ok).toBe(false);
 });

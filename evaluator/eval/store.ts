@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import type { NameExpr, Scalar } from "../ast/ast.ts";
+import type { NameExpr, Operand } from "../ast/ast.ts";
 import { isNum } from "../ast/atoms.ts";
 import { structAsScalar } from "./collection/aggregate";
 import { arrayAsScalar } from "./collection/array";
@@ -28,7 +28,7 @@ export function missingName(position: number, name: string): Result<never, TuffE
  * @param env The blocks being evaluated.
  * @returns Ok with the scalar, or Err describing the failure.
  */
-export function nameValue(expr: NameExpr, env: Env): Result<Scalar, TuffError> {
+export function nameValue(expr: NameExpr, env: Env): Result<Operand, TuffError> {
   const binding = lookup(env, expr.name);
   if (binding === undefined) return missingName(expr.position, expr.name);
 
@@ -53,7 +53,7 @@ export function nameValue(expr: NameExpr, env: Env): Result<Scalar, TuffError> {
  * @param env The blocks being evaluated.
  * @returns Ok with the referenced scalar, or Err if the name does not hold a reference to a scalar.
  */
-export function dereferenceValue(name: string, position: number, env: Env): Result<Scalar, TuffError> {
+export function dereferenceValue(name: string, position: number, env: Env): Result<Operand, TuffError> {
   const binding = lookup(env, name);
   if (binding === undefined) return missingName(position, name);
 
@@ -88,7 +88,7 @@ export function dereferenceValue(name: string, position: number, env: Env): Resu
  * @param position Zero-based source index of the assignment.
  * @returns Ok with the value to store, or Err if it is outside the binding's range.
  */
-export function conformed(current: Value, value: Scalar, position: number): Result<Scalar, TuffError> {
+export function conformed(current: Value, value: Operand, position: number): Result<Operand, TuffError> {
   if (!isScalarValue(current) || !isNum(current) || !isNum(value)) return { ok: true, value };
   return convertTo(value, current.type, position);
 }

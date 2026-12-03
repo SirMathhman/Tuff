@@ -2,12 +2,13 @@ import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../../ast/ast";
 import { commonType } from "../../ast/numeric";
-import { enumAssignment, enumOperator } from "./enum-errors";
+import { enumOperator } from "./enum-errors";
 import { aggregateAsValue } from "./collection-errors";
 import { noSharedType } from "./errors";
 import {
     isEnumType,
     lookupStatic,
+    sameType,
     typeName,
     type CheckExpr,
     type ReferenceBinding,
@@ -55,6 +56,7 @@ export function referenceTarget(ref: RefExpr, scopes: Scopes): Result<StaticBind
  * @returns True if the value may be stored.
  */
 export function storable(target: Type, value: ValueType): boolean {
+  if (isEnumType(target) || isEnumType(value)) return sameType(target, value);
   if (typeof target === "object") return false;
   if (target === "boolean" || value === "boolean") return target === value;
   return value === target || value === "Int";
@@ -69,7 +71,6 @@ export function storable(target: Type, value: ValueType): boolean {
  * @returns A failed Result describing the mismatch.
  */
 export function notStorable(name: string, target: Type, value: ValueType, position: number): Result<never, TuffError> {
-  if (isEnumType(target)) return enumAssignment(name, target.name, position);
   return invalidSource(position, {
     message: `Name "${name}" holds a ${typeName(target)}, so it cannot be assigned a ${typeName(value)}.`,
     context: `the assignment to "${name}" at position ${position}`,
@@ -247,7 +248,6 @@ export function checkAssignThrough(statement: AssignThroughStatement, scopes: Sc
     });
   }
 
-  if (isEnumType(target.type)) return enumAssignment(statement.name, target.type.name, statement.position);
 
   if (!storable(target.type, value.value)) {
     return invalidSource(statement.position, {

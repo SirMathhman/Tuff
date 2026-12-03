@@ -1,5 +1,5 @@
 import type { CompareOp } from "../../lexer/tokens.ts";
-import type { Scalar } from "./atoms.ts";
+import type { Operand } from "./atoms.ts";
 
 /** An array literal, `[a, b, c]`, whose elements are expressions of one type. */
 export interface ArrayNode<E> {
@@ -151,7 +151,7 @@ export interface IfNode<E> {
 /** One case of a match: a literal to compare with, or "_" for any value, and the expression it gives. */
 export interface MatchCaseNode<E> {
   /** The literal the scrutinee must equal, or "_" to match any value. */
-  pattern: Scalar | "_";
+  pattern: Operand | "_";
   /** The expression the case evaluates when it matches. */
   body: E;
   /** Zero-based source index of the pattern. */

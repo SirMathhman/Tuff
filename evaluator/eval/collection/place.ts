@@ -1,6 +1,6 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
-import type { AssignPlaceStatement, FieldExpr, IndexExpr, Scalar } from "../../ast/ast";
+import type { AssignPlaceStatement, FieldExpr, IndexExpr, Operand } from "../../ast/ast";
 import { type Env, type Evaluate, isScalarValue } from "../runtime/env";
 import { defect, structOf } from "./aggregate";
 import { arrayOf, slotOf, storedScalar } from "./array";
@@ -11,7 +11,7 @@ import { arrayOf, slotOf, storedScalar } from "./array";
  * @param env The blocks being evaluated.
  * @returns Ok with the field's value, or Err if the field is not a scalar.
  */
-export function fieldRead(expr: FieldExpr, env: Env): Result<Scalar, TuffError> {
+export function fieldRead(expr: FieldExpr, env: Env): Result<Operand, TuffError> {
   const holder = structOf(expr.base, expr.position, env);
   if (!holder.ok) return holder;
 

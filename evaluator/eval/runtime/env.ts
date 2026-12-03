@@ -1,6 +1,6 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
-import type { Expr, FieldDeclaration, FunctionDeclaration, Scalar } from "../../ast/ast";
+import type { Expr, FieldDeclaration, FunctionDeclaration, Operand } from "../../ast/ast";
 
 /** A reference to another binding, created by `&name` or `&mut name`. */
 export interface Reference {
@@ -17,7 +17,7 @@ export interface ArrayValue {
   /** Discriminant for arrays. */
   kind: "array";
   /** The elements, in order. Element assignment replaces one of them. */
-  elements: Scalar[];
+  elements: Operand[];
 }
 
 /** A struct held by a binding: its name, and the value of each field. */
@@ -51,7 +51,7 @@ export interface FunctionValue {
 }
 
 /** What a binding holds: a scalar, an array, a struct, a reference, a struct declaration or a function. */
-export type Value = Scalar | ArrayValue | StructValue | Reference | Definition | FunctionValue;
+export type Value = Operand | ArrayValue | StructValue | Reference | Definition | FunctionValue;
 
 /** A value bound by a let declaration, at evaluation time. */
 export interface Binding {
@@ -115,7 +115,7 @@ export function isFunction(value: Value): value is FunctionValue {
  * @param value The value to check.
  * @returns True if the value is a scalar.
  */
-export function isScalarValue(value: Value): value is Scalar {
+export function isScalarValue(value: Value): value is Operand {
   return typeof value === "boolean" || !("kind" in value) || value.kind === "variant";
 }
 
@@ -134,5 +134,5 @@ export function lookup(env: Env, name: string): Binding | undefined {
 }
 
 /** Evaluates one expression to a scalar, in the blocks and loop budget of the caller. */
-export type Evaluate = (expr: Expr) => Result<Scalar, TuffError>;
+export type Evaluate = (expr: Expr) => Result<Operand, TuffError>;
 

@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, LetStatement, MatchExpr, NegateExpr, NotExpr, Scalar, Statement } from "../ast/ast.ts";
+import type { Body, ChainExpr, CompareExpr, Expr, IfExpr, LetStatement, MatchExpr, NegateExpr, NotExpr, Operand, Statement } from "../ast/ast.ts";
 import { type RunState } from "./budget.ts";
 import { structAsScalar } from "./collection/aggregate";
 import { arrayAsScalar, elementRead } from "./collection/array";
@@ -20,7 +20,7 @@ import { conformed, dereferenceValue, missingName, nameValue } from "./store.ts"
  * @param run The loop budget shared by the run.
  * @returns Ok with the folded value, or Err describing the failure.
  */
-function chainValue(expr: ChainExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+function chainValue(expr: ChainExpr, env: Env, run: RunState): Result<Operand, TuffError> {
   const first = evaluateExpr(expr.first, env, run);
   if (!first.ok) return first;
   let value = first.value;
@@ -42,7 +42,7 @@ function chainValue(expr: ChainExpr, env: Env, run: RunState): Result<Scalar, Tu
  * @param run The loop budget shared by the run.
  * @returns Ok with the selected branch's value, or Err describing the failure.
  */
-function conditionalValue(expr: IfExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+function conditionalValue(expr: IfExpr, env: Env, run: RunState): Result<Operand, TuffError> {
   const condition = evaluateExpr(expr.condition, env, run);
   if (!condition.ok) return condition;
   const selected = booleanOf(condition.value, expr.position, "if");
@@ -57,7 +57,7 @@ function conditionalValue(expr: IfExpr, env: Env, run: RunState): Result<Scalar,
  * @param run The loop budget shared by the run.
  * @returns Ok with the chosen body's value, or Err describing the failure.
  */
-function matchValue(expr: MatchExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+function matchValue(expr: MatchExpr, env: Env, run: RunState): Result<Operand, TuffError> {
   const scrutinee = evaluateExpr(expr.scrutinee, env, run);
   if (!scrutinee.ok) return scrutinee;
   const chosen = expr.cases.find((c) => c.pattern === "_" || sameScalar(c.pattern, scrutinee.value));
@@ -80,7 +80,7 @@ function matchValue(expr: MatchExpr, env: Env, run: RunState): Result<Scalar, Tu
  * @param run The loop budget shared by the run.
  * @returns Ok with the boolean, or Err describing the failure.
  */
-function comparedValue(expr: CompareExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+function comparedValue(expr: CompareExpr, env: Env, run: RunState): Result<Operand, TuffError> {
   const left = evaluateExpr(expr.left, env, run);
   if (!left.ok) return left;
   const right = evaluateExpr(expr.right, env, run);
@@ -95,7 +95,7 @@ function comparedValue(expr: CompareExpr, env: Env, run: RunState): Result<Scala
  * @param run The loop budget shared by the run.
  * @returns Ok with the negated value, or Err if it is outside the operand's range.
  */
-function negatedValue(expr: NegateExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+function negatedValue(expr: NegateExpr, env: Env, run: RunState): Result<Operand, TuffError> {
   const inner = evaluateExpr(expr.operand, env, run);
   if (!inner.ok) return inner;
   return negateValue(inner.value, expr.position);
@@ -108,7 +108,7 @@ function negatedValue(expr: NegateExpr, env: Env, run: RunState): Result<Scalar,
  * @param run The loop budget shared by the run.
  * @returns Ok with the value, or Err describing the failure.
  */
-function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffError> {
+function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operand, TuffError> {
   switch (expr.kind) {
     case "literal":
       return { ok: true, value: expr.value };
@@ -157,7 +157,7 @@ function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Scalar, TuffE
  * @param run The loop budget shared by the run.
  * @returns Ok with the negated boolean, or Err if the operand is not a boolean.
  */
-function notValue(expr: NotExpr, env: Env, run: RunState): Result<Scalar, TuffError> {
+function notValue(expr: NotExpr, env: Env, run: RunState): Result<Operand, TuffError> {
   const inner = evaluateExpr(expr.operand, env, run);
   if (!inner.ok) return inner;
   const boolean = booleanOf(inner.value, expr.position, "!");
@@ -248,7 +248,7 @@ function execute(statement: Statement, env: Env, scope: Scope, run: RunState): R
  * @param run The loop budget shared by the run.
  * @returns Ok with the final expression's value, or Err describing the failure.
  */
-export function evaluateBody(body: Body, env: Env, run: RunState): Result<Scalar, TuffError> {
+export function evaluateBody(body: Body, env: Env, run: RunState): Result<Operand, TuffError> {
   const scope: Scope = new Map();
   env.push(scope);
 

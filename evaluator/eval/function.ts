@@ -1,7 +1,7 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { TypeAnnotation } from "../ast/annotation.ts";
-import type { CallArg, CallExpr, Expr, FunctionDeclaration, FunctionParam, Scalar } from "../ast/ast.ts";
+import type { CallArg, CallExpr, Expr, FunctionDeclaration, FunctionParam, Operand } from "../ast/ast.ts";
 import { callBudgetExhausted, callDepthExceeded, MAX_CALL_DEPTH, MAX_ITERATIONS, type RunState } from "./budget.ts";
 import { isFunction, isReference, isScalarValue, lookup, type Env, type Scope, type Value } from "./runtime/env";
 import { annotatedValue } from "./runtime/operators";
@@ -9,7 +9,7 @@ import { annotatedValue } from "./runtime/operators";
 /** The evaluators a call needs from the rest of the interpreter, so this module does not import the evaluator that imports it. */
 export interface Evaluators {
   /** Evaluates an expression to a single scalar. */
-  scalar: (expr: Expr, env: Env, run: RunState) => Result<Scalar, TuffError>;
+  scalar: (expr: Expr, env: Env, run: RunState) => Result<Operand, TuffError>;
   /** Evaluates an aggregate, an array or struct, or gives undefined for a scalar. */
   aggregate: (expr: Expr, annotation: TypeAnnotation | undefined, position: number, env: Env, run: RunState) => Result<Value | undefined, TuffError>;
 }
@@ -149,7 +149,7 @@ export function callFunction(expr: CallExpr, env: Env, run: RunState, evaluators
  * @param evaluators Evaluates arguments and the body.
  * @returns Ok with the scalar result, or Err describing the failure.
  */
-export function callScalar(expr: CallExpr, env: Env, run: RunState, evaluators: Evaluators): Result<Scalar, TuffError> {
+export function callScalar(expr: CallExpr, env: Env, run: RunState, evaluators: Evaluators): Result<Operand, TuffError> {
   const called = callFunction(expr, env, run, evaluators);
   if (!called.ok) return called;
   if (!isScalarValue(called.value)) return callDefect(expr.position, `The call to "${expr.name}" gives an array or struct where a single value is needed.`);

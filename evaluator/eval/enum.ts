@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import type { Scalar, VariantExpr, VariantValue } from "../ast/ast.ts";
+import type { Operand, VariantExpr, VariantValue } from "../ast/ast.ts";
 import { isNum } from "../ast/atoms.ts";
 
 /**
@@ -18,7 +18,7 @@ export function variantOf(expr: VariantExpr): VariantValue {
  * @param value The program's final value.
  * @returns Ok with the exit code, or Err if the value is an enum variant.
  */
-export function exitCodeOf(value: Scalar): Result<number, TuffError> {
+export function exitCodeOf(value: Operand): Result<number, TuffError> {
   if (typeof value === "boolean") return { ok: true, value: value ? 1 : 0 };
   if (isNum(value)) return { ok: true, value: value.value };
   return internalError(0, {

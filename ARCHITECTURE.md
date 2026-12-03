@@ -8,27 +8,28 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Number**: an integer with a type, described under Numbers below.
 - **Boolean**: `true` or `false`. A separate type: it never converts to a number, and a number never converts to a boolean.
-- **Scalar**: a number or a boolean. Operators take and produce scalars.
-- **Reference**: a value that aliases another binding, made by `&name` (shared) or `&mut name` (mutable, which requires a `let mut` target). It points at the binding itself, not a copy.
-- **Array**: a fixed-length sequence of scalars that all share one element type. The length is part of the type. It is written `[1, 2, 3]` or annotated `[I32; 3]`, read as `a[i]`, and an element is replaced with `a[i] = v;` under `let mut`. A `let` that names an array copies it, and no operator takes a whole array.
+- **Scalar**: a number or a boolean. Operators take scalars, and enum values only in `==` and `!=`.
+- **Reference**: a value that aliases another binding, made by `&name` (shared) or `&mut name` (mutable, which requires a `let mut` target).
+- **Array**: a fixed-length sequence of scalars that share one element type, written `[1, 2, 3]` or `[I32; 3]`. The length is part of the type. Read it as `a[i]`, replace an element with `a[i] = v;` under `let mut`. A `let` copies an array, and no operator takes a whole array.
 - **Struct**: a named set of typed fields, described under Structs below.
-- **Value**: a scalar, an array, a struct, or a reference. A binding holds a value.
+- **Enum**: a named set of variants, such as `Color::Red`, described under Enums below.
+- **Value**: a scalar, an enum value, an array, a struct, or a reference. A binding holds a value.
 - **Dereference**: `*name` reads the scalar that a reference points at. A reference is never a scalar, so it cannot be used as one without `*`.
-- **Exit code**: an integer of any number type, negative values included. A program whose result is a boolean exits with 1 for `true` and 0 for `false`. Mapping to the operating system's status range is the CLI's job.
+- **Exit code**: an integer of any number type. A boolean result exits with 1 for `true` and 0 for `false`.
 
 ### Numbers
 
-- **Number type**: `Int`, the default, or a fixed-width type named by a literal's suffix, as in `100U8`: `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. Each has an inclusive range. `Int` holds the safe integers. The 64-bit types keep their full ranges for widening and literal checks, but a value beyond the safe integers is an error.
+- **Number type**: `Int`, the default, or a fixed-width type named by a literal's suffix, as in `100U8`: `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. `Int` holds the safe integers. The 64-bit types keep their full ranges, but a value beyond the safe integers is an error.
 - **Widening**: two numbers of different types combine at the narrowest fixed-width type that holds both ranges. `Int` adopts the other operand's type. If no type holds both, the expression is a static error.
 - **Assignment**: an assignment keeps the declared type of its name. An `Int` converts when its value fits; any other type must match exactly.
-- **Annotation**: `let name : Type = value;` gives the name a number type, `Bool` (which accepts only booleans), or an array type `[Type; length]`. A plain integer literal takes the type and must fit it, or it is a static error. Any other `Int` converts at run time, and overflow there is a run-time error. Another number type must have a range that the annotated type holds, or it is a static error. A reference cannot be annotated.
+- **Annotation**: `let name : Type = value;` gives the name a number type, `Bool` (which accepts only booleans), an enum name, or an array type `[Type; length]`. A plain integer literal takes the type and must fit it, or it is a static error. Any other `Int` converts at run time, and overflow there is a run-time error. Another number type must have a range that the annotated type holds, or it is a static error. A reference cannot be annotated.
 - **Overflow**: a result, or a conversion, outside its type's range is a run-time error. A literal outside its suffix's range is a static error.
 - **Negation**: `-x` keeps the type of `x`, and it binds tighter than any binary operator.
 
 ### Statements
 
 - **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block used as an expression.
-- **Statement**: a `let` declaration, an assignment `name = ...;` or `name += ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, a block statement, an if statement, or a while statement.
+- **Statement**: a `let` declaration, an assignment `name = ...;` or `name += ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, an enum or struct declaration, a function declaration, a block statement, an if statement, or a while statement.
 - **Block statement**: a braced `{ ... }` at statement position that holds only statements. It runs in its own scope and produces no value. Its closing brace comes right after a `;`, or after a nested block statement that ends the same way.
 - **If statement**: `if (cond) { ... } else { ... }` at statement position whose two branches are both block statements. It runs one branch and produces no value. An `if` without `else`, or with an expression branch, is an expression instead.
 - **While statement**: `while (cond) { ... }` at statement position. The condition must be a boolean, checked before each run of the block, which is a block statement. The loop runs until the condition is false or the run-wide iteration budget is spent. It produces no value and is never an expression.
@@ -42,7 +43,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Operators
 
 - **Precedence chain**: from loosest to tightest, `||`, `&&`, one comparison, `+ -`, `* /`, then operands. Operands are literals, names, `!`, `*name`, groups, and the `if` and `match` expressions. Each level is one function.
-- **Comparison**: `== != < <= > >=`. Ordering requires numbers. Equality requires two booleans or two numbers, and numbers compare at their common type, so `1U8 == 1I8` is true. A comparison cannot be chained, so `1 < 2 < 3` is an error.
+- **Comparison**: `== != < <= > >=`. Ordering requires numbers. Equality requires two booleans, two numbers, or two variants of one enum. Numbers compare at their common type, so `1U8 == 1I8` is true. A comparison cannot be chained, so `1 < 2 < 3` is an error.
 - **Logic**: `&&`, `||`, and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so an error on either side is reported.
 - **Arithmetic**: `+ - * /` require numbers that have a common type, and the result has that type. Division truncates toward zero. A divisor that is the literal `0` is rejected before evaluation. Any other zero divisor is a run-time error.
 - **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both the name and the value must be numbers. A boolean name is an error. It is the only compound operator so far.
@@ -50,16 +51,24 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Matches
 
 - **Match**: `match (value) { case pattern => body; ... }`, an expression whose value is the body of the first case whose pattern equals the value, or of the `_` case. The value is a scalar, and only the chosen body is evaluated. A match is never a statement, so `match (...) { ... };` at statement position is an error.
-- **Pattern**: a literal that has a common type with the value, or `_`, which matches any value.
-- **Coverage**: a match is valid only when it has a `_` case, or when a boolean value has both a `true` case and a `false` case. Every case body must produce the same type.
+- **Pattern**: a literal that has a common type with the value, a variant such as `Color::Red` of the matched enum, or `_`, which matches any value.
+- **Coverage**: a match is valid only when it has a `_` case, when a boolean value has both a `true` case and a `false` case, or when an enum value has a case for every variant. Every case body must produce the same type.
 
 ### Structs
 
-- **Declaration**: `struct Name { [mut] field : Type, ... }` is a statement in any block, and its name is bound in that block only. A field's type is a number type, `Bool`, an array type, or a struct declared earlier in an enclosing or the same block. Field names are distinct, and a struct never contains itself, so its size is finite.
+- **Declaration**: `struct Name { [mut] field : Type, ... }` is a statement in any block, and its name is bound in that block only. A field's type is a number type, `Bool`, an enum, an array type, or a struct declared earlier in an enclosing or the same block. Field names are distinct, and a struct never contains itself, so its size is finite.
 - **Literal**: `Name { field : value, ... }` gives every field exactly once, in any order. Each value takes its field's declared type, as an annotation does.
 - **Read**: `a.b.c` reads a field. A field that holds a scalar is an operand like any name. A struct is never a single value, so it cannot be an operand, a condition, a match scrutinee, or an element.
 - **Copy**: a `let` that names a struct, or a field holding one, copies it, including every part of it.
 - **Assignment**: `place = value;` stores into a name, field or element chain. The root must be `let mut`, and every field on the path must be declared `mut`.
+
+### Enums
+
+- **Declaration**: `enum Name { V1, V2, ... }` is a statement in any block, and its name is bound in that block only, as a struct's is. Variant names are distinct, and an enum has at least one.
+- **Variant**: `Name::Variant` is a value. It is valid only when `Name` is an enum visible in the block and `Variant` is one of its variants. A bare enum name is a type, not a value.
+- **Identity**: two enum types are the same only when they come from one declaration. An enum declared in an inner block is a different type from an outer enum of the same name.
+- **Use**: an enum value may be held by a let, a parameter, a return, a struct field, or a `let mut` binding that is assigned a whole variant, including through a `&mut` reference. It is never an array element, a number operand, or the final value of a program.
+- **Comparison**: `==` and `!=` compare two variants of one enum. Ordering is an error.
 
 ### Functions
 
@@ -103,7 +112,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 ### Struct rules
 
-- A struct name and a let name share one namespace per block, so a second declaration of either is an error.
+- A struct or enum name and a let name share one namespace per block, so a second declaration of any of them is an error.
 - A struct name is a type only. Using it as a value is a static error, and a struct declared later in a block is not visible earlier in it.
 - A struct value always matches its declaration. A missing or extra field at run time is an internal error, because validation rules it out.
 - A copy made by `let` or by a literal is independent of its source, so changing one never changes the other.
@@ -133,7 +142,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 ## Structure
 
-The layers form one acyclic dependency direction, from the bottom up:
+The layers form one acyclic dependency direction, bottom up:
 
 - `core/`: `Result` and the structured error union with its constructors. Imports nothing from the project.
 - `lexer/`: turns source text into tokens, with the token types in `tokens.ts`. Imports `core/`.
@@ -141,9 +150,13 @@ The layers form one acyclic dependency direction, from the bottom up:
 - `evaluator/parse/`: turns tokens into an AST, checking syntax and the shape rules that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
 - `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow, calls and loop budget; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
-- `interpreter.ts`: composes tokenize, parse, validate and evaluate. A future `cli/` maps results to exit codes and stderr; the library never touches process state.
+- `interpreter.ts`: composes the four phases. A future `cli/` maps results to exit codes; the library never touches process state.
 
 Brace and if-shape lookahead lives in `evaluator/parse/lookahead/shape.ts`. Cross-file recursion is avoided by passing functions in: the parser and `match/` receive the expression parser, the validator receives the expression checker, and `control.ts` and function calls receive the evaluators through `Steps` and `Evaluators`.
+
+### Enums
+
+Declarations parse in `parse/collection/enum.ts`. Validation sits in `validate/collection/enum.ts`, with its errors in `validate/base/enum-errors.ts`, and enum types live in `validate/base/scope.ts`. Evaluation sits in `eval/enum.ts`, which gives variant values and the exit code of a program.
 
 ### Syntax tree
 
@@ -163,16 +176,15 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 
 ## Potential Problems
 
-- Values are exact only within 2^53, because the evaluator uses JavaScript numbers. `U64` and `I64` reach beyond that, so until BigInt backs them, their literals and results are rejected or inexact.
+- Values are exact only within 2^53, since the evaluator uses JavaScript numbers. Until BigInt backs `U64` and `I64`, their results are rejected or inexact.
 - New layers and import rules must be added to `tests/architecture.test.ts`, or they go unchecked.
-- Expression and block parsing recurse, capped at 1,000 levels, so deeper input returns an `Err`. Function calls nest up to 200 levels, and their work counts only against the shared budget.
+- Parsing recurses, capped at 1,000 levels, and calls nest up to 200; deeper input returns an `Err`.
 - Aliasing is unchecked: several `&mut` references to one binding may coexist.
 - Both operands of `&&` and `||` are always evaluated, which is safe only while expressions have no side effects.
-- A block's or if's statement role depends on tokens before its closing brace, so a stray `;` silently changes meaning. Precompute matching braces once per parse.
+- A block's statement role depends on tokens before its closing brace, so a stray `;` silently changes meaning.
 - Static errors win over run-time errors, even when a run-time error comes earlier in the source.
 - The semantic checker and the division check each visit every node kind, so a new kind must be handled in both or its divisions go unchecked. Keep constant folding out of the parser.
 - A struct literal is recognized only when a field name follows the brace, so an empty struct cannot be built, and the error reported for `Name {}` is misleading.
-- Compound assignment reaches names only. `place += value;` fails in the parser with a message about a block that ends with an expression, which hides the real cause.
 
 ## Security Concerns
 
@@ -191,6 +203,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Add `-=`, `*=`, `/=`, and `place += value;` for names, fields and elements, plus `*name += value;` through a `&mut` reference, each with the number-only check that `+=` uses.
 - Accept an empty struct literal, `Name {}`, for a struct with no fields.
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
+- Move the shared `sharedEnum` helper from `validate/types/operator.ts` into `validate/base/`, where `match.ts` and the operator checks can both import it.
 
 ### Functions
 

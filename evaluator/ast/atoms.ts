@@ -12,14 +12,17 @@ export interface VariantValue {
 }
 
 /** A plain value: a number, which carries its type, a boolean, or a variant of an enum. */
-export type Scalar = Num | boolean | VariantValue;
+export type Scalar = Num | boolean;
+
+/** A value an expression can produce at run time: a number, a boolean, or a variant of an enum. */
+export type Operand = Scalar | VariantValue;
 
 /**
  * Reports whether a scalar is a number, which is neither a boolean nor a variant.
  * @param value The scalar.
  * @returns True if the scalar is a number.
  */
-export function isNum(value: Scalar): value is Num {
+export function isNum(value: Operand): value is Num {
   return typeof value === "object" && !("kind" in value);
 }
 
@@ -28,7 +31,7 @@ export function isNum(value: Scalar): value is Num {
  * @param value The scalar.
  * @returns True if the scalar is a variant.
  */
-export function isVariantValue(value: Scalar): value is VariantValue {
+export function isVariantValue(value: Operand): value is VariantValue {
   return typeof value === "object" && "kind" in value;
 }
 
