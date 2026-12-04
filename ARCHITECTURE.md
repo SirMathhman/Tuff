@@ -29,7 +29,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Statements
 
 - **Group**: a parenthesized `( ... )` expression, or a braced `{ ... }` block used as an expression.
-- **Statement**: a `let` declaration, an assignment `name = ...;` or `name += ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, an enum or struct declaration, a function declaration, a block statement, an if statement, or a while statement.
+- **Statement**: a `let` declaration, an assignment `name = ...;` or `name op= ...;` to a `let mut` binding, an assignment `*name = ...;` through a `&mut` reference, an enum or struct declaration, a function declaration, a block statement, an if statement, or a while statement.
 - **Block statement**: a braced `{ ... }` at statement position that holds only statements. It runs in its own scope and produces no value. Its closing brace comes right after a `;`, or after a nested block statement that ends the same way.
 - **If statement**: `if (cond) { ... } else { ... }` at statement position whose two branches are both block statements. It runs one branch and produces no value. An `if` without `else`, or with an expression branch, is an expression instead.
 - **While statement**: `while (cond) { ... }` at statement position. The condition must be a boolean, checked before each run of the block, which is a block statement. The loop runs until the condition is false or the run-wide iteration budget is spent. It produces no value and is never an expression.
@@ -47,7 +47,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Comparison**: `== != < <= > >=`. Ordering requires numbers; equality requires two values of one kind: booleans, numbers, or one enum's variants. Numbers compare at their common type: `1U8 == 1I8` is true. Comparisons do not chain: `1 < 2 < 3` is an error.
 - **Logic**: `&&`, `||` and prefix `!` require booleans. Both sides of `&&` and `||` are always evaluated, so either side's error is reported.
 - **Arithmetic**: `+ - * /` require numbers with a common type, and the result has it. Division truncates toward zero. A literal `0` divisor is rejected before evaluation; any other zero divisor is a run-time error.
-- **Compound assignment**: `name += value;` on a `let mut` number means `name = name + value;`, so both must be numbers. It is the only compound operator so far.
+- **Compound assignment**: `name op= value;` on a `let mut` number means `name = name op value;`, where `op` is `+`, `-`, `*` or `/`, so both must be numbers.
 - **Type test**: `value is Name` is a boolean at the comparison level, and it does not chain. The operand is a number, boolean or bare `this` record. Name is a number type, Bool, a function or a struct. A number fits Name's range. A record matches the function that returned it, or a struct whose field names and types match, with each enum or struct field naming the same declaration. Any other pairing is false.
 
 ### Matches
@@ -117,7 +117,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 ### References and bodies
 
-- A name is bound once per body and must be declared before use. Only a `let mut` binding can be assigned with `name = ...;` or `name += ...;`, and a name holding a reference is never replaced by a scalar that way.
+- A name is bound once per body and must be declared before use. Only a `let mut` binding can be assigned with `name = ...;` or `name op= ...;`, and a name holding a reference is never replaced by a scalar that way.
 - A body is zero or more statements followed by a final expression. A body without one is an error.
 - A block statement has no final expression, so an expression inside it is an error. A brace at statement position that does not end with `;` is a block expression instead.
 - A block statement opens its own scope, which is popped when the block ends. Its declarations are not visible after it.
@@ -231,7 +231,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Accept `else if` chains as nested if statements at statement position, so their classification and errors match the source.
 - Share one body parser and one evaluator helper for bodies, and one child list per node kind for the walk and the semantic checker.
 - Decide whether aliasing needs rules, such as one `&mut` per binding at a time, and add them if so.
-- Add `-=`, `*=`, `/=`, and `place += value;` for names, fields and elements, plus `*name += value;` through a `&mut` reference, each with the number-only check that `+=` uses.
+- Add `place op= value;` for fields and elements, plus `*name op= value;` through a `&mut` reference, each with the number-only check that `name op=` uses.
 - Accept an empty struct literal, `Name {}`, for a struct with no fields.
 - Add a `cli/` layer that owns process arguments, stdin, stdout and exit codes. The library keeps no process access.
 - Move the shared `sharedEnum` helper from `validate/types/operator.ts` into `validate/base/`, where `match.ts` and the operator checks can both import it.

@@ -73,7 +73,7 @@ export function describeFound(token: Token | undefined): string {
     case "equals":
       return 'the "="';
     case "compoundAssign":
-      return 'the "+="';
+      return `the "${token.op}="`;
     case "semicolon":
       return 'the ";"';
     case "colon":

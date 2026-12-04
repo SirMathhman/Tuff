@@ -80,63 +80,76 @@ export function notStorable(name: string, target: Type, value: ValueType, positi
 }
 
 /**
- * Reports `+=` on a name that holds a boolean, since only numbers can be added to.
+ * Reports a compound assignment on a name that holds a boolean, since only numbers can be combined.
  * @param statement The compound assignment.
+ * @param op The compound operator.
  * @returns A failed Result describing the error.
  */
-function compoundOfBoolean(statement: AssignStatement): Result<never, TuffError> {
+function compoundOfBoolean(statement: AssignStatement, op: string): Result<never, TuffError> {
   return invalidSource(statement.position, {
-    message: `Name "${statement.name}" holds a boolean, so "+=" cannot add to it.`,
-    context: `the "+=" on "${statement.name}" at position ${statement.position}`,
-    why: '"+=" adds a number to the name, and a boolean is not a number.',
-    fix: `Assign a boolean with "${statement.name} = ...;", or use "+=" only on a name that holds a number.`,
+    message: `Name "${statement.name}" holds a boolean, so "${op}=" cannot combine with it.`,
+    context: `the "${op}=" on "${statement.name}" at position ${statement.position}`,
+    why: `"${op}=" combines a number with the name, and a boolean is not a number.`,
+    fix: `Assign a boolean with "${statement.name} = ...;", or use "${op}=" only on a name that holds a number.`,
   });
 }
 
 /**
- * Reports `+=` whose value is a boolean, since only a number can be added.
+ * Reports a compound assignment whose value is a boolean, since only a number can be combined.
  * @param statement The compound assignment.
+ * @param op The compound operator.
  * @returns A failed Result describing the error.
  */
-function compoundOfNonNumber(statement: AssignStatement): Result<never, TuffError> {
+function compoundOfNonNumber(statement: AssignStatement, op: string): Result<never, TuffError> {
   return invalidSource(statement.position, {
-    message: `"+=" on "${statement.name}" adds a boolean, but it can only add a number.`,
-    context: `the "+=" on "${statement.name}" at position ${statement.position}`,
-    why: '"+=" adds its value to the name, so the value after it must be a number.',
-    fix: `Write a number after "${statement.name} +=", such as ${statement.name} += 1;.`,
+    message: `"${op}=" on "${statement.name}" combines a boolean, but it can only combine a number.`,
+    context: `the "${op}=" on "${statement.name}" at position ${statement.position}`,
+    why: `"${op}=" combines its value with the name, so the value after it must be a number.`,
+    fix: `Write a number after "${statement.name} ${op}=", such as ${statement.name} ${op}= 1;.`,
   });
 }
 
 /**
- * Returns the value added by a `+=`. The parser builds `name + operand`, so the operand is the second operand of its one link.
+ * Returns the value combined by a compound assignment. The parser builds `name op operand`, so the operand is the second operand of its one link.
  * @param value The assigned value.
  * @returns The operand, or the whole value if it is not a chain.
  */
-function addedOperand(value: Expr): Expr {
+function compoundOperand(value: Expr): Expr {
   if (value.kind === "chain" && value.links[0]) return value.links[0].operand;
   return value;
 }
 
 /**
- * Checks the `+=` form: the name must hold a number, the value added must be a number, and the sum must keep the name's type.
+ * Returns the operator of a compound assignment from the chain expression the parser built.
+ * @param value The assigned value.
+ * @returns The operator, or "+" if the value is not a chain.
+ */
+function compoundOp(value: Expr): "+" | "-" | "*" | "/" {
+  if (value.kind === "chain" && value.links[0]) return value.links[0].op;
+  return "+";
+}
+
+/**
+ * Checks a compound assignment: the name must hold a number, the value combined must be a number, and the result must keep the name's type.
  * @param statement The compound assignment.
  * @param binding The scalar the name holds, already known to be mutable.
  * @param scopes The enclosing blocks.
- * @param check Checks the value added.
+ * @param check Checks the value combined.
  * @returns Ok if the assignment is valid, or Err describing the failure.
  */
 function checkCompound(statement: AssignStatement, binding: ScalarBinding, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
-  if (isEnumType(binding.type)) return enumOperator("+=", binding.type.name, statement.position);
+  const op = compoundOp(statement.value);
+  if (isEnumType(binding.type)) return enumOperator(`${op}=`, binding.type.name, statement.position);
   if (typeof binding.type === "object") return aggregateAsValue(binding.type, statement.position);
-  if (binding.type === "boolean") return compoundOfBoolean(statement);
-  const operand = check(addedOperand(statement.value), scopes);
+  if (binding.type === "boolean") return compoundOfBoolean(statement, op);
+  const operand = check(compoundOperand(statement.value), scopes);
   if (!operand.ok) return operand;
-  if (isEnumType(operand.value)) return enumOperator("+=", operand.value.name, statement.position);
-  if (operand.value === "boolean") return compoundOfNonNumber(statement);
+  if (isEnumType(operand.value)) return enumOperator(`${op}=`, operand.value.name, statement.position);
+  if (operand.value === "boolean") return compoundOfNonNumber(statement, op);
 
-  const sum = commonType(binding.type, operand.value);
-  if (sum === undefined) return noSharedType(binding.type, operand.value, statement.position, "+=");
-  if (sum !== binding.type) return notStorable(statement.name, binding.type, sum, statement.position);
+  const result = commonType(binding.type, operand.value);
+  if (result === undefined) return noSharedType(binding.type, operand.value, statement.position, `${op}=`);
+  if (result !== binding.type) return notStorable(statement.name, binding.type, result, statement.position);
   return { ok: true, value: null };
 }
 

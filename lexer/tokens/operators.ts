@@ -16,13 +16,16 @@ export interface EqualsToken {
   position: number;
 }
 
-/** The `+=` that adds a value to a let mut name. */
+/** The compound assignment operators: `+=`, `-=`, `*=`, `/=`. */
+export type CompoundOp = "+" | "-" | "*" | "/";
+
+/** A compound assignment token, such as `+=`, `-=`, `*=` or `/=`. */
 export interface CompoundAssignToken {
   /** Discriminant for compound assignment tokens. */
   kind: "compoundAssign";
-  /** The operator the assignment applies, which is always addition. */
-  op: "+";
-  /** Zero-based index of the plus sign. */
+  /** The operator the assignment applies. */
+  op: CompoundOp;
+  /** Zero-based index of the operator. */
   position: number;
 }
 
