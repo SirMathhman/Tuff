@@ -50,8 +50,27 @@ export interface StructType {
   functions?: Map<string, FunctionBinding>;
 }
 
-/** The type of any value that a name can hold: a scalar, an enum value, an array or a struct. */
-export type Type = ValueType | ArrayType | StructType;
+/** The type of a function value: the type of each parameter, and of the result. Parameters and results are never references. */
+export interface FunctionType {
+  /** Discriminant for function types. */
+  kind: "function-type";
+  /** The types of the parameters, in order. */
+  params: Type[];
+  /** The type of the result. */
+  result: Type;
+}
+
+/** The type of any value that a name can hold: a scalar, an enum value, an array, a struct or a function. */
+export type Type = ValueType | ArrayType | StructType | FunctionType;
+
+/**
+ * Reports whether a type is a function type.
+ * @param type The type.
+ * @returns True for a function type.
+ */
+export function isFunctionType(type: Type): type is FunctionType {
+  return typeof type === "object" && type.kind === "function-type";
+}
 
 /**
  * Reports whether a type is an array type.
@@ -178,6 +197,9 @@ export type Scopes = StaticScope[];
 /** Checks an expression in its scopes and returns the value type it produces. */
 export type CheckExpr = (expr: Expr, scopes: Scopes) => Result<ValueType, TuffError>;
 
+/** Checks an expression in its scopes and returns its full type, which may be an array, a struct or a function. */
+export type CheckTyped = (expr: Expr, scopes: Scopes) => Result<Type, TuffError>;
+
 /**
  * Finds the value binding for a name, searching from the innermost block outward. A struct, enum or function declared under the name is
  * not a value, so finding one gives no binding.
@@ -244,6 +266,7 @@ export function lookupFunction(scopes: Scopes, name: string): FunctionBinding | 
 export function sameType(a: Type, b: Type): boolean {
   if (isArrayType(a)) return isArrayType(b) && a.length === b.length && a.element === b.element;
   if (isStructType(a)) return isStructType(b) && a.name === b.name;
+  if (isFunctionType(a)) return isFunctionType(b) && a.params.length === b.params.length && a.params.every((param, index) => sameType(param, b.params[index] ?? param)) && sameType(a.result, b.result);
   if (isEnumType(a)) return a === b;
   return a === b;
 }

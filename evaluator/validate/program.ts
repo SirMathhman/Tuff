@@ -3,7 +3,7 @@ import { type TuffError } from "../../core/tuff-error.ts";
 import type { Body } from "../ast/ast.ts";
 import { enumResult } from "./base/enum-errors.ts";
 import { notExportable } from "./base/module-errors.ts";
-import { isEnumType, isArrayType, isStructType, type StaticScope, type ValueType } from "./base/scope.ts";
+import { isEnumType, isArrayType, isFunctionType, isStructType, type StaticScope, type ValueType } from "./base/scope.ts";
 import { validateDivisors } from "./divisor.ts";
 import { checkExpr } from "./expression.ts";
 import { checkBody, checkModuleBody } from "./statement.ts";
@@ -34,7 +34,7 @@ function exportTypes(body: Body, scope: StaticScope): Result<Map<string, ValueTy
     if (statement.kind !== "let" || !statement.exported) continue;
     const binding = scope.get(statement.name);
     const type = binding?.kind === "scalar" ? binding.type : undefined;
-    if (type === undefined || isArrayType(type) || isStructType(type)) return notExportable(statement.name, statement.namePosition);
+    if (type === undefined || isArrayType(type) || isStructType(type) || isFunctionType(type)) return notExportable(statement.name, statement.namePosition);
     exports.set(statement.name, type);
   }
   return { ok: true, value: exports };

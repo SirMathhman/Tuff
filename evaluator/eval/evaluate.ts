@@ -1,6 +1,6 @@
 import { type Result } from "../../core/result.ts";
 import { internalError, type TuffError } from "../../core/tuff-error.ts";
-import type { Body, Expr, LetStatement, Operand, Statement } from "../ast/ast.ts";
+import type { AssignStatement, Body, Expr, LetStatement, Operand, Statement } from "../ast/ast.ts";
 import { type RunState } from "./budget.ts";
 import { chainValue, conditionalValue, matchValue, comparedValue, negatedValue, notValue } from "./operations.ts";
 import { structAsScalar } from "./collection/aggregate";
@@ -11,7 +11,7 @@ import { executeBlock, executeIf, executeWhile, storeBody, type Steps } from "./
 import { isValue } from "./type/is";
 import { exitCodeOf, variantOf } from "./enum.ts";
 import { callScalar, storedValue, type Evaluators } from "./function.ts";
-import { isReference, lookup, type Env, type Evaluate, type Scope } from "./runtime/env";
+import { isFunction, isReference, lookup, type Env, type Evaluate, type Scope, type Stored } from "./runtime/env";
 import { conformed, dereferenceValue, missingName, nameValue } from "./store.ts";
 
 /**
@@ -101,8 +101,8 @@ export function execute(statement: Statement, env: Env, scope: Scope, run: RunSt
   if (statement.kind === "block") return executeBlock(statement, env, run, steps);
   if (statement.kind === "if") return executeIf(statement, env, run, steps);
   if (statement.kind === "while") return executeWhile(statement, env, run, steps);
-
   if (statement.kind === "assignPlace") return assignPlace(statement, env, evaluatorOf(env, run));
+  if (statement.kind === "assign" && holdsFunction(statement.name, env)) return assignFunction(statement, env, run);
 
   if (statement.kind === "struct") {
     scope.set(statement.name, { value: { kind: "definition", name: statement.name, fields: statement.fields, declaration: statement, scope: [...env] } });
@@ -149,6 +149,33 @@ export function execute(statement: Statement, env: Env, scope: Scope, run: RunSt
 }
 
 /**
+ * Reports whether a name holds a function value, so that assigning to it stores a function rather than a scalar.
+ * @param name The name.
+ * @param env The blocks being evaluated.
+ * @returns True if the innermost binding of the name holds a function.
+ */
+function holdsFunction(name: string, env: Env): boolean {
+  const binding = lookup(env, name);
+  return binding !== undefined && isFunction(binding.value);
+}
+
+/**
+ * Stores a function value in a let mut name that holds a function, such as `func = sub;`.
+ * @param statement The assignment.
+ * @param env The blocks being evaluated, outermost first.
+ * @param run The loop and call budget shared by the run.
+ * @returns Ok when the name is updated, or Err describing the failure.
+ */
+function assignFunction(statement: AssignStatement, env: Env, run: RunState): Result<null, TuffError> {
+  const binding = lookup(env, statement.name);
+  if (binding === undefined) return missingName(statement.position, statement.name);
+  const value = storedValue(statement.value, undefined, statement.position, env, run, evaluators);
+  if (!value.ok) return value;
+  binding.value = value.value;
+  return { ok: true, value: null };
+}
+
+/**
  * Evaluates a body: its statements in order, then its final expression, in a new block.
  * @param body The statements and final expression.
  * @param env The enclosing blocks, outermost first.
@@ -185,9 +212,20 @@ const steps: Steps = { expr: evaluateExpr, statement: execute };
 /** The evaluators that function calls use to evaluate their arguments and bodies. */
 const evaluators: Evaluators = {
   scalar: evaluateExpr,
-  aggregate: (expr, annotation, position, env, run) => aggregateDeclaration(expr, annotation, position, env, evaluatorOf(env, run)),
+  aggregate: (expr, annotation, position, env, run) => aggregateDeclaration(expr, annotation, position, env, evaluatorOf(env, run), storedOf(position, env, run)),
   body: (body, annotation, position, env, run) => storeBody(body, annotation, position, env, run, steps, evaluators),
 };
+
+/**
+ * Gives a way to evaluate a call stored by a declaration or field in the current blocks, with the loop and call budget.
+ * @param position Zero-based source index of the declaration or field.
+ * @param env The blocks being evaluated.
+ * @param run The loop budget shared by the run.
+ * @returns A function that evaluates one expression to the value it stores.
+ */
+function storedOf(position: number, env: Env, run: RunState): Stored {
+  return (expr) => storedValue(expr, undefined, position, env, run, evaluators);
+}
 
 /**
  * Gives the array helpers a way to evaluate expressions in the current blocks and loop budget.

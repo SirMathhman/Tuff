@@ -17,6 +17,7 @@ import {
 } from "../base/function-errors";
 import {
     isArrayType,
+    isFunctionType,
     isStructType,
     lookupDefinition,
     lookupFunction,
@@ -34,11 +35,11 @@ import {
 import { unknownType } from "../types/errors";
 import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { inferredArray } from "./array";
+import { fittedFunction, functionValueType, heldCallee } from "./function-value";
 import { placeType } from "./place";
-import { thisScopes } from "../base/this-scope";
+import { recordType, thisScopes } from "../base/this-scope";
 import { noMethod, recursiveInferred } from "../base/function-errors";
 import { isPending } from "../base/pending";
-import { recordType } from "../base/this-scope";
 
 /**
  * Checks the value of a declaration or a struct field that is not annotated by a scalar: an array literal takes its inferred type,
@@ -57,11 +58,14 @@ export function checkValue(expr: Expr, scopes: Scopes, check: CheckExpr): Result
   if (expr.kind === "this") return { ok: true, value: recordType(scopes) };
 
   if (expr.kind === "name") {
+    const fn = lookupFunction(thisScopes(scopes, expr.scope), expr.name);
+    if (fn !== undefined) return functionValueType(expr.name, fn, expr.position);
     const binding = lookupStatic(thisScopes(scopes, expr.scope), expr.name);
     if (binding?.kind === "scalar" && typeof binding.type === "object") return { ok: true, value: binding.type };
   }
   return check(expr, scopes);
 }
+
 
 /**
  * Checks an array value against an annotated array type. A literal must have exactly the annotated length, and each element must
@@ -130,6 +134,7 @@ function annotatedStruct(name: string, position: number, annotated: StructType, 
 export function fitValue(name: string, position: number, annotated: Type, value: Expr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
   if (isArrayType(annotated)) return annotatedArray(name, position, annotated, value, scopes, check);
   if (isStructType(annotated)) return annotatedStruct(name, position, annotated, value, scopes, check);
+  if (isFunctionType(annotated)) return fittedFunction(name, position, annotated, checkValue(value, scopes, check));
 
   const found = check(value, scopes);
   if (!found.ok) return found;
@@ -239,7 +244,7 @@ function referenceFits(param: SignatureType, target: Type): boolean {
  * @returns The function, or undefined if the call names no function.
  */
 function calleeOf(expr: CallExpr, scopes: Scopes): FunctionBinding | undefined {
-  if (expr.receiver === undefined) return lookupFunction(thisScopes(scopes, expr.scope), expr.name);
+  if (expr.receiver === undefined) return lookupFunction(thisScopes(scopes, expr.scope), expr.name) ?? heldCallee(lookupStatic(thisScopes(scopes, expr.scope), expr.name));
   const record = lookupStatic(thisScopes(scopes, expr.receiver.scope), expr.receiver.name);
   if (record?.kind !== "scalar" || !isStructType(record.type)) return undefined;
   return record.type.functions?.get(expr.name);

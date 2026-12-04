@@ -1,8 +1,9 @@
 import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import { arrayAsValue } from "./errors";
+import { functionTypeAsValue } from "../function/value-errors";
 import { missingModule } from "./module-errors";
-import { isArrayType, isStructType, type ArrayType, type StructType, type Type, type ValueType } from "./scope";
+import { isArrayType, isFunctionType, isStructType, type ArrayType, type StructType, type Type, type ValueType } from "./scope";
 import { kindOf, typeName } from "../types/describe";
 
 /**
@@ -77,6 +78,7 @@ export function aggregateAsValue(type: ArrayType | StructType, position: number)
  */
 export function scalarType(type: Type, position: number): Result<ValueType, TuffError> {
   if (isArrayType(type) || isStructType(type)) return aggregateAsValue(type, position);
+  if (isFunctionType(type)) return functionTypeAsValue(position);
   return { ok: true, value: type };
 }
 

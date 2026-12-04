@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
 import type { TypeAnnotation } from "../../ast/annotation.ts";
-import { describeFound, type Cursor } from "../base/cursor";
+import { describeFound, isCloser, type Cursor } from "../base/cursor";
 
 /**
  * Parses an optional type annotation, a colon followed by a type name, which sits between a declared name and its `=`.
@@ -37,6 +37,7 @@ function referenceMarker(cursor: Cursor): "shared" | "mutable" | undefined {
  */
 export function valueType(cursor: Cursor): Result<TypeAnnotation, TuffError> {
   if (cursor.tokens[cursor.index]?.kind === "bracket") return arrayAnnotation(cursor);
+  if (cursor.tokens[cursor.index]?.kind === "paren") return functionAnnotation(cursor);
 
   const typeToken = cursor.tokens[cursor.index];
 
@@ -44,12 +45,60 @@ export function valueType(cursor: Cursor): Result<TypeAnnotation, TuffError> {
     return invalidSource(typeToken?.position ?? cursor.sourceLength, {
       message: 'Expected a type after ":", such as U8, Bool or a struct name.',
       context: `${describeFound(typeToken)} where a type should follow ":"`,
-      why: "A type annotation names the type of a value, which is a number type, Bool, an array type or a struct.",
+      why: "A type annotation names the type of a value, which is a number type, Bool, an array type, a struct or a function type.",
       fix: "Write a type name after the colon, such as U8, Bool or Point.",
     });
   }
   cursor.index++;
   return { ok: true, value: { name: typeToken.name, position: typeToken.position } };
+}
+
+/**
+ * Parses a function type after its colon, `(Type, ...) => Type`, such as (I32, I32) => I32.
+ * @param cursor The read position, at the opening parenthesis.
+ * @returns Ok with the annotation, or Err if the parameter types, the arrow or the result type are malformed.
+ */
+function functionAnnotation(cursor: Cursor): Result<TypeAnnotation, TuffError> {
+  const open = cursor.tokens[cursor.index];
+  const position = open?.position ?? cursor.sourceLength;
+  cursor.index++;
+  const params: TypeAnnotation[] = [];
+
+  if (!isCloser(cursor.tokens[cursor.index], ")")) {
+    for (;;) {
+      const param = valueType(cursor);
+      if (!param.ok) return param;
+      params.push(param.value);
+      if (cursor.tokens[cursor.index]?.kind !== "comma") break;
+      cursor.index++;
+    }
+  }
+
+  if (!isCloser(cursor.tokens[cursor.index], ")")) {
+    const found = cursor.tokens[cursor.index];
+    return invalidSource(found?.position ?? position, {
+      message: 'Expected ")" to close the parameter types of a function type.',
+      context: `${describeFound(found)} where ")" should close the parameter types`,
+      why: "A function type lists the types of its parameters in parentheses, separated by commas.",
+      fix: "Write ')' after the parameter types, such as (I32, I32) => I32.",
+    });
+  }
+  cursor.index++;
+
+  if (cursor.tokens[cursor.index]?.kind !== "arrow") {
+    const found = cursor.tokens[cursor.index];
+    return invalidSource(found?.position ?? position, {
+      message: 'Expected "=>" and a result type after the parameter types of a function type.',
+      context: `${describeFound(found)} where "=>" should follow the parameter types`,
+      why: "A function type gives the type of its result after an arrow, so a function type always has a result.",
+      fix: "Write => and the result type, such as (I32, I32) => I32.",
+    });
+  }
+  cursor.index++;
+
+  const result = valueType(cursor);
+  if (!result.ok) return result;
+  return { ok: true, value: { name: "", position, signature: { params, result: result.value } } };
 }
 
 /**

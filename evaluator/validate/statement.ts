@@ -112,7 +112,7 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
     case "let":
       return checkLet(statement, scope, scopes, check);
     case "assign":
-      return checkAssign(statement, scopes, check);
+      return checkAssign(statement, scopes, check, (expr, inner) => checkTyped(expr, inner, check));
     case "assignThrough":
       return checkAssignThrough(statement, scopes, check);
     case "assignPlace":

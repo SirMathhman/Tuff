@@ -4,12 +4,16 @@ import type { AssignStatement, AssignThroughStatement, Expr, RefExpr } from "../
 import { commonType } from "../../ast/numeric";
 import { enumOperator } from "./enum-errors";
 import { aggregateAsValue } from "./collection-errors";
+import { functionTypeAsValue } from "../function/value-errors";
 import { noSharedType } from "./errors";
 import {
     isEnumType,
+    isFunctionType,
     lookupStatic,
     sameType,
     type CheckExpr,
+    type CheckTyped,
+    type FunctionType,
     type ReferenceBinding,
     type ScalarBinding,
     type Scopes,
@@ -70,7 +74,7 @@ export function storable(target: Type, value: ValueType): boolean {
  * @param position Zero-based source index of the name.
  * @returns A failed Result describing the mismatch.
  */
-export function notStorable(name: string, target: Type, value: ValueType, position: number): Result<never, TuffError> {
+export function notStorable(name: string, target: Type, value: Type, position: number): Result<never, TuffError> {
   return invalidSource(position, {
     message: `Name "${name}" holds a ${typeName(target)}, so it cannot be assigned a ${typeName(value)}.`,
     context: `the assignment to "${name}" at position ${position}`,
@@ -140,6 +144,7 @@ function compoundOp(value: Expr): "+" | "-" | "*" | "/" {
 function checkCompound(statement: AssignStatement, binding: ScalarBinding, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
   const op = compoundOp(statement.value);
   if (isEnumType(binding.type)) return enumOperator(`${op}=`, binding.type.name, statement.position);
+  if (isFunctionType(binding.type)) return functionTypeAsValue(statement.position);
   if (typeof binding.type === "object") return aggregateAsValue(binding.type, statement.position);
   if (binding.type === "boolean") return compoundOfBoolean(statement, op);
   const operand = check(compoundOperand(statement.value), scopes);
@@ -158,9 +163,10 @@ function checkCompound(statement: AssignStatement, binding: ScalarBinding, scope
  * @param statement The assignment.
  * @param scopes The enclosing blocks.
  * @param check Checks the assigned value.
+ * @param typed Gives the full type of the assigned value, which may be a function.
  * @returns Ok if the assignment is valid, or Err describing the failure.
  */
-export function checkAssign(statement: AssignStatement, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+export function checkAssign(statement: AssignStatement, scopes: Scopes, check: CheckExpr, typed: CheckTyped): Result<null, TuffError> {
   const binding = lookupStatic(scopes, statement.name);
 
   if (binding === undefined) {
@@ -191,11 +197,27 @@ export function checkAssign(statement: AssignStatement, scopes: Scopes, check: C
   }
 
   if (statement.compound) return checkCompound(statement, binding, scopes, check);
+  if (isFunctionType(binding.type)) return assignedFunction(statement, binding.type, scopes, typed);
 
   const value = check(statement.value, scopes);
   if (!value.ok) return value;
   if (!storable(binding.type, value.value)) return notStorable(statement.name, binding.type, value.value, statement.position);
   return { ok: true, value: null };
+}
+
+/**
+ * Checks an assignment of a function value to a let mut name that holds a function of the same function type.
+ * @param statement The assignment.
+ * @param target The function type the name holds.
+ * @param scopes The enclosing blocks.
+ * @param typed Gives the type of the assigned value, which may be a function name.
+ * @returns Ok if the value has the target's function type, or Err describing the mismatch.
+ */
+function assignedFunction(statement: AssignStatement, target: FunctionType, scopes: Scopes, typed: CheckTyped): Result<null, TuffError> {
+  const value = typed(statement.value, scopes);
+  if (!value.ok) return value;
+  if (sameType(target, value.value)) return { ok: true, value: null };
+  return notStorable(statement.name, target, value.value, statement.position);
 }
 
 /**

@@ -1,9 +1,10 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
-import type { TypeAnnotation } from "../../ast/annotation";
+import type { SignatureAnnotation, TypeAnnotation } from "../../ast/annotation";
 import type { Expr } from "../../ast/ast";
 import { contains, fits, isNumType, rangeOf } from "../../ast/numeric";
 import { annotatedOutOfRange, annotationMismatch } from "../base/errors";
+import { referenceOnFunctionType } from "../function/value-errors";
 import { enumArray } from "../base/enum-errors";
 import { isEnumType, lookupDefinition, lookupEnum, sameType, type ArrayType, type ScalarType, type Scopes, type Type, type ValueType } from "../base/scope";
 import { arrayOfStruct, unknownType } from "./errors";
@@ -40,12 +41,35 @@ function declaredNamed(annotation: TypeAnnotation, scopes: Scopes): Result<Type,
 }
 
 /**
+ * Resolves a function type: each parameter type and the result type, which may be any declared value type.
+ * @param annotation The annotation, which must not be a reference.
+ * @param signature The parameter types and result type written.
+ * @param scopes The enclosing blocks, which hold the struct and enum declarations.
+ * @returns Ok with the function type, or Err if a reference is written or a part of the type is not declared.
+ */
+function signatureNamed(annotation: TypeAnnotation, signature: SignatureAnnotation, scopes: Scopes): Result<Type, TuffError> {
+  if (annotation.reference !== undefined) return referenceOnFunctionType(annotation.position);
+
+  const params: Type[] = [];
+
+  for (const param of signature.params) {
+    const resolved = resolveAnnotation(param, scopes);
+    if (!resolved.ok) return resolved;
+    params.push(resolved.value);
+  }
+  const result = resolveAnnotation(signature.result, scopes);
+  if (!result.ok) return result;
+  return { ok: true, value: { kind: "function-type", params, result: result.value } };
+}
+
+/**
  * Resolves the type written in an annotation: a scalar, an array of scalars, a declared struct, or a declared enum.
  * @param annotation The annotation.
  * @param scopes The enclosing blocks, which hold the struct and enum declarations.
  * @returns Ok with the type, or Err if the name is not a declared type or an array would hold structs or enums.
  */
 export function resolveAnnotation(annotation: TypeAnnotation, scopes: Scopes): Result<Type, TuffError> {
+  if (annotation.signature !== undefined) return signatureNamed(annotation, annotation.signature, scopes);
   const scalar = scalarNamed(annotation.name);
   if (scalar === undefined) return declaredNamed(annotation, scopes);
   if (annotation.length === undefined) return { ok: true, value: scalar };

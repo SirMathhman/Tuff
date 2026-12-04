@@ -2,7 +2,7 @@ import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type TypeAnnotation } from "../../ast/annotation";
 import type { Expr, FieldDeclaration, StructLiteralExpr } from "../../ast/ast";
-import { isArray, isDefinition, isScalarValue, isStruct, lookup, type Definition, type Env, type Evaluate, type StructValue, type Value } from "../runtime/env";
+import { isArray, isDefinition, isFunction, isScalarValue, isStruct, lookup, type Definition, type Env, type Evaluate, type Stored, type StructValue, type Value } from "../runtime/env";
 import { annotatedValue } from "../runtime/operators";
 import { copyOf, defect, heldValue } from "./aggregate";
 import { arrayValueOf } from "./array";
@@ -30,15 +30,17 @@ function definitionOf(name: string, position: number, env: Env): Result<Definiti
  * @param position Zero-based source index of the field's initialiser.
  * @param env The blocks being evaluated.
  * @param evaluate Evaluates the literal's fields and variants.
+ * @param stored Evaluates a call, whose result is stored.
  * @returns Ok with the value, or Err describing the failure.
  */
-function nestedValue(value: Expr, position: number, env: Env, evaluate: Evaluate): Result<Value, TuffError> {
-  if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate);
+function nestedValue(value: Expr, position: number, env: Env, evaluate: Evaluate, stored: Stored): Result<Value, TuffError> {
+  if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate, stored);
   if (value.kind === "variant") return evaluate(value);
+  if (value.kind === "call") return stored(value);
 
   const held = heldValue(value, position, env);
   if (!held.ok) return held;
-  if (isScalarValue(held.value)) return { ok: true, value: held.value };
+  if (isScalarValue(held.value) || isFunction(held.value)) return { ok: true, value: held.value };
   if (!isStruct(held.value)) return defect(position, "A struct field is given a value that is not a struct.", "Check the struct declaration.");
   return { ok: true, value: copyOf(held.value) };
 }
@@ -50,12 +52,13 @@ function nestedValue(value: Expr, position: number, env: Env, evaluate: Evaluate
  * @param position Zero-based source index of the initialiser.
  * @param env The blocks being evaluated.
  * @param evaluate Evaluates scalar and element values.
+ * @param stored Evaluates a call, whose result is stored.
  * @returns Ok with the stored value, or Err describing the failure.
  */
-function fieldValue(declaration: FieldDeclaration, value: Expr, position: number, env: Env, evaluate: Evaluate): Result<Value, TuffError> {
+function fieldValue(declaration: FieldDeclaration, value: Expr, position: number, env: Env, evaluate: Evaluate, stored: Stored): Result<Value, TuffError> {
   const annotation: TypeAnnotation = declaration.annotation;
   if (annotation.length !== undefined) return arrayValueOf(value, annotation, position, env, evaluate);
-  if (declaredOf(annotation.name) === undefined) return nestedValue(value, position, env, evaluate);
+  if (declaredOf(annotation.name) === undefined) return nestedValue(value, position, env, evaluate, stored);
 
   const scalar = evaluate(value);
   if (!scalar.ok) return scalar;
@@ -67,9 +70,10 @@ function fieldValue(declaration: FieldDeclaration, value: Expr, position: number
  * @param expr The struct literal.
  * @param env The blocks being evaluated.
  * @param evaluate Evaluates each field's value.
+ * @param stored Evaluates a call given as a field's value.
  * @returns Ok with the struct, or Err describing the failure.
  */
-export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: Evaluate): Result<StructValue, TuffError> {
+export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: Evaluate, stored: Stored): Result<StructValue, TuffError> {
   const definition = definitionOf(expr.name, expr.position, env);
   if (!definition.ok) return definition;
 
@@ -81,7 +85,7 @@ export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: 
     if (declaration === undefined) {
       return defect(init.position, `The struct ${expr.name} has no field "${init.name}".`, "Declare the field, or remove it from the literal.");
     }
-    const value = fieldValue(declaration, init.value, init.position, env, evaluate);
+    const value = fieldValue(declaration, init.value, init.position, env, evaluate, stored);
     if (!value.ok) return value;
     fields.set(init.name, value.value);
   }
@@ -96,10 +100,11 @@ export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: 
  * @param position Zero-based source index of the declaration or argument.
  * @param env The blocks being evaluated.
  * @param evaluate Evaluates the elements and fields of a literal.
+ * @param stored Evaluates a call, whose result is stored.
  * @returns Ok with the aggregate, or undefined for a scalar, or Err describing the failure.
  */
-export function aggregateDeclaration(value: Expr, annotation: TypeAnnotation | undefined, position: number, env: Env, evaluate: Evaluate): Result<Value | undefined, TuffError> {
-  if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate);
+export function aggregateDeclaration(value: Expr, annotation: TypeAnnotation | undefined, position: number, env: Env, evaluate: Evaluate, stored: Stored): Result<Value | undefined, TuffError> {
+  if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate, stored);
   if (value.kind === "array") return arrayValueOf(value, annotation, position, env, evaluate);
   if (value.kind !== "name" && value.kind !== "field") return { ok: true, value: undefined };
 
@@ -107,5 +112,6 @@ export function aggregateDeclaration(value: Expr, annotation: TypeAnnotation | u
   if (!held.ok) return held;
   if (isArray(held.value)) return arrayValueOf(value, annotation, position, env, evaluate);
   if (isStruct(held.value)) return { ok: true, value: copyOf(held.value) };
+  if (isFunction(held.value)) return { ok: true, value: held.value };
   return { ok: true, value: undefined };
 }

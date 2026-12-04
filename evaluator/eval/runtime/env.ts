@@ -180,3 +180,6 @@ export function lookup(env: Env, name: string): Binding | undefined {
 /** Evaluates one expression to a scalar, in the blocks and loop budget of the caller. */
 export type Evaluate = (expr: Expr) => Result<Operand, TuffError>;
 
+/** Evaluates one expression to the value it stores: a scalar, an array, a struct or a function, as a declaration would store it. */
+export type Stored = (expr: Expr) => Result<Value, TuffError>;
+

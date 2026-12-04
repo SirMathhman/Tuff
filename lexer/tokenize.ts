@@ -129,6 +129,7 @@ function twoCharToken(source: string, i: number): Scan | undefined {
     return { token: { kind: "compare", op: pair, position: i }, next: i + 2 };
   }
   if (pair === "&&" || pair === "||") return { token: { kind: "logic", op: pair, position: i }, next: i + 2 };
+
   if (pair === "+=" || pair === "-=" || pair === "*=" || pair === "/=") {
     return { token: { kind: "compoundAssign", op: pair[0] as "+" | "-" | "*" | "/", position: i }, next: i + 2 };
   }
