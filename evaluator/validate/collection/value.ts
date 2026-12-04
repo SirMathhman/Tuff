@@ -1,6 +1,6 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
-import type { CallArg, CallExpr, Expr, LetStatement, StructLiteralExpr } from "../../ast/ast";
+import type { CallArg, CallExpr, Expr, FunctionDeclaration, LetStatement, StructLiteralExpr } from "../../ast/ast";
 import { referenceTarget } from "../base/assignment";
 import { duplicateField, missingFields, undeclaredName, unknownField } from "../base/collection-errors";
 import { annotationMismatch } from "../base/errors";
@@ -30,16 +30,34 @@ import {
     type StaticBinding,
     type StructType,
     type Type,
+    type StaticScope,
 } from "../base/scope";
 import { unknownType } from "../types/errors";
 import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { fittedArray } from "./array-fit";
 import { inferredArray } from "./array";
+import { checkFunctionDeclaration } from "../function/declaration";
 import { fittedFunction, functionValueType, heldCallee } from "./function-value";
 import { placeType } from "./place";
 import { recordType, thisScopes } from "../base/this-scope";
 import { noMethod, recursiveInferred } from "../base/function-errors";
 import { isPending } from "../base/pending";
+
+/**
+ * Checks a function used as a value. Its name, if it has one, is visible only inside its body, so the body may call it, and the
+ * value has the function type that the signature gives.
+ * @param expr The function.
+ * @param scopes The enclosing blocks.
+ * @param check Checks scalar expressions.
+ * @returns Ok with the function type, or Err describing the failure.
+ */
+function functionExpression(expr: FunctionDeclaration, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
+  const own: StaticScope = new Map();
+  const typed = (inner: Expr, innerScopes: Scopes): Result<Type, TuffError> => checkValue(inner, innerScopes, check);
+  const declared = checkFunctionDeclaration(expr, own, [...scopes, own], check, typed, fitValue);
+  if (!declared.ok) return declared;
+  return functionValueType(expr.name === "" ? "the function" : expr.name, declared.value, expr.position);
+}
 
 /**
  * Checks the value of a declaration or a struct field that is not annotated by a scalar: an array literal takes its inferred type,
@@ -51,6 +69,7 @@ import { isPending } from "../base/pending";
  * @returns Ok with the value's type, or Err describing the failure.
  */
 export function checkValue(expr: Expr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
+  if (expr.kind === "fn") return functionExpression(expr, scopes, check);
   if (expr.kind === "array") return inferredArray(expr, scopes, (inner, innerScopes) => checkValue(inner, innerScopes, check));
   if (expr.kind === "structLiteral") return structLiteralType(expr, scopes, check);
   if (expr.kind === "field" || expr.kind === "index") return placeType(expr, scopes, check);

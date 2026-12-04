@@ -38,6 +38,8 @@ export function childExprs(expr: Expr): Expr[] {
       return [expr.condition, expr.then, expr.otherwise];
     case "match":
       return [expr.scrutinee, ...expr.cases.map((matchCase) => matchCase.body)];
+    case "fn":
+      return [expr.body];
   }
 }
 

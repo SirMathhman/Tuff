@@ -111,7 +111,8 @@ export function startsStatement(cursor: Cursor): boolean {
   if (token?.kind === "identifier") {
     return next?.kind === "equals" || next?.kind === "compoundAssign" || startsPlaceAssignment(cursor.tokens, cursor.index);
   }
-  if (token?.kind === "struct" || token?.kind === "fn" || token?.kind === "enum" || token?.kind === "type") return true;
+  if (token?.kind === "fn") return next?.kind === "identifier";
+  if (token?.kind === "struct" || token?.kind === "enum" || token?.kind === "type") return true;
 
   if (token?.kind === "op" && token.op === "*" && next?.kind === "identifier") {
     return cursor.tokens[cursor.index + 2]?.kind === "equals";

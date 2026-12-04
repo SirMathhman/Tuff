@@ -77,3 +77,34 @@ test("an array literal mixing functions of different types is rejected", () => {
 test("a function-typed struct field may be reassigned another function of the same type", () => {
   expect(interpretTuff(`${ADD} ${SUB} struct Holder { mut f : (I32, I32) => I32 } let mut h = Holder { f : add }; h.f = sub; let g : (I32, I32) => I32 = h.f; g(3, 4)`)).toEqual({ ok: true, value: -1 });
 });
+
+test("a function written as an expression is held by a let and called through it", () => {
+  expect(interpretTuff("let func : (I32, I32) => I32 = fn add(first : I32, second : I32) : I32 => first + second; func(3, 4)")).toEqual({ ok: true, value: 7 });
+});
+
+test("an anonymous function written as an expression is held by a let", () => {
+  expect(interpretTuff("let f : (I32, I32) => I32 = fn(first : I32, second : I32) : I32 => first + second; f(3, 4)")).toEqual({ ok: true, value: 7 });
+});
+
+test("the name of a function written as an expression is not declared outside its body", () => {
+  const result = interpretTuff("let f : (I32, I32) => I32 = fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)");
+  expect(result.ok).toBe(false);
+});
+
+test("a function written as an expression may call itself by its name", () => {
+  expect(interpretTuff("let fact : (I32) => I32 = fn f(n : I32) : I32 => if (n <= 1) 1 else n * f(n - 1); fact(5)")).toEqual({ ok: true, value: 120 });
+});
+
+test("an anonymous function written as an expression may be passed as an argument", () => {
+  expect(interpretTuff("fn apply(f : (I32) => I32, n : I32) : I32 => f(n); apply(fn(x : I32) : I32 => x + 1, 3)")).toEqual({ ok: true, value: 4 });
+});
+
+test("a recursive function expression without a declared result type is rejected", () => {
+  const result = interpretTuff("let fact : (I32) => I32 = fn f(n : I32) => if (n <= 1) 1 else n * f(n - 1); fact(5)");
+  expect(result.ok).toBe(false);
+});
+
+test("a function written as an expression is rejected as the result of an if", () => {
+  const result = interpretTuff("let f : (I32) => I32 = if (true) fn(x : I32) : I32 => x else fn(x : I32) : I32 => x + 1; f(1)");
+  expect(result.ok).toBe(false);
+});

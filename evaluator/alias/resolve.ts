@@ -131,6 +131,7 @@ function resolveExpr(expr: Expr, scopes: Scopes): Result<null, TuffError> {
   const own = resolveOwnNames(expr, scopes);
   if (!own.ok) return own;
   if (expr.kind === "block") return resolveBlock(expr.body.statements, expr.body.result, scopes);
+  if (expr.kind === "fn") return resolveFunction(expr, scopes);
   return each(childExprs(expr), (child) => resolveExpr(child, scopes));
 }
 

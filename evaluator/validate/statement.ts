@@ -9,7 +9,7 @@ import { withScope, type CheckExpr, type Scopes, type StaticScope, type Type, ty
 import { checkAssignPlace } from "./collection/place";
 import { checkEnumDeclaration } from "./collection/enum";
 import { checkStructDeclaration } from "./collection/struct";
-import { checkCall, checkValue, declaredType } from "./collection/value";
+import { checkCall, checkValue, declaredType, fitValue } from "./collection/value";
 import { checkFunctionDeclaration } from "./function/declaration";
 
 /**
@@ -123,8 +123,11 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
       return checkEnumDeclaration(statement, scope);
     case "typeAlias":
       return { ok: true, value: null };
-    case "fn":
-      return checkFunctionDeclaration(statement, scope, scopes, check, (expr, inner) => checkTyped(expr, inner, check));
+
+    case "fn": {
+      const declared = checkFunctionDeclaration(statement, scope, scopes, check, (expr, inner) => checkTyped(expr, inner, check), fitValue);
+      return declared.ok ? { ok: true, value: null } : declared;
+    }
     case "block":
       return checkBlockStatement(statement, scopes, check);
     case "if":

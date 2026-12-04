@@ -15,7 +15,7 @@ import { aggregateAsValue, scalarType, undeclaredName } from "./base/collection-
 import { enumTypeAsValue } from "./base/enum-errors";
 import { moduleAsValue } from "./base/module-errors";
 import { arrayAsValue, literalOutOfRange } from "./base/errors";
-import { functionAsScalar } from "./function/value-errors";
+import { functionAsScalar, functionTypeAsValue } from "./function/value-errors";
 import { lookupDefinition, lookupEnum, lookupFunction, lookupModule, lookupStatic, type Scopes, type ValueType } from "./base/scope";
 import { variantType } from "./collection/enum";
 import { placeType } from "./collection/place";
@@ -189,6 +189,8 @@ export function checkExpr(expr: Expr, scopes: Scopes): Result<ValueType, TuffErr
       return callAsScalar(expr, scopes);
     case "variant":
       return variantType(expr, scopes);
+    case "fn":
+      return functionTypeAsValue(expr.position);
   }
 }
 

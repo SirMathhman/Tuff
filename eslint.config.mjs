@@ -6,6 +6,7 @@ export default tseslint.config(
   {
     files: ["**/*.ts"],
     plugins: { jsdoc },
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
     rules: {
       "jsdoc/require-jsdoc": [
         "error",
@@ -24,6 +25,7 @@ export default tseslint.config(
       "jsdoc/require-param": "error",
       "jsdoc/require-returns": "error",
       "padding-line-between-statements": ["error", { blankLine: "always", prev: "*", next: "block-like" }],
+      "@typescript-eslint/switch-exhaustiveness-check": ["error", { considerDefaultExhaustiveForUnions: true }],
       "max-lines": ["error", { max: 300 }],
       "max-lines-per-function": ["error", { max: 50 }],
       "no-restricted-syntax": [

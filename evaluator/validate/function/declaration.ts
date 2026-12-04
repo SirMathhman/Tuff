@@ -6,11 +6,13 @@ import { alreadyDeclared } from "../base/collection-errors";
 import { annotationMismatch } from "../base/errors";
 import { returnMutability, returnNotReferenceParam } from "../base/function-errors";
 import { sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope, type Type } from "../base/scope";
-import { fitValue } from "../collection/value";
 import { resolveAnnotation } from "../types/resolve";
 
 /** Gives the full type of an expression in the given blocks, which may be an array or a struct. */
 type TypedExpr = (expr: Expr, scopes: Scopes) => Result<Type, TuffError>;
+
+/** Checks that a value fits a declared type, as a let does, and gives the type it fits. */
+export type FitValue = (name: string, position: number, annotated: Type, value: Expr, scopes: Scopes, check: CheckExpr) => Result<Type, TuffError>;
 
 /**
  * Resolves the type a parameter or result declares, and keeps whether it is a reference.
@@ -83,13 +85,14 @@ function checkInferredBody(
   scope: StaticScope,
   scopes: Scopes,
   typed: TypedExpr,
-): Result<null, TuffError> {
+): Result<FunctionBinding, TuffError> {
   const pending: StaticScope = new Map([[statement.name, { kind: "pending" }]]);
   const inferred = typed(statement.body, [...scopes, pending, paramScope]);
   if (!inferred.ok) return inferred;
   const result: SignatureType = { name: statement.name, type: inferred.value, reference: undefined };
-  scope.set(statement.name, { kind: "function", params, result, resultParam: undefined });
-  return { ok: true, value: null };
+  const binding: FunctionBinding = { kind: "function", params, result, resultParam: undefined };
+  scope.set(statement.name, binding);
+  return { ok: true, value: binding };
 }
 
 /**
@@ -100,9 +103,10 @@ function checkInferredBody(
  * @param scopes The enclosing blocks, outermost first.
  * @param check Checks scalar expressions in the body.
  * @param typed Gives the type of an inferred body, which may be an array or a struct.
- * @returns Ok after binding the name, or Err describing the first failure.
+ * @param fit Checks that the body fits the declared result type.
+ * @returns Ok with the function's signature after binding the name, or Err describing the first failure.
  */
-export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: StaticScope, scopes: Scopes, check: CheckExpr, typed: TypedExpr): Result<null, TuffError> {
+export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: StaticScope, scopes: Scopes, check: CheckExpr, typed: TypedExpr, fit: FitValue): Result<FunctionBinding, TuffError> {
   if (scope.has(statement.name)) return alreadyDeclared(statement.name, statement.position);
 
   const params: SignatureType[] = [];
@@ -127,8 +131,12 @@ export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: 
   const callable: FunctionBinding = { kind: "function", params, result: result.value, resultParam };
   scope.set(statement.name, callable);
 
-  if (result.value.reference !== undefined) return checkReferenceBody(statement, result.value, params, resultParam);
-  const fitted = fitValue(statement.name, statement.position, result.value.type, statement.body, [...scopes, paramScope], check);
+  if (result.value.reference !== undefined) {
+    const checked = checkReferenceBody(statement, result.value, params, resultParam);
+    if (!checked.ok) return checked;
+    return { ok: true, value: callable };
+  }
+  const fitted = fit(statement.name, statement.position, result.value.type, statement.body, [...scopes, paramScope], check);
   if (!fitted.ok) return fitted;
-  return { ok: true, value: null };
+  return { ok: true, value: callable };
 }

@@ -14,6 +14,7 @@ import { startsStructLiteral, structLiteral } from "../collection/struct";
 import { matchOperand } from "../match/match";
 import { block } from "./block";
 import { ifOperand } from "./conditional";
+import { functionOperand } from "./function";
 
 /**
  * Returns the closing character that a grouping opener requires.
@@ -153,6 +154,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "bracket" && token.bracket === "[") return arrayOperand(cursor, token, parseExpression);
   if (token?.kind === "if") return ifOperand(cursor, token, parseExpression);
   if (token?.kind === "match") return matchOperand(cursor, token, parseExpression);
+  if (token?.kind === "fn") return functionOperand(cursor, parseExpression);
   if (token?.kind === "let") return misplacedLet(token);
   if (token?.kind === "ampersand") return misplacedAmpersand(token);
 

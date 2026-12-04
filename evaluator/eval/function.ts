@@ -181,3 +181,17 @@ export function callScalar(expr: CallExpr, env: Env, run: RunState, evaluators: 
   if (!isScalarValue(called.value)) return callDefect(expr.position, `The call to "${expr.name}" gives an array or struct where a single value is needed.`);
   return { ok: true, value: called.value };
 }
+
+/**
+ * Creates a function value for a function written as an expression. A named function sees its own name in its body, so it may
+ * call itself, but the name is declared in no enclosing block.
+ * @param declaration The function written.
+ * @param env The blocks enclosing the expression.
+ * @returns The function value.
+ */
+export function functionLiteral(declaration: FunctionDeclaration, env: Env): FunctionValue {
+  const own: Scope = new Map();
+  const value: FunctionValue = { kind: "function", declaration, captured: [...env, own] };
+  if (declaration.name !== "") own.set(declaration.name, { value });
+  return value;
+}

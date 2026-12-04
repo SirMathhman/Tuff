@@ -5,6 +5,7 @@ import type { Expr, FieldDeclaration, IndexExpr, StructLiteralExpr } from "../..
 import { isArray, isDefinition, isFunction, isScalarValue, isStruct, lookup, type Definition, type Env, type Evaluate, type Stored, type StructValue, type Value } from "../runtime/env";
 import { annotatedValue } from "../runtime/operators";
 import { copyOf, defect, heldValue } from "./aggregate";
+import { functionLiteral } from "../function";
 import { arrayValueOf, functionElementRead, holdsFunctions } from "./array";
 
 /**
@@ -36,7 +37,7 @@ function definitionOf(name: string, position: number, env: Env): Result<Definiti
 function nestedValue(value: Expr, position: number, env: Env, evaluate: Evaluate, stored: Stored): Result<Value, TuffError> {
   if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate, stored);
   if (value.kind === "variant") return evaluate(value);
-  if (value.kind === "call") return stored(value);
+  if (value.kind === "call" || value.kind === "fn") return stored(value);
 
   const held = heldValue(value, position, env);
   if (!held.ok) return held;
@@ -122,6 +123,7 @@ function indexedFunction(value: IndexExpr, position: number, env: Env, evaluate:
 export function aggregateDeclaration(value: Expr, annotation: TypeAnnotation | undefined, position: number, env: Env, evaluate: Evaluate, stored: Stored): Result<Value | undefined, TuffError> {
   if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate, stored);
   if (value.kind === "array") return arrayValueOf(value, annotation, position, env, stored);
+  if (value.kind === "fn") return { ok: true, value: functionLiteral(value, env) };
   if (value.kind === "index") return indexedFunction(value, position, env, evaluate);
   if (value.kind !== "name" && value.kind !== "field") return { ok: true, value: undefined };
 

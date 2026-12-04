@@ -75,6 +75,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Functions
 
 - **Function**: `fn name(params) : Type => expression;` is a statement that binds the name to the function in its block. Its body is one expression that may name its parameters and any name visible where the function is declared.
+- **Function expression**: `fn name(params) : Type => expression` or `fn(params) : Type => expression` yields a function value, with no semicolon. A function that calls itself must declare its `: Type`. The name, if any, is visible only in its body, so it may recurse, and no enclosing block declares it.
 - **Parameter**: `name : Type` receives a copy. `name : &Type` shares the caller's binding, and `name : &mut Type` lets the body write through `*name`.
 - **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`. The `: Type` may be left out for a value, in which case the type is that of the body, which is checked before the function is bound. A reference result must be declared.
 - **Call**: `name(arg, ...)` gives one argument per parameter, in order. `this.name(arg, ...)` is the same call, made on a name in scope. `call(...).name(arg, ...)` calls a function of the record that the call returns, and reading `.name` without a call is an error. Recursion is allowed, except for a function with an inferred result, whose type is not yet known inside its own body.
@@ -82,7 +83,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Function values
 
 - **Type**: `(Type, ...) => Type` gives a function's parameter types and result type. It may annotate a let, a parameter, a result, a struct field, or an array element type such as `[(I32, I32) => I32; 2]`. Its parameters and result are never references, and a reference cannot have a function type.
-- **Value**: a bare function name, or a name, field or element that holds one, is a function value of that type. A let may omit its annotation and take the type of the function it holds, as `let func = add;` does.
+- **Value**: a bare function name, a function expression, or a name, field or element that holds one, is a function value of that type. A let may omit its annotation and take the type of the function it holds, as `let func = add;` does.
 - **Call**: a call of a name that holds a function checks its arguments against the function type, as a call of a declared function does. Calling a function held in a field or element directly is future work, listed below.
 - **Assignment**: a `let mut` name, field or element of function type may be assigned another function of the same type.
 - **Sameness**: two function types are the same when their parameter and result types are the same. An array of functions has one function type for all its elements.
@@ -150,6 +151,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - A call is checked against its signature before evaluation, including argument count, types and mutability.
 - A call is charged to the run's budget like a loop-body run, so exponential recursion stops with `Err` and cannot hang.
 - A function with an inferred result is not in scope inside its own body, even when an enclosing block declares a function of the same name, so a call there is a static error.
+- A named function expression's name is bound only in its own body, and an anonymous one binds no name. Both see the blocks where the expression appears, as a declaration does.
 - A method call's record is a hidden binding. The AST marks it as hidden, so no identifier can name it and no error shows it.
 
 ### Failure
@@ -183,7 +185,7 @@ The layers form one acyclic dependency direction, bottom up:
 - `modules/`: loads an entry and the modules it reads, once each, in dependency order, and rejects cycles. Imports `evaluator/`, `lexer/` and `core/`.
 - `interpreter.ts`: composes the phases and exposes `interpretTuff` and `interpretTuffModules`.
 
-Lookahead lives in `evaluator/parse/lookahead/shape.ts`. Recursion across files passes functions in: parsers take the expression parser, validators take the checker, and evaluators take `Steps` and `Evaluators`.
+Lookahead lives in `evaluator/parse/lookahead/shape.ts`. Recursion across files passes functions in: parsers take the expression parser, validators take the checker and the value fit, and evaluators take `Steps` and `Evaluators`.
 
 ### Enums
 
@@ -203,7 +205,7 @@ Declarations parse in `parse/collection/alias.ts`. The resolution pass sits in `
 
 ### Functions
 
-Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`. Method calls parse in `parse/collection/access.ts`, and assignment targets in `parse/collection/assign-place.ts`. Function values are validated in `validate/collection/function-value.ts`, and arrays of them in `validate/collection/array-fit.ts`. At run time a function value is a `FunctionValue` in `eval/runtime/env.ts`, which an array element may also hold.
+Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`. Method calls parse in `parse/collection/access.ts`, and assignment targets in `parse/collection/assign-place.ts`. Function values are validated in `validate/collection/function-value.ts`, and arrays of them in `validate/collection/array-fit.ts`. At run time a function value is a `FunctionValue` in `eval/runtime/env.ts`, which an array element may also hold. Function expressions parse through `parse/operands/operand.ts` into `parse/operands/function.ts`, validate in `validate/collection/value.ts`, and evaluate in `eval/function.ts`. Validation of a declaration takes the value fit as a parameter, so `validate/function/declaration.ts` never imports `collection/`.
 
 ### Limits
 
@@ -249,12 +251,12 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 
 ### Functions
 
-- Let a call that returns an array or struct be assigned with `=`, used in a struct literal field, and read by field, as a name holding one can be.
+- Let a call returning an array or struct be assigned with `=`, used in a struct literal field, and read by field.
 - Let a body return a reference to a parameter's field or element, and read fields through a reference parameter.
-- Let a reference result be used wherever a reference is accepted, not only in `let`.
+- Let a reference result be used wherever a reference is accepted.
 - Make arithmetic exact for every type: BigInt for `U64` and `I64`, integer division that computes the remainder first.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
-- Call a function held in a struct field or array element directly, as `h.f(3, 4)` and `arr[1](3, 4)`, with the check that a held call makes.
+- Call a function held in a struct field or array element directly, as `h.f(3, 4)` and `arr[1](3, 4)`, with the check that a held call makes, and accept function values as the result of an `if`, `match` or block.
 - Make scalars, arrays, structs and references one tagged union with a `kind` field, and keep struct declarations apart from values in the environment. Keep one range-error and one index-error builder for `core/` and validation.
 
 ## Performance

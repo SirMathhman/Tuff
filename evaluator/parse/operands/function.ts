@@ -166,3 +166,45 @@ export function functionDeclaration(cursor: Cursor, parseExpression: ParseExpres
     value: { kind: "fn", name, params: params.value, returnType, body: body.value, position: keyword },
   };
 }
+
+/**
+ * Parses a function used as a value, `fn name(params) : Type => expression` or `fn(params) : Type => expression`. Unlike the
+ * statement form, the body is an expression with no semicolon of its own, so the enclosing declaration or operand ends it.
+ * @param cursor The read position, at the fn keyword.
+ * @param parseExpression Parses the body expression.
+ * @returns Ok with the function, or Err describing the failure.
+ */
+export function functionOperand(cursor: Cursor, parseExpression: ParseExpression): Result<Expr, TuffError> {
+  const keyword = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
+  cursor.index++;
+  const nameToken = cursor.tokens[cursor.index];
+  const name = nameToken?.kind === "identifier" ? nameToken.name : "";
+  if (nameToken?.kind === "identifier") cursor.index++;
+  const label = name === "" ? "fn" : name;
+
+  const params = parameterSection(cursor, label);
+  if (!params.ok) return params;
+
+  let returnType: TypeAnnotation | undefined;
+
+  if (cursor.tokens[cursor.index]?.kind !== "arrow") {
+    const declared = requiredAnnotation(cursor, label, `Write a colon and the result type after the parameters, such as : I32.`);
+    if (!declared.ok) return declared;
+    returnType = declared.value;
+  }
+
+  const arrow = cursor.tokens[cursor.index];
+
+  if (arrow?.kind !== "arrow") {
+    return invalidSource(arrow?.position ?? cursor.sourceLength, {
+      message: `Expected "=>" before the body of the function "${label}".`,
+      context: `${describeFound(arrow)} where "=>" should follow the result type`,
+      why: "The body of a function is an expression written after =>.",
+      fix: `Write "=>" and an expression, such as fn(first : I32) : I32 => first.`,
+    });
+  }
+  cursor.index++;
+  const body = parseExpression(cursor);
+  if (!body.ok) return body;
+  return { ok: true, value: { kind: "fn", name, params: params.value, returnType, body: body.value, position: keyword } };
+}

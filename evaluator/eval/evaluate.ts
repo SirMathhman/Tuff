@@ -3,7 +3,7 @@ import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { AssignStatement, Body, Expr, LetStatement, Operand, Statement } from "../ast/ast.ts";
 import { type RunState } from "./budget.ts";
 import { chainValue, conditionalValue, matchValue, comparedValue, negatedValue, notValue } from "./operations.ts";
-import { structAsScalar } from "./collection/aggregate";
+import { defect, structAsScalar } from "./collection/aggregate";
 import { arrayAsScalar, elementRead } from "./collection/array";
 import { assignPlace, fieldRead } from "./collection/place";
 import { aggregateDeclaration } from "./collection/struct";
@@ -64,6 +64,8 @@ export function evaluateExpr(expr: Expr, env: Env, run: RunState): Result<Operan
       return matchValue(expr, evaluatorOf(env, run));
     case "array":
       return arrayAsScalar(expr.position, "The array literal");
+    case "fn":
+      return defect(expr.position, "A function written as a value is not a single number, boolean or enum value.", "Call the function, or hold it in a name declared with a function type.");
   }
 }
 

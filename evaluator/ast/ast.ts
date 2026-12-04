@@ -72,7 +72,8 @@ export type Expr =
   | StructLiteralExpr
   | CallExpr
   | VariantExpr
-  | IsExpr;
+  | IsExpr
+  | FunctionDeclaration;
 
 /** A let declaration binding a name to a value or a reference. */
 export type LetStatement = LetNode<Expr | RefExpr>;
