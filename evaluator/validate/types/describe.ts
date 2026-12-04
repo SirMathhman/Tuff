@@ -1,4 +1,4 @@
-import { isArrayType, isEnumType, isFunctionType, isStructType, type Type } from "../base/scope";
+import { isArrayType, isEnumType, isFunctionType, isStructType, type Type } from "./type-model";
 
 /**
  * Names the kind of a value for an error message: boolean, number for any number type, enum, array, struct or function.

@@ -1,5 +1,7 @@
 import { RECORD_NAME, type NameScope } from "../../ast/atoms";
-import { type FunctionBinding, type Scopes, type StaticScope, type StructField, type StructType } from "./scope";
+import { type Scopes, type StaticScope } from "./scope";
+import { type FunctionBinding } from "../types/type-model";
+import { type StructField, type StructType } from "../types/type-model";
 
 /**
  * Narrows the blocks that a name read searches. A this read sees every name in scope except an imported module, which a module read

@@ -6,7 +6,8 @@ import { enumArray } from "../base/enum-errors";
 import { emptyArray, indexNotNumber, indexOutOfRange, mixedArray, noSharedType } from "../base/errors";
 import { mixedFunctionArray } from "../function/value-errors";
 import { scalarType } from "../base/collection-errors";
-import { isEnumType, isFunctionType, sameType, type ArrayType, type CheckExpr, type CheckTyped, type FunctionType, type ScalarType, type Scopes, type Type } from "../base/scope";
+import { type CheckExpr, type CheckTyped, type Scopes } from "../base/scope";
+import { isEnumType, isFunctionType, sameType, type ArrayType, type FunctionType, type ScalarType, type Type } from "../types/type-model";
 import { literalNumber } from "../types/integer";
 import { kindOf } from "../types/describe";
 

@@ -85,8 +85,9 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Type**: `(Type, ...) => Type` gives a function's parameter types and result type. It may annotate a let, a parameter, a result, a struct field, or an array element type such as `[(I32, I32) => I32; 2]`. Its parameters and result are never references, and a reference cannot have a function type.
 - **Value**: a bare function name, a function expression, or a name, field or element that holds one, is a function value of that type. A let may omit its annotation and take the type of the function it holds, as `let func = add;` does.
 - **Call**: a call of a name that holds a function checks its arguments against the function type, as a call of a declared function does. Calling a function held in a field or element directly is future work, listed below.
+- **Fit**: a named function with an inferred plain-integer result, such as `fn g() => 5;`, fits a declared scalar result only when the literal fits it, so `() => U8` rejects `fn g() => 300;`.
 - **Assignment**: a `let mut` name, field or element of function type may be assigned another function of the same type.
-- **Sameness**: two function types are the same when their parameter and result types are the same. An array of functions has one function type for all its elements.
+- **Sameness**: two function types are the same when their parameter and result types are the same. An array of functions has one function type.
 - **Restrictions**: a function value is never a number or boolean, and it is not exported with `out`. A record with a function field never matches a struct in an `is` test.
 
 ### Modules
@@ -169,6 +170,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 ### Boundaries
 
 - The core has no dependency on Bun, the filesystem, or the process environment.
+- Validation bindings hold the data their checks need, such as a literal's integer value, never the syntax nodes that produced it.
 - The number model lives in `evaluator/ast/numeric.ts`, which the parser, validator and evaluator all import.
 - Each layer imports only from the layers listed under Structure. No file imports from a layer that depends on it.
 
@@ -189,7 +191,7 @@ Each parser's lookahead lives in `evaluator/parse/lookahead/`, which imports onl
 
 ### Enums
 
-Declarations parse in `parse/collection/enum.ts`. Validation sits in `validate/collection/enum.ts`, with its errors in `validate/base/enum-errors.ts`, and enum types live in `validate/base/scope.ts`. Evaluation sits in `eval/enum.ts`, which gives variant values and the exit code of a program.
+Declarations parse in `parse/collection/enum.ts`. Validation sits in `validate/collection/enum.ts`, with its errors in `validate/base/enum-errors.ts`, and enum types live in `validate/types/type-model.ts`. Evaluation sits in `eval/enum.ts`, which gives variant values and the exit code of a program.
 
 ### Modules
 

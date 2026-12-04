@@ -5,7 +5,8 @@ import { checkAssign, checkAssignThrough, referenceTarget } from "./base/assignm
 import { alreadyDeclared } from "./base/collection-errors";
 import { checkCondition } from "./base/condition";
 import { annotatedReference } from "./base/errors";
-import { withScope, type CheckExpr, type Scopes, type StaticScope, type Type, type ValueType } from "./base/scope";
+import { withScope, type CheckExpr, type Scopes, type StaticScope } from "./base/scope";
+import { type Type, type ValueType } from "./types/type-model";
 import { checkAssignPlace } from "./collection/place";
 import { checkEnumDeclaration } from "./collection/enum";
 import { checkStructDeclaration } from "./collection/struct";

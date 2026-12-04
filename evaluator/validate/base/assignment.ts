@@ -7,20 +7,15 @@ import { aggregateAsValue } from "./collection-errors";
 import { functionTypeAsValue } from "../function/value-errors";
 import { noSharedType } from "./errors";
 import {
-    isEnumType,
-    isFunctionType,
     lookupStatic,
-    sameType,
     type CheckExpr,
     type CheckTyped,
-    type FunctionType,
     type ReferenceBinding,
     type ScalarBinding,
     type Scopes,
-    type StaticBinding,
-    type Type,
-    type ValueType,
+    type StaticBinding
 } from "./scope";
+import { isEnumType, isFunctionType, sameType, type FunctionType, type Type, type ValueType } from "../types/type-model";
 import { typeName } from "../types/describe";
 
 /**

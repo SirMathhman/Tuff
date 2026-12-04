@@ -6,7 +6,8 @@ import { contains, fits, isNumType, rangeOf } from "../../ast/numeric";
 import { annotatedOutOfRange, annotationMismatch } from "../base/errors";
 import { referenceOnFunctionType } from "../function/value-errors";
 import { enumArray } from "../base/enum-errors";
-import { isEnumType, lookupDefinition, lookupEnum, sameType, type ArrayType, type ScalarType, type Scopes, type Type, type ValueType } from "../base/scope";
+import { lookupDefinition, lookupEnum, type Scopes } from "../base/scope";
+import { isEnumType, sameType, type ArrayType, type ScalarType, type Type, type ValueType } from "./type-model";
 import { arrayOfStruct, unknownType } from "./errors";
 import { plainInteger } from "./integer";
 
@@ -98,6 +99,19 @@ export function accepts(annotated: ValueType, found: ValueType): boolean {
 }
 
 /**
+ * Checks that a plain integer fits a scalar type: a number type must hold it, and a boolean takes no integer.
+ * @param annotated The scalar type given.
+ * @param plain The integer.
+ * @param position Zero-based source index of the declaration.
+ * @returns Ok if the integer fits, or Err describing the out-of-range value.
+ */
+export function fitInteger(annotated: ValueType, plain: number, position: number): Result<null, TuffError> {
+  if (isEnumType(annotated) || annotated === "boolean" || fits(annotated, plain)) return { ok: true, value: null };
+  const range = rangeOf(annotated);
+  return annotatedOutOfRange(position, plain, annotated, range.min, range.max);
+}
+
+/**
  * Checks one scalar value against a scalar type: a plain integer literal must fit it, and any other value must be accepted by it.
  * @param name The name being declared, for the message.
  * @param annotated The annotated type.
@@ -113,9 +127,9 @@ export function fitScalar(name: string, annotated: ValueType, value: Expr, found
   }
   const plain = plainInteger(value);
 
-  if (plain !== undefined && annotated !== "boolean" && !fits(annotated, plain)) {
-    const range = rangeOf(annotated);
-    return annotatedOutOfRange(position, plain, annotated, range.min, range.max);
+  if (plain !== undefined) {
+    const range = fitInteger(annotated, plain, position);
+    if (!range.ok) return range;
   }
   if (accepts(annotated, found)) return { ok: true, value: annotated };
   return annotationMismatch(name, annotated, found, position);

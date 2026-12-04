@@ -2,7 +2,11 @@ import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import { annotationMismatch } from "../base/errors";
 import { referenceSignature } from "../function/value-errors";
-import { isFunctionType, isStructType, lookupFunction, lookupStatic, sameType, type FunctionBinding, type FunctionType, type Scopes, type StaticBinding, type Type } from "../base/scope";
+import { lookupFunction, lookupStatic, type Scopes, type StaticBinding } from "../base/scope";
+import { type FunctionBinding } from "../types/type-model";
+import { isFunctionType, isStructType, sameType, type FunctionType, type Type } from "../types/type-model";
+import { fitInteger } from "../types/resolve";
+import type { Expr } from "../../ast/ast";
 import { thisScopes } from "../base/this-scope";
 import type { CallExpr } from "../../ast/ast";
 
@@ -12,12 +16,30 @@ import type { CallExpr } from "../../ast/ast";
  * @param position Zero-based source index of the declaration.
  * @param annotated The function type given.
  * @param found The value's type, or the failure of checking the value.
+ * @param literal The integer that a named function returns, if its result is inferred as a plain integer literal.
  * @returns Ok with the annotated type, or Err if the value does not have that function type.
  */
-export function fittedFunction(name: string, position: number, annotated: FunctionType, found: Result<Type, TuffError>): Result<Type, TuffError> {
+export function fittedFunction(name: string, position: number, annotated: FunctionType, found: Result<Type, TuffError>, literal: number | undefined): Result<Type, TuffError> {
   if (!found.ok) return found;
   if (sameType(annotated, found.value)) return { ok: true, value: annotated };
+
+  if (literal !== undefined && isFunctionType(found.value) && typeof annotated.result === "string" && annotated.result !== "boolean" && sameType(annotated, { ...found.value, result: annotated.result })) {
+    const range = fitInteger(annotated.result, literal, position);
+    if (!range.ok) return range;
+    return { ok: true, value: annotated };
+  }
   return annotationMismatch(name, annotated, found.value, position);
+}
+
+/**
+ * Gives the literal that a named function returns, when its result is an inferred plain integer, so that the literal can be fitted.
+ * @param value The value being declared or passed.
+ * @param scopes The enclosing blocks.
+ * @returns The integer, or undefined if the value is not a name of such a function.
+ */
+export function namedLiteralOf(value: Expr, scopes: Scopes): number | undefined {
+  if (value.kind !== "name") return undefined;
+  return lookupFunction(thisScopes(scopes, value.scope), value.name)?.literal;
 }
 
 /**

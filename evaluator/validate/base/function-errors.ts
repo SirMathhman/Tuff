@@ -1,6 +1,6 @@
 import { type Result } from "../../../core/result";
 import { invalidSource, type TuffError } from "../../../core/tuff-error";
-import { type Type } from "./scope";
+import { type Type } from "../types/type-model";
 import { typeName } from "../types/describe";
 
 /**

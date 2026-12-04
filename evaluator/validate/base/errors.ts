@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result";
 import { invalidSource, outOfBoundsParts, type TuffError } from "../../../core/tuff-error";
 import type { NumType } from "../../ast/numeric";
-import { type Type, type ValueType } from "./scope";
+import { type Type, type ValueType } from "../types/type-model";
 import { kindOf, typeName } from "../types/describe";
 
 /**

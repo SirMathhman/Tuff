@@ -3,7 +3,8 @@ import { type TuffError } from "../../../core/tuff-error";
 import type { StructDeclaration } from "../../ast/ast";
 import { alreadyDeclared, duplicateFieldDeclaration } from "../base/collection-errors";
 import { referenceField } from "../base/function-errors";
-import type { Scopes, StaticScope, StructField, StructType } from "../base/scope";
+import type { Scopes, StaticScope } from "../base/scope";
+import type { StructField, StructType } from "../types/type-model";
 import { resolveAnnotation } from "../types/resolve";
 
 /**

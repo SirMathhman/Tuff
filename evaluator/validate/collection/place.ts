@@ -7,7 +7,8 @@ import {
     notAnArray
 } from "../base/errors";
 import { moduleAssignment, moduleAsValue, unknownExport } from "../base/module-errors";
-import { isArrayType, isFunctionType, isStructType, lookupModule, lookupStatic, sameType, type CheckExpr, type CheckTyped, type FunctionType, type ModuleBinding, type Scopes, type Type } from "../base/scope";
+import { lookupModule, lookupStatic, type CheckExpr, type CheckTyped, type ModuleBinding, type Scopes } from "../base/scope";
+import { isArrayType, isFunctionType, isStructType, sameType, type FunctionType, type Type } from "../types/type-model";
 import { checkIndex } from "./array";
 import { thisScopes } from "../base/this-scope";
 

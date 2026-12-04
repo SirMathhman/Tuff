@@ -16,28 +16,22 @@ import {
     valueArgumentReference,
 } from "../base/function-errors";
 import {
-    isArrayType,
-    isFunctionType,
-    isStructType,
     lookupDefinition,
     lookupFunction,
     lookupStatic,
-    sameType,
     type CheckExpr,
-    type FunctionBinding,
     type Scopes,
-    type SignatureType,
     type StaticBinding,
-    type StructType,
-    type Type,
     type StaticScope,
 } from "../base/scope";
+import { type FunctionBinding, type SignatureType } from "../types/type-model";
+import { isArrayType, isFunctionType, isStructType, sameType, type StructType, type Type } from "../types/type-model";
 import { unknownType } from "../types/errors";
 import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { fittedArray } from "./array-fit";
 import { inferredArray } from "./array";
 import { checkFunctionDeclaration } from "../function/declaration";
-import { fittedFunction, functionBinding, functionValueType, namedCalleeOf } from "./function-value";
+import { fittedFunction, functionBinding, functionValueType, namedCalleeOf, namedLiteralOf } from "./function-value";
 import { callLabel } from "../../ast/call-label.ts";
 import { placeType } from "./place";
 import { recordType, thisScopes } from "../base/this-scope";
@@ -120,7 +114,7 @@ export function fitValue(name: string, position: number, annotated: Type, value:
 
   if (isFunctionType(annotated)) {
     const found = value.kind === "fn" ? functionExpression(value, scopes, check, annotated.result) : checkValue(value, scopes, check);
-    return fittedFunction(name, position, annotated, found);
+    return fittedFunction(name, position, annotated, found, namedLiteralOf(value, scopes));
   }
 
   const found = check(value, scopes);

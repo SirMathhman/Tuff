@@ -5,7 +5,8 @@ import { commonType, fits, rangeOf } from "../../ast/numeric.ts";
 import { checkCondition } from "../base/condition.ts";
 import { differentEnums, enumOperator } from "../base/enum-errors";
 import { literalOutOfRange, negatedBoolean, noSharedType, typeMismatch } from "../base/errors";
-import { isEnumType, sameType, type Scopes, type ValueType } from "../base/scope";
+import { type Scopes } from "../base/scope";
+import { isEnumType, sameType, type ValueType } from "./type-model";
 import { kindOf, typeName } from "./describe";
 
 /**

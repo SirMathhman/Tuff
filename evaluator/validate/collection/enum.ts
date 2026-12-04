@@ -3,7 +3,8 @@ import { type TuffError } from "../../../core/tuff-error";
 import type { EnumDeclaration, VariantExpr } from "../../ast/ast";
 import { alreadyDeclared } from "../base/collection-errors";
 import { duplicateVariant, unknownEnum, unknownVariant } from "../base/enum-errors";
-import { lookupEnum, type EnumType, type Scopes, type StaticScope } from "../base/scope";
+import { lookupEnum, type Scopes, type StaticScope } from "../base/scope";
+import { type EnumType } from "../types/type-model";
 
 /**
  * Checks an enum declaration: its name must be new in the block, and no variant may be listed twice. Then the enum is bound in the block.

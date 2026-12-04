@@ -2,7 +2,8 @@ import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { Expr } from "../../ast/ast";
 import { annotationMismatch, arrayLengthMismatch, emptyArray } from "../base/errors";
-import { isArrayType, isFunctionType, sameType, type ArrayType, type CheckExpr, type CheckTyped, type FunctionType, type Scopes, type Type } from "../base/scope";
+import { type CheckExpr, type CheckTyped, type Scopes } from "../base/scope";
+import { isArrayType, isFunctionType, sameType, type ArrayType, type FunctionType, type Type } from "../types/type-model";
 import { accepts, fitScalar } from "../types/resolve";
 
 /**

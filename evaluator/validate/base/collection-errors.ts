@@ -3,7 +3,7 @@ import { invalidSource, type TuffError } from "../../../core/tuff-error";
 import { arrayAsValue } from "./errors";
 import { functionTypeAsValue } from "../function/value-errors";
 import { missingModule } from "./module-errors";
-import { isArrayType, isFunctionType, isStructType, type ArrayType, type StructType, type Type, type ValueType } from "./scope";
+import { isArrayType, isFunctionType, isStructType, type ArrayType, type StructType, type Type, type ValueType } from "../types/type-model";
 import { kindOf, typeName } from "../types/describe";
 
 /**

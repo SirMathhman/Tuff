@@ -5,8 +5,11 @@ import type { Expr, FunctionDeclaration } from "../../ast/ast";
 import { alreadyDeclared } from "../base/collection-errors";
 import { annotationMismatch } from "../base/errors";
 import { returnMutability, returnNotReferenceParam } from "../base/function-errors";
-import { sameType, type CheckExpr, type FunctionBinding, type Scopes, type SignatureType, type StaticBinding, type StaticScope, type Type } from "../base/scope";
+import { type CheckExpr, type Scopes, type StaticBinding, type StaticScope } from "../base/scope";
+import { type FunctionBinding, type SignatureType } from "../types/type-model";
+import { sameType, type Type } from "../types/type-model";
 import { resolveAnnotation } from "../types/resolve";
+import { plainInteger } from "../types/integer";
 
 /** Gives the full type of an expression in the given blocks, which may be an array or a struct. */
 type TypedExpr = (expr: Expr, scopes: Scopes) => Result<Type, TuffError>;
@@ -90,7 +93,7 @@ function checkInferredBody(
   const inferred = typed(statement.body, [...scopes, pending, paramScope]);
   if (!inferred.ok) return inferred;
   const result: SignatureType = { name: statement.name, type: inferred.value, reference: undefined };
-  const binding: FunctionBinding = { kind: "function", params, result, resultParam: undefined };
+  const binding: FunctionBinding = { kind: "function", params, result, resultParam: undefined, literal: plainInteger(statement.body) };
   scope.set(statement.name, binding);
   return { ok: true, value: binding };
 }

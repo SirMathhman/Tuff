@@ -4,7 +4,8 @@ import { declaredOf } from "../../ast/annotation";
 import type { IsExpr } from "../../ast/ast";
 import { RECORD_NAME } from "../../ast/atoms";
 import { checkValue } from "../collection/value";
-import { isArrayType, isEnumType, isStructType, type CheckExpr, type StaticEntry, type Scopes, type ValueType } from "../base/scope";
+import { type CheckExpr, type StaticEntry, type Scopes } from "../base/scope";
+import { isArrayType, isEnumType, isStructType, type ValueType } from "./type-model";
 
 /**
  * Checks a type test, `operand is Name`. The operand must be a number, a boolean or a record from this, and the name must be a number

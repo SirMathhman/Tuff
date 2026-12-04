@@ -153,3 +153,32 @@ test("the error for giving a chained call the wrong number of arguments names no
   expect(JSON.stringify(result)).toContain("the function being called");
   expect(JSON.stringify(result)).not.toContain("()");
 });
+
+test("a named function with a plain-number body is passed to a parameter of a declared function type", () => {
+  expect(interpretTuff("fn g() => 5; fn call0(f : () => I32) : I32 => f(); call0(g)")).toEqual({ ok: true, value: 5 });
+});
+
+test("a named function with a plain-number body is held by a let of a declared function type", () => {
+  expect(interpretTuff("fn g() => 5; let f : () => I32 = g; f()")).toEqual({ ok: true, value: 5 });
+});
+
+test("a named function whose plain-number body is outside the declared result type is rejected", () => {
+  const result = interpretTuff("fn g() => 300; let f : () => U8 = g; f()");
+  expect(result.ok).toBe(false);
+});
+
+test("a named function with a boolean body is rejected where a function returning a number is declared", () => {
+  expect(interpretTuff("fn g() => true; fn call0(f : () => I32) : I32 => f(); call0(g)").ok).toBe(false);
+});
+
+test("a named function with a number body is rejected where a function returning a boolean is declared", () => {
+  expect(interpretTuff("fn g() => 5; fn call0(f : () => Bool) : Bool => f(); call0(g)").ok).toBe(false);
+});
+
+test("a named function whose negative literal body is outside the declared result type is rejected", () => {
+  expect(interpretTuff("fn g() => -1; let f : () => U8 = g; f()").ok).toBe(false);
+});
+
+test("a named function whose literal body is outside the declared result type is rejected when passed as a parameter", () => {
+  expect(interpretTuff("fn g() => 300; fn call0(f : () => U8) : U8 => f(); call0(g)").ok).toBe(false);
+});
