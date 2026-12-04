@@ -58,3 +58,17 @@ export function referenceSignature(name: string, position: number): Result<never
     fix: `Call "${name}" directly, or change its parameters and result to values.`,
   });
 }
+
+/**
+ * Reports an array literal whose elements are not all functions of one function type.
+ * @param position Zero-based source index of the array literal.
+ * @returns A failed Result describing the mix.
+ */
+export function mixedFunctionArray(position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: "The elements of an array of functions must all have one function type.",
+    context: `the array literal at position ${position}`,
+    why: "An array holds one element type, so every function in it must take the same parameter types and give the same result.",
+    fix: "Make every element a function with the same parameter types and result type, or make every element a number.",
+  });
+}

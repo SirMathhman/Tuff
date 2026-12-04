@@ -101,7 +101,7 @@ export function execute(statement: Statement, env: Env, scope: Scope, run: RunSt
   if (statement.kind === "block") return executeBlock(statement, env, run, steps);
   if (statement.kind === "if") return executeIf(statement, env, run, steps);
   if (statement.kind === "while") return executeWhile(statement, env, run, steps);
-  if (statement.kind === "assignPlace") return assignPlace(statement, env, evaluatorOf(env, run));
+  if (statement.kind === "assignPlace") return assignPlace(statement, env, evaluatorOf(env, run), storedOf(statement.position, env, run));
   if (statement.kind === "assign" && holdsFunction(statement.name, env)) return assignFunction(statement, env, run);
 
   if (statement.kind === "struct") {

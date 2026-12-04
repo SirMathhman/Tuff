@@ -3,7 +3,7 @@ import { type TuffError } from "../../../core/tuff-error";
 import type { CallArg, CallExpr, Expr, LetStatement, StructLiteralExpr } from "../../ast/ast";
 import { referenceTarget } from "../base/assignment";
 import { duplicateField, missingFields, undeclaredName, unknownField } from "../base/collection-errors";
-import { annotationMismatch, arrayLengthMismatch, emptyArray } from "../base/errors";
+import { annotationMismatch } from "../base/errors";
 import {
     arityMismatch,
     notAFunction,
@@ -23,7 +23,6 @@ import {
     lookupFunction,
     lookupStatic,
     sameType,
-    type ArrayType,
     type CheckExpr,
     type FunctionBinding,
     type Scopes,
@@ -34,6 +33,7 @@ import {
 } from "../base/scope";
 import { unknownType } from "../types/errors";
 import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
+import { fittedArray } from "./array-fit";
 import { inferredArray } from "./array";
 import { fittedFunction, functionValueType, heldCallee } from "./function-value";
 import { placeType } from "./place";
@@ -51,9 +51,9 @@ import { isPending } from "../base/pending";
  * @returns Ok with the value's type, or Err describing the failure.
  */
 export function checkValue(expr: Expr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
-  if (expr.kind === "array") return inferredArray(expr, scopes, check);
+  if (expr.kind === "array") return inferredArray(expr, scopes, (inner, innerScopes) => checkValue(inner, innerScopes, check));
   if (expr.kind === "structLiteral") return structLiteralType(expr, scopes, check);
-  if (expr.kind === "field") return placeType(expr, scopes, check);
+  if (expr.kind === "field" || expr.kind === "index") return placeType(expr, scopes, check);
   if (expr.kind === "call") return callType(expr, scopes, check);
   if (expr.kind === "this") return { ok: true, value: recordType(scopes) };
 
@@ -66,43 +66,6 @@ export function checkValue(expr: Expr, scopes: Scopes, check: CheckExpr): Result
   return check(expr, scopes);
 }
 
-
-/**
- * Checks an array value against an annotated array type. A literal must have exactly the annotated length, and each element must
- * fit the element type; any other array value must have the same length and an accepted element type.
- * @param name The name being declared, for the message.
- * @param position Zero-based source index of the declaration.
- * @param annotated The annotated array type.
- * @param value The value.
- * @param scopes The enclosing blocks.
- * @param check Checks scalar expressions.
- * @returns Ok with the annotated type, or Err describing the failure.
- */
-function annotatedArray(name: string, position: number, annotated: ArrayType, value: Expr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
-  if (annotated.length === 0) return emptyArray(position);
-
-  if (value.kind === "array") {
-    if (value.elements.length !== annotated.length) {
-      return arrayLengthMismatch(name, annotated.length, value.elements.length, position);
-    }
-
-    for (const element of value.elements) {
-      const found = check(element, scopes);
-      if (!found.ok) return found;
-      const fitted = fitScalar(name, annotated.element, element, found.value, position);
-      if (!fitted.ok) return fitted;
-    }
-    return { ok: true, value: annotated };
-  }
-
-  const found = checkValue(value, scopes, check);
-  if (!found.ok) return found;
-
-  if (isArrayType(found.value) && found.value.length === annotated.length && accepts(annotated.element, found.value.element)) {
-    return { ok: true, value: annotated };
-  }
-  return annotationMismatch(name, annotated, found.value, position);
-}
 
 /**
  * Checks a value against an annotated struct type: it must be a literal of that struct, or a name or field holding that struct.
@@ -132,7 +95,7 @@ function annotatedStruct(name: string, position: number, annotated: StructType, 
  * @returns Ok with the type, or Err if the value does not fit it.
  */
 export function fitValue(name: string, position: number, annotated: Type, value: Expr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
-  if (isArrayType(annotated)) return annotatedArray(name, position, annotated, value, scopes, check);
+  if (isArrayType(annotated)) return fittedArray(name, position, annotated, value, scopes, check, (inner, innerScopes) => checkValue(inner, innerScopes, check));
   if (isStructType(annotated)) return annotatedStruct(name, position, annotated, value, scopes, check);
   if (isFunctionType(annotated)) return fittedFunction(name, position, annotated, checkValue(value, scopes, check));
 

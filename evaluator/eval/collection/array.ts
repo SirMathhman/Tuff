@@ -4,7 +4,7 @@ import { declaredOf, type DeclaredType, type TypeAnnotation } from "../../ast/an
 import type { Expr, IndexExpr, Operand } from "../../ast/ast";
 import { isNum } from "../../ast/atoms";
 import { commonType, type NumType } from "../../ast/numeric";
-import { type ArrayValue, type Env, type Evaluate, isArray } from "../runtime/env";
+import { type ArrayElement, type ArrayValue, type Env, type Evaluate, isArray, isFunction, isScalarValue, type Stored } from "../runtime/env";
 import { convertTo } from "../runtime/operators";
 import { defect, heldValue } from "./aggregate";
 
@@ -77,27 +77,41 @@ export function convertElements(scalars: Operand[], target: DeclaredType | undef
  * @param annotation The annotation of the array, if any.
  * @param position Zero-based source index of the declaration or field.
  * @param env The blocks being evaluated.
- * @param evaluate Evaluates each element of a literal.
+ * @param stored Evaluates each element of a literal, giving the value it stores.
  * @returns Ok with the new array, or Err describing the failure.
  */
-export function arrayValueOf(value: Expr, annotation: TypeAnnotation | undefined, position: number, env: Env, evaluate: Evaluate): Result<ArrayValue, TuffError> {
+export function arrayValueOf(value: Expr, annotation: TypeAnnotation | undefined, position: number, env: Env, stored: Stored): Result<ArrayValue, TuffError> {
   const target = annotation === undefined ? undefined : declaredOf(annotation.name);
 
   if (value.kind === "array") {
-    const scalars: Operand[] = [];
+    const elements: ArrayElement[] = [];
 
     for (const element of value.elements) {
-      const evaluated = evaluate(element);
+      const evaluated = stored(element);
       if (!evaluated.ok) return evaluated;
-      scalars.push(evaluated.value);
+      if (!isScalarValue(evaluated.value) && !isFunction(evaluated.value)) return defect(position, "An array element is neither a scalar nor a function.", "Use scalars or functions as elements.");
+      elements.push(evaluated.value);
     }
-    return convertElements(scalars, target, position);
+    return arrayOfElements(elements, target, position);
   }
 
   const held = heldValue(value, position, env);
   if (!held.ok) return held;
   if (!isArray(held.value)) return defect(position, "An array is declared from a value that is not an array.", "Check the declaration.");
-  return convertElements([...held.value.elements], target, position);
+  return arrayOfElements([...held.value.elements], target, position);
+}
+
+/**
+ * Gives the elements of an array their type: scalars are converted as declared, and function values are kept as they are.
+ * @param elements The elements, all scalars or all functions.
+ * @param target The annotated scalar element type, or undefined when there is none.
+ * @param position Zero-based source index of the array.
+ * @returns Ok with the array, or Err if the elements cannot be converted.
+ */
+export function arrayOfElements(elements: ArrayElement[], target: DeclaredType | undefined, position: number): Result<ArrayValue, TuffError> {
+  const scalars = elements.filter(isScalarValue);
+  if (scalars.length === elements.length) return convertElements(scalars, target, position);
+  return { ok: true, value: { kind: "array", elements } };
 }
 
 /**
@@ -148,6 +162,37 @@ export function storedScalar(current: Operand, incoming: Operand, position: numb
  * @returns Ok with the element, or Err if the index is outside the array.
  */
 export function elementRead(expr: IndexExpr, env: Env, evaluate: Evaluate): Result<Operand, TuffError> {
+  const array = arrayOf(expr.base, expr.position, env);
+  if (!array.ok) return array;
+  const index = evaluate(expr.index);
+  if (!index.ok) return index;
+
+  const slot = slotOf(array.value, index.value, expr.position);
+  if (!slot.ok) return slot;
+  const element = array.value.elements[slot.value];
+  if (element === undefined) return defect(expr.position, "The index selects no element.", "Check the array's length.");
+  if (!isScalarValue(element)) return defect(expr.position, "The element is a function, not a single value.", "Read the element where a function value is expected.");
+  return { ok: true, value: element };
+}
+
+/**
+ * Reports whether an array holds function values, which its first element tells: every element of an array has one type.
+ * @param array The array.
+ * @returns True if the array's elements are functions.
+ */
+export function holdsFunctions(array: ArrayValue): boolean {
+  const first = array.elements[0];
+  return first !== undefined && isFunction(first);
+}
+
+/**
+ * Evaluates an element read of an array of functions, `base[index]`, which gives the function the element holds.
+ * @param expr The element read.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates the index.
+ * @returns Ok with the function, or Err if the index is outside the array.
+ */
+export function functionElementRead(expr: IndexExpr, env: Env, evaluate: Evaluate): Result<ArrayElement, TuffError> {
   const array = arrayOf(expr.base, expr.position, env);
   if (!array.ok) return array;
   const index = evaluate(expr.index);

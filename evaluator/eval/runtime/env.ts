@@ -12,12 +12,15 @@ export interface Reference {
   mutable: boolean;
 }
 
+/** What one slot of an array holds: a scalar, or a function value when the array's elements are functions. */
+export type ArrayElement = Operand | FunctionValue;
+
 /** An array held by a binding: its elements, which all have one type. */
 export interface ArrayValue {
   /** Discriminant for arrays. */
   kind: "array";
   /** The elements, in order. Element assignment replaces one of them. */
-  elements: Operand[];
+  elements: ArrayElement[];
 }
 
 /** A struct held by a binding: its name, and the value of each field. */

@@ -1,11 +1,11 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import { declaredOf, type TypeAnnotation } from "../../ast/annotation";
-import type { Expr, FieldDeclaration, StructLiteralExpr } from "../../ast/ast";
+import type { Expr, FieldDeclaration, IndexExpr, StructLiteralExpr } from "../../ast/ast";
 import { isArray, isDefinition, isFunction, isScalarValue, isStruct, lookup, type Definition, type Env, type Evaluate, type Stored, type StructValue, type Value } from "../runtime/env";
 import { annotatedValue } from "../runtime/operators";
 import { copyOf, defect, heldValue } from "./aggregate";
-import { arrayValueOf } from "./array";
+import { arrayValueOf, functionElementRead, holdsFunctions } from "./array";
 
 /**
  * Finds the struct declaration that a name refers to.
@@ -57,7 +57,7 @@ function nestedValue(value: Expr, position: number, env: Env, evaluate: Evaluate
  */
 function fieldValue(declaration: FieldDeclaration, value: Expr, position: number, env: Env, evaluate: Evaluate, stored: Stored): Result<Value, TuffError> {
   const annotation: TypeAnnotation = declaration.annotation;
-  if (annotation.length !== undefined) return arrayValueOf(value, annotation, position, env, evaluate);
+  if (annotation.length !== undefined) return arrayValueOf(value, annotation, position, env, stored);
   if (declaredOf(annotation.name) === undefined) return nestedValue(value, position, env, evaluate, stored);
 
   const scalar = evaluate(value);
@@ -93,6 +93,22 @@ export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: 
 }
 
 /**
+ * Evaluates an element read as a function value when the array holds functions, so that `let g = arr[1];` stores the function.
+ * A scalar element gives undefined, so the caller evaluates it as a scalar.
+ * @param value The element read.
+ * @param position Zero-based source index of the declaration or argument.
+ * @param env The blocks being evaluated.
+ * @param evaluate Evaluates the index.
+ * @returns Ok with the function, or undefined for a scalar element, or Err if the index is outside the array.
+ */
+function indexedFunction(value: IndexExpr, position: number, env: Env, evaluate: Evaluate): Result<Value | undefined, TuffError> {
+  const held = heldValue(value.base, position, env);
+  if (!held.ok) return held;
+  if (!isArray(held.value) || !holdsFunctions(held.value)) return { ok: true, value: undefined };
+  return functionElementRead(value, env, evaluate);
+}
+
+/**
  * Evaluates a value that is an aggregate: an array or struct literal, or a copy of an array or struct that a name or field holds.
  * A scalar value gives undefined, so the caller evaluates it as a scalar.
  * @param value The value, which is not a reference or a call.
@@ -105,12 +121,13 @@ export function structLiteralValue(expr: StructLiteralExpr, env: Env, evaluate: 
  */
 export function aggregateDeclaration(value: Expr, annotation: TypeAnnotation | undefined, position: number, env: Env, evaluate: Evaluate, stored: Stored): Result<Value | undefined, TuffError> {
   if (value.kind === "structLiteral") return structLiteralValue(value, env, evaluate, stored);
-  if (value.kind === "array") return arrayValueOf(value, annotation, position, env, evaluate);
+  if (value.kind === "array") return arrayValueOf(value, annotation, position, env, stored);
+  if (value.kind === "index") return indexedFunction(value, position, env, evaluate);
   if (value.kind !== "name" && value.kind !== "field") return { ok: true, value: undefined };
 
   const held = heldValue(value, position, env);
   if (!held.ok) return held;
-  if (isArray(held.value)) return arrayValueOf(value, annotation, position, env, evaluate);
+  if (isArray(held.value)) return arrayValueOf(value, annotation, position, env, stored);
   if (isStruct(held.value)) return { ok: true, value: copyOf(held.value) };
   if (isFunction(held.value)) return { ok: true, value: held.value };
   return { ok: true, value: undefined };

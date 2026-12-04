@@ -116,7 +116,7 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
     case "assignThrough":
       return checkAssignThrough(statement, scopes, check);
     case "assignPlace":
-      return checkAssignPlace(statement, scopes, check);
+      return checkAssignPlace(statement, scopes, check, (expr, inner) => checkTyped(expr, inner, check));
     case "struct":
       return checkStructDeclaration(statement, scope, scopes);
     case "enum":

@@ -28,7 +28,7 @@ export function matchesShape(record: StructValue, definition: Definition): boole
  */
 function matchesAnnotation(value: Value, annotation: TypeAnnotation, scope: Env): boolean {
   if (annotation.length !== undefined) {
-    return isArray(value) && value.elements.length === annotation.length && value.elements.every((element) => matchesScalar(element, annotation.name));
+    return isArray(value) && value.elements.length === annotation.length && value.elements.every((element) => isScalarValue(element) && matchesScalar(element, annotation.name));
   }
   if (declaredOf(annotation.name) !== undefined) return isScalarValue(value) && matchesScalar(value, annotation.name);
 

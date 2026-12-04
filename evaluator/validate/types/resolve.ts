@@ -59,7 +59,11 @@ function signatureNamed(annotation: TypeAnnotation, signature: SignatureAnnotati
   }
   const result = resolveAnnotation(signature.result, scopes);
   if (!result.ok) return result;
-  return { ok: true, value: { kind: "function-type", params, result: result.value } };
+  const fn: Type = { kind: "function-type", params, result: result.value };
+  if (annotation.length === undefined) return { ok: true, value: fn };
+
+  const array: ArrayType = { kind: "array", element: fn, length: annotation.length };
+  return { ok: true, value: array };
 }
 
 /**

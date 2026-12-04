@@ -102,25 +102,48 @@ function functionAnnotation(cursor: Cursor): Result<TypeAnnotation, TuffError> {
 }
 
 /**
- * Parses an array type after its colon, `[Type; length]`, such as [I32; 3].
+ * Parses an array type after its colon, `[Type; length]`, such as [I32; 3], or `[(Type, ...) => Type; length]`.
  * @param cursor The read position, at the opening bracket.
  * @returns Ok with the annotation, or Err if the element type, separator, length or closing bracket is malformed.
  */
 function arrayAnnotation(cursor: Cursor): Result<TypeAnnotation, TuffError> {
   const open = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
+
+  if (cursor.tokens[cursor.index + 1]?.kind === "paren") {
+    cursor.index++;
+    const element = functionAnnotation(cursor);
+    if (!element.ok) return element;
+    const length = arrayTail(cursor, open);
+    if (!length.ok) return length;
+    return { ok: true, value: { name: "", position: element.value.position, length: length.value, signature: element.value.signature } };
+  }
+
   const typeToken = cursor.tokens[cursor.index + 1];
-  const separator = cursor.tokens[cursor.index + 2];
-  const lengthToken = cursor.tokens[cursor.index + 3];
-  const close = cursor.tokens[cursor.index + 4];
 
   if (typeToken?.kind !== "identifier") {
     return invalidSource(typeToken?.position ?? open, {
       message: 'Expected an element type after "[" in an array type, such as [I32; 3].',
       context: `${describeFound(typeToken)} where the element type should follow "["`,
-      why: "An array type names the type of its elements, which must be a number type, Bool or a struct.",
+      why: "An array type names the type of its elements, which must be a number type, Bool, a struct or a function type.",
       fix: "Write a type name after the opening bracket, such as [U8; 4].",
     });
   }
+  cursor.index += 2;
+  const length = arrayTail(cursor, open);
+  if (!length.ok) return length;
+  return { ok: true, value: { name: typeToken.name, position: typeToken.position, length: length.value } };
+}
+
+/**
+ * Parses the part of an array type after its element type: the semicolon, the plain-number length, and the closing bracket.
+ * @param cursor The read position, at the semicolon. It moves past the closing bracket.
+ * @param open Zero-based source index of the opening bracket, for messages about a missing token.
+ * @returns Ok with the length, or Err if the separator, length or closing bracket is malformed.
+ */
+function arrayTail(cursor: Cursor, open: number): Result<number, TuffError> {
+  const separator = cursor.tokens[cursor.index];
+  const lengthToken = cursor.tokens[cursor.index + 1];
+  const close = cursor.tokens[cursor.index + 2];
 
   if (separator?.kind !== "semicolon") {
     return invalidSource(separator?.position ?? open, {
@@ -148,6 +171,6 @@ function arrayAnnotation(cursor: Cursor): Result<TypeAnnotation, TuffError> {
       fix: 'Write "]" after the length, such as [I32; 3].',
     });
   }
-  cursor.index += 5;
-  return { ok: true, value: { name: typeToken.name, position: typeToken.position, length: lengthToken.value } };
+  cursor.index += 3;
+  return { ok: true, value: lengthToken.value };
 }

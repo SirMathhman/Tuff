@@ -7,7 +7,7 @@ import {
     notAnArray
 } from "../base/errors";
 import { moduleAssignment, moduleAsValue, unknownExport } from "../base/module-errors";
-import { isArrayType, isStructType, lookupModule, lookupStatic, type CheckExpr, type ModuleBinding, type Scopes, type Type, type ValueType } from "../base/scope";
+import { isArrayType, isFunctionType, isStructType, lookupModule, lookupStatic, sameType, type CheckExpr, type CheckTyped, type FunctionType, type ModuleBinding, type Scopes, type Type } from "../base/scope";
 import { checkIndex } from "./array";
 import { thisScopes } from "../base/this-scope";
 
@@ -88,7 +88,7 @@ function fieldPlace(expr: FieldExpr, scopes: Scopes, check: CheckExpr): Result<T
  * @param check Checks the index.
  * @returns Ok with the element's type, or Err if the base is not an array or the index is invalid.
  */
-function elementPlace(expr: IndexExpr, scopes: Scopes, check: CheckExpr): Result<ValueType, TuffError> {
+function elementPlace(expr: IndexExpr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
   const base = placeType(expr.base, scopes, check);
   if (!base.ok) return base;
   if (!isArrayType(base.value)) return notAnArray(describePlace(expr.base), base.value, expr.position);
@@ -140,13 +140,30 @@ function checkMutablePlace(expr: Expr, scopes: Scopes, check: CheckExpr): Result
 }
 
 /**
+ * Checks an assignment of a function value to a field or element whose type is a function type.
+ * @param subject The place as written, for the message.
+ * @param target The function type the place holds.
+ * @param statement The assignment.
+ * @param scopes The enclosing blocks.
+ * @param typed Gives the full type of the assigned value.
+ * @returns Ok if the value has the target's function type, or Err describing the mismatch.
+ */
+function functionAssignment(subject: string, target: FunctionType, statement: AssignPlaceStatement, scopes: Scopes, typed: CheckTyped): Result<null, TuffError> {
+  const value = typed(statement.value, scopes);
+  if (!value.ok) return value;
+  if (sameType(target, value.value)) return { ok: true, value: null };
+  return notStorable(subject, target, value.value, statement.position);
+}
+
+/**
  * Checks an assignment to a field or an element, `place = value;`: the place must be mutable, and the value must be storable in it.
  * @param statement The assignment.
  * @param scopes The enclosing blocks.
  * @param check Checks indexes and the assigned value.
+ * @param typed Gives the full type of the assigned value, which may be a function.
  * @returns Ok if the assignment is valid, or Err describing the failure.
  */
-export function checkAssignPlace(statement: AssignPlaceStatement, scopes: Scopes, check: CheckExpr): Result<null, TuffError> {
+export function checkAssignPlace(statement: AssignPlaceStatement, scopes: Scopes, check: CheckExpr, typed: CheckTyped): Result<null, TuffError> {
   if (statement.target.kind === "field" && moduleOf(statement.target, scopes) !== undefined) {
     return moduleAssignment(describePlace(statement.target), statement.position);
   }
@@ -157,6 +174,7 @@ export function checkAssignPlace(statement: AssignPlaceStatement, scopes: Scopes
   const mutable = checkMutablePlace(statement.target, scopes, check);
   if (!mutable.ok) return mutable;
   if (isArrayType(target.value) || isStructType(target.value)) return aggregateAssignment(subject, target.value, statement.position);
+  if (isFunctionType(target.value)) return functionAssignment(subject, target.value, statement, scopes, typed);
 
   const value = check(statement.value, scopes);
   if (!value.ok) return value;

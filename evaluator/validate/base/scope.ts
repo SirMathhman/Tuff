@@ -25,7 +25,7 @@ export interface ArrayType {
   /** Discriminant for array types. */
   kind: "array";
   /** The type of every element. */
-  element: ScalarType;
+  element: ScalarType | FunctionType;
   /** The number of elements. */
   length: number;
 }
@@ -264,7 +264,7 @@ export function lookupFunction(scopes: Scopes, name: string): FunctionBinding | 
  * @returns True if the types are the same.
  */
 export function sameType(a: Type, b: Type): boolean {
-  if (isArrayType(a)) return isArrayType(b) && a.length === b.length && a.element === b.element;
+  if (isArrayType(a)) return isArrayType(b) && a.length === b.length && sameType(a.element, b.element);
   if (isStructType(a)) return isStructType(b) && a.name === b.name;
   if (isFunctionType(a)) return isFunctionType(b) && a.params.length === b.params.length && a.params.every((param, index) => sameType(param, b.params[index] ?? param)) && sameType(a.result, b.result);
   if (isEnumType(a)) return a === b;

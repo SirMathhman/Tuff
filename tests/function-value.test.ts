@@ -47,3 +47,29 @@ test("a function type cannot be a reference", () => {
 test("a struct field given a call's function value holds it", () => {
   expect(interpretTuff(`${ADD} fn make() : (I32, I32) => I32 => add; struct Holder { f : (I32, I32) => I32 } let h : Holder = Holder { f : make() }; let g : (I32, I32) => I32 = h.f; g(3, 4)`)).toEqual({ ok: true, value: 7 });
 });
+
+test("an array of functions annotated with a function type holds each function and gives one back", () => {
+  expect(interpretTuff(`${ADD} let arr : [(I32, I32) => I32; 2] = [add, add]; let g : (I32, I32) => I32 = arr[1]; g(3, 4)`)).toEqual({ ok: true, value: 7 });
+});
+
+test("an array literal of functions with no annotation infers the function type of its elements", () => {
+  expect(interpretTuff(`${ADD} let arr = [add, add]; let g : (I32, I32) => I32 = arr[0]; g(3, 4)`)).toEqual({ ok: true, value: 7 });
+});
+
+test("an element of a let mut array of functions may be assigned another function of the same type", () => {
+  expect(interpretTuff(`${ADD} ${SUB} let mut arr : [(I32, I32) => I32; 2] = [add, add]; arr[0] = sub; let g : (I32, I32) => I32 = arr[0]; g(3, 4)`)).toEqual({ ok: true, value: -1 });
+});
+
+test("an array of functions is passed as a parameter and its element is returned", () => {
+  expect(interpretTuff(`${ADD} let arr : [(I32, I32) => I32; 2] = [add, add]; fn first(a : [(I32, I32) => I32; 2]) : (I32, I32) => I32 => a[0]; let g : (I32, I32) => I32 = first(arr); g(3, 4)`)).toEqual({ ok: true, value: 7 });
+});
+
+test("an array of functions whose element type differs from the annotation is rejected", () => {
+  const result = interpretTuff(`${ADD} let arr : [(I32) => I32; 1] = [add]; 0`);
+  expect(result.ok).toBe(false);
+});
+
+test("an array literal mixing functions of different types is rejected", () => {
+  const result = interpretTuff(`${ADD} fn neg(n : I32) : I32 => 0 - n; let arr = [add, neg]; 0`);
+  expect(result.ok).toBe(false);
+});
