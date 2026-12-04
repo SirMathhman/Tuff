@@ -3,6 +3,7 @@ import { internalError, type TuffError } from "../../core/tuff-error.ts";
 import type { TypeAnnotation } from "../ast/annotation.ts";
 import type { Body, CallArg, CallExpr, Expr, FunctionDeclaration, FunctionParam, Operand } from "../ast/ast.ts";
 import { RECORD_NAME } from "../ast/atoms.ts";
+import { callLabel } from "../ast/call-label.ts";
 import { callBudgetExhausted, callDepthExceeded, MAX_CALL_DEPTH, MAX_ITERATIONS, type RunState } from "./budget.ts";
 import { recordValue } from "./collection/aggregate";
 import { isFunction, isReference, isScalarValue, isStruct, lookup, type Env, type FunctionValue, type Scope, type Value } from "./runtime/env";
@@ -132,6 +133,21 @@ function calleeOf(expr: CallExpr, env: Env): FunctionValue | undefined {
 }
 
 /**
+ * Finds the function a call calls: the function a named call names, or the function value that the call before it returns.
+ * @param expr The call.
+ * @param env The caller's blocks.
+ * @param run The loop and call budget shared by the run.
+ * @param evaluators Evaluates the callee call.
+ * @returns Ok with the function, undefined if a named call names no function, or Err describing the failure.
+ */
+function calleeOfCall(expr: CallExpr, env: Env, run: RunState, evaluators: Evaluators): Result<FunctionValue | undefined, TuffError> {
+  if (expr.callee === undefined) return { ok: true, value: calleeOf(expr, env) };
+  const value = storedValue(expr.callee, undefined, expr.position, env, run, evaluators);
+  if (!value.ok) return value;
+  return { ok: true, value: isFunction(value.value) ? value.value : undefined };
+}
+
+/**
  * Calls a declared function: each argument is stored in its parameter, then the body is evaluated in the blocks the function captured.
  * @param expr The call.
  * @param env The caller's blocks.
@@ -140,8 +156,10 @@ function calleeOf(expr: CallExpr, env: Env): FunctionValue | undefined {
  * @returns Ok with the function's result, or Err describing the failure.
  */
 export function callFunction(expr: CallExpr, env: Env, run: RunState, evaluators: Evaluators): Result<Value, TuffError> {
-  const callee = calleeOf(expr, env);
-  if (callee === undefined) return callDefect(expr.position, `Name "${expr.name}" is not a function when it is called.`);
+  const found = calleeOfCall(expr, env, run, evaluators);
+  if (!found.ok) return found;
+  const callee = found.value;
+  if (callee === undefined) return callDefect(expr.position, `Name "${callLabel(expr)}" is not a function when it is called.`);
   if (run.depth >= MAX_CALL_DEPTH) return callDepthExceeded(expr.position, expr.name);
   if (run.iterations >= MAX_ITERATIONS) return callBudgetExhausted(expr.position, expr.name);
   run.iterations++;
@@ -151,7 +169,7 @@ export function callFunction(expr: CallExpr, env: Env, run: RunState, evaluators
 
   for (const [index, param] of declaration.params.entries()) {
     const arg = expr.args[index];
-    if (arg === undefined) return callDefect(expr.position, `The call to "${expr.name}" gives no argument for "${param.name}".`);
+    if (arg === undefined) return callDefect(expr.position, `The call to "${callLabel(expr)}" gives no argument for "${param.name}".`);
     const value = argumentValue(param, arg, expr.position, env, run, evaluators);
     if (!value.ok) return value;
     scope.set(param.name, { value: value.value });
@@ -178,7 +196,7 @@ export function callFunction(expr: CallExpr, env: Env, run: RunState, evaluators
 export function callScalar(expr: CallExpr, env: Env, run: RunState, evaluators: Evaluators): Result<Operand, TuffError> {
   const called = callFunction(expr, env, run, evaluators);
   if (!called.ok) return called;
-  if (!isScalarValue(called.value)) return callDefect(expr.position, `The call to "${expr.name}" gives an array or struct where a single value is needed.`);
+  if (!isScalarValue(called.value)) return callDefect(expr.position, `The call to "${callLabel(expr)}" gives an array or struct where a single value is needed.`);
   return { ok: true, value: called.value };
 }
 

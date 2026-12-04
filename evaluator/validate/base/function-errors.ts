@@ -220,3 +220,18 @@ export function noMethod(name: string, receiver: string, position: number): Resu
     fix: `Declare "${name}" with fn ${name}(...) : Type => expression; in that block, or remove the call.`,
   });
 }
+
+/**
+ * Reports a call of a value that is not a function, such as the number a call returns when it is called again.
+ * @param found The type of the value called.
+ * @param position Zero-based source index of the call.
+ * @returns A failed Result explaining what may be called.
+ */
+export function invokedNotAFunction(found: Type, position: number): Result<never, TuffError> {
+  return invalidSource(position, {
+    message: `The call gives ${typeName(found)}, which is not a function, so it cannot be called.`,
+    context: `the call at position ${position}`,
+    why: "Only a function can be called with parentheses, and each call's parentheses call the function that the call before them returns.",
+    fix: "Remove the extra parentheses, or make the call before them return a function type, such as (I32) => I32.",
+  });
+}

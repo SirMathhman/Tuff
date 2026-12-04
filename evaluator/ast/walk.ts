@@ -23,8 +23,11 @@ export function childExprs(expr: Expr): Expr[] {
       return [expr.base];
     case "structLiteral":
       return expr.fields.map((init) => init.value);
-    case "call":
-      return expr.args.filter((arg): arg is Expr => arg.kind !== "ref");
+
+    case "call": {
+      const args = expr.args.filter((arg): arg is Expr => arg.kind !== "ref");
+      return expr.callee === undefined ? args : [expr.callee, ...args];
+    }
     case "not":
     case "negate":
       return [expr.operand];

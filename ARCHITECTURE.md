@@ -78,7 +78,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Function expression**: `(params) : Type => expression` yields a function value, with no semicolon. Its `: Type` may be omitted and is then inferred from the body. It has no name, so it cannot call itself; a recursive function uses the statement form.
 - **Parameter**: `name : Type` receives a copy. `name : &Type` shares the caller's binding, and `name : &mut Type` lets the body write through `*name`.
 - **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`. The `: Type` may be left out for a value, in which case the type is that of the body, which is checked before the function is bound. A reference result must be declared.
-- **Call**: `name(arg, ...)` gives one argument per parameter, in order. `this.name(arg, ...)` is the same call, made on a name in scope. `call(...).name(arg, ...)` calls a function of the record that the call returns, and reading `.name` without a call is an error. Recursion is allowed, except for a function with an inferred result, whose type is not yet known inside its own body.
+- **Call**: `name(arg, ...)` gives one argument per parameter, in order. `this.name(arg, ...)` is the same call, made on a name in scope. `call(...).name(arg, ...)` calls a function of the record that the call returns, and reading `.name` without a call is an error. `name(a)(b)` calls the function value that the first call returns, and each call keeps its own arguments. Recursion is allowed, except for a function with an inferred result, whose type is not yet known inside its own body.
 
 ### Function values
 
@@ -152,7 +152,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - A call is charged to the run's budget like a loop-body run, so exponential recursion stops with `Err` and cannot hang.
 - A function with an inferred result is not in scope inside its own body, even when an enclosing block declares a function of the same name, so a call there is a static error.
 - A function expression binds no name. Its body sees the blocks where the expression appears, as a declaration does.
-- A method call's record is a hidden binding. The AST marks it as hidden, so no identifier can name it and no error shows it.
+- Hidden bindings hold a method call's record. The AST marks them hidden, so no identifier can name them.
 
 ### Failure
 
@@ -164,7 +164,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - Each group opener closes only with its matching closer. A mismatched closer is an error.
 - An index outside an array at run time returns `Err` with kind `out-of-bounds`. A literal index outside it is a static error.
 - Errors about the caller's module map, such as an empty entry list, a path with no source, or modules that read one another in a cycle, have kind `module`, carry no source position, and are never `invalid-source` errors. A read of a missing module, such as `lib::bar.x`, is one of these. An error inside a module names that module in its context, as well as the position.
-- Errors never show a hidden name; they name the source expression instead.
+- Errors about a call of a call's result describe the function being called, never a hidden name.
 
 ### Boundaries
 
@@ -176,16 +176,16 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 The layers form one acyclic dependency direction, bottom up:
 
-- `core/`: `Result` and the structured error union with its constructors. Imports nothing from the project.
+- `core/`: `Result` and the structured error union. Imports nothing from the project.
 - `lexer/`: turns source text into tokens, with the token types in `tokens/`, and `tokens.ts` holding the `Token` union. Imports `core/`.
 - `evaluator/ast/`: node types, declared types in `annotation.ts`, the number model in `numeric.ts`, and `walk.ts`, the one traversal. Imports `lexer/` types and `core/`.
-- `evaluator/parse/`: turns tokens into an AST, checking syntax and the shapes that choose a node kind. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
+- `evaluator/parse/`: turns tokens into an AST, checking syntax and choosing node kinds. Shared helpers live in `base/`. Imports `lexer/`, `evaluator/ast/` and `core/`.
 - `evaluator/validate/`: computes types and checks names, mutability, references, aggregates, match coverage and literal division. Shared helpers live in `base/`, types in `types/`, aggregates in `collection/`, and functions in `function/`. Imports `evaluator/ast/` and `core/`, never parse or eval.
 - `evaluator/eval/`: turns a validated AST into a value. The root holds the store, control flow and calls; `type/` holds type tests and record shape matching; `operations.ts` holds the operator and conditional expressions; `runtime/` holds the environment and operators; `collection/` holds arrays, structs, places and copies. Imports `evaluator/ast/` and `core/`, never parse or validate.
 - `modules/`: loads an entry and the modules it reads, once each, in dependency order, rejecting cycles. Imports `evaluator/`, `lexer/` and `core/`.
 - `interpreter.ts`: composes the phases and exposes `interpretTuff` and `interpretTuffModules`.
 
-Each parser's lookahead lives in `evaluator/parse/lookahead/`, which imports only `lexer/`, `parse/base/cursor` and its own folder. Recursion across files passes functions in: parsers take the expression parser, validators take the checker and the value fit, and evaluators take `Steps` and `Evaluators`.
+Each parser's lookahead lives in `evaluator/parse/lookahead/`, which imports only `lexer/`, `parse/base/cursor` and its own folder. Recursion passes functions in: parsers take the expression parser, validators take the checker and the value fit, and evaluators take `Steps` and `Evaluators`.
 
 ### Enums
 
@@ -205,7 +205,7 @@ Declarations parse in `parse/collection/alias.ts`. The resolution pass sits in `
 
 ### Functions
 
-Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`. Method calls parse in `parse/collection/access.ts`, and assignment targets in `parse/collection/assign-place.ts`. Function values are validated in `validate/collection/function-value.ts`, and arrays of them in `validate/collection/array-fit.ts`. At run time a function value is a `FunctionValue` in `eval/runtime/env.ts`, which an array element may also hold. Function expressions parse through `parse/operands/operand.ts` into `parse/operands/function.ts`, validate in `validate/collection/value.ts`, and evaluate in `eval/function.ts`. Validation of a declaration takes the value fit as a parameter, so `validate/function/declaration.ts` never imports `collection/`.
+Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`. Method calls parse in `parse/collection/access.ts`. A chain such as `f(1)(2)` parses in `invokedCall` in `parse/collection/call.ts` into a call whose `callee` is the call before it, and validation and evaluation take the callee's function value. Assignment targets in `parse/collection/assign-place.ts`. Function values are validated in `validate/collection/function-value.ts`, and arrays of them in `validate/collection/array-fit.ts`. At run time a function value is a `FunctionValue` in `eval/runtime/env.ts`, which an array element may also hold. Function expressions parse through `parse/operands/operand.ts` into `parse/operands/function.ts`, validate in `validate/collection/value.ts`, and evaluate in `eval/function.ts`. Validation of a declaration takes the value fit as a parameter, so `validate/function/declaration.ts` never imports `collection/`.
 
 ### Limits
 
@@ -232,7 +232,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 
 - **Untrusted input**: source text may come from a file, a command argument, or later from a network client or model. Treat all of it as hostile. Module names are map keys only: a name is never resolved as a file path, and lookups read own properties, so a name such as `__proto__` is simply unknown.
 - **Resource exhaustion**: one run-wide work budget bounds all loop runs and function calls, and recursion depth is capped by the call-depth and parser nesting limits. Array literals are bounded by source length; any future repeat form, such as `[0; n]`, must cap `n` before allocating. Struct nesting is finite because a struct may not contain itself. Missing: a bound on memory, since declarations are limited only by source length.
-- **Data exposure**: error messages must not echo unbounded source or environment values. Missing: names are not length-limited, and echoed names are not truncated.
+- **Data exposure**: error messages must not echo unbounded source, environment values, or hidden names. Missing: names are not length-limited, echoed names are not truncated, and an error about a method call on a call's record still shows a hidden name such as `f()`.
 - **State changes**: the interpreter must not perform I/O. Any future effect, such as a file write or network call, must go through an explicit capability passed in by the CLI, never a global. Missing: no capability model exists.
 - **Prompt injection**: if a model generates Tuff source, the source is data to be parsed, never instructions to the CLI. Missing: no such path exists yet, and the boundary must be documented when it does.
 

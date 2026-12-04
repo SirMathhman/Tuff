@@ -5,8 +5,8 @@ import type { Expr, FieldExpr, IndexExpr, LetStatement, NameExpr, ThisExpr } fro
 import type { NameScope } from "../../ast/atoms.ts";
 import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
-import { isBracket, startsCall } from "../lookahead/starts.ts";
-import { callOperand } from "./call";
+import { isBracket, startsCall, startsInvocation } from "../lookahead/starts.ts";
+import { callOperand, invokedCall } from "./call";
 
 /**
  * Parses the accessors that follow a name: `.field` reads a field, and `[index]` reads an element.
@@ -108,6 +108,7 @@ function methodCall(cursor: Cursor, receiver: NameExpr, parseExpression: ParseEx
 export function callChain(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression, scope: NameScope): Result<Expr, TuffError> {
   const call = callOperand(cursor, nameToken, parseExpression, scope);
   if (!call.ok) return call;
+  if (startsInvocation(cursor.tokens, cursor.index)) return invokedCall(cursor, call.value, nameToken.position, parseExpression);
   const hidden = `${nameToken.name}()`;
   const receiver: NameExpr = { kind: "name", name: hidden, position: nameToken.position, scope: "visible", hidden: true };
   const method = methodCall(cursor, receiver, parseExpression);

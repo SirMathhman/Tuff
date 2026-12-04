@@ -59,7 +59,7 @@ export interface StructLiteralNode<E> {
 }
 
 /** A call of a declared function, `name(arg, ...)`, which gives the function's result. */
-export interface CallNode<A> {
+export interface CallNode<A, C> {
   /** Discriminant for calls. */
   kind: "call";
   /** The function's name. */
@@ -72,6 +72,8 @@ export interface CallNode<A> {
   scope: NameScope;
   /** For a method call, `record.name(...)`, the name of the record whose function is called. Absent for a plain call. */
   receiver?: NameExpr;
+  /** For a call of the function a call returns, `f(a)(b)`, the call that returns the function. The name is empty and there is no receiver. */
+  callee?: C;
 }
 
 /** The operator joining one link of a chain. */

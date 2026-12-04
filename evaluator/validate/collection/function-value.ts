@@ -2,7 +2,9 @@ import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import { annotationMismatch } from "../base/errors";
 import { referenceSignature } from "../function/value-errors";
-import { isFunctionType, sameType, type FunctionBinding, type FunctionType, type StaticBinding, type Type } from "../base/scope";
+import { isFunctionType, isStructType, lookupFunction, lookupStatic, sameType, type FunctionBinding, type FunctionType, type Scopes, type StaticBinding, type Type } from "../base/scope";
+import { thisScopes } from "../base/this-scope";
+import type { CallExpr } from "../../ast/ast";
 
 /**
  * Checks the found type of a value against a function type it is declared with: the function types must be the same.
@@ -32,17 +34,38 @@ export function functionValueType(name: string, binding: FunctionBinding, positi
 }
 
 /**
+ * Gives the signature of a function type, as a binding a call checks its arguments against.
+ * @param type The function type.
+ * @returns The function's signature.
+ */
+export function functionBinding(type: FunctionType): FunctionBinding {
+  return {
+    kind: "function",
+    params: type.params.map((param) => ({ name: "", type: param })),
+    result: { name: "", type: type.result },
+    resultParam: undefined,
+  };
+}
+
+/**
  * Gives the signature that a call of a name holding a function value checks its arguments against.
  * @param binding The binding the name holds, if it is found.
  * @returns The signature as a function binding, or undefined if the name does not hold a function value.
  */
 export function heldCallee(binding: StaticBinding | undefined): FunctionBinding | undefined {
   if (binding?.kind !== "scalar" || !isFunctionType(binding.type)) return undefined;
-  const { params, result } = binding.type;
-  return {
-    kind: "function",
-    params: params.map((type) => ({ name: "", type })),
-    result: { name: "", type: result },
-    resultParam: undefined,
-  };
+  return functionBinding(binding.type);
+}
+
+/**
+ * Finds the function that a named call names: a function in scope for a plain call, or a function of the record for a method call.
+ * @param expr The call.
+ * @param scopes The enclosing blocks.
+ * @returns The function, or undefined if the call names no function.
+ */
+export function namedCalleeOf(expr: CallExpr, scopes: Scopes): FunctionBinding | undefined {
+  if (expr.receiver === undefined) return lookupFunction(thisScopes(scopes, expr.scope), expr.name) ?? heldCallee(lookupStatic(thisScopes(scopes, expr.scope), expr.name));
+  const record = lookupStatic(thisScopes(scopes, expr.receiver.scope), expr.receiver.name);
+  if (record?.kind !== "scalar" || !isStructType(record.type)) return undefined;
+  return record.type.functions?.get(expr.name);
 }

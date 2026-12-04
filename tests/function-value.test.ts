@@ -120,3 +120,36 @@ test("a function written as a value names the function, not fn, in its parse err
   expect(JSON.stringify(result)).toContain('of \\"the function\\"');
   expect(JSON.stringify(result)).not.toContain("such as fn");
 });
+
+test("a function that returns a function may be called in a chain", () => {
+  expect(interpretTuff("fn adder(x : I32) => (y : I32) : I32 => x + y; adder(1)(2)")).toEqual({ ok: true, value: 3 });
+});
+
+test("each function returned by a call keeps the arguments of that call", () => {
+  expect(interpretTuff("fn adder(x : I32) => (y : I32) : I32 => x + y; let a = adder(1); let b = adder(10); a(2) + b(2)")).toEqual({ ok: true, value: 15 });
+});
+
+test("a declared function result may be called in a chain", () => {
+  expect(interpretTuff("fn adder(x : I32) : (I32) => I32 => (y : I32) : I32 => x + y; adder(1)(2)")).toEqual({ ok: true, value: 3 });
+});
+
+test("calls may be chained more than one level deep", () => {
+  expect(interpretTuff("fn adder(x : I32) => (y : I32) => (z : I32) : I32 => x + y + z; adder(1)(2)(3)")).toEqual({ ok: true, value: 6 });
+});
+
+test("calling a call that returns a number rather than a function is rejected", () => {
+  const result = interpretTuff("fn f(x : I32) : I32 => x; f(1)(2)");
+  expect(result.ok).toBe(false);
+});
+
+test("the error for calling a call that returns a number names no hidden binding", () => {
+  const result = interpretTuff("fn f(x : I32) : I32 => x; f(1)(2)");
+  expect(JSON.stringify(result)).toContain("which is not a function");
+  expect(JSON.stringify(result)).not.toContain("()");
+});
+
+test("the error for giving a chained call the wrong number of arguments names no hidden binding", () => {
+  const result = interpretTuff("fn adder(x : I32) => (y : I32) : I32 => x + y; adder(1)(2, 3)");
+  expect(JSON.stringify(result)).toContain("the function being called");
+  expect(JSON.stringify(result)).not.toContain("()");
+});

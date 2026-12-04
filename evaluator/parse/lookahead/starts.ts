@@ -153,3 +153,14 @@ export function startsStatement(cursor: Cursor): boolean {
   if (token?.kind === "while") return true;
   return false;
 }
+
+/**
+ * Reports whether the token at an index opens a parenthesis, which after a call starts another call of the function it returns.
+ * @param tokens The tokens.
+ * @param index Index of the token.
+ * @returns True if an opening parenthesis is there.
+ */
+export function startsInvocation(tokens: Token[], index: number): boolean {
+  const next = tokens[index];
+  return next?.kind === "paren" && next.paren === "(";
+}

@@ -6,6 +6,7 @@ import type { NameScope } from "../../ast/atoms.ts";
 import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
 import { reference } from "../base/reference";
+import { startsInvocation } from "../lookahead/starts.ts";
 
 /**
  * Parses one argument: a reference if it starts with `&`, otherwise an expression.
@@ -38,6 +39,39 @@ function argumentList(cursor: Cursor, parseExpression: ParseExpression): Result<
 }
 
 /**
+ * Parses the parenthesized arguments of a call, at its opening parenthesis. A call of a function another call returns has an empty
+ * name, and its messages describe that function instead.
+ * @param cursor The read position, at the opening parenthesis.
+ * @param name The function's name, or empty for a call of the function another call returns.
+ * @param position Zero-based source index of the call's name.
+ * @param scope How the name is written: a plain name, or this.name.
+ * @param parseExpression Parses each expression argument.
+ * @returns Ok with the call, or Err describing the failure.
+ */
+export function callArguments(cursor: Cursor, name: string, position: number, scope: NameScope, parseExpression: ParseExpression): Result<CallExpr, TuffError> {
+  if (cursor.depth >= MAX_NESTING) return nestingError(position);
+  cursor.index++;
+  cursor.depth++;
+  const args = argumentList(cursor, parseExpression);
+  cursor.depth--;
+  if (!args.ok) return args;
+
+  if (!isCloser(cursor.tokens[cursor.index], ")")) {
+    const found = cursor.tokens[cursor.index];
+    const label = name === "" ? "the function being called" : name;
+    const example = name === "" ? "(3, 4)" : `${name}(3, 4)`;
+    return invalidSource(found?.position ?? cursor.sourceLength, {
+      message: `Expected ")" to close the call to "${label}".`,
+      context: `${describeFound(found)} where ")" should close the arguments`,
+      why: "A call lists its arguments in parentheses, separated by commas, so the closing parenthesis is required after the last argument.",
+      fix: `Write ")" after the arguments, separating them with commas, such as ${example}.`,
+    });
+  }
+  cursor.index++;
+  return { ok: true, value: { kind: "call", name, args: args.value, position, scope } };
+}
+
+/**
  * Parses a call, `name(arg, ...)`, after the name has been read.
  * @param cursor The read position, at the name.
  * @param nameToken The function's name token.
@@ -46,23 +80,26 @@ function argumentList(cursor: Cursor, parseExpression: ParseExpression): Result<
  * @returns Ok with the call, or Err describing the failure.
  */
 export function callOperand(cursor: Cursor, nameToken: IdentifierToken, parseExpression: ParseExpression, scope: NameScope): Result<Expr, TuffError> {
-  if (cursor.depth >= MAX_NESTING) return nestingError(nameToken.position);
-  cursor.index += 2;
-  cursor.depth++;
-  const args = argumentList(cursor, parseExpression);
-  cursor.depth--;
-  if (!args.ok) return args;
-
-  if (!isCloser(cursor.tokens[cursor.index], ")")) {
-    const found = cursor.tokens[cursor.index];
-    return invalidSource(found?.position ?? cursor.sourceLength, {
-      message: `Expected ")" to close the call to "${nameToken.name}".`,
-      context: `${describeFound(found)} where ")" should close the arguments`,
-      why: "A call lists its arguments in parentheses, separated by commas, so the closing parenthesis is required after the last argument.",
-      fix: `Write ")" after the arguments, separating them with commas, such as ${nameToken.name}(3, 4).`,
-    });
-  }
   cursor.index++;
-  const call: CallExpr = { kind: "call", name: nameToken.name, args: args.value, position: nameToken.position, scope };
-  return { ok: true, value: call };
+  return callArguments(cursor, nameToken.name, nameToken.position, scope, parseExpression);
+}
+
+/**
+ * Parses further calls of the function value that a call returns, `name(a)(b)`, at each opening parenthesis after the first call.
+ * Each call records the call before it as its callee, so the function is the value that call returns.
+ * @param cursor The read position, at the opening parenthesis of the next call.
+ * @param first The first call.
+ * @param position Zero-based source index of the first call's name.
+ * @param parseExpression Parses each expression argument.
+ * @returns Ok with the last call, or Err describing the failure.
+ */
+export function invokedCall(cursor: Cursor, first: Expr, position: number, parseExpression: ParseExpression): Result<Expr, TuffError> {
+  let current = first;
+
+  while (startsInvocation(cursor.tokens, cursor.index)) {
+    const next = callArguments(cursor, "", position, "visible", parseExpression);
+    if (!next.ok) return next;
+    current = { ...next.value, callee: current };
+  }
+  return { ok: true, value: current };
 }

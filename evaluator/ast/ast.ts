@@ -30,7 +30,7 @@ export type StructLiteralExpr = StructLiteralNode<Expr>;
 /** An argument of a call: a value, or a reference for a parameter that takes one. */
 export type CallArg = Expr | RefExpr;
 /** A call of a declared function, which gives the function's result. */
-export type CallExpr = CallNode<CallArg>;
+export type CallExpr = CallNode<CallArg, Expr>;
 /** One operator and the operand that follows it in a chain. */
 export type Link = LinkNode<Expr>;
 /** A negation of a number. */

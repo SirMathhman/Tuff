@@ -37,10 +37,11 @@ import { accepts, fitScalar, resolveAnnotation } from "../types/resolve";
 import { fittedArray } from "./array-fit";
 import { inferredArray } from "./array";
 import { checkFunctionDeclaration } from "../function/declaration";
-import { fittedFunction, functionValueType, heldCallee } from "./function-value";
+import { fittedFunction, functionBinding, functionValueType, namedCalleeOf } from "./function-value";
+import { callLabel } from "../../ast/call-label.ts";
 import { placeType } from "./place";
 import { recordType, thisScopes } from "../base/this-scope";
-import { noMethod, recursiveInferred } from "../base/function-errors";
+import { invokedNotAFunction, noMethod, recursiveInferred } from "../base/function-errors";
 import { isPending } from "../base/pending";
 
 /**
@@ -224,41 +225,45 @@ function referenceFits(param: SignatureType, target: Type): boolean {
 }
 
 /**
- * Finds the function that a call names: a function in scope for a plain call, or a function of the record for a method call.
+ * Finds the function a call calls: the function a named call names, or the function value that the call before it returns.
  * @param expr The call.
  * @param scopes The enclosing blocks.
- * @returns The function, or undefined if the call names no function.
+ * @param check Checks scalar expressions.
+ * @returns Ok with the function's signature, undefined if a named call names no function, or Err if the callee is not a function.
  */
-function calleeOf(expr: CallExpr, scopes: Scopes): FunctionBinding | undefined {
-  if (expr.receiver === undefined) return lookupFunction(thisScopes(scopes, expr.scope), expr.name) ?? heldCallee(lookupStatic(thisScopes(scopes, expr.scope), expr.name));
-  const record = lookupStatic(thisScopes(scopes, expr.receiver.scope), expr.receiver.name);
-  if (record?.kind !== "scalar" || !isStructType(record.type)) return undefined;
-  return record.type.functions?.get(expr.name);
+function calleeOf(expr: CallExpr, scopes: Scopes, check: CheckExpr): Result<FunctionBinding | undefined, TuffError> {
+  if (expr.callee === undefined) return { ok: true, value: namedCalleeOf(expr, scopes) };
+  const found = checkValue(expr.callee, scopes, check);
+  if (!found.ok) return found;
+  if (!isFunctionType(found.value)) return invokedNotAFunction(found.value, expr.position);
+  return { ok: true, value: functionBinding(found.value) };
 }
 
 /**
- * Checks a call: the name must be a declared function, the arguments must match its parameters in number and kind, and the
+ * Checks a call: the callee must be a declared function, the arguments must match its parameters in number and kind, and the
  * result is the function's result type.
  * @param expr The call.
  * @param scopes The enclosing blocks.
  * @param check Checks scalar expressions.
- * @returns Ok with the call's result, or Err describing the first failure.
+ * @returns Ok with the result, or Err describing the first failure.
  */
 export function checkCall(expr: CallExpr, scopes: Scopes, check: CheckExpr): Result<CallResult, TuffError> {
-  const callee = calleeOf(expr, scopes);
+  const found = calleeOf(expr, scopes, check);
+  if (!found.ok) return found;
+  const callee = found.value;
 
   if (callee === undefined) {
     if (expr.receiver !== undefined) return noMethod(expr.name, expr.receiver.name, expr.position);
     if (isPending(scopes, expr.name)) return recursiveInferred(expr.name, expr.position);
     return lookupStatic(scopes, expr.name) === undefined ? undeclaredName(expr.name, expr.position) : notAFunction(expr.name, expr.position);
   }
-  if (expr.args.length !== callee.params.length) return arityMismatch(expr.name, callee.params.length, expr.args.length, expr.position);
+  if (expr.args.length !== callee.params.length) return arityMismatch(callLabel(expr), callee.params.length, expr.args.length, expr.position);
 
   const targets: (StaticBinding | undefined)[] = [];
 
   for (const [index, param] of callee.params.entries()) {
     const arg = expr.args[index];
-    if (arg === undefined) return arityMismatch(expr.name, callee.params.length, expr.args.length, expr.position);
+    if (arg === undefined) return arityMismatch(callLabel(expr), callee.params.length, expr.args.length, expr.position);
     const target = argumentBinding(param, arg, expr, scopes, check);
     if (!target.ok) return target;
     targets.push(target.value);
