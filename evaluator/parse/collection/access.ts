@@ -1,23 +1,12 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
-import type { IdentifierToken, ThisToken, Token } from "../../../lexer/tokens.ts";
+import type { IdentifierToken, ThisToken } from "../../../lexer/tokens.ts";
 import type { Expr, FieldExpr, IndexExpr, LetStatement, NameExpr, ThisExpr } from "../../ast/ast.ts";
 import type { NameScope } from "../../ast/atoms.ts";
 import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
-import { callOperand, startsCall } from "./call";
-
-/**
- * Reports whether the token at an index is of a given bracket kind.
- * @param tokens The tokens.
- * @param index Index of the token to check.
- * @param bracket The bracket character.
- * @returns True if that token is the bracket.
- */
-export function isBracket(tokens: Token[], index: number, bracket: "[" | "]"): boolean {
-  const token = tokens[index];
-  return token?.kind === "bracket" && token.bracket === bracket;
-}
+import { isBracket, startsCall } from "../lookahead/starts.ts";
+import { callOperand } from "./call";
 
 /**
  * Parses the accessors that follow a name: `.field` reads a field, and `[index]` reads an element.
@@ -48,19 +37,6 @@ function chainFrom(cursor: Cursor, base: Expr, parseExpression: ParseExpression)
     expr = next.value;
   }
   return { ok: true, value: expr };
-}
-
-/**
- * Reports whether a module path starts at an index: a name, then one or more `::name`, then a field read `.name`, as in lib::bar.x.
- * A path without the field read is an enum variant, such as Color::Red, so it does not start a module path.
- * @param tokens The tokens.
- * @param index Index of the first name's token.
- * @returns True if a module path starts there.
- */
-export function startsModulePath(tokens: Token[], index: number): boolean {
-  let next = index + 1;
-  while (tokens[next]?.kind === "doubleColon" && tokens[next + 1]?.kind === "identifier") next += 2;
-  return next > index + 1 && tokens[next]?.kind === "dot" && tokens[next + 1]?.kind === "identifier";
 }
 
 /**

@@ -125,7 +125,7 @@ function checkStatement(statement: Statement, scope: StaticScope, scopes: Scopes
       return { ok: true, value: null };
 
     case "fn": {
-      const declared = checkFunctionDeclaration(statement, scope, scopes, check, (expr, inner) => checkTyped(expr, inner, check), fitValue);
+      const declared = checkFunctionDeclaration(statement, scope, scopes, check, (expr, inner) => checkTyped(expr, inner, check), fitValue, undefined);
       return declared.ok ? { ok: true, value: null } : declared;
     }
     case "block":

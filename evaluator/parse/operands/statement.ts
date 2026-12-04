@@ -9,11 +9,11 @@ import { } from "../collection/access";
 import { typeAliasDeclaration } from "../collection/alias";
 import { enumDeclaration } from "../collection/enum";
 import { structDeclaration } from "../collection/struct";
-import { ifShape, startsBlockStatement } from "../lookahead/shape";
 import { annotation } from "../types/annotation";
 import { ifStatement, whileStatement } from "./conditional";
 import { functionDeclaration } from "./function";
-import { placeAssignment, startsPlaceAssignment } from "../collection/assign-place";
+import { placeAssignment } from "../collection/assign-place";
+import { startsPlaceAssignment, startsStatement } from "../lookahead/starts";
 
 /** The `let`, optional `mut`, name, and name position at the start of a declaration. */
 interface DeclarationHead {
@@ -95,32 +95,6 @@ function declaration(cursor: Cursor, parseExpression: ParseExpression, exported:
   );
   if (!value.ok) return value;
   return { ok: true, value: { kind: "let", name, value: value.value, mutable, exported, position, namePosition, annotation: declared.value } };
-}
-
-/**
- * Reports whether the next tokens start a statement: a let declaration, an assignment `name =`, `*name =`,
- * a block statement, or an if whose branches are statement blocks.
- * @param cursor The read position.
- * @returns True if the next statement is a declaration, an assignment, a block or an if statement.
- */
-export function startsStatement(cursor: Cursor): boolean {
-  const token = cursor.tokens[cursor.index];
-  if (token?.kind === "let" || token?.kind === "out") return true;
-  const next = cursor.tokens[cursor.index + 1];
-
-  if (token?.kind === "identifier") {
-    return next?.kind === "equals" || next?.kind === "compoundAssign" || startsPlaceAssignment(cursor.tokens, cursor.index);
-  }
-  if (token?.kind === "fn") return next?.kind === "identifier";
-  if (token?.kind === "struct" || token?.kind === "enum" || token?.kind === "type") return true;
-
-  if (token?.kind === "op" && token.op === "*" && next?.kind === "identifier") {
-    return cursor.tokens[cursor.index + 2]?.kind === "equals";
-  }
-  if (token?.kind === "brace" && token.brace === "{") return startsBlockStatement(cursor);
-  if (token?.kind === "if") return ifShape(cursor.tokens, cursor.index) !== "expression";
-  if (token?.kind === "while") return true;
-  return false;
 }
 
 /**

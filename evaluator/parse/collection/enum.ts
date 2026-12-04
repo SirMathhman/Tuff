@@ -17,16 +17,6 @@ function isBrace(tokens: Token[], index: number, brace: "{" | "}"): boolean {
 }
 
 /**
- * Reports whether a name is followed by two colons, which starts a variant such as Color::Red.
- * @param tokens The tokens.
- * @param index Index of the name's token.
- * @returns True if the name starts a variant.
- */
-export function startsVariant(tokens: Token[], index: number): boolean {
-  return tokens[index + 1]?.kind === "doubleColon";
-}
-
-/**
  * Parses a variant written as Name::Variant, after the enum's name has been read.
  * @param cursor The read position, at the enum's name.
  * @param nameToken The enum's name token.

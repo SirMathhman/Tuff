@@ -1,48 +1,10 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
-import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
+import type { IdentifierToken } from "../../../lexer/tokens.ts";
 import type { AssignPlaceStatement, Statement } from "../../ast/ast.ts";
 import { valueAndSemicolon } from "../base/assignment";
 import { type Cursor, type ParseExpression } from "../base/cursor";
-import { accessChain, isBracket } from "./access.ts";
-
-/**
- * Finds the index just past the accessor that starts at an index: a field, `.name`, or an element, `[index]`.
- * @param tokens The tokens.
- * @param index Index of the accessor's first token.
- * @returns The index after the accessor, or undefined if no accessor starts there.
- */
-function accessorEnd(tokens: Token[], index: number): number | undefined {
-  if (tokens[index]?.kind === "dot" && tokens[index + 1]?.kind === "identifier") return index + 2;
-  if (!isBracket(tokens, index, "[")) return undefined;
-
-  let depth = 0;
-
-  for (let i = index; i < tokens.length; i++) {
-    if (isBracket(tokens, i, "[")) depth++;
-    if (isBracket(tokens, i, "]")) depth--;
-    if (depth === 0) return i + 1;
-  }
-  return undefined;
-}
-
-/**
- * Reports whether a statement that starts with a name is an assignment to one of its fields or elements, `name.field = ...`
- * or `name[index] = ...`: at least one accessor, then `=`.
- * @param tokens The tokens.
- * @param index Index of the name's token.
- * @returns True if the statement assigns to a field or element.
- */
-export function startsPlaceAssignment(tokens: Token[], index: number): boolean {
-  let next = index + 1;
-  let accessors = 0;
-
-  for (let end = accessorEnd(tokens, next); end !== undefined; end = accessorEnd(tokens, next)) {
-    next = end;
-    accessors++;
-  }
-  return accessors > 0 && (tokens[next]?.kind === "equals" || tokens[next]?.kind === "compoundAssign");
-}
+import { accessChain } from "./access.ts";
 
 /**
  * Parses one assignment to a field or element, `name.field = value;` or `name[index] = value;`.

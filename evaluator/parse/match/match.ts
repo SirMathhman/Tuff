@@ -5,7 +5,8 @@ import type { Expr, MatchCase, Operand } from "../../ast/ast.ts";
 import { numOf } from "../../ast/numeric.ts";
 import { type Cursor, describeFound, MAX_NESTING, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
-import { startsVariant, variantNamed } from "../collection/enum";
+import { variantNamed } from "../collection/enum";
+import { startsVariant } from "../lookahead/starts.ts";
 
 /** The cases of a match and the position of the brace that closes them. */
 interface CaseList {

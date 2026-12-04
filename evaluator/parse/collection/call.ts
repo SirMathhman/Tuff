@@ -1,22 +1,11 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
-import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
+import type { IdentifierToken } from "../../../lexer/tokens.ts";
 import type { CallArg, CallExpr, Expr } from "../../ast/ast.ts";
 import type { NameScope } from "../../ast/atoms.ts";
 import { describeFound, isCloser, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
 import { reference } from "../base/reference";
-
-/**
- * Reports whether a name is followed by an opening parenthesis, which starts a call.
- * @param tokens The tokens.
- * @param index Index of the name's token.
- * @returns True if the name starts a call.
- */
-export function startsCall(tokens: Token[], index: number): boolean {
-  const next = tokens[index + 1];
-  return next?.kind === "paren" && next.paren === "(";
-}
 
 /**
  * Parses one argument: a reference if it starts with `&`, otherwise an expression.

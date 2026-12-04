@@ -73,9 +73,10 @@ function parameterList(cursor: Cursor): Result<FunctionParam[], TuffError> {
  * Parses the parenthesized parameters of a function, `(name : Type, ...)`.
  * @param cursor The read position, at the opening parenthesis.
  * @param name The function's name, for error messages.
+ * @param example A complete function written as an example in the fix, such as fn add(first : I32) : I32 => first.
  * @returns Ok with the parameters, or Err if a parenthesis is missing.
  */
-function parameterSection(cursor: Cursor, name: string): Result<FunctionParam[], TuffError> {
+function parameterSection(cursor: Cursor, name: string, example: string): Result<FunctionParam[], TuffError> {
   const open = cursor.tokens[cursor.index];
 
   if (open?.kind !== "paren" || open.paren !== "(") {
@@ -83,7 +84,7 @@ function parameterSection(cursor: Cursor, name: string): Result<FunctionParam[],
       message: `Expected "(" after the function name "${name}".`,
       context: `${describeFound(open)} where "(" should follow "${name}"`,
       why: "The parameters of a function are listed in parentheses after its name.",
-      fix: `Write "(" after the name, such as fn ${name}() : I32 => 1;.`,
+      fix: `Write "(" after the name, such as ${example}`,
     });
   }
   cursor.index++;
@@ -97,7 +98,7 @@ function parameterSection(cursor: Cursor, name: string): Result<FunctionParam[],
       message: `Expected ")" to close the parameters of "${name}".`,
       context: `${describeFound(found)} where ")" should close the parameters`,
       why: "The parameters are enclosed in parentheses, separated by commas, so the closing parenthesis is required after the last one.",
-      fix: `Write ")" after the parameters, such as fn ${name}(first : I32) : I32 => first;.`,
+      fix: `Write ")" after the parameters, such as ${example}`,
     });
   }
   cursor.index++;
@@ -148,7 +149,7 @@ export function functionDeclaration(cursor: Cursor, parseExpression: ParseExpres
   const name = nameToken.name;
   cursor.index++;
 
-  const params = parameterSection(cursor, name);
+  const params = parameterSection(cursor, name, `fn ${name}(first : I32) : I32 => first;`);
   if (!params.ok) return params;
 
   let returnType: TypeAnnotation | undefined;
@@ -168,27 +169,21 @@ export function functionDeclaration(cursor: Cursor, parseExpression: ParseExpres
 }
 
 /**
- * Parses a function used as a value, `fn name(params) : Type => expression` or `fn(params) : Type => expression`. Unlike the
- * statement form, the body is an expression with no semicolon of its own, so the enclosing declaration or operand ends it.
- * @param cursor The read position, at the fn keyword.
+ * Parses a function used as a value, `(params) : Type => expression`. Unlike the statement form, the body is an expression with
+ * no semicolon of its own, so the enclosing declaration or operand ends it.
+ * @param cursor The read position, at the opening parenthesis of the parameters.
  * @param parseExpression Parses the body expression.
  * @returns Ok with the function, or Err describing the failure.
  */
-export function functionOperand(cursor: Cursor, parseExpression: ParseExpression): Result<Expr, TuffError> {
+export function parenFunctionOperand(cursor: Cursor, parseExpression: ParseExpression): Result<Expr, TuffError> {
   const keyword = cursor.tokens[cursor.index]?.position ?? cursor.sourceLength;
-  cursor.index++;
-  const nameToken = cursor.tokens[cursor.index];
-  const name = nameToken?.kind === "identifier" ? nameToken.name : "";
-  if (nameToken?.kind === "identifier") cursor.index++;
-  const label = name === "" ? "fn" : name;
-
-  const params = parameterSection(cursor, label);
+  const params = parameterSection(cursor, "the function", "(first : I32) : I32 => first");
   if (!params.ok) return params;
 
   let returnType: TypeAnnotation | undefined;
 
   if (cursor.tokens[cursor.index]?.kind !== "arrow") {
-    const declared = requiredAnnotation(cursor, label, `Write a colon and the result type after the parameters, such as : I32.`);
+    const declared = requiredAnnotation(cursor, "the function", "Write a colon and the result type after the parameters, such as : I32.");
     if (!declared.ok) return declared;
     returnType = declared.value;
   }
@@ -197,14 +192,14 @@ export function functionOperand(cursor: Cursor, parseExpression: ParseExpression
 
   if (arrow?.kind !== "arrow") {
     return invalidSource(arrow?.position ?? cursor.sourceLength, {
-      message: `Expected "=>" before the body of the function "${label}".`,
+      message: 'Expected "=>" before the body of the function.',
       context: `${describeFound(arrow)} where "=>" should follow the result type`,
       why: "The body of a function is an expression written after =>.",
-      fix: `Write "=>" and an expression, such as fn(first : I32) : I32 => first.`,
+      fix: "Write \"=>\" and an expression, such as (first : I32) : I32 => first.",
     });
   }
   cursor.index++;
   const body = parseExpression(cursor);
   if (!body.ok) return body;
-  return { ok: true, value: { kind: "fn", name, params: params.value, returnType, body: body.value, position: keyword } };
+  return { ok: true, value: { kind: "fn", name: "", params: params.value, returnType, body: body.value, position: keyword } };
 }

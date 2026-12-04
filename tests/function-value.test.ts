@@ -79,32 +79,44 @@ test("a function-typed struct field may be reassigned another function of the sa
 });
 
 test("a function written as an expression is held by a let and called through it", () => {
-  expect(interpretTuff("let func : (I32, I32) => I32 = fn add(first : I32, second : I32) : I32 => first + second; func(3, 4)")).toEqual({ ok: true, value: 7 });
+  expect(interpretTuff("let func : (I32, I32) => I32 = (first : I32, second : I32) : I32 => first + second; func(3, 4)")).toEqual({ ok: true, value: 7 });
 });
 
 test("an anonymous function written as an expression is held by a let", () => {
-  expect(interpretTuff("let f : (I32, I32) => I32 = fn(first : I32, second : I32) : I32 => first + second; f(3, 4)")).toEqual({ ok: true, value: 7 });
-});
-
-test("the name of a function written as an expression is not declared outside its body", () => {
-  const result = interpretTuff("let f : (I32, I32) => I32 = fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)");
-  expect(result.ok).toBe(false);
-});
-
-test("a function written as an expression may call itself by its name", () => {
-  expect(interpretTuff("let fact : (I32) => I32 = fn f(n : I32) : I32 => if (n <= 1) 1 else n * f(n - 1); fact(5)")).toEqual({ ok: true, value: 120 });
+  expect(interpretTuff("let f : (I32, I32) => I32 = (first : I32, second : I32) : I32 => first + second; f(3, 4)")).toEqual({ ok: true, value: 7 });
 });
 
 test("an anonymous function written as an expression may be passed as an argument", () => {
-  expect(interpretTuff("fn apply(f : (I32) => I32, n : I32) : I32 => f(n); apply(fn(x : I32) : I32 => x + 1, 3)")).toEqual({ ok: true, value: 4 });
+  expect(interpretTuff("fn apply(f : (I32) => I32, n : I32) : I32 => f(n); apply((x : I32) : I32 => x + 1, 3)")).toEqual({ ok: true, value: 4 });
 });
 
-test("a recursive function expression without a declared result type is rejected", () => {
-  const result = interpretTuff("let fact : (I32) => I32 = fn f(n : I32) => if (n <= 1) 1 else n * f(n - 1); fact(5)");
-  expect(result.ok).toBe(false);
+test("a function written as an expression may omit its result type, which is then inferred", () => {
+  expect(interpretTuff("let f : (I32) => I32 = (n : I32) => n + 1; f(7)")).toEqual({ ok: true, value: 8 });
 });
 
 test("a function written as an expression is rejected as the result of an if", () => {
-  const result = interpretTuff("let f : (I32) => I32 = if (true) fn(x : I32) : I32 => x else fn(x : I32) : I32 => x + 1; f(1)");
+  const result = interpretTuff("let f : (I32) => I32 = if (true) (x : I32) : I32 => x else (x : I32) : I32 => x + 1; f(1)");
   expect(result.ok).toBe(false);
+});
+
+test("a function value whose body is a plain number fits its declared result type", () => {
+  expect(interpretTuff("let f : () => I32 = () => 5; f()")).toEqual({ ok: true, value: 5 });
+  expect(interpretTuff("let f : (I32) => I32 = (x : I32) => 5; f(1)")).toEqual({ ok: true, value: 5 });
+});
+
+test("a function value whose body is a plain number of the wrong type is rejected", () => {
+  const result = interpretTuff("let f : () => Bool = () => 5; f()");
+  expect(result.ok).toBe(false);
+});
+
+test("the fn keyword is rejected where a function is written as a value, with the parenthesized form as the fix", () => {
+  const result = interpretTuff("let f : (I32) => I32 = fn(x : I32) : I32 => x; f(1)");
+  expect(JSON.stringify(result)).toContain("a function value is written without it");
+  expect(JSON.stringify(result)).toContain("(first : I32, second : I32) : I32 => first + second");
+});
+
+test("a function written as a value names the function, not fn, in its parse errors", () => {
+  const result = interpretTuff("let f : (I32) => I32 = (x : I32 => x; f(1)");
+  expect(JSON.stringify(result)).toContain('of \\"the function\\"');
+  expect(JSON.stringify(result)).not.toContain("such as fn");
 });

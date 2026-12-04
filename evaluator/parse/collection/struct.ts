@@ -1,35 +1,11 @@
 import { type Result } from "../../../core/result.ts";
 import { invalidSource, type TuffError } from "../../../core/tuff-error.ts";
-import type { IdentifierToken, Token } from "../../../lexer/tokens.ts";
+import type { IdentifierToken } from "../../../lexer/tokens.ts";
 import type { Expr, FieldDeclaration, FieldInit, StructDeclaration, StructLiteralExpr } from "../../ast/ast.ts";
 import { describeFound, MAX_NESTING, type Cursor, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
+import { isBrace } from "../lookahead/starts.ts";
 import { annotation } from "../types/annotation.ts";
-
-/**
- * Reports whether the token at an index is a brace of the given character.
- * @param tokens The tokens.
- * @param index Index of the token to check.
- * @param brace The brace character.
- * @returns True if that token is the brace.
- */
-function isBrace(tokens: Token[], index: number, brace: "{" | "}"): boolean {
-  const token = tokens[index];
-  return token?.kind === "brace" && token.brace === brace;
-}
-
-/**
- * Reports whether a name is followed by a brace and a field initialiser, `Name { field :`, which starts a struct literal.
- * A brace after a name on its own, as in `match x { ... }`, does not.
- * @param tokens The tokens.
- * @param index Index of the name's token.
- * @returns True if the name starts a struct literal.
- */
-export function startsStructLiteral(tokens: Token[], index: number): boolean {
-  if (!isBrace(tokens, index + 1, "{")) return false;
-  if (isBrace(tokens, index + 2, "}")) return true;
-  return tokens[index + 2]?.kind === "identifier" && tokens[index + 3]?.kind === "colon";
-}
 
 /**
  * Parses one field of a struct declaration: an optional mut, the name, and the type after a colon.

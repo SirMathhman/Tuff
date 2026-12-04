@@ -183,15 +183,12 @@ export function callScalar(expr: CallExpr, env: Env, run: RunState, evaluators: 
 }
 
 /**
- * Creates a function value for a function written as an expression. A named function sees its own name in its body, so it may
- * call itself, but the name is declared in no enclosing block.
+ * Creates a function value for a function written as a value. Such a function has no name, so it sees only the blocks that enclose
+ * the expression.
  * @param declaration The function written.
  * @param env The blocks enclosing the expression.
  * @returns The function value.
  */
 export function functionLiteral(declaration: FunctionDeclaration, env: Env): FunctionValue {
-  const own: Scope = new Map();
-  const value: FunctionValue = { kind: "function", declaration, captured: [...env, own] };
-  if (declaration.name !== "") own.set(declaration.name, { value });
-  return value;
+  return { kind: "function", declaration, captured: [...env] };
 }

@@ -96,17 +96,57 @@ function checkInferredBody(
 }
 
 /**
+ * Binds a function whose result type is known, then checks its body against that type: a reference result must name a reference
+ * parameter, and any other body must fit the result type.
+ * @param statement The function declaration.
+ * @param result The result type the body must give.
+ * @param params The parameters' types.
+ * @param paramScope The block holding the parameters, which the body sees.
+ * @param scope The block that receives the function's name.
+ * @param scopes The enclosing blocks, outermost first.
+ * @param check Checks scalar expressions in the body.
+ * @param fit Checks that the body fits the result type.
+ * @returns Ok with the function's signature after binding the name, or Err describing the failure.
+ */
+function checkDeclaredResult(
+  statement: FunctionDeclaration,
+  result: SignatureType,
+  params: SignatureType[],
+  paramScope: StaticScope,
+  scope: StaticScope,
+  scopes: Scopes,
+  check: CheckExpr,
+  fit: FitValue,
+): Result<FunctionBinding, TuffError> {
+  const resultParam = resultParamOf(statement);
+  const callable: FunctionBinding = { kind: "function", params, result, resultParam };
+  scope.set(statement.name, callable);
+
+  if (result.reference !== undefined) {
+    const checked = checkReferenceBody(statement, result, params, resultParam);
+    if (!checked.ok) return checked;
+    return { ok: true, value: callable };
+  }
+  const label = statement.name === "" ? "the function" : statement.name;
+  const fitted = fit(label, statement.position, result.type, statement.body, [...scopes, paramScope], check);
+  if (!fitted.ok) return fitted;
+  return { ok: true, value: callable };
+}
+
+/**
  * Checks a function declaration: its parameter and result types, and its body, which must give the result type. The name is bound
- * before the body is checked, so the body may call the function itself.
+ * before the body is checked, so the body may call the function itself. A function written as a value with no declared result is
+ * given the result type its context expects, if any, so that its body is fitted to that type like a value.
  * @param statement The function declaration.
  * @param scope The block that receives the function's name.
  * @param scopes The enclosing blocks, outermost first.
  * @param check Checks scalar expressions in the body.
  * @param typed Gives the type of an inferred body, which may be an array or a struct.
  * @param fit Checks that the body fits the declared result type.
+ * @param expectedResult The result type the context expects for a function with no declared result, if any.
  * @returns Ok with the function's signature after binding the name, or Err describing the first failure.
  */
-export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: StaticScope, scopes: Scopes, check: CheckExpr, typed: TypedExpr, fit: FitValue): Result<FunctionBinding, TuffError> {
+export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: StaticScope, scopes: Scopes, check: CheckExpr, typed: TypedExpr, fit: FitValue, expectedResult: Type | undefined): Result<FunctionBinding, TuffError> {
   if (scope.has(statement.name)) return alreadyDeclared(statement.name, statement.position);
 
   const params: SignatureType[] = [];
@@ -122,21 +162,14 @@ export function checkFunctionDeclaration(statement: FunctionDeclaration, scope: 
     if (paramScope.has(param.name)) return alreadyDeclared(param.name, statement.params[index]?.position ?? statement.position);
     paramScope.set(param.name, parameterBinding(param));
   }
-  if (statement.returnType === undefined) return checkInferredBody(statement, params, paramScope, scope, scopes, typed);
+
+  if (statement.returnType === undefined) {
+    if (expectedResult === undefined) return checkInferredBody(statement, params, paramScope, scope, scopes, typed);
+    const expected: SignatureType = { name: statement.name, type: expectedResult, reference: undefined };
+    return checkDeclaredResult(statement, expected, params, paramScope, scope, scopes, check, fit);
+  }
 
   const result = signatureType(statement.name, statement.returnType, scopes);
   if (!result.ok) return result;
-
-  const resultParam = resultParamOf(statement);
-  const callable: FunctionBinding = { kind: "function", params, result: result.value, resultParam };
-  scope.set(statement.name, callable);
-
-  if (result.value.reference !== undefined) {
-    const checked = checkReferenceBody(statement, result.value, params, resultParam);
-    if (!checked.ok) return checked;
-    return { ok: true, value: callable };
-  }
-  const fitted = fit(statement.name, statement.position, result.value.type, statement.body, [...scopes, paramScope], check);
-  if (!fitted.ok) return fitted;
-  return { ok: true, value: callable };
+  return checkDeclaredResult(statement, result.value, params, paramScope, scope, scopes, check, fit);
 }

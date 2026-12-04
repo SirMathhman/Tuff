@@ -44,17 +44,17 @@ import { noMethod, recursiveInferred } from "../base/function-errors";
 import { isPending } from "../base/pending";
 
 /**
- * Checks a function used as a value. Its name, if it has one, is visible only inside its body, so the body may call it, and the
- * value has the function type that the signature gives.
+ * Checks a function written as a value, whose body is fitted to the result type its context expects, if one is given.
  * @param expr The function.
  * @param scopes The enclosing blocks.
  * @param check Checks scalar expressions.
+ * @param expectedResult The result type the context expects, if any.
  * @returns Ok with the function type, or Err describing the failure.
  */
-function functionExpression(expr: FunctionDeclaration, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
+function functionExpression(expr: FunctionDeclaration, scopes: Scopes, check: CheckExpr, expectedResult?: Type): Result<Type, TuffError> {
   const own: StaticScope = new Map();
   const typed = (inner: Expr, innerScopes: Scopes): Result<Type, TuffError> => checkValue(inner, innerScopes, check);
-  const declared = checkFunctionDeclaration(expr, own, [...scopes, own], check, typed, fitValue);
+  const declared = checkFunctionDeclaration(expr, own, [...scopes, own], check, typed, fitValue, expectedResult);
   if (!declared.ok) return declared;
   return functionValueType(expr.name === "" ? "the function" : expr.name, declared.value, expr.position);
 }
@@ -116,7 +116,11 @@ function annotatedStruct(name: string, position: number, annotated: StructType, 
 export function fitValue(name: string, position: number, annotated: Type, value: Expr, scopes: Scopes, check: CheckExpr): Result<Type, TuffError> {
   if (isArrayType(annotated)) return fittedArray(name, position, annotated, value, scopes, check, (inner, innerScopes) => checkValue(inner, innerScopes, check));
   if (isStructType(annotated)) return annotatedStruct(name, position, annotated, value, scopes, check);
-  if (isFunctionType(annotated)) return fittedFunction(name, position, annotated, checkValue(value, scopes, check));
+
+  if (isFunctionType(annotated)) {
+    const found = value.kind === "fn" ? functionExpression(value, scopes, check, annotated.result) : checkValue(value, scopes, check);
+    return fittedFunction(name, position, annotated, found);
+  }
 
   const found = check(value, scopes);
   if (!found.ok) return found;

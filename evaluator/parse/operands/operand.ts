@@ -6,15 +6,16 @@ import { numOf } from "../../ast/numeric";
 import { type Cursor, describeFound, isCloser, MAX_NESTING, type ParseExpression } from "../base/cursor";
 import { nestingError } from "../base/errors";
 import { dereference } from "../base/reference";
-import { accessChain, callChain, localChain, modulePathChain, startsModulePath } from "../collection/access";
+import { accessChain, callChain, localChain, modulePathChain } from "../collection/access";
 import { arrayOperand } from "../collection/array";
-import { startsCall } from "../collection/call";
-import { startsVariant, variantOperand } from "../collection/enum";
-import { startsStructLiteral, structLiteral } from "../collection/struct";
+import { } from "../collection/call";
+import { variantOperand } from "../collection/enum";
+import { structLiteral } from "../collection/struct";
+import { startsParenFunction, startsModulePath, startsVariant, startsCall, startsStructLiteral } from "../lookahead/starts";
 import { matchOperand } from "../match/match";
 import { block } from "./block";
 import { ifOperand } from "./conditional";
-import { functionOperand } from "./function";
+import { parenFunctionOperand } from "./function";
 
 /**
  * Returns the closing character that a grouping opener requires.
@@ -87,6 +88,20 @@ export function misplacedLet(token: LetToken): Result<Expr, TuffError> {
 }
 
 /**
+ * Reports the fn keyword where a function is written as a value, which has no keyword of its own.
+ * @param token The fn keyword token.
+ * @returns A failed Result explaining how to write a function value.
+ */
+export function misplacedFn(token: Token): Result<Expr, TuffError> {
+  return invalidSource(token.position, {
+    message: "The fn keyword starts a function declaration, but a function value is written without it.",
+    context: `the "fn" at position ${token.position}`,
+    why: "A function written as a value starts with its parameters in parentheses, and the fn keyword is used only for a declaration that starts a statement.",
+    fix: "Remove fn and write the parameters in parentheses, such as (first : I32, second : I32) : I32 => first + second.",
+  });
+}
+
+/**
  * Reports an ampersand that appears where a value is expected.
  * @param token The ampersand token.
  * @returns A failed Result explaining where references may appear.
@@ -138,6 +153,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   const token = cursor.tokens[cursor.index];
   const closer = closerFor(token);
 
+  if (startsParenFunction(cursor.tokens, cursor.index)) return parenFunctionOperand(cursor, parseExpression);
   if (token && closer) return groupOperand(cursor, token, closer, parseExpression);
   if (token?.kind === "not") return negation(cursor, token, parseExpression);
   if (token?.kind === "op" && token.op === "-") return negate(cursor, token, parseExpression);
@@ -154,7 +170,7 @@ export function operand(cursor: Cursor, parseExpression: ParseExpression): Resul
   if (token?.kind === "bracket" && token.bracket === "[") return arrayOperand(cursor, token, parseExpression);
   if (token?.kind === "if") return ifOperand(cursor, token, parseExpression);
   if (token?.kind === "match") return matchOperand(cursor, token, parseExpression);
-  if (token?.kind === "fn") return functionOperand(cursor, parseExpression);
+  if (token?.kind === "fn") return misplacedFn(token);
   if (token?.kind === "let") return misplacedLet(token);
   if (token?.kind === "ampersand") return misplacedAmpersand(token);
 
