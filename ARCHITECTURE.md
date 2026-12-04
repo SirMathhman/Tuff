@@ -9,12 +9,12 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Number**: an integer with a type, described under Numbers below.
 - **Boolean**: `true` or `false`. A separate type: it never converts to a number, and a number never converts to a boolean.
 - **Scalar**: a number or a boolean. Operators take scalars, and enum values only in `==` and `!=`.
-- **Reference**: a value that aliases another binding, made by `&name` (shared) or `&mut name` (mutable, which requires a `let mut` target).
-- **Array**: a fixed-length sequence of scalars that share one element type, written `[1, 2, 3]` or `[I32; 3]`. The length is part of the type. Read it as `a[i]`, replace an element with `a[i] = v;` under `let mut`. A `let` copies an array, and no operator takes a whole array.
+- **Reference**: a value that aliases another binding, made by `&name` (shared) or `&mut name` (mutable, which requires a `let mut` target). `*name` reads the scalar that it points at. A reference is never a scalar, so it needs `*` to be used as one.
+- **Array**: a fixed-length sequence of scalars, or of function values, that share one element type, written `[1, 2, 3]` or `[I32; 3]`. The length is part of the type. Read it as `a[i]`, replace an element with `a[i] = v;` under `let mut`. A `let` copies an array, and no operator takes a whole array.
 - **Struct**: a named set of typed fields, described under Structs below.
 - **Enum**: a named set of variants, such as `Color::Red`, described under Enums below.
-- **Value**: a scalar, an enum value, an array, a struct, or a reference. A binding holds a value.
-- **Dereference**: `*name` reads the scalar that a reference points at. A reference is never a scalar, so it cannot be used as one without `*`.
+- **Function value**: a function, typed `(Type, ...) => Type`, held by a name, field or array element. It is never a reference, a number or an export, as described under Function values below.
+- **Value**: a scalar, an enum value, an array, a struct, a function value, or a reference. A binding holds a value.
 - **Exit code**: an integer of any number type. A boolean result exits with 1 for `true` and 0 for `false`.
 
 ### Numbers
@@ -22,7 +22,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Number type**: `Int`, the default, or a fixed-width type named by a literal's suffix, as in `100U8`: `U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32` or `I64`. `Int` holds the safe integers. The 64-bit types keep their full ranges, but a value beyond the safe integers is an error.
 - **Widening**: two numbers of different types combine at the narrowest fixed-width type that holds both ranges. `Int` adopts the other operand's type. If no type holds both, the expression is a static error.
 - **Assignment**: an assignment keeps the declared type of its name. An `Int` converts when its value fits; any other type must match exactly.
-- **Annotation**: `let name : Type = value;` gives the name a number type, `Bool` (which accepts only booleans), an enum name, or an array type `[Type; length]`. A plain integer literal takes the type and must fit it, or it is a static error. Any other `Int` converts at run time, and overflow there is a run-time error. Another number type must have a range that the annotated type holds, or it is a static error. A reference cannot be annotated.
+- **Annotation**: `let name : Type = value;` gives the name a number type, `Bool` (which accepts only booleans), an enum name, an array type `[Type; length]`, or a function type. A plain integer literal takes the type and must fit it, or it is a static error. Any other `Int` converts at run time, and overflow there is a run-time error. Another number type must have a range that the annotated type holds, or it is a static error. A reference cannot be annotated.
 - **Overflow**: a result, or a conversion, outside its type's range is a run-time error. A literal outside its suffix's range is a static error.
 - **Negation**: `-x` keeps the type of `x`, and it binds tighter than any binary operator.
 
@@ -60,7 +60,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 
 - **Declaration**: `struct Name { [mut] field : Type, ... }` is a statement in any block, and its name is bound in that block only. A field's type is a number type, `Bool`, an enum, an array type, or a struct declared earlier in an enclosing or the same block. Field names are distinct, and a struct never contains itself, so its size is finite.
 - **Literal**: `Name { field : value, ... }` gives every field exactly once, in any order. Each value takes its field's declared type, as an annotation does.
-- **Read**: `a.b.c` reads a field. A field that holds a scalar is an operand like any name. A struct is never a single value, so it cannot be an operand, a condition, a match scrutinee, or an element.
+- **Read**: `a.b.c` reads a field. A field that holds a scalar is an operand like any name. A field that holds a function is read as a function value, not an operand. A struct is never a single value, so it cannot be an operand, a condition, a match scrutinee, or an element.
 - **Copy**: a `let` that names a struct, or a field holding one, copies it, including every part of it.
 - **Assignment**: `place = value;` stores into a name, field or element chain. The root must be `let mut`, and every field on the path must be declared `mut`.
 
@@ -79,13 +79,22 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - **Result**: a function returns a value of its declared type, or a reference when the type is `&Type` or `&mut Type`. The `: Type` may be left out for a value, in which case the type is that of the body, which is checked before the function is bound. A reference result must be declared.
 - **Call**: `name(arg, ...)` gives one argument per parameter, in order. `this.name(arg, ...)` is the same call, made on a name in scope. `call(...).name(arg, ...)` calls a function of the record that the call returns, and reading `.name` without a call is an error. Recursion is allowed, except for a function with an inferred result, whose type is not yet known inside its own body.
 
+### Function values
+
+- **Type**: `(Type, ...) => Type` gives a function's parameter types and result type. It may annotate a let, a parameter, a result, a struct field, or an array element type such as `[(I32, I32) => I32; 2]`. Its parameters and result are never references, and a reference cannot have a function type.
+- **Value**: a bare function name, or a name, field or element that holds one, is a function value of that type. A let may omit its annotation and take the type of the function it holds, as `let func = add;` does.
+- **Call**: a call of a name that holds a function checks its arguments against the function type, as a call of a declared function does. Calling a function held in a field or element directly is future work, listed below.
+- **Assignment**: a `let mut` name, field or element of function type may be assigned another function of the same type.
+- **Sameness**: two function types are the same when their parameter and result types are the same. An array of functions has one function type for all its elements.
+- **Restrictions**: a function value is never a number or boolean, and it is not exported with `out`. A record with a function field never matches a struct in an `is` test.
+
 ### Modules
 
 - **Module**: a named Tuff source, held by the caller in a map from key to source. A module's key is its path, its names joined with `/`. A name contains no `/`, so each path has exactly one key.
 - **Entry**: a list of one or more names. The first names a top-level module, and each further name names a module nested in the one before. Interpretation starts at that module, and runs only the modules that it reads.
 - **Empty entry**: an empty list names no module, and so does a path whose key the map does not hold. A read of such a key is also a `module` error, and it spells the path as `lib::bar`, never as the key `lib/bar`.
 - **Export**: `out let name = value;` at the top level of a module makes a number, boolean or enum value readable from other modules. `out` must come directly before `let`, so a nested declaration cannot be exported.
-- **Module read**: `name.field` reads the export `field` of the module keyed `name`, and `outer::inner.field` reads the export of the nested module keyed `outer/inner`. A module runs once, after the modules it reads. Only a read resolving to a module in scope loads it, so a same-named struct or let shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct or reference cannot be exported.
+- **Module read**: `name.field` reads the export `field` of the module keyed `name`, and `outer::inner.field` reads the export of the nested module keyed `outer/inner`. A module runs once, after the modules it reads. Only a read resolving to a module in scope loads it, so a same-named struct or let shadows it. A module with no final expression has the value 0. An export is read-only, and an array, struct, reference or function value cannot be exported.
 
 ### Type aliases
 
@@ -112,7 +121,7 @@ Target architecture for Tuff, a small interpreter written in TypeScript and run 
 - The parser accepts any identifier after a colon as a type name. Validation resolves it to a number type, `Bool`, or a struct declared in an enclosing block, and reports an unknown name as an invalid-source error before evaluation.
 - Arithmetic and ordering take numbers. `&&`, `||` and `!` take booleans. Equality takes two values of the same kind.
 - A reference is never a scalar. `*` reads exactly one level, so a reference to a reference cannot be read as a scalar.
-- An array's element type is one type for every element, and its length is part of its type. A `let` naming an array copies it.
+- An array's element type is one type for every element, and its length is part of its type. Its elements are all scalars or all function values of one function type. A `let` naming an array copies it.
 - A match's patterns must have a common type with the scrutinee, and a pattern after `_`, or a repeated literal, is an error.
 
 ### References and bodies
@@ -194,7 +203,7 @@ Declarations parse in `parse/collection/alias.ts`. The resolution pass sits in `
 
 ### Functions
 
-Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`. Method calls parse in `parse/collection/access.ts`, and assignment targets in `parse/collection/assign-place.ts`.
+Declarations parse in `parse/operands/function.ts` and calls in `parse/collection/call.ts`. Validation sits in `validate/function/declaration.ts`, with its errors in `validate/base/function-errors.ts`. Evaluation sits in `eval/function.ts`, which receives evaluators through `Evaluators`. Method calls parse in `parse/collection/access.ts`, and assignment targets in `parse/collection/assign-place.ts`. Function values are validated in `validate/collection/function-value.ts`, and arrays of them in `validate/collection/array-fit.ts`. At run time a function value is a `FunctionValue` in `eval/runtime/env.ts`, which an array element may also hold.
 
 ### Limits
 
@@ -245,6 +254,7 @@ Tests sit beside the code they exercise, in the folder of the feature they cover
 - Let a reference result be used wherever a reference is accepted, not only in `let`.
 - Make arithmetic exact for every type: BigInt for `U64` and `I64`, integer division that computes the remainder first.
 - Add `break` and `continue`, and decide whether `while` can also be an expression.
+- Call a function held in a struct field or array element directly, as `h.f(3, 4)` and `arr[1](3, 4)`, with the check that a held call makes.
 - Make scalars, arrays, structs and references one tagged union with a `kind` field, and keep struct declarations apart from values in the environment. Keep one range-error and one index-error builder for `core/` and validation.
 
 ## Performance

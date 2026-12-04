@@ -1,7 +1,7 @@
 import { type Result } from "../../../core/result";
 import { type TuffError } from "../../../core/tuff-error";
 import type { AssignPlaceStatement, FieldExpr, IndexExpr, Operand } from "../../ast/ast";
-import { type ArrayElement, type ArrayValue, type Env, type Evaluate, isScalarValue, type Stored } from "../runtime/env";
+import { type ArrayElement, type ArrayValue, type Env, type Evaluate, isFunction, isScalarValue, type Stored } from "../runtime/env";
 import { defect, exportRead, moduleOfRead, structOf } from "./aggregate";
 import { arrayOf, holdsFunctions, slotOf, storedScalar } from "./array";
 
@@ -31,16 +31,25 @@ export function fieldRead(expr: FieldExpr, env: Env): Result<Operand, TuffError>
  * @param statement The assignment.
  * @param target The field assigned.
  * @param env The blocks being evaluated.
- * @param evaluate Evaluates the assigned value.
+ * @param evaluate Evaluates the assigned scalar.
+ * @param evaluateStored Evaluates an assigned function value.
  * @returns Ok when the field is stored, or Err describing the failure.
  */
-function assignField(statement: AssignPlaceStatement, target: FieldExpr, env: Env, evaluate: Evaluate): Result<null, TuffError> {
+function assignField(statement: AssignPlaceStatement, target: FieldExpr, env: Env, evaluate: Evaluate, evaluateStored: Stored): Result<null, TuffError> {
   const holder = structOf(target.base, statement.position, env);
   if (!holder.ok) return holder;
-  const value = evaluate(statement.value);
-  if (!value.ok) return value;
 
   const current = holder.value.fields.get(target.name);
+
+  if (current !== undefined && isFunction(current)) {
+    const fn = evaluateStored(statement.value);
+    if (!fn.ok) return fn;
+    holder.value.fields.set(target.name, fn.value);
+    return { ok: true, value: null };
+  }
+
+  const value = evaluate(statement.value);
+  if (!value.ok) return value;
 
   if (current === undefined || !isScalarValue(current)) {
     return defect(statement.position, `The field "${target.name}" does not hold a single value.`, "Check the struct declaration.");
@@ -108,6 +117,6 @@ function assignFunctionElement(statement: AssignPlaceStatement, array: ArrayValu
  */
 export function assignPlace(statement: AssignPlaceStatement, env: Env, evaluate: Evaluate, evaluateStored: Stored): Result<null, TuffError> {
   const target = statement.target;
-  if (target.kind === "field") return assignField(statement, target, env, evaluate);
+  if (target.kind === "field") return assignField(statement, target, env, evaluate, evaluateStored);
   return assignElement(statement, target, env, evaluate, evaluateStored);
 }

@@ -73,3 +73,7 @@ test("an array literal mixing functions of different types is rejected", () => {
   const result = interpretTuff(`${ADD} fn neg(n : I32) : I32 => 0 - n; let arr = [add, neg]; 0`);
   expect(result.ok).toBe(false);
 });
+
+test("a function-typed struct field may be reassigned another function of the same type", () => {
+  expect(interpretTuff(`${ADD} ${SUB} struct Holder { mut f : (I32, I32) => I32 } let mut h = Holder { f : add }; h.f = sub; let g : (I32, I32) => I32 = h.f; g(3, 4)`)).toEqual({ ok: true, value: -1 });
+});
