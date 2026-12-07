@@ -25,6 +25,14 @@ export interface BooleanLiteralNode extends NodeBase {
   value: boolean;
 }
 
+/** An AST node representing a character literal, such as 'a' or '\n'. */
+export interface CharLiteralNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "charLiteral";
+  /** The Unicode code point of the written character. */
+  value: number;
+}
+
 /** An AST node representing a unary negation operation. */
 export interface UnaryNode extends NodeBase {
   /** The discriminant tag for this node type. */
@@ -413,6 +421,7 @@ export interface ProgramNode extends Sequence {
 export type ExpressionNode =
   | LiteralNode
   | BooleanLiteralNode
+  | CharLiteralNode
   | UnaryNode
   | BinaryNode
   | VariableRefNode

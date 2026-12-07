@@ -1,10 +1,11 @@
 /** A base scalar type name understood by every stage that mentions types. */
 export type BaseTypeName =
-  "Bool" | "Int" | "I8" | "U8" | "I16" | "U16" | "I32" | "U32" | "I64" | "U64";
+  "Bool" | "Char" | "Int" | "I8" | "U8" | "I16" | "U16" | "I32" | "U32" | "I64" | "U64";
 
 /** Every base type name. One shared definition consumed by the grammar and the type system. */
 export const BASE_TYPE_NAMES: readonly BaseTypeName[] = [
   "Bool",
+  "Char",
   "Int",
   "I8",
   "U8",
@@ -17,7 +18,7 @@ export const BASE_TYPE_NAMES: readonly BaseTypeName[] = [
 ];
 
 /** The integer type names a numeric literal suffix may carry. */
-export type IntegerTypeName = Exclude<BaseTypeName, "Bool" | "Int">;
+export type IntegerTypeName = Exclude<BaseTypeName, "Bool" | "Char" | "Int">;
 
 /** The greatest magnitude a Tuff number can hold, since numbers are safe integers. */
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
@@ -45,10 +46,11 @@ export const WIDTH_NAMES: readonly IntegerTypeName[] = Object.keys(
 
 /**
  * Maps each base type name to its internal scalar kind tag: 'Bool' is "bool",
- * 'Int' is "number", and each width is its lowercase name.
+ * 'Char' is "char", 'Int' is "number", and each width is its lowercase name.
  */
 export const SCALAR_FOR_NAME: Record<BaseTypeName, string> = {
   Bool: "bool",
+  Char: "char",
   Int: "number",
   ...Object.fromEntries(WIDTH_NAMES.map((name) => [name, name.toLowerCase()])),
 } as Record<BaseTypeName, string>;

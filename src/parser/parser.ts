@@ -185,6 +185,10 @@ function parsePrimaryCore(state: ParserState): Result<AstNode, Diagnostic> {
     state.pos++;
     return Ok({ kind: "booleanLiteral", value: token.value, span: spanFrom(state, state.pos - 1) });
   }
+  if (token.kind === "char") {
+    state.pos++;
+    return Ok({ kind: "charLiteral", value: token.value, span: spanFrom(state, state.pos - 1) });
+  }
   if (token.kind === "identifier") {
     const first = state.pos;
     state.pos++;

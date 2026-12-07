@@ -82,6 +82,16 @@ const PUNCTUATION_MAP: Record<
   ".": "dot",
 };
 
+/** The escape sequences a character literal recognizes, mapped to their code points. */
+const CHAR_ESCAPES: Record<string, number> = {
+  n: 10,
+  r: 13,
+  t: 9,
+  "\\": 92,
+  "'": 39,
+  "0": 0,
+};
+
 /** A token representing a numeric literal. */
 export interface NumberToken {
   /** The discriminant tag for this token type. */
@@ -280,6 +290,18 @@ export interface BooleanToken {
   end: number;
 }
 
+/** A token representing a character literal, such as 'a' or '\n'. */
+export interface CharToken {
+  /** The discriminant tag for this token type. */
+  kind: "char";
+  /** The Unicode code point of the written character. */
+  value: number;
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing an identifier. */
 export interface IdentifierToken {
   /** The discriminant tag for this token type. */
@@ -425,6 +447,7 @@ export type Token =
   | ArrowToken
   | WildcardToken
   | BooleanToken
+  | CharToken
   | IdentifierToken
   | AssignToken
   | CompoundAssignToken
@@ -461,6 +484,14 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
     if (scanned) {
       tokens.push(scanned.token);
       i = scanned.end;
+      continue;
+    }
+
+    if (ch === "'") {
+      const charLit = scanCharLiteral(source, i);
+      if (!charLit.ok) return charLit;
+      tokens.push(charLit.value.token);
+      i = charLit.value.end;
       continue;
     }
 
@@ -595,6 +626,70 @@ function scanWord(source: string, i: number): string {
   let j = i;
   while (j < source.length && /[A-Za-z0-9_]/.test(source[j]!)) j++;
   return source.slice(i, j);
+}
+
+/**
+ * Scans a character literal starting at the opening quote: exactly one
+ * character or one recognized escape sequence, closed by a matching quote.
+ * @param source - The source text.
+ * @param i - The position of the opening quote.
+ * @returns The scanned token, or a diagnostic for a malformed literal.
+ */
+function scanCharLiteral(source: string, i: number): Result<ScannedToken, Diagnostic> {
+  let p = i + 1;
+  if (source[p] === "'") {
+    return Err(
+      diagnostic(
+        "Empty character literal",
+        "a character literal must contain exactly one character",
+        "place one character, or one escape sequence, between the quotes",
+        { start: i, end: i + 2 },
+      ),
+    );
+  }
+
+  let value: number;
+  if (source[p] === "\\") {
+    const escape = source[p + 1];
+    if (escape === undefined || !Object.hasOwn(CHAR_ESCAPES, escape)) {
+      return Err(
+        diagnostic(
+          `Unknown escape sequence \\${escape ?? ""}`,
+          "only \\n, \\r, \\t, \\\\, \\', and \\0 are recognized escapes",
+          "use one of the supported escapes or write the character itself",
+          { start: p, end: p + 2 },
+        ),
+      );
+    }
+    value = CHAR_ESCAPES[escape]!;
+    p += 2;
+  } else {
+    const codePoint = source.codePointAt(p)!;
+    value = codePoint;
+    p += codePoint > 0xffff ? 2 : 1;
+  }
+
+  if (p >= source.length) {
+    return Err(
+      diagnostic(
+        "Unterminated character literal",
+        "the opening quote was never closed before the end of the source",
+        "add a closing single quote",
+        { start: i, end: source.length },
+      ),
+    );
+  }
+  if (source[p] !== "'") {
+    return Err(
+      diagnostic(
+        "Character literal is longer than one character",
+        "a character literal must contain exactly one character",
+        "write each character as its own literal",
+        { start: i, end: p + 1 },
+      ),
+    );
+  }
+  return Ok({ token: { kind: "char", value, start: i, end: p + 1 }, end: p + 1 });
 }
 
 /**

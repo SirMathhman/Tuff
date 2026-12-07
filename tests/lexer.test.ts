@@ -70,6 +70,45 @@ describe("tokenize", () => {
     ]);
   });
 
+  test("recognizes character literals with escapes and code points", () => {
+    const result = tokenize("'a' '\\n' 'é'");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([
+      { kind: "char", value: 97, start: 0, end: 3 },
+      { kind: "char", value: 10, start: 4, end: 8 },
+      { kind: "char", value: 233, start: 9, end: 12 },
+    ]);
+  });
+
+  test("rejects an empty character literal", () => {
+    const result = tokenize("''");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("Empty character literal");
+  });
+
+  test("rejects an unterminated character literal", () => {
+    const result = tokenize("'a");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("Unterminated character literal");
+  });
+
+  test("rejects a character literal longer than one character", () => {
+    const result = tokenize("'ab'");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("longer than one character");
+  });
+
+  test("rejects an unknown escape sequence in a character literal", () => {
+    const result = tokenize("'\\q'");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("Unknown escape sequence");
+  });
+
   test("records token positions", () => {
     const result = tokenize("12 + 3");
     expect(result.ok).toBe(true);

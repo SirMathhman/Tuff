@@ -34,6 +34,7 @@ import type { CheckContext } from "./core/context.ts";
 import type { CheckedProgram } from "./core/ir.ts";
 import {
   BOOL,
+  CHAR,
   hasInferred,
   NUMBER,
   isNumeric,
@@ -298,13 +299,13 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   const comparable = equality
     ? a.kind !== "unit" &&
       (a.kind === "ref" && b.kind === "ref" ? sameType(a.inner, b.inner) : sameType(a, b))
-    : isNumeric(a) && isNumeric(b) && sameType(a, b);
+    : (isNumeric(a) || a.kind === "char") && (isNumeric(b) || b.kind === "char") && sameType(a, b);
   if (!comparable) {
     return fail(
       `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,
       equality
         ? "both sides must have the same type"
-        : "ordering requires two operands of one numeric type",
+        : "ordering requires two operands of one numeric or character type",
       "change one side so the types are compatible",
       span,
     );
@@ -425,6 +426,8 @@ function checkValueExpression(context: CheckContext, node: ValueExpression): Che
       return checkLiteral(node);
     case "booleanLiteral":
       return Ok({ type: BOOL });
+    case "charLiteral":
+      return Ok({ type: CHAR });
     case "unary":
       return checkNegation(literalCore, context, node);
     case "binary":

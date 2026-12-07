@@ -10,7 +10,7 @@ import type { ArrayShape, TypePointerLevel } from "../../parser/ast.ts";
 export type NarrowKind = Lowercase<IntegerTypeName>;
 
 /** Every scalar kind tag the type system uses. */
-export type ScalarKind = "number" | "bool" | "unit" | "infer" | NarrowKind;
+export type ScalarKind = "number" | "bool" | "char" | "unit" | "infer" | NarrowKind;
 
 /** A type with no reference component. */
 export interface ScalarType {
@@ -62,6 +62,13 @@ export const NUMBER: ScalarType = { kind: "number" };
 
 /** The boolean type. */
 export const BOOL: ScalarType = { kind: "bool" };
+
+/**
+ * The character type: a standalone scalar holding one character's code point.
+ * Every code point fits the U32 range, which is why the runtime stores it as
+ * a plain number; Char does not interoperate with U32 values.
+ */
+export const CHAR: ScalarType = { kind: "char" };
 
 /** The type of constructs with no value. */
 export const UNIT: ScalarType = { kind: "unit" };
@@ -155,6 +162,7 @@ export function typeName(type: Type): string {
   if (type.kind === "struct") return type.name;
   if (type.kind === "unit") return "no value";
   if (type.kind === "infer") return "an inferred type";
+  if (type.kind === "char") return "Char";
   const narrow = NAME_FOR_KIND[type.kind as NarrowKind];
   return narrow ?? type.kind;
 }
