@@ -39,6 +39,7 @@ This document describes the ideal architecture for Tuff — a language interpret
 - Statement-level disambiguation (e.g., dereference assignment vs. dereference expression) must not rely on speculative backtracking over partially parsed subtrees; productions should be structured so the decision is made from token shape alone.
 - If-else branches parse full expressions via `parseExpression`, meaning the if-else "absorbs" trailing binary operators into its last branch. For example, `if (true) 1 else 2 + 3` parses as `if (true) 1 else (2 + 3)`. This is intentional: if-else is a primary-level expression whose branches have the same precedence as any other expression context. To use an if-else result in arithmetic, parenthesize it: `(if (true) 1 else 2) * 3`.
 - The `else` branch is optional. An `if` without `else` evaluates to `0` when the condition is false — the same value an empty block produces. This makes the no-else form a degenerate case of the general if-else rather than a separate production.
+- If-else branches accept any statement (declarations, assignments, compound assignments, dereference assignments), not just expressions or blocks. A bare `let` branch declares its variable in the enclosing scope, unlike `{ let y = 1; }` which scopes it to the block.
 - **Dangling else**: when an `else` is present, it binds to the nearest preceding `if` that lacks one. `if (c1) if (c2) 1 else 2` parses as `if (c1) (if (c2) 1 else 2)`. This rule must be preserved as nesting deepens; tests should cover nested forms.
 
 ## Structure

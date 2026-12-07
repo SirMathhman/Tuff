@@ -112,10 +112,10 @@ export interface IfElseNode {
   kind: "ifElse";
   /** The condition expression. */
   condition: AstNode;
-  /** The expression to evaluate if condition is true. */
-  consequent: AstNode;
-  /** The expression to evaluate if condition is false. Undefined when there is no 'else' branch. */
-  alternate?: AstNode;
+  /** The statement or expression to evaluate if condition is true. */
+  consequent: StatementNode;
+  /** The statement or expression to evaluate if condition is false. Undefined when there is no 'else' branch. */
+  alternate?: StatementNode;
 }
 
 /** An AST node representing a block of statements. */

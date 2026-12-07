@@ -243,8 +243,8 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses an if-else expression: if (condition) consequent else alternate
- * Branches can be expressions or blocks (statements)
+ * Parses an if-else expression: if (condition) consequent [else alternate]
+ * Branches can be any statement (including declarations and assignments), an expression, or a block
  * @param state - The parser state.
  * @returns The parsed if-else node or a diagnostic error.
  */
@@ -277,7 +277,7 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
   }
   state.pos++;
 
-  // Parse consequent - can be expression or block
+  // Parse consequent - can be any statement, expression, or block
   const consequent = parseBranch(state);
   if (!consequent.ok) {
     depthExit(state.budget);
@@ -286,11 +286,11 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
 
   // 'else' is optional: without it, the if-else evaluates to 0 when the condition is false
   const elseToken = peek(state);
-  let alternate: AstNode | undefined;
+  let alternate: StatementNode | undefined;
   if (elseToken && elseToken.kind === "else") {
     state.pos++;
 
-    // Parse alternate - can be expression or block
+    // Parse alternate - can be any statement, expression, or block
     const altResult = parseBranch(state);
     if (!altResult.ok) {
       depthExit(state.budget);
@@ -309,11 +309,12 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a branch in an if-else: either an expression or a block with statements
+ * Parses a branch in an if-else: any statement (declaration, assignment, etc.),
+ * an expression, or a block with statements
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
-function parseBranch(state: ParserState): Result<AstNode, Diagnostic> {
+function parseBranch(state: ParserState): Result<StatementNode, Diagnostic> {
   const token = peek(state);
 
   // If it's a block, parse it as a block statement
@@ -333,8 +334,8 @@ function parseBranch(state: ParserState): Result<AstNode, Diagnostic> {
     return block;
   }
 
-  // Otherwise, parse as expression
-  return parseExpression(state);
+  // Otherwise, parse as a statement (covers declarations, assignments, and expressions)
+  return parseStatement(state);
 }
 
 /**

@@ -193,6 +193,18 @@ describe("executeTuff", () => {
     expect(executeTuff("let mut x = 0; { x = 1; } x")).toEqual({ ok: true, value: 1 });
   });
 
+  test("supports assignment statements as if branches", () => {
+    expect(executeTuff("let mut x = 0; if (true) x = 1; x")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let mut x = 0; if (false) x = 1; x")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("let mut x = 1; if (true) x += 2; x")).toEqual({ ok: true, value: 3 });
+  });
+
+  test("supports let declarations as if branches", () => {
+    // A bare let branch declares in the enclosing scope (no block wrapper)
+    expect(executeTuff("if (true) let y = 5; y")).toEqual({ ok: true, value: 5 });
+    expect(executeTuff("if (false) let y = 5; y").ok).toBe(false);
+  });
+
   test("supports if without else that modifies outer variables", () => {
     expect(executeTuff("let mut x = 0; if (true) { x = 1; } x")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let mut x = 0; if (false) { x = 1; } x")).toEqual({ ok: true, value: 0 });
