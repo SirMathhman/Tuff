@@ -7,6 +7,7 @@ import type {
   BinaryNode,
   LiteralNode,
   StatementNode,
+  TupleAccessNode,
   UnaryNode,
 } from "../../parser/ast.ts";
 import type { CheckContext, Scope } from "../core/context.ts";
@@ -60,6 +61,21 @@ export function peekPlaceType(context: CheckContext, node: AstNode): Type | unde
 }
 
 /**
+ * Resolves the element type of an element access chain like 't.0.1'. The base
+ * is a place for the first access and itself an access for nested ones, since
+ * nested tuples make chains reachable; unresolvable bases yield undefined.
+ * @param context - The checking context.
+ * @param node - The element access whose element type to resolve.
+ * @returns The element type, or undefined when the base cannot be resolved.
+ */
+function tupleElementType(context: CheckContext, node: TupleAccessNode): Type | undefined {
+  const base = node.target;
+  const found =
+    base.kind === "tupleAccess" ? tupleElementType(context, base) : peekPlaceType(context, base);
+  return found?.kind === "tuple" ? found.elements[node.index] : undefined;
+}
+
+/**
  * Finds the narrow integer type an expression subtree explicitly demands:
  * suffixed literals declare it directly, and reads of narrow-typed places
  * carry it along.
@@ -81,10 +97,8 @@ export function numericDemand(context: CheckContext, node: AstNode): Type | unde
       return found?.kind === "array" && isNarrowInteger(found.element) ? found.element : undefined;
     }
     case "tupleAccess": {
-      const found = peekPlaceType(context, node.target);
-      if (found?.kind !== "tuple") return undefined;
-      const element = found.elements[node.index]!;
-      return isNarrowInteger(element) ? element : undefined;
+      const element = tupleElementType(context, node);
+      return element !== undefined && isNarrowInteger(element) ? element : undefined;
     }
     case "fieldAccess": {
       const found = peekPlaceType(context, node.target);
