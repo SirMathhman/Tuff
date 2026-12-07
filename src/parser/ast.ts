@@ -59,14 +59,76 @@ export interface ArrayShape {
   length: number;
 }
 
-/** An explicit declaration annotation written after ':': pointer levels then a base name, or an array shape. */
+/** An explicit declaration annotation written after ':': pointer levels then a base or struct name, or an array shape. */
 export interface DeclarationAnnotation {
   /** The pointer levels written before the base name, outermost first. Empty for arrays. */
   pointers: TypePointerLevel[];
-  /** The base type name; for an array annotation, the element type name. */
-  name: BaseTypeName;
+  /** The base type name or a declared struct name; for an array annotation, the element type name. */
+  name: string;
   /** The array length when the annotation is written '[name; length]', undefined otherwise. */
   array?: ArrayShape;
+}
+
+/** One field of a struct declaration: a name, optional mutability, and a demanded type. */
+export interface StructFieldNode extends NodeBase {
+  /** The discriminant tag for this field shape. */
+  kind: "structField";
+  /** The field name. */
+  name: string;
+  /** Whether writes to this field require 'mut' on both the definition and the variable. */
+  mutable: boolean;
+  /** The field's declared type written after ':'. */
+  annotation: DeclarationAnnotation;
+}
+
+/** An AST node declaring a named struct with its fields. */
+export interface StructDeclNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "structDecl";
+  /** The struct's name, usable as an annotation and literal prefix. */
+  name: string;
+  /** The declared fields, in written order. */
+  fields: StructFieldNode[];
+}
+
+/** One 'name: value' entry written inside a struct literal. */
+export interface StructLiteralEntry extends NodeBase {
+  /** The discriminant tag for this entry shape. */
+  kind: "structLiteralEntry";
+  /** The field name the entry assigns. */
+  name: string;
+  /** The value assigned to the field. */
+  value: AstNode;
+}
+
+/** An AST node constructing one struct value: 'Name { field: value, ... }'. */
+export interface StructLiteralNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "structLiteral";
+  /** The struct name being constructed. */
+  name: string;
+  /** The written entries, in written order. */
+  entries: StructLiteralEntry[];
+}
+
+/** An AST node reading one field of a struct value. */
+export interface FieldAccessNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "fieldAccess";
+  /** The expression naming the struct to read from. */
+  target: AstNode;
+  /** The field name to read. */
+  field: string;
+}
+
+/** An AST node writing one field of a struct value (pt.x = value). */
+export interface FieldAssignNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "fieldAssign";
+  /** The field place to write. */
+  target: FieldAccessNode;
+  /** The value to store. */
+  value: AstNode;
 }
 
 /** An AST node representing a variable declaration. */
@@ -93,12 +155,12 @@ export interface AssignNode extends NodeBase {
   value: AstNode;
 }
 
-/** An AST node representing compound assignment (x += value, *p += value, xs[i] += value, etc.). */
+/** An AST node representing compound assignment (x += value, *p += value, xs[i] += value, pt.x += value, etc.). */
 export interface CompoundAssignNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "compoundAssign";
   /** The place to update. */
-  target: VariableRefNode | DerefNode | IndexNode;
+  target: VariableRefNode | DerefNode | IndexNode | FieldAccessNode;
   /** The compound assignment operator. */
   operator: ArithmeticOperator;
   /** The value to combine and assign. */
@@ -316,6 +378,8 @@ export type ExpressionNode =
   | DerefNode
   | IndexNode
   | ArrayLiteralNode
+  | StructLiteralNode
+  | FieldAccessNode
   | IfNode
   | MatchNode
   | IsTypeNode
@@ -325,10 +389,12 @@ export type ExpressionNode =
 export type StatementNode =
   | VariableDeclNode
   | FunctionDeclNode
+  | StructDeclNode
   | AssignNode
   | CompoundAssignNode
   | DerefAssignNode
   | IndexAssignNode
+  | FieldAssignNode
   | ExpressionNode
   | BlockNode
   | WhileNode;

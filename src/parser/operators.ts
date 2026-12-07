@@ -2,6 +2,7 @@ import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit } from "../depth.ts";
 import type { AstNode } from "./ast.ts";
+import { isBaseTypeName } from "../type-names.ts";
 import type { OperatorToken } from "./lexer.ts";
 import {
   consumeOperator,
@@ -112,6 +113,16 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
   state.pos++;
   const typeName = parseTypeName(state);
   if (!typeName.ok) return typeName;
+  if (!isBaseTypeName(typeName.value.name)) {
+    return Err(
+      errorAtCurrent(
+        state,
+        `'${typeName.value.name}' is not a type 'is' can test`,
+        "'is' tests base scalar names, pointer levels, and array shapes only — struct values have no static type to test against here",
+        "test against 'Bool', 'Int', a width like 'U8', '*' / '*mut', or an array shape '[name; length]'",
+      ),
+    );
+  }
   return Ok({
     kind: "isType",
     operand: operand.value,

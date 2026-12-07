@@ -16,8 +16,8 @@ import {
 export interface ParsedTypeName {
   /** The pointer levels written before the base name, outermost first. Empty for arrays. */
   pointers: TypePointerLevel[];
-  /** The base type name; for an array annotation, the element type name. */
-  name: BaseTypeName;
+  /** The base type name or a declared struct name; for an array annotation, the element type name. */
+  name: string;
   /** The declared length when the name is an array shape '[name; length]'. */
   array?: ArrayShape;
 }
@@ -27,11 +27,17 @@ export interface ParsedTypeName {
  * '*' / '*mut' pointer levels, then a base name from the shared table. Each
  * pointer level holds one unit of the shared nesting budget for as long as the
  * chain is open, so an unbounded run of '*' is rejected instead of overflowing
- * the stack in later stages.
+ * the stack in later stages. When allowStructNames is set, a bare name may also
+ * be a struct declared anywhere in the program; pointer levels and array
+ * elements still require a base name.
  * @param state - The parser state.
- * @returns The pointer levels and base name, or a diagnostic error.
+ * @param allowStructNames - Whether a bare name may be a declared struct name.
+ * @returns The pointer levels and type name, or a diagnostic error.
  */
-export function parseTypeName(state: ParserState): Result<ParsedTypeName, Diagnostic> {
+export function parseTypeName(
+  state: ParserState,
+  allowStructNames = false,
+): Result<ParsedTypeName, Diagnostic> {
   // An array annotation stands alone: it parses as one flat shape, never
   // wrapped in pointer levels and never nested inside another array.
   if (peek(state)?.kind === "leftBracket") return parseArrayName(state);
@@ -67,13 +73,17 @@ export function parseTypeName(state: ParserState): Result<ParsedTypeName, Diagno
     );
   }
   const token = peek(state);
-  if (!token || token.kind !== "identifier" || !isTypeName(token.name)) {
+  const known =
+    token?.kind === "identifier" &&
+    (isTypeName(token.name) ||
+      (allowStructNames && pointers.length === 0 && state.structNames.has(token.name)));
+  if (!token || token.kind !== "identifier" || !known) {
     releaseBudget();
     return Err(
       codedDiagnostic(
         "syntax.typeNameExpected",
         "Expected a type name after 'is' or ':'",
-        "only 'Bool', 'Int', suffixed integer widths like 'U8', and '*' / '*mut' pointer types are known",
+        "only 'Bool', 'Int', suffixed integer widths like 'U8', '*' / '*mut' pointer types, and struct names declared in the program are known",
         "write 'Bool', 'Int', 'U8', '*Int', or '*mut Int'",
         currentSpan(state),
       ),
@@ -81,7 +91,7 @@ export function parseTypeName(state: ParserState): Result<ParsedTypeName, Diagno
   }
   state.pos++;
   releaseBudget();
-  return Ok({ pointers, name: token.name as BaseTypeName });
+  return Ok({ pointers, name: token.name });
 }
 
 /**

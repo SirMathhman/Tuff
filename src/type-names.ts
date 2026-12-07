@@ -54,6 +54,15 @@ export const SCALAR_FOR_NAME: Record<BaseTypeName, string> = {
 } as Record<BaseTypeName, string>;
 
 /**
+ * Tests whether a word names one of the base scalar types.
+ * @param word - The scanned word.
+ * @returns True when the word names a base type.
+ */
+export function isBaseTypeName(word: string): word is BaseTypeName {
+  return BASE_TYPE_NAMES.includes(word as BaseTypeName);
+}
+
+/**
  * Tests whether a word names one of the suffixed integer types.
  * @param word - The scanned word.
  * @returns True when the word is an integer type name.

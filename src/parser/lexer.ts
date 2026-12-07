@@ -40,7 +40,7 @@ const TWO_CHAR_PUNCTUATION: Record<string, "arrow"> = {
 /** Mapping from keyword words to their token kinds. */
 const KEYWORD_MAP: Record<
   string,
-  "let" | "mut" | "if" | "else" | "while" | "match" | "case" | "is" | "fn"
+  "let" | "mut" | "if" | "else" | "while" | "match" | "case" | "is" | "fn" | "struct"
 > = {
   let: "let",
   mut: "mut",
@@ -51,12 +51,13 @@ const KEYWORD_MAP: Record<
   case: "case",
   is: "is",
   fn: "fn",
+  struct: "struct",
 };
 
 /** Characters that map directly to single-character token kinds. */
 const PUNCTUATION_MAP: Record<
   string,
-  "assign" | "semicolon" | "ampersand" | "colon" | "comma" | "leftBracket" | "rightBracket"
+  "assign" | "semicolon" | "ampersand" | "colon" | "comma" | "leftBracket" | "rightBracket" | "dot"
 > = {
   "=": "assign",
   ";": "semicolon",
@@ -65,6 +66,7 @@ const PUNCTUATION_MAP: Record<
   ",": "comma",
   "[": "leftBracket",
   "]": "rightBracket",
+  ".": "dot",
 };
 
 /** A token representing a numeric literal. */
@@ -349,6 +351,26 @@ export interface RightBracketToken {
   end: number;
 }
 
+/** A token representing the 'struct' keyword. */
+export interface StructKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "struct";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the '.' field separator. */
+export interface DotToken {
+  /** The discriminant tag for this token type. */
+  kind: "dot";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token produced by the lexer. */
 export type Token =
   | NumberToken
@@ -376,6 +398,8 @@ export type Token =
   | ColonToken
   | CommaToken
   | FnKeywordToken
+  | StructKeywordToken
+  | DotToken
   | LeftBracketToken
   | RightBracketToken;
 

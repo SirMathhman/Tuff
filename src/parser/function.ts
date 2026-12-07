@@ -40,7 +40,9 @@ function parseParameters(state: ParserState): Result<FunctionParameter[], Diagno
       );
     }
     state.pos++;
-    const annotation = parseTypeName(state);
+    // A struct name parses here so the checker can reject it with a real
+    // diagnostic instead of a misleading base-types-only syntax error.
+    const annotation = parseTypeName(state, true);
     if (!annotation.ok) return annotation;
     params.push({ kind: "parameter", name: token.name, annotation: annotation.value });
     const next = peek(state);
@@ -137,7 +139,9 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
   let ret: DeclarationAnnotation | undefined;
   if (peek(state)?.kind === "colon") {
     state.pos++;
-    const annotation = parseTypeName(state);
+    // Struct names parse like in parameters; the checker rejects them with a
+    // real diagnostic naming the call boundary.
+    const annotation = parseTypeName(state, true);
     if (!annotation.ok) return annotation;
     ret = annotation.value;
   }

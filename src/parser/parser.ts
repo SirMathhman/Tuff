@@ -26,7 +26,8 @@ import {
 import { parseMatch } from "./match.ts";
 import { parseCallArguments, parseFunction } from "./function.ts";
 import { parseExpressionOrAssignment } from "./assignment.ts";
-import { parseArrayLiteral, parseIndexTail } from "./arrays.ts";
+import { parseArrayLiteral } from "./arrays.ts";
+import { parseMemberTail, parseStructDecl, parseStructLiteral } from "./structs.ts";
 import { parseComparison } from "./operators.ts";
 
 /**
@@ -75,13 +76,19 @@ function parseSequence(state: ParserState, inBlock: boolean): Result<ParsedSeque
       state.pos++;
       hasTail = false;
     } else if (atEnd()) {
-      if (inBlock && (kind === "variableDecl" || kind === "functionDecl")) {
+      if (
+        inBlock &&
+        (kind === "variableDecl" || kind === "functionDecl" || kind === "structDecl")
+      ) {
         return Err(
           errorAtCurrent(state, "Block ends with a declaration", "'let' needs ';'", "add ';'"),
         );
       }
       hasTail = true;
-    } else if (braced && (kind === "block" || kind === "if" || kind === "while")) {
+    } else if (
+      braced &&
+      (kind === "block" || kind === "if" || kind === "while" || kind === "structDecl")
+    ) {
       hasTail = false;
     } else {
       return Err(unexpectedTokenError(state));
@@ -115,16 +122,41 @@ function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a primary expression followed by any postfix index chains:
- * number | boolean | identifier | array literal | if-else | match | "(" expression ")" | "{" block "}",
- * then zero or more '[' index ']' suffixes binding tightest.
+ * Parses a primary expression followed by any postfix member chains:
+ * number | boolean | identifier | array literal | struct literal | if-else | match | "(" expression ")" | "{" block "}",
+ * then zero or more '[' index ']' and '.' field suffixes binding tightest.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
 export function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   const base = parsePrimaryCore(state);
   if (!base.ok) return base;
-  return parseIndexTail(state, base.value);
+  return parseMemberTail(state, base.value);
+}
+
+/**
+ * Parses the primary expression an identifier begins once the identifier
+ * itself has been consumed: a struct literal, a call, or a variable reference.
+ * @param state - The parser state.
+ * @param name - The consumed identifier's name.
+ * @param first - The index of the identifier token, for spans.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseIdentifierPrimary(
+  state: ParserState,
+  name: string,
+  first: number,
+): Result<AstNode, Diagnostic> {
+  // A '{' after an identifier opens a struct literal, not a block.
+  if (peek(state)?.kind === "leftBrace") {
+    return parseStructLiteral(state, name, first);
+  }
+  if (peek(state)?.kind !== "leftParen") {
+    return Ok({ kind: "variableRef", name, span: spanFrom(state, state.pos - 1) });
+  }
+  const args = parseCallArguments(state);
+  if (!args.ok) return args;
+  return Ok({ kind: "call", callee: name, args: args.value, span: spanFrom(state, first) });
 }
 
 /**
@@ -155,12 +187,7 @@ function parsePrimaryCore(state: ParserState): Result<AstNode, Diagnostic> {
   if (token.kind === "identifier") {
     const first = state.pos;
     state.pos++;
-    if (peek(state)?.kind !== "leftParen") {
-      return Ok({ kind: "variableRef", name: token.name, span: spanFrom(state, state.pos - 1) });
-    }
-    const args = parseCallArguments(state);
-    if (!args.ok) return args;
-    return Ok({ kind: "call", callee: token.name, args: args.value, span: spanFrom(state, first) });
+    return parseIdentifierPrimary(state, token.name, first);
   }
   if (token.kind === "leftBracket") return parseArrayLiteral(state);
   if (token.kind === "if") {
@@ -357,10 +384,12 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
 function isExpressionNode(node: StatementNode): boolean {
   switch (node.kind) {
     case "variableDecl":
+    case "structDecl":
     case "assign":
     case "compoundAssign":
     case "derefAssign":
     case "indexAssign":
+    case "fieldAssign":
       return false;
     default:
       return true;
@@ -389,6 +418,16 @@ function parseBranch(state: ParserState): Result<StatementNode, Diagnostic> {
         state,
         "Declaration used as a branch body",
         "an 'fn' outside braces would leak its signature into one branch only",
+        "wrap the declaration in '{ ... }'",
+      ),
+    );
+  }
+  if (peek(state)?.kind === "struct") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Declaration used as a branch body",
+        "a 'struct' outside braces would leak its fields into one branch only",
         "wrap the declaration in '{ ... }'",
       ),
     );
@@ -433,6 +472,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   if (token.kind === "leftBrace") return parseBlock(state);
   if (token.kind === "let") return parseDeclaration(state);
   if (token.kind === "fn") return parseFunction(state);
+  if (token.kind === "struct") return parseStructDecl(state);
   return parseExpressionOrAssignment(state, parseExpression);
 }
 
@@ -468,7 +508,7 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
   let annotation: DeclarationAnnotation | undefined;
   if (peek(state)?.kind === "colon") {
     state.pos++;
-    const parsed = parseTypeName(state);
+    const parsed = parseTypeName(state, true);
     if (!parsed.ok) return parsed;
     annotation = parsed.value;
   }

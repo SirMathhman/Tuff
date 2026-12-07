@@ -20,6 +20,25 @@ export interface ParserState {
   budget: DepthBudget;
   /** Recursive entry points provided by the core parser. */
   dispatch: ParseDispatch;
+  /** Every struct name declared anywhere in the program, so annotations can accept them. */
+  structNames: Set<string>;
+}
+
+/**
+ * Collects every name following a 'struct' keyword, so type annotations may
+ * name a struct regardless of where its declaration sits in the source.
+ * @param tokens - The full token stream of the program.
+ * @returns The set of declared struct names.
+ */
+function collectStructNames(tokens: Token[]): Set<string> {
+  const names = new Set<string>();
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    const next = tokens[i + 1]!;
+    if (tokens[i]!.kind === "struct" && next.kind === "identifier") {
+      names.add(next.name);
+    }
+  }
+  return names;
 }
 
 /**
@@ -34,7 +53,7 @@ export function createParserState(
   budget: DepthBudget,
   dispatch: ParseDispatch,
 ): ParserState {
-  return { pos: 0, tokens, budget, dispatch };
+  return { pos: 0, tokens, budget, dispatch, structNames: collectStructNames(tokens) };
 }
 
 /**
