@@ -9,6 +9,9 @@ import type {
   DerefAssignNode,
   DerefNode,
   IfNode,
+  MatchArmNode,
+  MatchNode,
+  PatternNode,
   ProgramNode,
   RefNode,
   Sequence,
@@ -315,6 +318,95 @@ function checkIf(context: CheckContext, node: IfNode): Checked {
 }
 
 /**
+ * The static type a pattern matches against, or null for the wildcard.
+ * @param pattern - The pattern.
+ * @returns 'number', 'bool', or null when the pattern is '_'.
+ */
+function patternType(pattern: PatternNode): "number" | "bool" | null {
+  if (pattern.kind === "wildcardPattern") return null;
+  return typeof pattern.value === "boolean" ? "bool" : "number";
+}
+
+/**
+ * Checks that a pattern's literal type agrees with the scrutinee type.
+ * @param arm - The arm whose pattern is checked.
+ * @param scrutinee - The scrutinee's type.
+ * @returns A diagnostic when the pattern cannot match the scrutinee.
+ */
+function checkPatternType(arm: MatchArmNode, scrutinee: Type): Result<void, Diagnostic> {
+  const expected = patternType(arm.pattern);
+  if (expected === null) return Ok(undefined);
+  if (scrutinee.kind === "ref") {
+    return fail(
+      "Match pattern does not apply to a reference",
+      `the scrutinee has type ${typeName(scrutinee)}, but patterns match numbers and booleans`,
+      "match on a number or boolean expression",
+      arm.span,
+    );
+  }
+  if (scrutinee.kind !== expected) {
+    return fail(
+      `Match pattern has type ${expected}`,
+      `the scrutinee has type ${typeName(scrutinee)}`,
+      `use a ${typeName({ kind: expected })} pattern or '_'`,
+      arm.span,
+    );
+  }
+  return Ok(undefined);
+}
+
+/**
+ * Checks whether a set of patterns covers every value of the scrutinee type.
+ * Only a '_' wildcard makes a match exhaustive; literal patterns never do.
+ * @param arms - The match arms.
+ * @returns True when some arm is the wildcard.
+ */
+function isExhaustive(arms: MatchArmNode[]): boolean {
+  return arms.some((arm) => arm.pattern.kind === "wildcardPattern");
+}
+
+/**
+ * Checks a match expression: the scrutinee, each arm's pattern and body, the
+ * shared result type, and exhaustiveness.
+ * @param context - The checking context.
+ * @param node - The match node.
+ * @returns The value or a diagnostic.
+ */
+function checkMatch(context: CheckContext, node: MatchNode): Checked {
+  const scrutinee = checkNode(context, node.scrutinee);
+  if (!scrutinee.ok) return scrutinee;
+  const scrutineeType = scrutinee.value.type;
+
+  let resultType: Type | undefined;
+  for (const arm of node.arms) {
+    const patternCheck = checkPatternType(arm, scrutineeType);
+    if (!patternCheck.ok) return patternCheck;
+    const body = checkNode(context, arm.body);
+    if (!body.ok) return body;
+    if (resultType === undefined) {
+      resultType = body.value.type;
+    } else if (!sameType(resultType, body.value.type)) {
+      return fail(
+        `Match arms have types ${typeName(resultType)} and ${typeName(body.value.type)}`,
+        "every arm of a match must produce the same type",
+        "make each arm end in a value of one type",
+        arm.span,
+      );
+    }
+  }
+
+  if (!isExhaustive(node.arms)) {
+    return fail(
+      "Match is not exhaustive",
+      "no arm is guaranteed to match, so add a '_' wildcard arm",
+      "add 'case _ => ...;' as the final arm",
+      node.span,
+    );
+  }
+  return Ok({ type: resultType! });
+}
+
+/**
  * Checks a while loop.
  * @param context - The checking context.
  * @param node - The while node.
@@ -541,6 +633,8 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkRef(context, node);
     case "if":
       return checkIf(context, node);
+    case "match":
+      return checkMatch(context, node);
     case "while":
       return checkWhile(context, node);
     case "block":

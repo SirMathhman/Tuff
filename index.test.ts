@@ -350,6 +350,48 @@ describe("executeTuff block scoping and loops", () => {
   });
 });
 
+describe("executeTuff match expressions", () => {
+  test("selects the first matching arm", () => {
+    expect(executeTuff("let x = match (true) { case true => 1; case _ => 2; }; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("match (false) { case true => 1; case _ => 2; }")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("matches number literals in order", () => {
+    expect(executeTuff("match (2) { case 1 => 10; case 2 => 20; case _ => 0; }")).toEqual({
+      ok: true,
+      value: 20,
+    });
+    expect(executeTuff("match (9) { case 1 => 10; case 2 => 20; case _ => 0; }")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("requires an exhaustive match", () => {
+    const result = executeTuff("match (true) { case true => 1; }");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toContain("not exhaustive");
+  });
+
+  test("rejects patterns that disagree with the scrutinee type", () => {
+    expect(executeTuff("match (1) { case true => 1; case _ => 2; }").ok).toBe(false);
+  });
+
+  test("requires every arm to have the same type", () => {
+    expect(executeTuff("match (1) { case 1 => true; case _ => 2; }").ok).toBe(false);
+  });
+
+  test("requires at least one arm", () => {
+    expect(executeTuff("match (1) { }").ok).toBe(false);
+  });
+});
+
 describe("executeTuff else-if and compound dereference", () => {
   test("allows 'else if' without a final 'else'", () => {
     const source = "let mut x = 0; if (false) { x = 1; } else if (true) { x = 2; } x";

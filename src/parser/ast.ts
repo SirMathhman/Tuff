@@ -145,6 +145,43 @@ export interface WhileNode extends NodeBase {
   body: StatementNode;
 }
 
+/** A pattern in a match arm that matches a literal value. */
+export interface LiteralPatternNode {
+  /** The discriminant tag for this pattern type. */
+  kind: "literalPattern";
+  /** The literal value the pattern matches. */
+  value: number | boolean;
+}
+
+/** A pattern in a match arm that matches any value. */
+export interface WildcardPatternNode {
+  /** The discriminant tag for this pattern type. */
+  kind: "wildcardPattern";
+}
+
+/** A pattern in a match arm: a literal value or the '_' wildcard. */
+export type PatternNode = LiteralPatternNode | WildcardPatternNode;
+
+/** An AST node representing one arm of a match expression. */
+export interface MatchArmNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "matchArm";
+  /** The pattern the scrutinee is tested against. */
+  pattern: PatternNode;
+  /** The value produced when the pattern matches. */
+  body: AstNode;
+}
+
+/** An AST node representing a match expression. */
+export interface MatchNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "match";
+  /** The expression whose value is matched against the arms. */
+  scrutinee: AstNode;
+  /** The arms tried in order until one matches. */
+  arms: MatchArmNode[];
+}
+
 /** A statement sequence that may end in a value. */
 export interface Sequence extends NodeBase {
   /** The statements in order, including the tail expression if there is one. */
@@ -174,7 +211,8 @@ export type ExpressionNode =
   | VariableRefNode
   | RefNode
   | DerefNode
-  | IfNode;
+  | IfNode
+  | MatchNode;
 
 /** A statement in the AST. */
 export type StatementNode =

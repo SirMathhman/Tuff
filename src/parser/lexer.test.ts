@@ -16,6 +16,22 @@ describe("tokenize", () => {
     expect(result.value.map((t) => t.kind)).toContain("while");
   });
 
+  test("recognizes match and case keywords", () => {
+    const result = tokenize("match (x) { case 1 => 2; }");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const kinds = result.value.map((t) => t.kind);
+    expect(kinds).toContain("match");
+    expect(kinds).toContain("case");
+  });
+
+  test("tokenizes the arrow and wildcard", () => {
+    const result = tokenize("case _ => 1");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toEqual(["case", "wildcard", "arrow", "number"]);
+  });
+
   test("recognizes boolean literals", () => {
     const result = tokenize("true false");
     expect(result.ok).toBe(true);

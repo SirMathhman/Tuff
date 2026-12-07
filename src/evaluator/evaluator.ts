@@ -4,6 +4,8 @@ import type {
   ArithmeticOperator,
   AstNode,
   BinaryNode,
+  MatchNode,
+  PatternNode,
   ProgramNode,
   Sequence,
   StatementNode,
@@ -97,6 +99,45 @@ function evalBinary(node: BinaryNode, options: ExecuteOptions, env: Environment)
     default:
       return arithmetic(node.operator, a as number, b as number, node.span);
   }
+}
+
+/**
+ * Tests whether a pattern matches a scrutinee value. The checker guarantees
+ * the pattern's type agrees with the scrutinee, so only equality is needed.
+ * @param pattern - The arm pattern.
+ * @param value - The scrutinee value.
+ * @returns True when the pattern matches.
+ */
+function patternMatches(pattern: PatternNode, value: Value): boolean {
+  if (pattern.kind === "wildcardPattern") return true;
+  return pattern.value === value;
+}
+
+/**
+ * Evaluates a match expression: the first arm whose pattern matches wins.
+ * Exhaustiveness is checked statically, so a match always finds an arm.
+ * @param node - The match node.
+ * @param options - Host limits.
+ * @param env - Variable bindings.
+ * @returns The matched arm's value, or a runtime diagnostic.
+ */
+function evalMatch(node: MatchNode, options: ExecuteOptions, env: Environment): Evaluated {
+  const scrutinee = evaluate(node.scrutinee, options, env);
+  if (!scrutinee.ok) return scrutinee;
+  for (const arm of node.arms) {
+    if (patternMatches(arm.pattern, scrutinee.value)) {
+      return evaluate(arm.body, options, env);
+    }
+  }
+  // Unreachable: the checker requires an exhaustive match.
+  return Err(
+    diagnostic(
+      "No match arm applied",
+      "the checker should have required an exhaustive match",
+      "report this as an internal fault",
+      node.span,
+    ),
+  );
 }
 
 /**
@@ -215,6 +256,8 @@ function evaluate(node: StatementNode, options: ExecuteOptions, env: Environment
         const result = branch ? evaluate(branch, options, env) : Ok(undefined);
         return result.ok && !node.alternate ? Ok(undefined) : result;
       });
+    case "match":
+      return evalMatch(node, options, env);
     case "while":
       return evalWhile(node, options, env);
     case "block":

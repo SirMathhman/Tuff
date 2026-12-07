@@ -31,13 +31,20 @@ const TWO_CHAR_OPERATORS: Record<string, OperatorToken> = {
   ">=": ">=",
 };
 
+/** Mapping from two-character punctuation sequences to their token kinds. */
+const TWO_CHAR_PUNCTUATION: Record<string, "arrow"> = {
+  "=>": "arrow",
+};
+
 /** Mapping from keyword words to their token kinds. */
-const KEYWORD_MAP: Record<string, "let" | "mut" | "if" | "else" | "while"> = {
+const KEYWORD_MAP: Record<string, "let" | "mut" | "if" | "else" | "while" | "match" | "case"> = {
   let: "let",
   mut: "mut",
   if: "if",
   else: "else",
   while: "while",
+  match: "match",
+  case: "case",
 };
 
 /** Characters that map directly to single-character token kinds. */
@@ -161,6 +168,46 @@ export interface WhileKeywordToken {
   end: number;
 }
 
+/** A token representing the 'match' keyword. */
+export interface MatchKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "match";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the 'case' keyword. */
+export interface CaseKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "case";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the '=>' arm separator. */
+export interface ArrowToken {
+  /** The discriminant tag for this token type. */
+  kind: "arrow";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the '_' wildcard pattern. */
+export interface WildcardToken {
+  /** The discriminant tag for this token type. */
+  kind: "wildcard";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing a boolean literal. */
 export interface BooleanToken {
   /** The discriminant tag for this token type. */
@@ -240,6 +287,10 @@ export type Token =
   | IfKeywordToken
   | ElseKeywordToken
   | WhileKeywordToken
+  | MatchKeywordToken
+  | CaseKeywordToken
+  | ArrowToken
+  | WildcardToken
   | BooleanToken
   | IdentifierToken
   | AssignToken
@@ -262,14 +313,24 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       continue;
     }
 
-    const scanned = scanOperator(source, i) ?? scanDelimiter(source, i) ?? scanPunctuation(ch, i);
+    const scanned =
+      scanOperator(source, i) ??
+      scanTwoCharPunctuation(source, i) ??
+      scanDelimiter(source, i) ??
+      scanPunctuation(ch, i);
     if (scanned) {
       tokens.push(scanned.token);
       i = scanned.end;
       continue;
     }
 
-    if (/[A-Za-z_]/.test(ch)) {
+    if (ch === "_") {
+      tokens.push({ kind: "wildcard", start: i, end: i + 1 });
+      i++;
+      continue;
+    }
+
+    if (/[A-Za-z]/.test(ch)) {
       const word = scanWord(source, i);
       tokens.push(wordToToken(word, i));
       i += word.length;
@@ -338,6 +399,20 @@ function scanOperator(source: string, i: number): ScannedToken | undefined {
       token: { kind: "operator", operator: SINGLE_CHAR_OPERATORS[ch]!, start: i, end: i + 1 },
       end: i + 1,
     };
+  }
+  return undefined;
+}
+
+/**
+ * Scans a two-character punctuation sequence (=>) via the data-driven map.
+ * @param source - The source text.
+ * @param i - The current position.
+ * @returns The scanned token or undefined if no punctuation matches.
+ */
+function scanTwoCharPunctuation(source: string, i: number): ScannedToken | undefined {
+  const seq = source.slice(i, i + 2);
+  if (seq in TWO_CHAR_PUNCTUATION) {
+    return { token: { kind: TWO_CHAR_PUNCTUATION[seq]!, start: i, end: i + 2 }, end: i + 2 };
   }
   return undefined;
 }
