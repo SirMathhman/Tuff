@@ -150,7 +150,7 @@ function evaluateInternal(
       if (!depthEnter(budget)) {
         return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
       }
-      const operand = evaluateInternal(node.operand, budget);
+      const operand = evaluateInternal(node.operand, budget, env);
       depthExit(budget);
       if (!operand.ok) return operand;
       if (typeof operand.value !== "number") {

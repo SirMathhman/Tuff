@@ -9,11 +9,15 @@ This document describes the ideal architecture for Tuff — a language interpret
 - **Token**: The lexical unit produced by the lexer (number literal, operator, delimiter). Tokens carry their source position.
 - **AST node**: The syntactic structure produced by the parser. Nodes are plain data; they never contain evaluation logic.
 - **Value**: The runtime representation of a Tuff value (currently integers; future types may include floats, strings, booleans, etc.).
+- **InternalValue**: The evaluator's internal type union (`number | Reference`). References are indirection cells that point to a variable slot in a specific environment. They are created by `&name` and resolved by `*expr`.
+- **Reference**: A pointer-like structure `{ env: Environment, name: string }` that identifies a variable slot by its containing environment and name. References enable aliasing: multiple references can point to the same slot, and mutation through one is visible through another.
 - **Environment**: The runtime mapping from variable names to values. Environments form a chain (parent pointers) to model lexical scoping. Block evaluation creates a child environment; lookups walk the chain until a binding is found or the root is reached.
-- **Statement**: A unit of execution inside a block or program — either a variable declaration (`let x = expr`) or a bare expression whose value becomes the enclosing scope's result.
+- **Statement**: A unit of execution inside a block or program — either a variable declaration (`let [mut] x = expr`), an assignment (`x = expr`), or a bare expression whose value becomes the enclosing scope's result.
 - **Program**: The top-level sequence of statements produced by parsing. A program is evaluated in a root environment; its result is the value of its last statement.
 - **Diagnostic**: A structured error that answers four questions: what went wrong, where it happened (source span), why it is an error, and how to fix it.
 - **Grouping delimiter**: A matched pair of tokens — `(`…`)` or `{`…`}` — that wraps an expression and overrides precedence. Braces now carry semantic weight (blocks with statements); parentheses remain pure grouping.
+- **Reference operator (`&`)**: A prefix unary operator that takes the address of a named variable, producing a `Reference` value. Only valid on identifiers (not arbitrary expressions).
+- **Dereference operator (`*`)**: A prefix unary operator that resolves a `Reference` to its underlying value. Errors if applied to a non-reference.
 
 ### Invariants
 
@@ -25,6 +29,8 @@ This document describes the ideal architecture for Tuff — a language interpret
 - Variable bindings are lexically scoped: a block creates a child environment, and bindings made inside a block are invisible outside it. Top-level programs create a root environment whose bindings persist for the duration of program execution.
 - No function pair may be mutually recursive across module boundaries; if two stages need each other, pass the dependency as a parameter.
 - The evaluator must not contain mutual recursion between expression evaluation and statement dispatch; this constraint enables future file splitting.
+- References are resolved lazily: `&x` captures a pointer to the variable slot, not a snapshot of the value. Mutation through one reference is visible through all references to the same slot.
+- The `*` token is context-sensitive: prefix position means dereference, infix position means multiplication. The parser must distinguish these structurally (via precedence levels), not by inspecting adjacent tokens.
 
 ## Structure
 
@@ -55,14 +61,14 @@ src/
 ### Module responsibilities
 
 - **Lexer**: Converts source text into a stream of tokens, recording each token's start/end position. Pure function, no side effects. Token recognition should be table-driven (a character → token-kind map) rather than a growing if/else chain, so adding delimiters or operators does not require editing control flow.
-- **Parser**: Builds an AST from tokens. Produces parse diagnostics for syntax errors. Recursive-descent levels (expression, term, unary, primary) stay inside this module. The top-level `parse` function produces a `ProgramNode` containing a sequence of statements separated by semicolons.
-- **Evaluator**: Walks the AST and computes values. Manages an `Environment` chain for variable bindings. Produces runtime diagnostics for semantic errors (e.g., division by zero, undefined variable). Program evaluation creates a root environment; block evaluation creates a child environment so that bindings are scoped to the block. The evaluator must avoid mutual recursion between `evaluate` and statement dispatch to enable future file splitting.
+- **Parser**: Builds an AST from tokens. Produces parse diagnostics for syntax errors. Recursive-descent levels (expression, term, unary, primary) stay inside this module. The top-level `parse` function produces a `ProgramNode` containing a sequence of statements separated by semicolons. Prefix operators (`-`, `&`, `*`) are handled in the unary level; binary operators are handled at their respective precedence levels. The `*` disambiguation (prefix dereference vs. infix multiplication) must be structural, not heuristic.
+- **Evaluator**: Walks the AST and computes values. Manages an `Environment` chain for variable bindings. Produces runtime diagnostics for semantic errors (e.g., division by zero, undefined variable, dangling reference, type mismatch on dereference). Program evaluation creates a root environment; block evaluation creates a child environment so that bindings are scoped to the block. The evaluator uses an `InternalValue` type (`number | Reference`) internally and exposes only `number` at the public boundary. The evaluator must avoid mutual recursion between `evaluate` and statement dispatch to enable future file splitting. All recursive calls must propagate the current environment and depth budget explicitly.
 - **Diagnostic**: Defines structured error types with location information and a formatter.
 - **Result**: Provides `Ok`/`Err` types for error handling without exceptions.
 
 ### Evaluation strategy
 
-Evaluation is direct tree-walking over the AST. This is acceptable at current scale. The evaluator manages an `Environment` chain for variable bindings; program evaluation creates a root environment, and block evaluation creates child environments to enforce lexical scoping. If performance ever matters, the AST is the stable seam: a compiler/bytecode backend can replace `evaluator/` without touching `parser/`.
+Evaluation is direct tree-walking over the AST. This is acceptable at current scale. The evaluator manages an `Environment` chain for variable bindings; program evaluation creates a root environment, and block evaluation creates child environments to enforce lexical scoping. References (`&name`) capture a pointer to a variable slot in a specific environment; dereferences (`*expr`) resolve through the pointer chain to the underlying numeric value. The evaluator uses an internal `InternalValue` type (`number | Reference`) and exposes only `number` at the public API boundary. If performance ever matters, the AST is the stable seam: a compiler/bytecode backend can replace `evaluator/` without touching `parser/`.
 
 ### Tooling
 
@@ -73,11 +79,11 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 ## Potential Problems
 
-1. **Diagnostics lack structure** (score: 8): Diagnostics are currently `{ message: string }` with no source span, error code, or fix suggestion. They do not yet answer "where" or "how to fix". Structured diagnostics should land before user-facing tooling exists. New diagnostics introduced with variable declarations (undefined variable, expected identifier after `let`, expected `=`) compound this problem — some lack positions entirely, others report the wrong position.
+1. **Diagnostics lack structure** (score: 8): Diagnostics are currently `{ message: string }` with no source span, error code, or fix suggestion. They do not yet answer "where" or "how to fix". Structured diagnostics should land before user-facing tooling exists. New diagnostics introduced with references ("Dangling reference", "Cannot dereference a non-reference value") and assignment compound this problem — some lack positions entirely, others report the wrong position.
 
 2. **Integer-only limitation** (score: 5): The implementation handles integer arithmetic only. Supporting floats, strings, and other types will require extending both the parser and evaluator, plus a decision on numeric overflow behavior (JS numbers silently lose precision beyond 2^53; BigInt may be preferable).
 
-3. **Depth budgets are shared but not wired end-to-end** (score: 7): `src/depth.ts` provides a single `MAX_DEPTH` budget, but `executeTuff` never threads one budget through the pipeline — the parser creates its own and the evaluator creates another, so total stack usage can reach roughly twice the intended limit. Additionally, `parseBlock` does not consume depth budget itself; deeply nested blocks rely solely on `parsePrimary`'s per-brace guard. Any future primary-level recursion (e.g., function-call arguments) must consume budget explicitly or it will be unguarded.
+3. **Depth budgets are shared but not wired end-to-end** (score: 7): `src/depth.ts` provides a single `MAX_DEPTH` budget, and `executeTuff` threads one through parse and evaluate. However, internal functions use default parameters (`budget = createDepthBudget()`) that silently create fresh budgets if called without explicit threading. Additionally, `parseBlock` does not consume depth budget itself; deeply nested blocks rely solely on `parsePrimary`'s per-brace guard. Any future primary-level recursion (e.g., function-call arguments) must consume budget explicitly or it will be unguarded.
 
 4. **Diagnostics report raw character offsets, not spans** (score: 8): Tokens carry `start`/`end` offsets and parser errors derive positions from them, but every diagnostic is still a bare `{ message: string }` with an offset embedded in prose. There is no structured span, no error code, and no line/column mapping. Spans must become first-class fields of `Diagnostic`.
 
@@ -85,13 +91,19 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 6. **Token naming is inconsistent** (score: 7): The operator token interface is named `OperatorNode` while every sibling is named `*Token`, and "node" collides with AST terminology (`AstNode`). This invites confusion between lexical tokens and syntactic nodes; the interface should be renamed before more token types are added.
 
-7. **Mutual recursion between `evaluate` and `evaluateStatement`** (score: 9): The evaluator's `evaluate` function calls `evaluateStatement` for block bodies and program bodies, and `evaluateStatement` calls `evaluate` for initializers and expression statements. This pair must live in the same file forever and cannot be split into separate modules without circular imports. The fix is to inline the `variableDecl` case into `evaluate`'s switch or eliminate `evaluateStatement` entirely.
+7. **Mutual recursion between `evaluateInternal` and `evaluateStatement`** (score: 9): The evaluator's `evaluateInternal` function calls `evaluateStatement` for block bodies and program bodies, and `evaluateStatement` calls `evaluateInternal` for initializers, assignment values, and expression statements. This pair must live in the same file forever and cannot be split into separate modules without circular imports. The fix is to inline the statement cases into `evaluateInternal`'s switch or eliminate `evaluateStatement` entirely.
 
 8. **Top-level environment ownership is undefined** (score: 8): `evaluateProgram` creates a root environment and mutates it via `let` declarations. While this works for simple programs, there is no clear ownership model: who creates the root environment, and when should it be discarded? The architecture should define whether programs are pure (no side effects on shared state) or whether they can maintain persistent state across invocations.
 
-9. **`StatementNode` type is circular** (score: 6): Defined as `VariableDeclNode | AstNode`, but `AstNode` includes `BlockNode`, which contains `StatementNode[]`. This makes the type unhelpful for exhaustiveness checks and conflates expressions with statements. Separate `ExpressionNode` (what arithmetic produces) from `StatementNode` (what blocks and programs collect).
+9. **`StatementNode` type is circular** (score: 6): Defined as `VariableDeclNode | AssignNode | AstNode`, but `AstNode` includes `BlockNode`, which contains `StatementNode[]`. This makes the type unhelpful for exhaustiveness checks and conflates expressions with statements. Separate `ExpressionNode` (what arithmetic produces) from `StatementNode` (what blocks and programs collect).
 
 10. **No distinction between program-level and block-level scoping** (score: 4): Both `evaluateProgram` and block evaluation create environments, but the semantics are identical. This is fine for now, but as the language grows (e.g., adding global vs. local variables, or module-level exports), the distinction will matter. The architecture should anticipate whether top-level bindings have different visibility rules than block-local ones.
+
+11. **Environment propagation bug in unary evaluation** (score: 10): The `unary` case in `evaluateInternal` calls `evaluateInternal(node.operand, budget)` without passing `env`, causing the operand to be evaluated in a fresh empty environment. This means `-x` fails with "Undefined variable" when `x` is declared in an enclosing scope. All recursive calls must propagate the current environment explicitly.
+
+12. **Context-sensitive `*` disambiguation is heuristic** (score: 8): The parser uses `isStartOfExpression()` — which inspects the previous token's kind — to decide whether `*` is prefix dereference or infix multiplication. This breaks under partial parsing, error recovery, or any context where token adjacency doesn't reflect syntactic position. The disambiguation should be structural: prefix operators belong to the unary level, binary operators to the term level, and the parser should never need to look backwards.
+
+13. **Reference semantics on reassignment are undocumented** (score: 6): When a mutable variable is reassigned, existing references to that slot silently resolve to the new value (pointer semantics). This may be intentional, but it is untested and undocumented. If value semantics are desired, references must snapshot at creation time.
 
 ## Security
 
@@ -107,24 +119,30 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 ## Future Work
 
-1. **Break mutual recursion in the evaluator** (score: 9): Inline the `variableDecl` case into `evaluate`'s switch statement and eliminate `evaluateStatement`, or restructure so that block evaluation dispatches directly without a separate function that calls back into `evaluate`. This unblocks splitting the evaluator into multiple files (e.g., `evaluator/expressions.ts`, `evaluator/statements.ts`, `evaluator/environment.ts`).
+1. **Fix environment propagation in unary evaluation** (score: 10): The `unary` case in `evaluateInternal` must pass `env` to its recursive call. Audit all recursive calls in the evaluator to ensure environment and budget are always threaded explicitly. Remove default parameters from internal functions to make omissions a compile-time error rather than a runtime surprise.
 
-2. **Define program environment ownership** (score: 8): Clarify whether programs are pure (each invocation creates a fresh root environment) or whether they can maintain persistent state across invocations. Document the lifecycle: who creates the root environment, when it is discarded, and whether top-level bindings have different visibility rules than block-local ones.
+2. **Break mutual recursion in the evaluator** (score: 9): Inline the `variableDecl` and `assign` cases into `evaluateInternal`'s switch statement and eliminate `evaluateStatement`, or restructure so that block evaluation dispatches directly without a separate function that calls back into `evaluateInternal`. This unblocks splitting the evaluator into multiple files (e.g., `evaluator/expressions.ts`, `evaluator/statements.ts`, `evaluator/environment.ts`).
 
-3. **Structured diagnostics** (score: 8): Give `Diagnostic` a source span (start/end offsets or line/column), an error code, and a human-readable message. Update all emission sites — including the variable-related errors which currently lack positions or report incorrect ones. Tokens already carry positions; the remaining work is making spans first-class fields instead of prose embedded in messages.
+3. **Replace `isStartOfExpression` with structural precedence** (score: 8): The heuristic that inspects the previous token to disambiguate prefix `*` from infix `*` is fragile. Restructure the parser so that `parseUnary` handles all prefix operators (`-`, `&`, `*`) and the binary loop in `parseTerm` only consumes `*` when a left operand already exists — making the distinction purely structural. Remove `isStartOfExpression` entirely.
 
-4. **Enforce size limits via lint** (score: 7): Extend the ESLint configuration with function-length and file-size rules (e.g., `complexity`, `max-lines`, `max-lines-per-function`) so structural regressions are caught automatically rather than by review.
+4. **Define program environment ownership** (score: 8): Clarify whether programs are pure (each invocation creates a fresh root environment) or whether they can maintain persistent state across invocations. Document the lifecycle: who creates the root environment, when it is discarded, and whether top-level bindings have different visibility rules than block-local ones.
 
-5. **Thread one depth budget through the pipeline** (score: 7): `executeTuff` should create a single `DepthBudget` and pass it to both `parse` and `evaluate`, so the combined parse+evaluate stack stays within one `MAX_DEPTH`-derived limit. Make `parseBlock` consume budget explicitly so deeply nested blocks cannot bypass the guard.
+5. **Structured diagnostics** (score: 8): Give `Diagnostic` a source span (start/end offsets or line/column), an error code, and a human-readable message. Update all emission sites — including reference/dereference errors which currently lack positions entirely. Tokens already carry positions; the remaining work is making spans first-class fields instead of prose embedded in messages.
 
-6. **Rename `OperatorNode` to `OperatorToken`** (score: 7): The interface name collides with AST terminology and breaks the `*Token` naming convention followed by every other token type. Update the interface, the `Token` union, and all imports.
+6. **Enforce size limits via lint** (score: 7): Extend the ESLint configuration with function-length and file-size rules (e.g., `complexity`, `max-lines`, `max-lines-per-function`) so structural regressions are caught automatically rather than by review.
 
-7. **Model delimiters and lexing data-driven** (score: 6): Replace the if/else character dispatch in the lexer with a character → token-kind lookup table, and replace the paren/brace special-casing in `parsePrimary` with a generic "open delimiter → matching close delimiter" rule. New delimiters should then cost one table entry, not edits in three places. Add a keyword map for reserved words (`let`, future `fn`/`if`/`while`) so keyword recognition is a map lookup, not a string comparison in control flow.
+7. **Thread one depth budget through the pipeline explicitly** (score: 7): Remove default parameters from internal evaluator functions so budget threading is mandatory. Make `parseBlock` consume budget explicitly so deeply nested blocks cannot bypass the guard. The combined parse+evaluate stack should stay within one `MAX_DEPTH`-derived limit.
 
-8. **Separate expression and statement types** (score: 6): Define `ExpressionNode` as the union of nodes that `parseExpression` can return (`LiteralNode | UnaryNode | BinaryNode | VariableRefNode`). Define `StatementNode = VariableDeclNode | ExpressionNode`. Remove `BlockNode` from `AstNode` if blocks are only valid inside braces, or keep it but ensure the type hierarchy is acyclic and useful for exhaustiveness checks.
+8. **Rename `OperatorNode` to `OperatorToken`** (score: 7): The interface name collides with AST terminology and breaks the `*Token` naming convention followed by every other token type. Update the interface, the `Token` union, and all imports.
 
-9. **Implement full language features** (score: 5): Add support for functions, control flow (`if`/`while`/`for`), and other Tuff language constructs as defined in the language specification. Each new construct should follow the pattern established by blocks: new token types, parser productions, evaluator cases, and tests.
+9. **Model delimiters and lexing data-driven** (score: 6): Replace the if/else character dispatch in the lexer with a character → token-kind lookup table, and replace the paren/brace special-casing in `parsePrimary` with a generic "open delimiter → matching close delimiter" rule. New delimiters should then cost one table entry, not edits in three places. Add a keyword map for reserved words (`let`, future `fn`/`if`/`while`) so keyword recognition is a map lookup, not a string comparison in control flow.
 
-10. **Build CLI interface** (score: 4): Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
+10. **Separate expression and statement types** (score: 6): Define `ExpressionNode` as the union of nodes that `parseExpression` can return (`LiteralNode | UnaryNode | BinaryNode | VariableRefNode | RefNode | DerefNode`). Define `StatementNode = VariableDeclNode | AssignNode | ExpressionNode`. Ensure the type hierarchy is acyclic and useful for exhaustiveness checks.
 
-11. **Add comprehensive test coverage for top-level programs** (score: 3): The current test suite covers block-scoped variables but lacks comprehensive tests for top-level programs. Add tests for: multiple top-level declarations, redeclaration behavior, undefined variable references at top level, interaction between top-level and block-scoped bindings, and empty programs.
+11. **Clarify and test reference semantics** (score: 6): Document whether references are pointers (aliasing the variable slot) or values (snapshot at creation). Add tests for: reference after reassignment, nested references (`&&x`), dereferencing non-references, references across block boundaries, chained dereferences (`**&x`), and `&` on undefined variables.
+
+12. **Implement full language features** (score: 5): Add support for functions, control flow (`if`/`while`/`for`), and other Tuff language constructs as defined in the language specification. Each new construct should follow the pattern established by blocks: new token types, parser productions, evaluator cases, and tests.
+
+13. **Build CLI interface** (score: 4): Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
+
+14. **Add comprehensive test coverage for top-level programs** (score: 3): The current test suite covers block-scoped variables but lacks comprehensive tests for top-level programs. Add tests for: multiple top-level declarations, redeclaration behavior, undefined variable references at top level, interaction between top-level and block-scoped bindings, and empty programs.
