@@ -54,8 +54,28 @@ export interface TupleType {
   elements: Type[];
 }
 
+/** The type of a function value: a parameter list and a result type. */
+export interface FnType {
+  /** The discriminant tag. */
+  kind: "fn";
+  /** The parameter types, in written order; empty for a zero-parameter function. */
+  params: Type[];
+  /** The result type. */
+  ret: Type;
+}
+
 /** A Tuff static type. */
-export type Type = ScalarType | RefType | ArrayType | StructType | TupleType;
+export type Type = ScalarType | RefType | ArrayType | StructType | TupleType | FnType;
+
+/**
+ * Builds the static type of a function value from its parameter and result types.
+ * @param params - The parameter types, in written order.
+ * @param ret - The result type.
+ * @returns The function type.
+ */
+export function fnType(params: readonly Type[], ret: Type): FnType {
+  return { kind: "fn", params: [...params], ret };
+}
 
 /** The number type. */
 export const NUMBER: ScalarType = { kind: "number" };
@@ -145,7 +165,7 @@ export function typeForAnnotation(
  */
 export function isNumeric(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "struct") return false;
-  if (type.kind === "tuple") return false;
+  if (type.kind === "tuple" || type.kind === "fn") return false;
   return NUMERIC_KINDS.includes(type.kind);
 }
 
@@ -156,7 +176,7 @@ export function isNumeric(type: Type): boolean {
  */
 export function isNarrowInteger(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "struct") return false;
-  if (type.kind === "tuple") return false;
+  if (type.kind === "tuple" || type.kind === "fn") return false;
   return Object.hasOwn(NAME_FOR_KIND, type.kind);
 }
 
@@ -178,6 +198,8 @@ export function typeName(type: Type): string {
   if (type.kind === "ref") return `&${type.mutable ? "mut " : ""}${typeName(type.inner)}`;
   if (type.kind === "array") return `[${typeName(type.element)}; ${type.length}]`;
   if (type.kind === "tuple") return `(${type.elements.map(typeName).join(", ")})`;
+  if (type.kind === "fn")
+    return `(${type.params.map(typeName).join(", ")}) => ${typeName(type.ret)}`;
   if (type.kind === "struct") return type.name;
   if (type.kind === "unit") return "no value";
   if (type.kind === "infer") return "an inferred type";
@@ -196,6 +218,7 @@ export function hasInferred(type: Type): boolean {
   if (type.kind === "infer") return true;
   if (type.kind === "ref") return hasInferred(type.inner);
   if (type.kind === "tuple") return type.elements.some(hasInferred);
+  if (type.kind === "fn") return type.params.some(hasInferred) || hasInferred(type.ret);
   return type.kind === "array" && hasInferred(type.element);
 }
 
@@ -239,6 +262,14 @@ export function sameType(a: Type, b: Type): boolean {
       return (
         a.elements.length === other.elements.length &&
         a.elements.every((element, i) => sameType(element, other.elements[i]!))
+      );
+    }
+    case "fn": {
+      const other = b as FnType;
+      return (
+        a.params.length === other.params.length &&
+        a.params.every((param, i) => sameType(param, other.params[i]!)) &&
+        sameType(a.ret, other.ret)
       );
     }
     default:

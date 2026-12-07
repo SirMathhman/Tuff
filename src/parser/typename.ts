@@ -2,7 +2,7 @@ import { Err, Ok, type Result } from "../result.ts";
 import { codedDiagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
 import { BASE_TYPE_NAMES, type BaseTypeName } from "../type-names.ts";
 import { depthEnter, depthExit } from "../depth.ts";
-import type { ArrayShape, TypePointerLevel } from "./ast.ts";
+import type { ArrayShape, FunctionTypeAnnotation, TypePointerLevel } from "./ast.ts";
 import {
   currentSpan,
   errorAtCurrent,
@@ -12,16 +12,18 @@ import {
   type ParserState,
 } from "./state.ts";
 
-/** A parsed type name: pointer levels followed by a base name, an array shape, or a tuple. */
+/** A parsed type name: pointer levels followed by a base name, an array shape, a tuple, or a function type. */
 export interface ParsedTypeName {
-  /** The pointer levels written before the base name, outermost first. Empty for arrays and tuples. */
+  /** The pointer levels written before the base name, outermost first. Empty for arrays, tuples, and function types. */
   pointers: TypePointerLevel[];
-  /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple. */
+  /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple or function type. */
   name: string;
   /** The declared length when the name is an array shape '[name; length]'. */
   array?: ArrayShape;
   /** The element annotations when the name is a tuple '(T, U)'; at least two entries. */
   tuple?: ParsedTypeName[];
+  /** The parameter and result annotations when the name is a function type '(T) => R'. */
+  fn?: FunctionTypeAnnotation;
 }
 
 /**
@@ -43,9 +45,10 @@ export function parseTypeName(
   // An array annotation stands alone: it parses as one flat shape, never
   // wrapped in pointer levels and never nested inside another array.
   if (peek(state)?.kind === "leftBracket") return parseArrayName(state);
-  // A tuple annotation is a parenthesized element list; each element parses
-  // like this whole annotation, so tuples nest and hold any element type.
-  if (peek(state)?.kind === "leftParen") return parseTupleName(state, allowStructNames);
+  // A parenthesized group is a function type when '=>' follows its closing
+  // paren and a tuple otherwise; each element parses like this whole
+  // annotation, so both nest and hold any element type.
+  if (peek(state)?.kind === "leftParen") return parseParenName(state, allowStructNames);
   const pointers: TypePointerLevel[] = [];
   // Budget units held open, one per parsed level, released on every exit path.
   let opened = 0;
@@ -168,21 +171,43 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
 }
 
 /**
- * Parses a tuple type name: '(' element ',' element ')' with at least two
- * elements, each itself parsed like a type annotation so tuples nest freely.
- * One unit of the shared nesting budget is held for the whole open paren, so a
- * deeply nested tuple is rejected instead of overflowing the stack in later
- * stages. A trailing comma is rejected, since a tuple counts its elements.
+ * Parses a parenthesized type group: an element list closed by ')', which is a
+ * function type when '=>' follows — its elements are the parameters and the
+ * type after '=>' the result — and a tuple otherwise. An empty group '()' can
+ * only open a zero-parameter function type. Each element parses like a whole
+ * annotation, so groups nest freely. One unit of the shared nesting budget is
+ * held for the whole open paren, so a deeply nested group is rejected instead
+ * of overflowing the stack in later stages. A trailing comma is rejected, since
+ * a tuple counts its elements.
  * @param state - The parser state, positioned at '('.
  * @param allowStructNames - Whether an element name may be a declared struct name.
- * @returns The tuple annotation, or a diagnostic error.
+ * @returns The function or tuple annotation, or a diagnostic error.
  */
-function parseTupleName(
+function parseParenName(
   state: ParserState,
   allowStructNames: boolean,
 ): Result<ParsedTypeName, Diagnostic> {
   if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   state.pos++; // consume '('
+  // An empty group can only be the parameter list of a zero-parameter type.
+  if (peek(state)?.kind === "rightParen") {
+    state.pos++;
+    depthExit(state.budget);
+    if (peek(state)?.kind !== "arrow") {
+      return Err(
+        errorAtCurrent(
+          state,
+          "Expected '=>' after '()'",
+          "an empty type group holds no elements, and only a function type can write none",
+          "write '() => ReturnType', or list at least two element types inside the parentheses",
+        ),
+      );
+    }
+    state.pos++;
+    const ret = parseTypeName(state, allowStructNames);
+    if (!ret.ok) return ret;
+    return Ok({ pointers: [], name: "", fn: { params: [], ret: ret.value } });
+  }
   const elements: ParsedTypeName[] = [];
   for (;;) {
     const element = parseTypeName(state, allowStructNames);
@@ -199,7 +224,7 @@ function parseTupleName(
     return Err(
       errorAtCurrent(
         state,
-        "Expected ',' or ')' in the tuple type",
+        "Expected ',' or ')' in the type group",
         "elements are separated by commas and a '(' is still open",
         "separate elements with ',', then close with ')'",
       ),
@@ -207,6 +232,14 @@ function parseTupleName(
   }
   state.pos++;
   depthExit(state.budget);
+  // '=>' after the closing paren makes the group a function type; the elements
+  // are its parameters and the parsed type after '=>' its result.
+  if (peek(state)?.kind === "arrow") {
+    state.pos++;
+    const ret = parseTypeName(state, allowStructNames);
+    if (!ret.ok) return ret;
+    return Ok({ pointers: [], name: "", fn: { params: elements, ret: ret.value } });
+  }
   if (elements.length < 2) {
     return Err(
       errorAtCurrent(

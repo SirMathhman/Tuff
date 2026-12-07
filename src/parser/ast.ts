@@ -75,16 +75,26 @@ export interface ArrayShape {
   length: number;
 }
 
-/** An explicit declaration annotation written after ':': pointer levels then a base or struct name, an array shape, or a tuple. */
+/** The parameter and result annotations of a function type '(T, U) => R'. */
+export interface FunctionTypeAnnotation {
+  /** The parameter type annotations, in written order; empty for a zero-parameter '()'. */
+  params: DeclarationAnnotation[];
+  /** The result type annotation written after '=>'. */
+  ret: DeclarationAnnotation;
+}
+
+/** An explicit declaration annotation written after ':': pointer levels then a base or struct name, an array shape, a tuple, or a function type. */
 export interface DeclarationAnnotation {
-  /** The pointer levels written before the base name, outermost first. Empty for arrays and tuples. */
+  /** The pointer levels written before the base name, outermost first. Empty for arrays, tuples, and function types. */
   pointers: TypePointerLevel[];
-  /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple annotation. */
+  /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple or function annotation. */
   name: string;
   /** The array length when the annotation is written '[name; length]', undefined otherwise. */
   array?: ArrayShape;
   /** The element annotations when the annotation is written '(T, U)', undefined otherwise; at least two entries. */
   tuple?: DeclarationAnnotation[];
+  /** The parameter and result annotations when the annotation is written '(T) => R', undefined otherwise. */
+  fn?: FunctionTypeAnnotation;
 }
 
 /** One field of a struct declaration: a name, optional mutability, and a demanded type. */

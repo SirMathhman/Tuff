@@ -122,6 +122,16 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
       ),
     );
   }
+  if (typeName.value.fn !== undefined) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "'is' cannot test function types",
+        "'is' tests base scalar names, pointer levels, and array shapes only — a function value's type is fixed by the function it denotes",
+        "test against 'Bool', 'Int', a width like 'U8', '*' / '*mut', or an array shape '[name; length]'",
+      ),
+    );
+  }
   if (!isBaseTypeName(typeName.value.name)) {
     return Err(
       errorAtCurrent(
