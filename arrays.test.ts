@@ -92,9 +92,14 @@ describe("fixed-size arrays end to end", () => {
     if (!indexed.ok) expect(indexed.error.message).toContain("Only arrays can be indexed");
     const compared = executeTuff("let xs = [1, 2]; let ys = [3, 4]; xs == ys");
     expect(compared.ok).toBe(false);
-    if (!compared.ok) expect(compared.error.message).toContain("Cannot compare [number; 2]");
+    if (!compared.ok) {
+      expect(compared.error.detail).toBe("type.arrayUnsupported");
+      expect(compared.error.message).toContain("Cannot compare [number; 2]");
+    }
   });
+});
 
+describe("array literals and 'is' folds", () => {
   test("folds 'is' tests written against an array annotation", () => {
     const head = "let xs : [I32; 3] = [1, 2, 3]";
     expect(executeTuff(`${head}; xs is [I32; 3]`)).toEqual({ ok: true, value: 1 });

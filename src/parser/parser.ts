@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
-import type { OperatorToken, Token } from "./lexer.ts";
+import type { Token } from "./lexer.ts";
 import type {
   AstNode,
   BlockNode,
@@ -13,13 +13,10 @@ import type {
 } from "./ast.ts";
 import { parseTypeName } from "./typename.ts";
 import {
-  consumeOperator,
   createParserState,
   endOfInputError,
   errorAtCurrent,
-  isOperator,
   peek,
-  peekOperator,
   spanFrom,
   tooDeepError,
   unexpectedTokenError,
@@ -30,9 +27,7 @@ import { parseMatch } from "./match.ts";
 import { parseCallArguments, parseFunction } from "./function.ts";
 import { parseExpressionOrAssignment } from "./assignment.ts";
 import { parseArrayLiteral, parseIndexTail } from "./arrays.ts";
-
-/** The comparison operators, which bind looser than arithmetic. */
-const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
+import { parseComparison } from "./operators.ts";
 
 /**
  * Parses a token stream into a program AST.
@@ -120,182 +115,13 @@ function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses an optional single comparison between two additive expressions.
- * @param state - The parser state.
- * @returns The parsed AST node or a diagnostic error.
- */
-function parseComparison(state: ParserState): Result<AstNode, Diagnostic> {
-  const left = parseAdditive(state);
-  if (!left.ok || !isOperator(state, ...COMPARISON_OPERATORS)) return left;
-  const op = consumeOperator(state);
-  const right = parseAdditive(state);
-  if (!right.ok) return right;
-  if (isOperator(state, ...COMPARISON_OPERATORS)) {
-    return Err(
-      errorAtCurrent(
-        state,
-        "Chained comparison",
-        "comparisons do not chain",
-        "parenthesize one side, e.g. '(a < b) == c'",
-      ),
-    );
-  }
-  return Ok(binaryNode(op, left.value, right.value));
-}
-
-/**
- * Parses an additive expression: term (("+" | "-") term)*
- * @param state - The parser state.
- * @returns The parsed AST node or a diagnostic error.
- */
-function parseAdditive(state: ParserState): Result<AstNode, Diagnostic> {
-  let left = parseTerm(state);
-  while (left.ok && isOperator(state, "+", "-")) {
-    const op = consumeOperator(state);
-    const right = parseTerm(state);
-    if (!right.ok) return right;
-    left = Ok(binaryNode(op, left.value, right.value));
-  }
-  return left;
-}
-
-/**
- * Parses a term: unary (("*" | "/" | "%") unary)*
- * Note: "*" can also be a dereference operator in prefix position, but here we only
- * handle it as multiplication in infix position. Prefix dereference is handled in parseUnary.
- * @param state - The parser state.
- * @returns The parsed AST node or a diagnostic error.
- */
-function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
-  let left = parseUnary(state);
-  if (!left.ok) {
-    depthExit(state.budget);
-    return left;
-  }
-  // Since parseUnary already handles prefix "*", any "*" seen here is infix multiplication.
-  while (isOperator(state, "*", "/", "%")) {
-    const op = consumeOperator(state);
-    const right = parseUnary(state);
-    if (!right.ok) {
-      depthExit(state.budget);
-      return right;
-    }
-    left = Ok(binaryNode(op, left.value, right.value));
-  }
-  depthExit(state.budget);
-  return left;
-}
-
-/**
- * Builds a binary node spanning both operands.
- * @param operator - The binary operator.
- * @param left - The left operand.
- * @param right - The right operand.
- * @returns The binary node.
- */
-function binaryNode(operator: OperatorToken, left: AstNode, right: AstNode): AstNode {
-  const span = { start: left.span.start, end: right.span.end };
-  return { kind: "binary", operator, left, right, span };
-}
-
-/**
- * Parses a unary expression, then an optional postfix 'is' type test. The 'is'
- * binds tightest, so it applies to the whole unary operand, including '&', '*'
- * and '-' prefixes.
- * @param state - The parser state.
- * @returns The parsed AST node or a diagnostic error.
- */
-function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
-  const first = state.pos;
-  const operand = parseUnaryOperand(state);
-  if (!operand.ok || peek(state)?.kind !== "is") return operand;
-  state.pos++;
-  const typeName = parseTypeName(state);
-  if (!typeName.ok) return typeName;
-  return Ok({
-    kind: "isType",
-    operand: operand.value,
-    pointers: typeName.value.pointers,
-    name: typeName.value.name,
-    ...(typeName.value.array === undefined ? {} : { array: typeName.value.array }),
-    span: spanFrom(state, first),
-  });
-}
-
-/**
- * Parses a unary expression without its postfix 'is': "-" unary | "&" primary |
- * "*" unary | primary
- * @param state - The parser state.
- * @returns The parsed AST node or a diagnostic error.
- */
-function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
-  const first = state.pos;
-  if (peekOperator(state) === "-") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
-    state.pos++;
-    const operand = parseUnary(state);
-    depthExit(state.budget);
-    if (!operand.ok) return operand;
-    return Ok({
-      kind: "unary",
-      operator: "-",
-      operand: operand.value,
-      span: spanFrom(state, first),
-    });
-  }
-
-  const token = peek(state);
-
-  // Check for dereference operator: * unary
-  if (token?.kind === "operator" && token.operator === "*") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
-    state.pos++;
-    const operand = parseUnary(state);
-    depthExit(state.budget);
-    if (!operand.ok) return operand;
-    return Ok({ kind: "deref", operand: operand.value, span: spanFrom(state, first) });
-  }
-
-  // Check for reference operator: & identifier or & mut identifier
-  if (token?.kind === "ampersand") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
-    state.pos++;
-    // Check if followed by 'mut' keyword
-    let mutable = false;
-    const maybeMut = peek(state);
-    if (maybeMut && maybeMut.kind === "mut") {
-      mutable = true;
-      state.pos++;
-    }
-    const nameToken = peek(state);
-    if (!nameToken || nameToken.kind !== "identifier") {
-      depthExit(state.budget);
-      return Err(
-        errorAtCurrent(
-          state,
-          "Expected identifier after '&'",
-          "only variables can be referenced",
-          "write '&name'",
-        ),
-      );
-    }
-    state.pos++;
-    depthExit(state.budget);
-    return Ok({ kind: "ref", mutable, name: nameToken.name, span: spanFrom(state, first) });
-  }
-
-  return parsePrimary(state);
-}
-
-/**
  * Parses a primary expression followed by any postfix index chains:
  * number | boolean | identifier | array literal | if-else | match | "(" expression ")" | "{" block "}",
  * then zero or more '[' index ']' suffixes binding tightest.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
-function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
+export function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   const base = parsePrimaryCore(state);
   if (!base.ok) return base;
   return parseIndexTail(state, base.value);

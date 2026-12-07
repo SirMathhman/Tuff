@@ -231,7 +231,8 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   const a = left.value.type;
   const b = right.value.type;
   if (a.kind === "array" || b.kind === "array") {
-    return fail(
+    return failCoded(
+      "type.arrayUnsupported",
       `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,
       "comparisons are defined on scalars and references; an array has no ordering or identity",
       "compare individual elements instead, like 'xs[0] < ys[0]'",

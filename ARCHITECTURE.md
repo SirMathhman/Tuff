@@ -7,22 +7,22 @@ This document describes the architecture Tuff, a statically checked language int
 - **Source**: Tuff text, plus a name used to report locations.
 - **AST**: Plain syntax data. Every node carries a source span. The AST is immutable after parsing; every fact a later stage decides belongs to that stage's output, never written back onto a node.
 - **Symbol**: The identity of one declaration. Shadowing makes a new symbol.
-- **Place**: A storage location: a symbol, dereferenced zero or more times.
+- **Place**: A storage location: a symbol, dereferenced or indexed zero or more times.
 - **Flow graph**: Basic blocks of instructions over places, with explicit borrows, moves, writes and drops.
 - **Diagnostic**: A structured error with a code, what happened, context (source name and span), why, and how to fix it.
 - **Host**: The program embedding Tuff. It owns resource limits.
 
 ### Types and values
 
-- Types are static: `number`, `bool`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
-- Eight suffixed integer widths (`I8`–`U64`) are first-class scalar types: a suffixed literal declares its width, an unsuffixed literal adopts the width its operation demands, mixing two widths in one expression is a static error, and a value outside its width's range never reaches run time.
-- Numbers are safe integers. Division truncates. Overflow and division by zero are runtime diagnostics, and there is no negative zero.
-- Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain.
-- `==` on references asks whether they have the same target.
-- A `let` annotation `name : TypeName = value` demands the annotated type: unsuffixed literals and arithmetic adopt its narrow width, and explicit conflicting widths are static errors.
-- `is` tests a static type against a name: `Bool`, `Int`, or a chain of `*` / `*mut` pointer levels over one. It folds statically, so a mismatch evaluates to false rather than failing. Annotations share this one grammar.
-- Type names are one shared definition consumed by every stage that mentions them: the parser accepts exactly the names the type system defines, and the checker folds `is` against the same table. A name known to one stage and unknown to another is a soundness hole.
-- A program's result is its exit code. A program ending without a value exits 0, and a reference cannot be a result.
+- Types are static: `number`, `bool`, `[T; N]`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
+- Eight suffixed integer widths (`I8`–`U64`) are first-class scalars: a suffixed literal declares its width, an unsuffixed one adopts what its operation demands, mixing widths is a static error, and out-of-range values never reach run time.
+- Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero exists.
+- Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain. `==` on references asks whether they have the same target.
+- A `let` annotation `name : TypeName = value` demands that type: unsuffixed literals and arithmetic adopt its narrow width, and explicit conflicting widths are static errors.
+- **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies, never aliasing. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces (references, signatures, nesting, whole-array comparison) report `type.arrayUnsupported`.
+- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically: a mismatch evaluates to false. Annotations share this grammar.
+- Type names come from one shared table every stage consumes: the parser accepts exactly the names the type system defines. A name known to one stage but not another is a soundness hole.
+- A program's result is its exit code; ending without a value exits 0; neither references nor arrays can be results.
 
 ### Statements and values
 
@@ -99,14 +99,14 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 ## Potential Problems
 
 - **Superlinear checking**: Live `&mut` borrows, or references spanning many blocks, still cost quadratic time or memory even with capped nesting. Bit sets would reduce this.
-- **Two definitions of meaning**: If the runtime walks the AST while the checker analyzes lowered code, evaluation order becomes a soundness hole.
-- **Stack depth**: Recursive walks still need bounded budgets. Expression nesting and function lowering have separate limits; future recursive passes must choose the right one.
-- **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected. Relaxations need tests for both branches and loops.
-- **Interprocedural origins**: The escape gate assumes every reference parameter is caller-derived; a body-local reference laundered through one slips past, caught later by borrow dataflow. Merge per-call-site origins.
-- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected, so each needs a borrow test mirroring `if`.
-- **Pattern semantics in two places**: Pattern typing lives in the checker, matching in the runtime. A pattern kind added to one without the other is a soundness hole; define the pattern set once, consumed by both stages.
-- **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; yet a placeholder adopting a demanded shape can mismatch, surfacing at the strict final lowering far from the declaration. Report such conflicts at their source.
-- **Narrow-width arithmetic**: Arithmetic checks only safe-integer overflow, so a `U8` place can hold values past 255. Carry widths into the flow graph and range-check numeric instructions.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code — evaluation order is a soundness hole. Indexed accesses emit no index operand: the graph cannot express element storage.
+- **Stack depth**: Recursive walks need bounded budgets. Expression nesting and function lowering have separate limits; each future recursive pass must pick its budget.
+- **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
+- **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a body-local one laundered through slips past, caught later by borrow dataflow. Merge per-call-site origins.
+- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected; each needs a borrow test mirroring `if`.
+- **Pattern semantics in two places**: Pattern typing lives in the checker, matching in the runtime; adding a kind to one without the other is a soundness hole. Define the pattern set once, consumed by both.
+- **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; yet a placeholder adopting a demanded shape can mismatch, surfacing at final lowering far from the declaration. Report conflicts at their source.
+- **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255; carry widths into the flow graph and range-check.
 
 ## Security Concerns
 
@@ -131,15 +131,17 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 - Inference re-lowers every unpinned body once per round, so long dependency chains repeat whole-body work until types resolve; dependency-ordered resolution lowers each body once.
 - Name lookup through scope chains disappears once symbols map to slots.
 - Dispatch over the flow graph is enough until profiling shows otherwise.
+- Reading an array copies its storage: loops should index elements, which touch storage, while whole-array assignment copies all of it.
 
 ## Future Work
 
 1. Separate name resolution, typing and lowering.
-2. Execute the flow graph instead of the AST.
+2. Execute the flow graph instead of the AST, adding element addressing for indexed array access so one definition of places serves borrow analysis and execution.
 3. Coded diagnostics with line and column.
 4. Host fuel and size budgets.
 5. A command-line runner for files and standard input.
 6. First-class function values, if wanted: one signature table shared by every stage that mentions functions.
 7. `for`, `break` and `continue`, expressed as flow-graph edges.
-8. A language reference stating the rules under Definitions with examples.
-9. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.
+8. Arrays crossing boundaries — parameters, returns, comparisons, and references into elements — once element addressing lives in the flow graph.
+9. A language reference stating the rules under Definitions with examples.
+10. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.
