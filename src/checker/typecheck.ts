@@ -332,7 +332,8 @@ function checkWhile(context: CheckContext, node: WhileNode): Checked {
 /**
  * Checks a 'break' statement. It exits the innermost 'while' enclosing it in
  * the same body, so it links the current block to that loop's exit; outside
- * any loop, including across a function boundary, it is rejected.
+ * any loop, including across a function boundary, it is rejected, and a value
+ * position rejects it because it produces no value.
  * @param context - The checking context.
  * @param node - The break node.
  * @returns No value, or a diagnostic.
@@ -344,6 +345,15 @@ function checkBreak(context: CheckContext, node: BreakNode): Checked {
       "'break' used outside a loop",
       "break exits the innermost enclosing 'while', no while encloses this point, and a call boundary never carries a break outward",
       "move the 'break' inside a 'while' body, or remove it",
+      node.span,
+    );
+  }
+  if (context.valuePosition) {
+    return failCoded(
+      "type.valuePosition",
+      "'break' used where a value is required",
+      "break produces no value, and a position that must produce one cannot contain it",
+      "produce a value in that position, or move the 'break' into statement position",
       node.span,
     );
   }

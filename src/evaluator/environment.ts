@@ -1,4 +1,6 @@
 import type { FunctionDeclNode } from "../parser/ast.ts";
+import { Err, type Result } from "../result.ts";
+import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 
 /** A variable's storage. A reference value is the cell it points to. */
 export interface Cell {
@@ -34,6 +36,31 @@ export type Value =
  */
 export function isBreakSignal(value: Value): value is typeof breakSignal {
   return value === breakSignal;
+}
+
+/**
+ * Guards a value position against a 'break' unwinding signal: the checker
+ * rejects every break in a value position, so a signal arriving here means
+ * the two stages disagree. Any other result passes through unchanged.
+ * @param result - The child evaluation feeding the value position.
+ * @param span - The source of the construct receiving the value.
+ * @returns The result unchanged, or an internal-fault diagnostic.
+ */
+export function rejectBreakInValue(
+  result: Result<Value, Diagnostic>,
+  span: SourceSpan,
+): Result<Value, Diagnostic> {
+  if (result.ok && isBreakSignal(result.value)) {
+    return Err(
+      diagnostic(
+        "A 'break' reached a value position",
+        "the checker should have rejected a break in a value position",
+        "report this as an internal fault",
+        span,
+      ),
+    );
+  }
+  return result;
 }
 
 /**

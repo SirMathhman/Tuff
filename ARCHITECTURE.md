@@ -38,7 +38,7 @@ This document describes the architecture Tuff, a statically checked language int
 - A `;` discards a value. A block used as a value needs a tail expression, and a nested value construct in tail position counts.
 - `else if` chains are ordinary nesting, with or without a final `else`. A dangling `else` binds to the nearest `if`.
 - An unbraced `let` as a branch or loop body is a syntax error.
-- `break` exits the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, and a call boundary never carries a break outward: a body's breaks target only loops inside that body.
+- `break` exits the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a break outward, and no value construct may contain it — every arm of a `match` must produce a value.
 - Every place that accepts `=` also accepts the compound operators.
 - `match` is a value construct: `match (scrutinee) { case pattern => value; ... }`. The first arm whose pattern matches produces the value, every arm ends with `;`, and all arms share one type.
 - Patterns are literals and `_` today. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
@@ -107,14 +107,13 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ## Potential Problems
 
-- **Superlinear checking**: Live `&mut` borrows, or references spanning many blocks, still cost quadratic time or memory even with capped nesting. Bit sets would reduce this.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code — evaluation order is a soundness hole. Indexed accesses emit no index operand: the graph cannot express element storage.
-- **Stack depth**: Recursive walks need bounded budgets. Expression nesting and function lowering have separate limits; each future recursive pass must pick its budget.
+- **Superlinear checking**: Live `&mut` borrows or references spanning many blocks cost quadratic time or memory even with capped nesting; bit sets would reduce this.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; pattern typing lives in the checker, matching in the runtime. Each duplicated definition is a soundness hole: define each fact once, consumed by both.
+- **Stack depth**: Recursive walks need bounded budgets. Expression nesting and function lowering have separate limits; each future recursive pass must pick one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
-- **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a body-local one laundered through slips past, caught later by borrow dataflow. Merge per-call-site origins.
-- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected; each needs a borrow test mirroring `if`.
-- **Pattern semantics in two places**: Pattern typing lives in the checker, matching in the runtime; adding a kind to one without the other is a soundness hole. Define the pattern set once, consumed by both.
-- **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; yet a placeholder adopting a demanded shape can mismatch, surfacing at final lowering far from the declaration. Report conflicts at their source.
+- **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught later by borrow dataflow. Merge per-call-site origins.
+- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected; each needs a borrow test mirroring `if`. An unwinding transfer such as `break` must reach every value construct the same way: one unwinding path per construct, consumed wherever it is built, so a signal leaking into a result becomes a fault, not data.
+- **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; yet a placeholder adopting a demanded shape can mismatch far from the declaration at final lowering. Report conflicts at their source.
 - **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255; carry widths into the flow graph and range-check.
 
 ## Security Concerns

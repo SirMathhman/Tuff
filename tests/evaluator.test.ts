@@ -100,3 +100,20 @@ describe("evaluator", () => {
     }
   });
 });
+
+describe("break in value positions", () => {
+  test("rejects break in a match arm", () => {
+    expect(
+      executeTuff("while (true) { match (1) { case 1 => { break }; case _ => 1; }; break; }").ok,
+    ).toBe(false);
+  });
+
+  test("rejects break in block-valued positions", () => {
+    expect(
+      executeTuff(
+        "while (true) { match (1) { case 1 => { break }; case _ => { break }; }; break; }",
+      ).ok,
+    ).toBe(false);
+    expect(executeTuff("let x = { 1; break };").ok).toBe(false);
+  });
+});

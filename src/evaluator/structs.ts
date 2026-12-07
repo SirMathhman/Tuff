@@ -8,7 +8,7 @@ import type {
   StructLiteralNode,
 } from "../parser/ast.ts";
 import type { Cell, Environment, StructValue } from "./environment.ts";
-import { isStructValue, makeStructValue } from "./environment.ts";
+import { isStructValue, makeStructValue, rejectBreakInValue } from "./environment.ts";
 import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
 
 /**
@@ -84,7 +84,8 @@ export function evalStructLiteral(
 ): Evaluated {
   const fields = makeStructValue();
   for (const entry of node.entries) {
-    const value = core.evaluate(entry.value, options, env, folded);
+    // An entry is a value position: the checker rejects a break there.
+    const value = rejectBreakInValue(core.evaluate(entry.value, options, env, folded), node.span);
     if (!value.ok) return value;
     // The checker guarantees every entry is a declared scalar field.
     fields[entry.name] = value.value as number | boolean;

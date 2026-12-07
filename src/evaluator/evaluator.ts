@@ -35,6 +35,7 @@ import {
   isStructValue,
   lookupCell,
   lookupFunction,
+  rejectBreakInValue,
 } from "./environment.ts";
 import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
 import {
@@ -176,7 +177,8 @@ function evalMatch(
   if (!scrutinee.ok) return scrutinee;
   for (const arm of node.arms) {
     if (patternMatches(arm.pattern, scrutinee.value)) {
-      return evaluate(arm.body, options, env, folded);
+      // An arm body is a value position: the checker rejects a break there.
+      return rejectBreakInValue(evaluate(arm.body, options, env, folded), node.span);
     }
   }
   // Unreachable: the checker requires an exhaustive match.
@@ -278,7 +280,7 @@ function evalCall(
     );
   const args: Value[] = [];
   for (const arg of node.args) {
-    const value = evaluate(arg, options, env, folded);
+    const value = rejectBreakInValue(evaluate(arg, options, env, folded), node.span);
     if (!value.ok) return value;
     args.push(value.value);
   }
@@ -297,7 +299,9 @@ function evalCall(
   decl.params.forEach((param, index) => {
     frame.variables.set(param.name, { value: args[index] });
   });
-  return evaluate(decl.body, options, frame, folded);
+  // A call's result is a value: a break unwinding past this point is an
+  // internal fault, because a call boundary never carries a break outward.
+  return rejectBreakInValue(evaluate(decl.body, options, frame, folded), node.span);
 }
 
 /**
@@ -425,7 +429,7 @@ function evalArrayLiteral(
 ): Evaluated {
   const elements: ArrayValue = [];
   for (const element of node.elements) {
-    const value = evaluate(element, options, env, folded);
+    const value = rejectBreakInValue(evaluate(element, options, env, folded), node.span);
     if (!value.ok) return value;
     // The checker guarantees every element is a scalar, never a reference.
     elements.push(value.value as number | boolean);

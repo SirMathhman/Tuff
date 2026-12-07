@@ -99,7 +99,12 @@ export function checkMatch(
   for (const arm of node.arms) {
     const patternCheck = checkArmPattern(context, arm, scrutineeType);
     if (!patternCheck.ok) return patternCheck;
+    // A match is a value construct, so every arm body is a value position
+    // where a break is rejected: each arm must produce a value.
+    const outerValuePosition = context.valuePosition;
+    context.valuePosition = true;
     const body = checkNode(context, arm.body);
+    context.valuePosition = outerValuePosition;
     if (!body.ok) return body;
     const { temp, type, origin } = body.value;
     if (temp !== undefined) {

@@ -84,6 +84,8 @@ export interface CheckContext {
   fnDepth: number;
   /** The exit block of each enclosing 'while' in this body, innermost last. */
   loops: number[];
+  /** Whether the position being checked must produce a value, where 'break' is rejected. */
+  valuePosition: boolean;
   /** Depth budget for tracking recursion. */
   budget: DepthBudget;
   /** Depth budget for chains of lowered function bodies. */
@@ -107,6 +109,7 @@ export function createContext(budget: DepthBudget): CheckContext {
     structs: new Map(),
     fnDepth: 0,
     loops: [],
+    valuePosition: false,
     budget,
     callBudget: createDepthBudget(MAX_CALL_CHAIN_DEPTH),
     inferring: false,
