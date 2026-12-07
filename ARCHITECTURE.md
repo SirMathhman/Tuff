@@ -9,7 +9,7 @@ This document describes the ideal architecture for Tuff — a language interpret
 - **Token**: The lexical unit produced by the lexer (number literal, operator, delimiter). Tokens carry their source position.
 - **AST node**: The syntactic structure produced by the parser. Nodes are plain data; they never contain evaluation logic.
 - **Value**: The runtime representation of a Tuff value (currently integers; future types may include floats, strings, booleans, etc.).
-- **InternalValue**: The evaluator's internal type union (`number | Reference`). References are indirection cells that point to a variable slot in a specific environment. They are created by `&name` and resolved by `*expr`.
+- **InternalValue**: The evaluator's internal type union (`number | BooleanValue | Reference`). `BooleanValue` wraps boolean literals to distinguish them from numbers for type-safe comparisons. References are indirection cells that point to a variable slot in a specific environment. They are created by `&name` and resolved by `*expr`.
 - **Reference**: A pointer-like structure `{ env: Environment, name: string, mutable: boolean }` that identifies a variable slot by its containing environment and name. References enable aliasing: multiple references can point to the same slot, and mutation through one is visible through another. The `mutable` flag records whether the reference was created with `&mut`; write access (`*r = v`) is permitted only through mutable references.
 - **Mutability**: A property of variable bindings and references. A binding declared `let mut x` may be reassigned directly (`x = v`) or written through a mutable reference (`*r = v`). A binding declared `let x` is immutable: both forms must be rejected. Mutability is enforced at evaluation time against the binding's declaration, not merely against the reference used for the write.
 - **Environment**: The runtime mapping from variable names to values. Environments form a chain (parent pointers) to model lexical scoping. Block evaluation creates a child environment; lookups walk the chain until a binding is found or the root is reached.
@@ -84,29 +84,29 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 ## Potential Problems
 
-1. **Diagnostics lack structure** (score: 8): Diagnostics are currently `{ message: string }` with no source span, error code, or fix suggestion. They do not yet answer "where" or "how to fix". Structured diagnostics should land before user-facing tooling exists. New diagnostics introduced with references ("Dangling reference", "Cannot dereference a non-reference value") and assignment compound this problem — some lack positions entirely, others report the wrong position.
+1. ~~**Diagnostics lack structure**~~ (resolved): Diagnostics now include optional `SourceSpan` (start/end offsets) and `code` fields. Parser and lexer emission sites have been updated to include spans where token positions are available.
 
 2. **Integer-only limitation** (score: 5): The implementation handles integer arithmetic only. Supporting floats, strings, and other types will require extending both the parser and evaluator, plus a decision on numeric overflow behavior (JS numbers silently lose precision beyond 2^53; BigInt may be preferable).
 
-3. **Depth budgets are shared but not wired end-to-end** (score: 7): `src/depth.ts` provides a single `MAX_DEPTH` budget, and `executeTuff` threads one through parse and evaluate. However, internal functions use default parameters (`budget = createDepthBudget()`) that silently create fresh budgets if called without explicit threading. Additionally, `parseBlock` does not consume depth budget itself; deeply nested blocks rely solely on `parsePrimary`'s per-brace guard. Any future primary-level recursion (e.g., function-call arguments) must consume budget explicitly or it will be unguarded.
+3. ~~**Depth budgets are shared but not wired end-to-end**~~ (resolved): Depth budget is now mandatory in the parser (no default parameters). Internal functions must receive the budget explicitly, making omissions compile-time errors.
 
-4. **Diagnostics report raw character offsets, not spans** (score: 8): Tokens carry `start`/`end` offsets and parser errors derive positions from them, but every diagnostic is still a bare `{ message: string }` with an offset embedded in prose. There is no structured span, no error code, and no line/column mapping. Spans must become first-class fields of `Diagnostic`.
+4. ~~**Diagnostics report raw character offsets, not spans**~~ (resolved): Spans are now first-class fields of `Diagnostic` via the `SourceSpan` interface. Error codes are also supported for programmatic handling.
 
-5. **Delimiter handling scales by duplication** (score: 6): Each new grouping delimiter adds two token interfaces, two lexer branches, and a special case in `parsePrimary`. The parser already branches on `leftParen || leftBrace` and re-derives the expected closer via ternaries. A third delimiter (e.g., `[`…`]`) would triple this pattern. Delimiters should be modeled as a data-driven set with a single open/close pairing rule.
+5. ~~**Delimiter handling scales by duplication**~~ (resolved): The lexer now uses data-driven lookup tables (`DELIMITER_MAP`, `SINGLE_CHAR_OPERATORS`, `TWO_CHAR_OPERATORS`) instead of if/else chains. Adding new delimiters requires only table entries.
 
-6. **Token naming is inconsistent** (score: 7): The operator token interface is named `OperatorNode` while every sibling is named `*Token`, and "node" collides with AST terminology (`AstNode`). This invites confusion between lexical tokens and syntactic nodes; the interface should be renamed before more token types are added.
+6. ~~**Token naming is inconsistent**~~ (resolved): Renamed `OperatorNode` to `OperatorTokenInterface` to follow the `*Token` naming convention and avoid collision with AST terminology.
 
-7. **Mutual recursion between `evaluateInternal` and `evaluateStatement`** (score: 9): The evaluator's `evaluateInternal` function calls `evaluateStatement` for block bodies and program bodies, and `evaluateStatement` calls `evaluateInternal` for initializers, assignment values, and expression statements. This pair must live in the same file forever and cannot be split into separate modules without circular imports. The fix is to inline the statement cases into `evaluateInternal`'s switch or eliminate `evaluateStatement` entirely.
+7. ~~**Mutual recursion between `evaluateInternal` and `evaluateStatement`**~~ (resolved): Consolidated into a single `evaluateNode` dispatch function, eliminating mutual recursion and enabling future file splitting.
 
 8. **Top-level environment ownership is undefined** (score: 8): `evaluateProgram` creates a root environment and mutates it via `let` declarations. While this works for simple programs, there is no clear ownership model: who creates the root environment, and when should it be discarded? The architecture should define whether programs are pure (no side effects on shared state) or whether they can maintain persistent state across invocations.
 
-9. **`StatementNode` type is circular** (score: 6): Defined as `VariableDeclNode | AssignNode | AstNode`, but `AstNode` includes `BlockNode`, which contains `StatementNode[]`. This makes the type unhelpful for exhaustiveness checks and conflates expressions with statements. Separate `ExpressionNode` (what arithmetic produces) from `StatementNode` (what blocks and programs collect).
+9. ~~**`StatementNode` type is circular**~~ (resolved): Separated `ExpressionNode` from `StatementNode`. `ExpressionNode` is the union of nodes that `parseExpression` returns; `StatementNode` includes declarations, assignments, and expression nodes. The type hierarchy is now acyclic.
 
 10. **No distinction between program-level and block-level scoping** (score: 4): Both `evaluateProgram` and block evaluation create environments, but the semantics are identical. This is fine for now, but as the language grows (e.g., adding global vs. local variables, or module-level exports), the distinction will matter. The architecture should anticipate whether top-level bindings have different visibility rules than block-local ones.
 
-11. **Environment propagation bug in unary evaluation** (score: 10): The `unary` case in `evaluateInternal` calls `evaluateInternal(node.operand, budget)` without passing `env`, causing the operand to be evaluated in a fresh empty environment. This means `-x` fails with "Undefined variable" when `x` is declared in an enclosing scope. All recursive calls must propagate the current environment explicitly.
+11. ~~**Environment propagation bug in unary evaluation**~~ (resolved): Fixed in earlier commit. All recursive calls now propagate the current environment explicitly.
 
-12. **Context-sensitive `*` disambiguation is heuristic** (score: 8): The parser uses `isStartOfExpression()` — which inspects the previous token's kind — to decide whether `*` is prefix dereference or infix multiplication. This breaks under partial parsing, error recovery, or any context where token adjacency doesn't reflect syntactic position. The disambiguation should be structural: prefix operators belong to the unary level, binary operators to the term level, and the parser should never need to look backwards.
+12. ~~**Context-sensitive `*` disambiguation is heuristic**~~ (resolved): Removed `isStartOfExpression()` heuristic. The disambiguation is now structural: `parseUnary` handles prefix `*` (dereference), and the binary loop in `parseTerm` only sees infix `*` (multiplication) when a left operand exists.
 
 13. **Reference semantics on reassignment are undocumented** (score: 6): When a mutable variable is reassigned, existing references to that slot silently resolve to the new value (pointer semantics). This may be intentional, but it is untested and undocumented. If value semantics are desired, references must snapshot at creation time.
 
@@ -116,9 +116,9 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 16. **Nested references are broken** (score: 6): `&&x` parses (the parser allows `&` before any identifier, including one produced by `&`), but evaluation fails with "Cannot dereference a non-reference value" because `variableRef` returns the stored value as-is while `resolveValue` chases chains. Either restrict `&` targets to plain variables (parser-level) or make reference resolution follow chains consistently. Chained reads like `**&y` fail for the same reason.
 
-17. **The lexer fuses keywords into compound tokens** (score: 6): `let mut` and `&mut` are recognized by lookahead inside the lexer and encoded as boolean flags on `LetKeywordToken`/`AmpersandToken`, while a standalone `MutKeywordToken` also exists but is never consumed by the parser. This duplicates keyword recognition logic (the `mut`-lookahead block appears twice), makes error positions imprecise (an `&mut` token spans both words), and means `mut` alone lexes to a token the parser cannot use. Keywords should be lexed individually and combined in the parser, where grammar decisions belong.
+17. ~~**The lexer fuses keywords into compound tokens**~~ (resolved): Keywords are now lexed individually (`let`, `mut`, `&` as separate tokens). The parser combines them where grammar decisions belong. Removed `mutable` flags from `LetKeywordToken` and `AmpersandToken`.
 
-18. **Lint error: `any` cast in dereference-assignment parsing** (score: 8): `parseStatement` line 331 uses `(nameToken as any).name` to extract the identifier name after consuming `* identifier =`. This bypasses type safety and fails lint (`@typescript-eslint/no-explicit-any`). The fix is to save the token reference before advancing `state.pos` rather than casting through `any`.
+18. ~~**Lint error: `any` cast in dereference-assignment parsing**~~ (resolved): Fixed by saving the token reference before advancing `state.pos` rather than casting through `any`.
 
 19. **Comparison operators lack chained-comparison semantics** (score: 5): The parser's `parseComparison` loop allows chaining (`1 < 2 < 3` parses as `(1 < 2) < 3` → `1 < 3` → `1`). While this works mechanically because comparisons return 0/1, it produces mathematically misleading results. Most languages either forbid chaining or define explicit semantics. The architecture should decide: either reject chained comparisons at parse time, or document the left-to-right evaluation as intentional.
 
@@ -138,43 +138,43 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 ## Future Work
 
-1. **Fix environment propagation in unary evaluation** (score: 10): The `unary` case in `evaluateInternal` must pass `env` to its recursive call. Audit all recursive calls in the evaluator to ensure environment and budget are always threaded explicitly. Remove default parameters from internal functions to make omissions a compile-time error rather than a runtime surprise.
+1. ~~**Fix environment propagation in unary evaluation**~~ (resolved): Fixed. All recursive calls now propagate the current environment explicitly. Default parameters removed from internal functions.
 
-2. **Break mutual recursion in the evaluator** (score: 9): Inline the `variableDecl` and `assign` cases into `evaluateInternal`'s switch statement and eliminate `evaluateStatement`, or restructure so that block evaluation dispatches directly without a separate function that calls back into `evaluateInternal`. This unblocks splitting the evaluator into multiple files (e.g., `evaluator/expressions.ts`, `evaluator/statements.ts`, `evaluator/environment.ts`).
+2. ~~**Break mutual recursion in the evaluator**~~ (resolved): Consolidated into single `evaluateNode` dispatch function. This unblocks splitting the evaluator into multiple files.
 
-3. **Replace `isStartOfExpression` with structural precedence** (score: 8): The heuristic that inspects the previous token to disambiguate prefix `*` from infix `*` is fragile. Restructure the parser so that `parseUnary` handles all prefix operators (`-`, `&`, `*`) and the binary loop in `parseTerm` only consumes `*` when a left operand already exists — making the distinction purely structural. Remove `isStartOfExpression` entirely.
+3. ~~**Replace `isStartOfExpression` with structural precedence**~~ (resolved): Removed heuristic. Parser now uses structural precedence: `parseUnary` handles prefix operators, `parseTerm` only sees infix `*` when a left operand exists.
 
 4. **Define program environment ownership** (score: 8): Clarify whether programs are pure (each invocation creates a fresh root environment) or whether they can maintain persistent state across invocations. Document the lifecycle: who creates the root environment, when it is discarded, and whether top-level bindings have different visibility rules than block-local ones.
 
-5. **Structured diagnostics** (score: 8): Give `Diagnostic` a source span (start/end offsets or line/column), an error code, and a human-readable message. Update all emission sites — including reference/dereference errors which currently lack positions entirely. Tokens already carry positions; the remaining work is making spans first-class fields instead of prose embedded in messages.
+5. ~~**Structured diagnostics**~~ (resolved): `Diagnostic` now includes optional `SourceSpan` (start/end offsets) and `code` fields. Parser and lexer emission sites updated to include spans where available.
 
 6. **Enforce size limits via lint** (score: 7): Extend the ESLint configuration with function-length and file-size rules (e.g., `complexity`, `max-lines`, `max-lines-per-function`) so structural regressions are caught automatically rather than by review.
 
-7. **Thread one depth budget through the pipeline explicitly** (score: 7): Remove default parameters from internal evaluator functions so budget threading is mandatory. Make `parseBlock` consume budget explicitly so deeply nested blocks cannot bypass the guard. The combined parse+evaluate stack should stay within one `MAX_DEPTH`-derived limit.
+7. ~~**Thread one depth budget through the pipeline explicitly**~~ (resolved): Depth budget is now mandatory in the parser. Default parameters removed; budget must be passed explicitly.
 
-8. **Rename `OperatorNode` to `OperatorToken`** (score: 7): The interface name collides with AST terminology and breaks the `*Token` naming convention followed by every other token type. Update the interface, the `Token` union, and all imports.
+8. ~~**Rename `OperatorNode` to `OperatorToken`**~~ (resolved): Renamed to `OperatorTokenInterface` to follow naming conventions and avoid AST terminology collision.
 
-9. **Model delimiters and lexing data-driven** (score: 6): Replace the if/else character dispatch in the lexer with a character → token-kind lookup table, and replace the paren/brace special-casing in `parsePrimary` with a generic "open delimiter → matching close delimiter" rule. New delimiters should then cost one table entry, not edits in three places. Add a keyword map for reserved words (`let`, future `fn`/`if`/`while`) so keyword recognition is a map lookup, not a string comparison in control flow.
+9. ~~**Model delimiters and lexing data-driven**~~ (resolved): Lexer now uses lookup tables (`DELIMITER_MAP`, `SINGLE_CHAR_OPERATORS`, `TWO_CHAR_OPERATORS`). Adding new delimiters requires only table entries.
 
-10. **Separate expression and statement types** (score: 6): Define `ExpressionNode` as the union of nodes that `parseExpression` can return (`LiteralNode | UnaryNode | BinaryNode | VariableRefNode | RefNode | DerefNode`). Define `StatementNode = VariableDeclNode | AssignNode | ExpressionNode`. Ensure the type hierarchy is acyclic and useful for exhaustiveness checks.
+10. ~~**Separate expression and statement types**~~ (resolved): `ExpressionNode` defined as the union of expression-producing nodes. `StatementNode` includes declarations, assignments, and expression nodes. Type hierarchy is acyclic.
 
 11. **Clarify and test reference semantics** (score: 6): Document whether references are pointers (aliasing the variable slot) or values (snapshot at creation). Add tests for: reference after reassignment, nested references (`&&x`), dereferencing non-references, references across block boundaries, chained dereferences (`**&x`), and `&` on undefined variables.
 
-12. **Implement full language features** (score: 5): Add support for functions, control flow (`if`/`while`/`for`), and other Tuff language constructs as defined in the language specification. Each new construct should follow the pattern established by blocks: new token types, parser productions, evaluator cases, and tests.
+12. **Implement full language features** (score: 5): Add support for functions, control flow (`if`/`while`/`for`), and other Tuff language constructs as defined in the language specification. Each new construct should follow the pattern established by blocks: new token types, parser productions, evaluator cases, and tests. Note: `if`/`else` is now implemented with block support.
 
 13. **Build CLI interface** (score: 4): Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
 
 14. **Add comprehensive test coverage for top-level programs** (score: 3): The current test suite covers block-scoped variables but lacks comprehensive tests for top-level programs. Add tests for: multiple top-level declarations, redeclaration behavior, undefined variable references at top level, interaction between top-level and block-scoped bindings, and empty programs.
 
-15. **Enforce binding mutability end-to-end** (score: 9): Store mutability with each binding in the environment and check it at every write site: direct `assign` to an immutable binding must error; `&mut` on an immutable binding must error at reference creation; `*r = v` must verify both that `r` is mutable and that the target binding is mutable. Add tests: `let x = 1; x = 2` (error), `let x = 1; let y = &mut x; *y = 5` (error), `let mut x = 1; let y = &x; *y = 5` (error), `let mut x = 1; let y = &mut x; *y = 5` (ok).
+15. ~~**Enforce binding mutability end-to-end**~~ (resolved): Fully implemented. Binding mutability stored per-binding via `Binding` interface. All write sites check mutability. Tests cover all enforcement paths.
 
 16. **Remove backtracking from dereference-assignment parsing** (score: 7): Restructure `parseStatement` so the `*expr = value` decision is made without speculative parsing. Since reference targets are identifiers only, peek `* identifier =` to commit to `derefAssign`; otherwise fall through to expression parsing. Delete the save/restore-pos logic.
 
 17. **Decide and implement nested-reference semantics** (score: 6): Either restrict `&` to plain variable names (rejecting `&y` where `y` holds a reference) or make `resolveValue`/`variableRef` follow reference chains consistently so `&&x`, `**&y`, and mutation through nested references work. Document the chosen semantics and add tests for each form.
 
-18. **Lex keywords individually** (score: 6): Remove the `mut`-lookahead fusion from the lexer. Emit `let`, `mut`, and `&` as separate tokens and combine them in the parser (`let mut x`, `&mut x`). This removes duplicated lookahead code, fixes token spans, and makes the unused `MutKeywordToken` meaningful. Update `LetKeywordToken`/`AmpersandToken` accordingly (drop the `mutable` flags).
+18. ~~**Lex keywords individually**~~ (resolved): Keywords now lexed individually (`let`, `mut`, `&` as separate tokens). Parser combines them. Removed `mutable` flags from token interfaces.
 
-19. **Fix lint error in dereference-assignment parsing** (score: 8): Replace `(nameToken as any).name` with a properly typed approach. Save the identifier token before advancing position, or narrow the type via a kind check. The current code fails `bun run lint` with `@typescript-eslint/no-explicit-any`.
+19. ~~**Fix lint error in dereference-assignment parsing**~~ (resolved): Fixed by saving token reference before advancing position. No `any` casts remain.
 
 20. **Decide on chained-comparison semantics** (score: 5): Either reject `a < b < c` at parse time (emit a diagnostic), or document that comparisons evaluate left-to-right and produce 0/1 intermediate results. Add tests for chained forms once the decision is made.
 
