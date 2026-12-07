@@ -16,6 +16,13 @@ describe("tokenize", () => {
     expect(result.value.map((t) => t.kind)).toContain("while");
   });
 
+  test("recognizes the break keyword", () => {
+    const result = tokenize("while (true) { break; }");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toContain("break");
+  });
+
   test("recognizes match and case keywords", () => {
     const result = tokenize("match (x) { case 1 => 2; }");
     expect(result.ok).toBe(true);

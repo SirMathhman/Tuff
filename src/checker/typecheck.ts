@@ -7,6 +7,7 @@ import type {
   AstNode,
   BinaryNode,
   BlockNode,
+  BreakNode,
   CompoundAssignNode,
   DerefAssignNode,
   DerefNode,
@@ -314,12 +315,42 @@ function checkWhile(context: CheckContext, node: WhileNode): Checked {
 
   context.current = newBlock(context);
   link(context, test, context.current);
+  // The exit block exists before the body is checked, so a 'break' inside the
+  // body can link directly to where control resumes after the loop.
+  const exit = newBlock(context);
+  context.loops.push(exit);
   const body = checkNode(context, node.body);
+  context.loops.pop();
   if (!body.ok) return body;
   link(context, context.current, head);
 
-  context.current = newBlock(context);
+  context.current = exit;
   link(context, test, context.current);
+  return Ok({ type: UNIT });
+}
+
+/**
+ * Checks a 'break' statement. It exits the innermost 'while' enclosing it in
+ * the same body, so it links the current block to that loop's exit; outside
+ * any loop, including across a function boundary, it is rejected.
+ * @param context - The checking context.
+ * @param node - The break node.
+ * @returns No value, or a diagnostic.
+ */
+function checkBreak(context: CheckContext, node: BreakNode): Checked {
+  const exit = context.loops.at(-1);
+  if (exit === undefined) {
+    return fail(
+      "'break' used outside a loop",
+      "break exits the innermost enclosing 'while', no while encloses this point, and a call boundary never carries a break outward",
+      "move the 'break' inside a 'while' body, or remove it",
+      node.span,
+    );
+  }
+  link(context, context.current, exit);
+  // Code after the break never runs, so lowering continues in a fresh block
+  // that no edge reaches.
+  context.current = newBlock(context);
   return Ok({ type: UNIT });
 }
 
@@ -431,6 +462,7 @@ type ValueExpression = Exclude<
   | DerefNode
   | BlockNode
   | WhileNode
+  | BreakNode
 >;
 
 /**
@@ -476,6 +508,8 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkRef(context, node);
     case "while":
       return checkWhile(context, node);
+    case "break":
+      return checkBreak(context, node);
     case "block":
       return checkSequence(context, node);
     case "variableDecl":

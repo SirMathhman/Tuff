@@ -256,6 +256,12 @@ export interface WhileNode extends NodeBase {
   body: StatementNode;
 }
 
+/** An AST node representing a 'break' statement. Produces no value. */
+export interface BreakNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "break";
+}
+
 /** A pattern in a match arm that matches a literal value. */
 export interface LiteralPatternNode {
   /** The discriminant tag for this pattern type. */
@@ -397,7 +403,8 @@ export type StatementNode =
   | FieldAssignNode
   | ExpressionNode
   | BlockNode
-  | WhileNode;
+  | WhileNode
+  | BreakNode;
 
 /** A node that can appear in expression position. */
 export type AstNode = ExpressionNode | BlockNode;

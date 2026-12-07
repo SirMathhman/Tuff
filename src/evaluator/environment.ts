@@ -20,8 +20,21 @@ export interface StructValue {
   [field: string]: number | boolean;
 }
 
+/** The marker a 'break' statement evaluates to while unwinding to its loop. */
+export const breakSignal: unique symbol = Symbol("tuff.break");
+
 /** A runtime value; undefined stands for "no value". */
-export type Value = number | boolean | Cell | ArrayValue | StructValue | undefined;
+export type Value =
+  number | boolean | Cell | ArrayValue | StructValue | typeof breakSignal | undefined;
+
+/**
+ * Tests whether a runtime value is the 'break' unwinding marker.
+ * @param value - The runtime value to test.
+ * @returns True when the value signals a loop exit.
+ */
+export function isBreakSignal(value: Value): value is typeof breakSignal {
+  return value === breakSignal;
+}
 
 /**
  * Creates a fresh, empty struct record tagged as a struct value.

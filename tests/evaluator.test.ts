@@ -68,6 +68,30 @@ describe("evaluator", () => {
     expect(executeTuff("let mut x = 0; while (x) { x += 1; }").ok).toBe(false);
   });
 
+  test("evaluates break statements", () => {
+    expect(executeTuff("let mut x = 0; while (x < 10) { x += 1; if (x == 3) break; } x")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(executeTuff("while (true) { while (true) { break; } break; } 5")).toEqual({
+      ok: true,
+      value: 5,
+    });
+  });
+
+  test("scopes break to loops inside its own function body", () => {
+    expect(
+      executeTuff(
+        "fn f(x : Int) => { let mut i = 0; while (true) { i += 1; if (i >= x) break; } i }; f(7)",
+      ),
+    ).toEqual({ ok: true, value: 7 });
+  });
+
+  test("rejects break outside a loop", () => {
+    expect(executeTuff("break;").ok).toBe(false);
+    expect(executeTuff("fn f() => break;").ok).toBe(false);
+  });
+
   test("bounds runaway while loops with an iteration cap", () => {
     const result = executeTuff("while (true) {}", { maxIterations: 1000 });
     expect(result.ok).toBe(false);

@@ -7,6 +7,7 @@ import type {
   AstNode,
   BinaryNode,
   BlockNode,
+  BreakNode,
   CallNode,
   CompoundAssignNode,
   DerefAssignNode,
@@ -27,8 +28,10 @@ import type {
   WhileNode,
 } from "../parser/ast.ts";
 import {
+  breakSignal,
   createCallFrame,
   createEnvironment,
+  isBreakSignal,
   isStructValue,
   lookupCell,
   lookupFunction,
@@ -240,6 +243,8 @@ function evalWhile(
     }
     const body = evaluate(node.body, options, env, folded);
     if (!body.ok) return body;
+    // A 'break' in the body unwinds to here, ending the loop.
+    if (isBreakSignal(body.value)) return Ok(undefined);
   }
 }
 
@@ -314,6 +319,8 @@ function evalSequence(
   for (const statement of node.body) {
     const result = evaluate(statement, options, scope, folded);
     if (!result.ok) return result;
+    // A 'break' unwinds through enclosing sequences toward its loop.
+    if (isBreakSignal(result.value)) return result;
     last = result.value;
   }
   return Ok(node.hasTail ? last : undefined);
@@ -527,6 +534,7 @@ type ValueNode = Exclude<
   | DerefNode
   | BlockNode
   | WhileNode
+  | BreakNode
   | MatchNode
   | IsTypeNode
   | CallNode
@@ -559,7 +567,10 @@ function evaluateValueNode(
       return evalStore(node.condition, options, env, folded, (condition) => {
         const branch = condition ? node.consequent : node.alternate;
         const result = branch ? evaluate(branch, options, env, folded) : Ok(undefined);
-        return result.ok && !node.alternate ? Ok(undefined) : result;
+        if (!result.ok) return result;
+        // A 'break' in the taken branch unwinds even without an 'else'.
+        if (isBreakSignal(result.value)) return result;
+        return node.alternate === undefined ? Ok(undefined) : result;
       });
     case "arrayLiteral":
       return evalArrayLiteral(node, options, env, folded);
@@ -610,6 +621,8 @@ function evaluate(
     }
     case "while":
       return evalWhile(node, options, env, folded);
+    case "break":
+      return Ok(breakSignal);
     case "match":
       return evalMatch(node, options, env, folded);
     case "isType":

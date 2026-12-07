@@ -390,6 +390,7 @@ function isExpressionNode(node: StatementNode): boolean {
     case "derefAssign":
     case "indexAssign":
     case "fieldAssign":
+    case "break":
       return false;
     default:
       return true;
@@ -457,8 +458,8 @@ function parseBlock(state: ParserState): Result<BlockNode, Diagnostic> {
 }
 
 /**
- * Parses a statement: declaration, assignment, if, while, block, or expression.
- * In statement position '{' is always a block.
+ * Parses a statement: declaration, assignment, if, while, break, block, or
+ * expression. In statement position '{' is always a block.
  * @param state - The parser state.
  * @returns The parsed statement node or a diagnostic error.
  */
@@ -469,6 +470,10 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   }
   if (token.kind === "if") return parseIf(state);
   if (token.kind === "while") return parseWhile(state);
+  if (token.kind === "break") {
+    state.pos++;
+    return Ok({ kind: "break", span: spanFrom(state, state.pos - 1) });
+  }
   if (token.kind === "leftBrace") return parseBlock(state);
   if (token.kind === "let") return parseDeclaration(state);
   if (token.kind === "fn") return parseFunction(state);

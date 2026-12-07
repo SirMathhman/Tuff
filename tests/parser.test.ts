@@ -26,6 +26,28 @@ describe("parse", () => {
     expect(program.value.body[0]!.kind).toBe("while");
   });
 
+  test("parses break statements", () => {
+    const tokens = tokenize("while (true) { break; }");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    if (!program.ok) return;
+    const loop = program.value.body[0]!;
+    if (loop.kind !== "while") return;
+    const body = loop.body;
+    if (body.kind !== "block") return;
+    expect(body.body[0]!.kind).toBe("break");
+  });
+
+  test("rejects break where a value is required", () => {
+    const declared = tokenize("let x = break;");
+    const branch = tokenize("if (true) break else 2");
+    expect(declared.ok && branch.ok).toBe(true);
+    if (!declared.ok || !branch.ok) return;
+    expect(parse(declared.value, createDepthBudget()).ok).toBe(false);
+    expect(parse(branch.value, createDepthBudget()).ok).toBe(false);
+  });
+
   test("requires separators after non-exempt statements", () => {
     // If constructs require ';' — adjacency is a parse error, not a silent drop
     const adjacent = tokenize("if (true) 1 2");
