@@ -57,6 +57,8 @@ export default tseslint.config(
           message: "Classes are not allowed. Use functions and closures instead.",
         },
       ],
+      // Ban the use of 'any' type.
+      "@typescript-eslint/no-explicit-any": "error",
     },
   },
 );
