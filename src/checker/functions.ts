@@ -1,11 +1,22 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import type { CallNode, FunctionDeclNode, ProgramNode, StatementNode } from "../parser/ast.ts";
+import type {
+  CallNode,
+  FunctionDeclNode,
+  ProgramNode,
+  StatementNode,
+  StructDeclNode,
+} from "../parser/ast.ts";
+import { isBaseTypeName } from "../type-names.ts";
+import type { BaseTypeName } from "../type-names.ts";
 import { emit, link, newBlock, newLocal } from "./context.ts";
 import type { CheckContext, FunctionSignature } from "./context.ts";
 import { fail, failCoded, type Checked } from "./shared.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
 import { hasInferred, INFERRED, typeForAnnotation } from "./types.ts";
+
+/** A collected declaration node: a function or a struct. */
+export type CollectedDecl = FunctionDeclNode | StructDeclNode;
 
 /**
  * Declares one function in the flat namespace, rejecting a duplicate name.
@@ -33,103 +44,143 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
+  // A bare struct name parses now that signatures may mention them; a struct
+  // value itself cannot cross the call boundary yet, so it is rejected here.
+  for (const annotation of [
+    ...node.params.map((p) => p.annotation),
+    ...(node.ret ? [node.ret] : []),
+  ]) {
+    if (!isBaseTypeName(annotation.name)) {
+      return fail(
+        `Function '${node.name}' cannot mention struct '${annotation.name}' in its signature`,
+        "parameters and results cross the call boundary as scalars or references, which structs are not yet",
+        "pass or return individual fields instead, like 'pt.x'",
+        node.span,
+      );
+    }
+  }
+  // The loop above validated every name, so the casts below see base names only.
   context.functions.set(node.name, {
     node,
     paramTypes: node.params.map((p) =>
-      typeForAnnotation(p.annotation.pointers, p.annotation.name, p.annotation.array),
+      typeForAnnotation(
+        p.annotation.pointers,
+        p.annotation.name as BaseTypeName,
+        p.annotation.array,
+      ),
     ),
     ret:
       node.ret === undefined
         ? undefined
-        : typeForAnnotation(node.ret.pointers, node.ret.name, node.ret.array),
+        : typeForAnnotation(node.ret.pointers, node.ret.name as BaseTypeName, node.ret.array),
   });
   return Ok(undefined);
 }
 
 /**
- * Visits every statement in a sequence for function declarations.
- * @param context - The checking context collecting signatures.
- * @param body - The statements to walk.
- * @returns Success or the first duplicate-declaration diagnostic.
+ * Walks a declaration collection pass, invoking `declare` on each function or
+ * struct node found anywhere in the program — inside bodies, blocks used as
+ * expressions, and match arms alike — since declarations are collected
+ * globally before any checking.
+ * @param context - The checking context receiving the declarations.
+ * @param declare - The hook declaring one collected node.
  */
-function visitStatements(
-  context: CheckContext,
-  body: readonly StatementNode[],
-): Result<void, Diagnostic> {
+interface WalkPass {
+  /** Declares one collected function or struct node. */
+  declare: (node: CollectedDecl) => Result<void, Diagnostic>;
+}
+
+/**
+ * Visits every statement in a sequence for collected declarations.
+ * @param pass - The walking pass carrying the declare hook.
+ * @param body - The statements to walk.
+ * @returns Success or the first declaration diagnostic.
+ */
+function visitStatements(pass: WalkPass, body: readonly StatementNode[]): Result<void, Diagnostic> {
   for (const node of body) {
-    const visited = visit(context, node);
+    const visited = visit(pass, node);
     if (!visited.ok) return visited;
   }
   return Ok(undefined);
 }
 
 /**
- * Walks a structural node's children looking for function declarations, since
- * names are collected globally before any checking. Every other statement kind
- * is handled by visitChildren.
- * @param context - The checking context collecting signatures.
+ * Walks a structural node's children looking for declarations, since they are
+ * collected globally before any checking. Every other statement kind is
+ * handled by visitChildren.
+ * @param pass - The walking pass carrying the declare hook.
  * @param node - The node to walk.
- * @returns Success or the first duplicate-declaration diagnostic.
+ * @returns Success or the first declaration diagnostic.
  */
-function visit(context: CheckContext, node: StatementNode | ProgramNode): Result<void, Diagnostic> {
+function visit(pass: WalkPass, node: StatementNode | ProgramNode): Result<void, Diagnostic> {
   switch (node.kind) {
     case "functionDecl": {
-      const declared = declareFunction(context, node);
-      return declared.ok ? visit(context, node.body) : declared;
+      const declared = pass.declare(node);
+      return declared.ok ? visit(pass, node.body) : declared;
     }
+    case "structDecl":
+      return pass.declare(node);
     case "block":
     case "program":
-      return visitStatements(context, node.body);
+      return visitStatements(pass, node.body);
     case "if": {
-      const consequent = visit(context, node.consequent);
+      const consequent = visit(pass, node.consequent);
       return !consequent.ok || node.alternate === undefined
         ? consequent
-        : visit(context, node.alternate);
+        : visit(pass, node.alternate);
     }
     case "while":
-      return visit(context, node.body);
+      return visit(pass, node.body);
     case "match":
       return visitStatements(
-        context,
+        pass,
         node.arms.map((arm) => arm.body),
       );
     case "variableDecl":
-      return visit(context, node.init);
+      return visit(pass, node.init);
     default:
-      return visitChildren(context, node);
+      return visitChildren(pass, node);
   }
 }
 
 /**
  * Visits the children of every non-structural statement, so declarations hide
  * inside values and expressions are still found.
- * @param context - The checking context collecting signatures.
+ * @param pass - The walking pass carrying the declare hook.
  * @param node - The node to walk.
- * @returns Success or the first duplicate-declaration diagnostic.
+ * @returns Success or the first declaration diagnostic.
  */
-function visitChildren(context: CheckContext, node: StatementNode): Result<void, Diagnostic> {
+function visitChildren(pass: WalkPass, node: StatementNode): Result<void, Diagnostic> {
   switch (node.kind) {
     case "assign":
     case "compoundAssign":
     case "derefAssign":
     case "indexAssign":
-      return visit(context, node.value);
+    case "fieldAssign":
+      return visit(pass, node.value);
     case "index": {
-      const target = visit(context, node.target);
-      return target.ok ? visit(context, node.index) : target;
+      const target = visit(pass, node.target);
+      return target.ok ? visit(pass, node.index) : target;
     }
+    case "fieldAccess":
+      return visit(pass, node.target);
     case "arrayLiteral":
-      return visitStatements(context, node.elements);
+      return visitStatements(pass, node.elements);
+    case "structLiteral":
+      return visitStatements(
+        pass,
+        node.entries.map((entry) => entry.value),
+      );
     case "call":
-      return visitStatements(context, node.args);
+      return visitStatements(pass, node.args);
     case "binary": {
-      const left = visit(context, node.left);
-      return left.ok ? visit(context, node.right) : left;
+      const left = visit(pass, node.left);
+      return left.ok ? visit(pass, node.right) : left;
     }
     case "unary":
     case "deref":
     case "isType":
-      return visit(context, node.operand);
+      return visit(pass, node.operand);
     default:
       return Ok(undefined);
   }
@@ -146,7 +197,25 @@ export function collectFunctions(
   context: CheckContext,
   program: ProgramNode,
 ): Result<void, Diagnostic> {
-  return visit(context, program);
+  // The struct walker collects declarations of the other kind.
+  return walkDeclarations(context, program, (node) =>
+    node.kind === "functionDecl" ? declareFunction(context, node) : Ok(undefined),
+  );
+}
+
+/**
+ * Walks every collected declaration in a program through the given hook.
+ * @param context - The checking context receiving the declarations.
+ * @param program - The parsed program.
+ * @param declare - The hook declaring each collected node.
+ * @returns Success or the first declaration diagnostic.
+ */
+export function walkDeclarations(
+  context: CheckContext,
+  program: ProgramNode,
+  declare: WalkPass["declare"],
+): Result<void, Diagnostic> {
+  return visit({ declare }, program);
 }
 
 /**

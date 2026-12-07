@@ -1,10 +1,8 @@
 import { Ok, type Result } from "../result.ts";
 import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import { type BaseTypeName } from "../type-names.ts";
+import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
 import type {
   ArrayLiteralNode,
-  ArrayShape,
   AssignNode,
   AstNode,
   BinaryNode,
@@ -12,15 +10,17 @@ import type {
   CompoundAssignNode,
   DerefAssignNode,
   DerefNode,
+  FieldAccessNode,
+  FieldAssignNode,
   FunctionDeclNode,
   IndexAssignNode,
   IndexNode,
-  IsTypeNode,
   ProgramNode,
   RefNode,
   Sequence,
   StatementNode,
-  TypePointerLevel,
+  StructDeclNode,
+  StructLiteralNode,
   VariableDeclNode,
   VariableRefNode,
   WhileNode,
@@ -34,15 +34,15 @@ import {
   NUMBER,
   isNumeric,
   sameType,
-  scalarForName,
   typeName,
-  typeForAnnotation,
   UNIT,
   type Type,
 } from "./types.ts";
 import { checkMatch } from "./match.ts";
 import { checkIf } from "./branches.ts";
 import { checkAssign, checkCompoundAssign, checkDerefAssign } from "./assignments.ts";
+import { checkRef } from "./references.ts";
+import { checkIsType } from "./is-types.ts";
 import { checkCall, collectFunctions, lowerFunction } from "./functions.ts";
 import { inferReturnTypes } from "./infer.ts";
 import {
@@ -51,6 +51,13 @@ import {
   checkIndexAssign,
   checkIndexRead,
 } from "./arrays.ts";
+import {
+  checkFieldAssign,
+  checkFieldRead,
+  checkStructLiteral,
+  collectStructs,
+  resolveAnnotationType,
+} from "./structs.ts";
 import {
   deferInference,
   fail,
@@ -204,6 +211,42 @@ function checkOperand(context: CheckContext, node: AstNode): Checked {
 }
 
 /**
+ * Builds the rejection for comparing a composite shape that has no ordering
+ * or identity, when either side is an array or a struct.
+ * @param a - The left operand's static type.
+ * @param b - The right operand's static type.
+ * @param operator - The comparison operator as written.
+ * @param span - Where the comparison is written.
+ * @returns A failed result, or undefined when neither side is composite.
+ */
+function unsupportedCompare(
+  a: Type,
+  b: Type,
+  operator: string,
+  span: SourceSpan,
+): Result<never, Diagnostic> | undefined {
+  if (a.kind === "array" || b.kind === "array") {
+    return failCoded(
+      "type.arrayUnsupported",
+      `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,
+      "comparisons are defined on scalars and references; an array has no ordering or identity",
+      "compare individual elements instead, like 'xs[0] < ys[0]'",
+      span,
+    );
+  }
+  if (a.kind === "struct" || b.kind === "struct") {
+    return failCoded(
+      "type.structUnsupported",
+      `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,
+      "comparisons are defined on scalars and references; a struct value has no ordering or identity",
+      "compare individual fields instead, like 'pt.x == other.x'",
+      span,
+    );
+  }
+  return undefined;
+}
+
+/**
  * Checks a binary expression. Arithmetic operands share one numeric type: an
  * explicit width from any operand is adopted by unsuffixed literals anywhere
  * in the operation. Comparisons inspect their operands without moving them.
@@ -230,15 +273,8 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   if (!right.ok) return right;
   const a = left.value.type;
   const b = right.value.type;
-  if (a.kind === "array" || b.kind === "array") {
-    return failCoded(
-      "type.arrayUnsupported",
-      `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,
-      "comparisons are defined on scalars and references; an array has no ordering or identity",
-      "compare individual elements instead, like 'xs[0] < ys[0]'",
-      span,
-    );
-  }
+  const rejected = unsupportedCompare(a, b, operator, span);
+  if (rejected !== undefined) return rejected;
   const equality = operator === "==" || operator === "!=";
   const comparable = equality
     ? a.kind !== "unit" &&
@@ -260,123 +296,6 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
     }
   }
   return Ok({ type: BOOL });
-}
-
-/**
- * Tests whether a static type matches an 'is' type name exactly: each pointer
- * level must agree with one reference layer, mutability included, and the base
- * name must name the innermost scalar. An array test additionally requires the
- * element name and length to agree.
- * @param type - The operand's static type.
- * @param pointers - The pointer levels written before the base name.
- * @param name - The base type name.
- * @param array - The declared array shape when the test writes '[name; length]'.
- * @returns True when the type matches the name exactly.
- */
-function matchesTypeName(
-  type: Type,
-  pointers: TypePointerLevel[],
-  name: BaseTypeName,
-  array?: ArrayShape,
-): boolean {
-  if (array !== undefined) {
-    return (
-      pointers.length === 0 &&
-      type.kind === "array" &&
-      type.element.kind === scalarForName(name) &&
-      type.length === array.length
-    );
-  }
-  let current: Type = type;
-  for (const level of pointers) {
-    if (current.kind !== "ref" || current.mutable !== level.mutable) return false;
-    current = current.inner;
-  }
-  return current.kind === scalarForName(name);
-}
-
-/**
- * Checks an 'is' type test. The result is folded statically: the checker decides
- * it once and records it in the checked program's fold map, because runtime
- * values carry no type information. The operand is inspected without being
- * moved, like a comparison operand.
- * @param context - The checking context.
- * @param node - The is-type node.
- * @returns A bool value.
- */
-function checkIsType(context: CheckContext, node: IsTypeNode): Checked {
-  const operand = checkOperand(context, node.operand);
-  if (!operand.ok) return operand;
-  context.folded.set(
-    node,
-    matchesTypeName(operand.value.type, node.pointers, node.name, node.array),
-  );
-  const { temp } = operand.value;
-  if (temp !== undefined) {
-    emit(context, {
-      kind: "access",
-      place: { local: temp, derefs: 0 },
-      write: false,
-      span: node.span,
-    });
-  }
-  return Ok({ type: BOOL });
-}
-
-/**
- * Counts the reference levels of a type.
- * @param type - The type.
- * @returns The number of '&'s.
- */
-function refDepth(type: Type): number {
-  let depth = 0;
-  for (let t = type; t.kind === "ref"; t = t.inner) depth++;
-  return depth;
-}
-
-/**
- * Checks a reference-taking expression.
- * @param context - The checking context.
- * @param node - The reference node.
- * @returns The value or a diagnostic.
- */
-function checkRef(context: CheckContext, node: RefNode): Checked {
-  const found = lookup(context, node.name, node.span);
-  if (!found.ok) return found;
-  const { local, type, mutable } = found.value;
-  if (type.kind === "array") {
-    return failCoded(
-      "type.arrayUnsupported",
-      `Cannot take a reference to array '${node.name}'`,
-      "references into arrays are not supported: an array is copied when it is read, so a reference would alias storage the language copies",
-      "use the array directly instead of '&name'",
-      node.span,
-    );
-  }
-  if (node.mutable && !mutable) {
-    return fail(
-      `Cannot create mutable reference to immutable variable '${node.name}'`,
-      "it was declared without 'mut'",
-      `declare it as 'let mut ${node.name}' or use '&${node.name}'`,
-      node.span,
-    );
-  }
-  if (refDepth(type) >= MAX_DEPTH) {
-    return fail(
-      `Reference type nested too deeply (max ${MAX_DEPTH})`,
-      `'&${node.name}' would add another level of reference`,
-      "reference the underlying variable instead",
-      node.span,
-    );
-  }
-  const temp = newLocal(context);
-  const { span } = node;
-  emit(context, { kind: "borrow", dst: temp, target: local, mutable: node.mutable, span });
-  return Ok({
-    type: { kind: "ref", mutable: node.mutable, inner: type },
-    temp,
-    origin: context.fnDepth > 0 ? "local" : "caller",
-  });
 }
 
 /**
@@ -435,10 +354,12 @@ function checkSequence(context: CheckContext, node: Sequence): Checked {
  * @returns No value, or a diagnostic.
  */
 function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checked {
-  const target =
-    node.annotation !== undefined
-      ? typeForAnnotation(node.annotation.pointers, node.annotation.name, node.annotation.array)
-      : undefined;
+  let target: Type | undefined;
+  if (node.annotation !== undefined) {
+    const resolved = resolveAnnotationType(context, node.annotation, node.span);
+    if (!resolved.ok) return resolved;
+    target = resolved.value;
+  }
   const role = `Initializer of '${node.name}'`;
   const init =
     target === undefined
@@ -495,11 +416,15 @@ type ValueExpression = Exclude<
   StatementNode,
   | VariableDeclNode
   | FunctionDeclNode
+  | StructDeclNode
   | AssignNode
   | CompoundAssignNode
   | DerefAssignNode
   | IndexAssignNode
+  | FieldAssignNode
   | ArrayLiteralNode
+  | StructLiteralNode
+  | FieldAccessNode
   | IndexNode
   | VariableRefNode
   | RefNode
@@ -530,7 +455,7 @@ function checkValueExpression(context: CheckContext, node: ValueExpression): Che
     case "match":
       return checkMatch(context, node, checkNode);
     case "isType":
-      return checkIsType(context, node);
+      return checkIsType(context, node, checkOperand);
     case "call":
       return checkCall(context, node, literalCore);
   }
@@ -565,10 +490,19 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkIndexAssign(literalCore, context, node);
     case "arrayLiteral":
       return checkArrayLiteral(literalCore, context, node);
+    case "structLiteral":
+      return checkStructLiteral(literalCore, context, node);
+    case "fieldAccess":
+      return checkFieldRead(literalCore, context, node);
     case "index":
       return checkIndexRead(literalCore, context, node);
+    case "fieldAssign":
+      return checkFieldAssign(literalCore, context, node);
     case "functionDecl":
       // Lowered into its own flow-graph region before checking begins.
+      return Ok({ type: UNIT });
+    case "structDecl":
+      // Collected into the struct registry before checking begins.
       return Ok({ type: UNIT });
     default:
       return checkValueExpression(context, node);
@@ -607,7 +541,9 @@ export function typecheck(
   const context = createContext(budget);
   const collected = collectFunctions(context, program);
   if (!collected.ok) return collected;
-  const inferred = inferReturnTypes([...context.functions.values()], literalCore);
+  const structs = collectStructs(context, program);
+  if (!structs.ok) return structs;
+  const inferred = inferReturnTypes([...context.functions.values()], literalCore, context.structs);
   if (!inferred.ok) return inferred;
   for (const sig of context.functions.values()) {
     const lowered = lowerFunction(context, sig, literalCore);
@@ -629,6 +565,14 @@ export function typecheck(
       "Expected a numeric value, got an array",
       "a program's result is its exit code",
       "end the program with a number, like an element read 'xs[0]'",
+      program.body.at(-1)!.span,
+    );
+  }
+  if (result.value.type.kind === "struct") {
+    return fail(
+      "Expected a numeric value, got a struct",
+      "a program's result is its exit code",
+      "end the program with a number, like a field read 'pt.x'",
       program.body.at(-1)!.span,
     );
   }

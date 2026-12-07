@@ -38,8 +38,16 @@ export interface ArrayType {
   length: number;
 }
 
+/** The type of a declared struct value. */
+export interface StructType {
+  /** The discriminant tag. */
+  kind: "struct";
+  /** The struct's declared name. */
+  name: string;
+}
+
 /** A Tuff static type. */
-export type Type = ScalarType | RefType | ArrayType;
+export type Type = ScalarType | RefType | ArrayType | StructType;
 
 /** The number type. */
 export const NUMBER: ScalarType = { kind: "number" };
@@ -111,7 +119,7 @@ export function typeForAnnotation(
  * @returns True for 'number' and every suffixed integer width.
  */
 export function isNumeric(type: Type): boolean {
-  if (type.kind === "ref" || type.kind === "array") return false;
+  if (type.kind === "ref" || type.kind === "array" || type.kind === "struct") return false;
   return NUMERIC_KINDS.includes(type.kind);
 }
 
@@ -121,7 +129,7 @@ export function isNumeric(type: Type): boolean {
  * @returns True for 'I8' through 'U64', but not for 'Int', 'bool', or references.
  */
 export function isNarrowInteger(type: Type): boolean {
-  if (type.kind === "ref" || type.kind === "array") return false;
+  if (type.kind === "ref" || type.kind === "array" || type.kind === "struct") return false;
   return Object.hasOwn(NAME_FOR_KIND, type.kind);
 }
 
@@ -133,6 +141,7 @@ export function isNarrowInteger(type: Type): boolean {
 export function typeName(type: Type): string {
   if (type.kind === "ref") return `&${type.mutable ? "mut " : ""}${typeName(type.inner)}`;
   if (type.kind === "array") return `[${typeName(type.element)}; ${type.length}]`;
+  if (type.kind === "struct") return type.name;
   if (type.kind === "unit") return "no value";
   if (type.kind === "infer") return "an inferred type";
   const narrow = NAME_FOR_KIND[type.kind as NarrowKind];

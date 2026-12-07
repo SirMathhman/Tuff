@@ -1,0 +1,64 @@
+import { Ok } from "../result.ts";
+import { MAX_DEPTH } from "../depth.ts";
+import type { RefNode } from "../parser/ast.ts";
+import { emit, lookup, newLocal } from "./context.ts";
+import type { CheckContext } from "./context.ts";
+import { fail, failCoded, type Checked, type RefOrigin } from "./shared.ts";
+import type { Type } from "./types.ts";
+
+/**
+ * Counts the reference levels of a type.
+ * @param type - The type.
+ * @returns The number of '&'s.
+ */
+function refDepth(type: Type): number {
+  let depth = 0;
+  for (let t = type; t.kind === "ref"; t = t.inner) depth++;
+  return depth;
+}
+
+/**
+ * Checks a reference-taking expression.
+ * @param context - The checking context.
+ * @param node - The reference node.
+ * @returns The value or a diagnostic.
+ */
+export function checkRef(context: CheckContext, node: RefNode): Checked {
+  const found = lookup(context, node.name, node.span);
+  if (!found.ok) return found;
+  const { local, type, mutable } = found.value;
+  if (type.kind === "array") {
+    return failCoded(
+      "type.arrayUnsupported",
+      `Cannot take a reference to array '${node.name}'`,
+      "references into arrays are not supported: an array is copied when it is read, so a reference would alias storage the language copies",
+      "use the array directly instead of '&name'",
+      node.span,
+    );
+  }
+  if (node.mutable && !mutable) {
+    return fail(
+      `Cannot create mutable reference to immutable variable '${node.name}'`,
+      "it was declared without 'mut'",
+      `declare it as 'let mut ${node.name}' or use '&${node.name}'`,
+      node.span,
+    );
+  }
+  if (refDepth(type) >= MAX_DEPTH) {
+    return fail(
+      `Reference type nested too deeply (max ${MAX_DEPTH})`,
+      `'&${node.name}' would add another level of reference`,
+      "reference the underlying variable instead",
+      node.span,
+    );
+  }
+  const temp = newLocal(context);
+  const { span } = node;
+  emit(context, { kind: "borrow", dst: temp, target: local, mutable: node.mutable, span });
+  const origin: RefOrigin = context.fnDepth > 0 ? "local" : "caller";
+  return Ok({
+    type: { kind: "ref", mutable: node.mutable, inner: type },
+    temp,
+    origin,
+  });
+}

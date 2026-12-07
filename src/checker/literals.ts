@@ -74,6 +74,12 @@ export function numericDemand(context: CheckContext, node: AstNode): Type | unde
       const found = peekPlaceType(context, node.target);
       return found?.kind === "array" && isNarrowInteger(found.element) ? found.element : undefined;
     }
+    case "fieldAccess": {
+      const found = peekPlaceType(context, node.target);
+      if (found?.kind !== "struct") return undefined;
+      const field = context.structs.get(found.name)?.fields.get(node.field);
+      return field !== undefined && isNarrowInteger(field.type) ? field.type : undefined;
+    }
     case "unary":
       return numericDemand(context, node.operand);
     case "binary":

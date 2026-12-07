@@ -7,6 +7,7 @@ import { fail, type Checked, type PlaceValue } from "./shared.ts";
 import { UNIT, isNumeric, typeName } from "./types.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
 import { checkIndexCompoundAssign } from "./arrays.ts";
+import { checkFieldCompoundAssign } from "./structs.ts";
 
 /**
  * Finds a directly assigned variable and checks that it is mutable.
@@ -87,6 +88,14 @@ export function checkCompoundAssign(
   const { target, span } = node;
   if (target.kind === "index") {
     return checkIndexCompoundAssign(core, context, {
+      target,
+      operator: node.operator,
+      value: node.value,
+      span,
+    });
+  }
+  if (target.kind === "fieldAccess") {
+    return checkFieldCompoundAssign(core, context, {
       target,
       operator: node.operator,
       value: node.value,

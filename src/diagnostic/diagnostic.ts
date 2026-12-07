@@ -27,7 +27,8 @@ export type DiagnosticDetail =
   | "type.returnTypeUnknown"
   | "type.indexOutOfBounds"
   | "type.arrayUnsupported"
-  | "type.arrayLengthMismatch";
+  | "type.arrayLengthMismatch"
+  | "type.structUnsupported";
 
 /** A diagnostic message produced during parsing, checking, or evaluation. */
 export interface Diagnostic {

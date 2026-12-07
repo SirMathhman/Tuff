@@ -1,7 +1,7 @@
 import { Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget } from "../depth.ts";
-import { createContext, type FunctionSignature } from "./context.ts";
+import { createContext, type FunctionSignature, type StructSignature } from "./context.ts";
 import { lowerFunction } from "./functions.ts";
 import type { LiteralCore } from "./literals.ts";
 import { failCoded, isDeferring } from "./shared.ts";
@@ -28,17 +28,21 @@ function resetRegion(sig: FunctionSignature): void {
  * including regions probing lowered on behalf of annotated callees.
  * @param signatures - Every declared function's signature.
  * @param core - The core checker callbacks for body checking.
+ * @param structs - The program's declared struct registry, copied into the probe.
  * @returns Success or the first diagnostic from an inferred or deferred body.
  */
 export function inferReturnTypes(
   signatures: readonly FunctionSignature[],
   core: LiteralCore,
+  structs: ReadonlyMap<string, StructSignature>,
 ): Result<void, Diagnostic> {
   const pending = signatures.filter((sig) => sig.ret === undefined);
   if (pending.length === 0) return Ok(undefined);
   const probe = createContext(createDepthBudget());
   probe.inferring = true;
   for (const sig of signatures) probe.functions.set(sig.node.name, sig);
+  // Bodies may name structs in annotations, so the probe sees the same registry.
+  for (const [name, decl] of structs) probe.structs.set(name, decl);
   let remaining = pending;
   while (remaining.length > 0) {
     const deferred: FunctionSignature[] = [];

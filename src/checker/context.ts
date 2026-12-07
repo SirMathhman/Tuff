@@ -1,7 +1,7 @@
 import { Err, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget, MAX_CALL_CHAIN_DEPTH, type DepthBudget } from "../depth.ts";
-import type { FunctionDeclNode, IsTypeNode } from "../parser/ast.ts";
+import type { FunctionDeclNode, IsTypeNode, StructDeclNode } from "../parser/ast.ts";
 import type { FlowGraph, Instruction } from "./ir.ts";
 import type { RefOrigin } from "./shared.ts";
 import type { Type } from "./types.ts";
@@ -38,6 +38,24 @@ export interface FunctionSignature {
   lowered?: boolean;
 }
 
+/** One declared struct field and its checked shape. */
+export interface StructFieldInfo {
+  /** The field's name. */
+  name: string;
+  /** The field's declared scalar type. */
+  type: Type;
+  /** Whether writes need 'mut' on both the definition and the variable. */
+  mutable: boolean;
+}
+
+/** A declared struct and its fields keyed by name. */
+export interface StructSignature {
+  /** The declaration node that was collected. */
+  node: StructDeclNode;
+  /** The declared fields, keyed by name in declaration order. */
+  fields: Map<string, StructFieldInfo>;
+}
+
 /** A lexical scope. */
 export interface Scope {
   /** Variables visible by name in this scope. */
@@ -60,6 +78,8 @@ export interface CheckContext {
   scope: Scope;
   /** Declared functions by name, collected before checking. */
   functions: Map<string, FunctionSignature>;
+  /** Declared structs by name, collected before checking. */
+  structs: Map<string, StructSignature>;
   /** How many function regions enclose the position being checked. */
   fnDepth: number;
   /** Depth budget for tracking recursion. */
@@ -82,6 +102,7 @@ export function createContext(budget: DepthBudget): CheckContext {
     current: 0,
     scope: { names: new Map(), locals: [] },
     functions: new Map(),
+    structs: new Map(),
     fnDepth: 0,
     budget,
     callBudget: createDepthBudget(MAX_CALL_CHAIN_DEPTH),

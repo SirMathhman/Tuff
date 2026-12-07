@@ -1,0 +1,401 @@
+import { Ok, type Result } from "../result.ts";
+import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
+import type {
+  ArithmeticOperator,
+  AstNode,
+  DeclarationAnnotation,
+  FieldAccessNode,
+  ProgramNode,
+  StructDeclNode,
+  StructLiteralNode,
+} from "../parser/ast.ts";
+import { isBaseTypeName } from "../type-names.ts";
+import { emit, type CheckContext, type StructFieldInfo } from "./context.ts";
+import { walkDeclarations } from "./functions.ts";
+import {
+  isNumeric,
+  scalarForName,
+  typeName,
+  typeForAnnotation,
+  UNIT,
+  type StructType,
+  type Type,
+} from "./types.ts";
+import { fail, type Checked, type PlaceValue } from "./shared.ts";
+import { checkAssigned, type LiteralCore } from "./literals.ts";
+
+/** A field access resolved to its struct's field and the place written through. */
+interface FieldTarget {
+  /** The storage the base expression names. */
+  place: PlaceValue;
+  /** The struct's static type. */
+  struct: StructType;
+  /** The field being read or written. */
+  field: StructFieldInfo;
+}
+
+/** The fields a plain field write needs from its statement node. */
+export interface FieldWrite {
+  /** The field place being written. */
+  target: FieldAccessNode;
+  /** The value to store. */
+  value: AstNode;
+  /** The source range of the whole statement. */
+  span: SourceSpan;
+}
+
+/** The fields a compound field write needs from its statement node. */
+export interface FieldCompound extends FieldWrite {
+  /** The compound assignment operator. */
+  operator: ArithmeticOperator;
+}
+
+/**
+ * Renders a list of names for diagnostics, quoting each.
+ * @param names - The field names to render.
+ * @returns A comma-separated list of single-quoted names.
+ */
+function quotedList(names: readonly string[]): string {
+  return names.map((name) => `'${name}'`).join(", ");
+}
+
+/**
+ * Declares one struct in the flat namespace, rejecting a duplicate name and
+ * any field whose demanded type cannot be a struct field yet.
+ * @param context - The checking context receiving the signature.
+ * @param node - The declaration node.
+ * @returns Success or the first diagnostic.
+ */
+function declareStruct(context: CheckContext, node: StructDeclNode): Result<void, Diagnostic> {
+  const existing = context.structs.get(node.name);
+  if (existing !== undefined) {
+    return fail(
+      `Struct '${node.name}' is declared twice`,
+      "struct names form one flat namespace, so two declarations collide",
+      "rename one of the structs or delete the duplicate",
+      node.span,
+    );
+  }
+  const fields = new Map<string, StructFieldInfo>();
+  for (const field of node.fields) {
+    if (field.annotation.pointers.length > 0 || field.annotation.array !== undefined) {
+      return fail(
+        `Struct '${node.name}' cannot declare field '${field.name}' with this type`,
+        "struct fields hold plain scalar values; references, arrays, and other structs are not supported as fields yet",
+        `declare it as '${field.name} : I32' or another scalar type`,
+        field.span,
+      );
+    }
+    if (!isBaseTypeName(field.annotation.name)) {
+      return fail(
+        `Struct '${node.name}' cannot declare field '${field.name}' with struct type '${field.annotation.name}'`,
+        "a struct field holding another struct would nest storage the field model does not support yet",
+        `declare it with a scalar type, or keep '${field.annotation.name}' separate`,
+        field.span,
+      );
+    }
+    if (fields.has(field.name)) {
+      return fail(
+        `Struct '${node.name}' declares field '${field.name}' twice`,
+        "each field name appears once per struct",
+        "remove one of the duplicate fields",
+        field.span,
+      );
+    }
+    fields.set(field.name, {
+      name: field.name,
+      type: { kind: scalarForName(field.annotation.name) },
+      mutable: field.mutable,
+    });
+  }
+  context.structs.set(node.name, { node, fields });
+  return Ok(undefined);
+}
+
+/**
+ * Collects every struct declaration in a program into the context's flat
+ * name namespace, so annotations and literals resolve regardless of order.
+ * @param context - The checking context receiving the signatures.
+ * @param program - The parsed program.
+ * @returns Success or the first declaration diagnostic.
+ */
+export function collectStructs(
+  context: CheckContext,
+  program: ProgramNode,
+): Result<void, Diagnostic> {
+  // The function walker collects declarations of the other kind.
+  return walkDeclarations(context, program, (node) =>
+    node.kind === "structDecl" ? declareStruct(context, node) : Ok(undefined),
+  );
+}
+
+/**
+ * Resolves a declaration annotation to its static type. Base names build their
+ * scalar, reference, or array shape as usual; a bare struct name denotes the
+ * declared struct value.
+ * @param context - The checking context holding the struct registry.
+ * @param annotation - The written annotation.
+ * @param span - Where the annotation is used, for diagnostics.
+ * @returns The resolved type or an unknown-struct diagnostic.
+ */
+export function resolveAnnotationType(
+  context: CheckContext,
+  annotation: DeclarationAnnotation,
+  span: SourceSpan,
+): Result<Type, Diagnostic> {
+  if (isBaseTypeName(annotation.name)) {
+    // A base name never resolves against the struct registry.
+    const { pointers, name, array } = annotation;
+    return Ok(typeForAnnotation(pointers, name, array));
+  }
+  const sig = context.structs.get(annotation.name);
+  if (sig === undefined) {
+    return fail(
+      `Unknown type '${annotation.name}'`,
+      "no base type or 'struct' declaration of that name exists in the program",
+      "use a base type name like 'I32', or declare the struct before use",
+      span,
+    );
+  }
+  return Ok({ kind: "struct", name: annotation.name });
+}
+
+/**
+ * Checks a struct literal against the declared struct: the name must exist,
+ * every entry must name a declared field exactly once, and each value adopts
+ * the field's demanded width like any assignment.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context holding the struct registry.
+ * @param node - The struct literal.
+ * @returns The struct-typed value or a diagnostic.
+ */
+export function checkStructLiteral(
+  core: LiteralCore,
+  context: CheckContext,
+  node: StructLiteralNode,
+): Checked {
+  const sig = context.structs.get(node.name);
+  if (sig === undefined) {
+    return fail(
+      `Unknown struct '${node.name}'`,
+      "no 'struct' declaration of that name exists anywhere in the program",
+      `declare it as 'struct ${node.name} { x : I32, ... }'`,
+      node.span,
+    );
+  }
+  const written = new Set<string>();
+  for (const entry of node.entries) {
+    if (written.has(entry.name)) {
+      return fail(
+        `Struct literal for '${node.name}' writes '${entry.name}' twice`,
+        "each field is written exactly once",
+        `remove one of the duplicate '${entry.name}' entries`,
+        entry.span,
+      );
+    }
+    written.add(entry.name);
+    const field = sig.fields.get(entry.name);
+    if (field === undefined) {
+      return fail(
+        `Struct '${node.name}' has no field '${entry.name}'`,
+        `its declared fields are ${quotedList([...sig.fields.keys()])}`,
+        `write only its declared fields inside '${node.name} { ... }'`,
+        entry.span,
+      );
+    }
+    const checked = checkAssigned(
+      core,
+      context,
+      entry.value,
+      field.type,
+      `Value written to '${node.name}.${entry.name}'`,
+    );
+    if (!checked.ok) return checked;
+  }
+  const missing = [...sig.fields.keys()].filter((name) => !written.has(name));
+  if (missing.length > 0) {
+    return fail(
+      `Struct literal for '${node.name}' does not write ${quotedList(missing)}`,
+      "a struct value holds every declared field",
+      `add an entry for each missing field inside '${node.name} { ... }'`,
+      node.span,
+    );
+  }
+  return Ok({ type: { kind: "struct", name: node.name } });
+}
+
+/**
+ * Resolves the struct a field access reads through, then its named field.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context holding the struct registry.
+ * @param node - The field access expression.
+ * @returns The base place, struct type, and field info, or a diagnostic.
+ */
+function resolveField(
+  core: LiteralCore,
+  context: CheckContext,
+  node: FieldAccessNode,
+): Result<FieldTarget, Diagnostic> {
+  const base = core.checkPlace(context, node.target);
+  if (!base.ok) return base;
+  if (base.value.type.kind !== "struct") {
+    const described =
+      node.target.kind === "variableRef"
+        ? `variable '${node.target.name}'`
+        : "the field-accessed expression";
+    return fail(
+      "Only structs have fields",
+      `${described} has type ${typeName(base.value.type)}, not a struct`,
+      "read a field from a struct value, e.g. 'pt.x' where 'let pt = Point { x: 1, y: 2 }'",
+      node.span,
+    );
+  }
+  const sig = context.structs.get(base.value.type.name)!;
+  const field = sig.fields.get(node.field);
+  if (field === undefined) {
+    return fail(
+      `Struct '${sig.node.name}' has no field '${node.field}'`,
+      `its declared fields are ${quotedList([...sig.fields.keys()])}`,
+      `read one of its declared fields instead`,
+      node.span,
+    );
+  }
+  return Ok({ place: base.value, struct: base.value.type, field });
+}
+
+/**
+ * Checks a field read 'pt.x': the base must hold a struct value with the
+ * named field, and reading copies nothing beyond the scalar itself.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context holding the struct registry.
+ * @param node - The field access expression.
+ * @returns The field's value or a diagnostic.
+ */
+export function checkFieldRead(
+  core: LiteralCore,
+  context: CheckContext,
+  node: FieldAccessNode,
+): Checked {
+  const resolved = resolveField(core, context, node);
+  if (!resolved.ok) return resolved;
+  emit(context, {
+    kind: "access",
+    place: resolved.value.place.place,
+    write: false,
+    span: node.span,
+  });
+  return Ok({ type: resolved.value.field.type });
+}
+
+/**
+ * Prepares a field write: the base must be a struct in writable storage whose
+ * named field is declared 'mut'.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context holding the struct registry.
+ * @param target - The field place being written.
+ * @returns The resolved place, struct type, and field info, or a diagnostic.
+ */
+function prepareWrite(
+  core: LiteralCore,
+  context: CheckContext,
+  target: FieldAccessNode,
+): Result<FieldTarget, Diagnostic> {
+  const resolved = resolveField(core, context, target);
+  if (!resolved.ok) return resolved;
+  if (!resolved.value.place.writable) {
+    const named = target.target.kind === "variableRef" ? target.target.name : undefined;
+    return fail(
+      named === undefined
+        ? "Cannot assign to a field of an immutable value"
+        : `Cannot assign to a field of immutable variable '${named}'`,
+      "field writes need a variable declared 'mut', or a path whose every reference is '&mut'",
+      named === undefined
+        ? "write into a 'let mut' struct instead"
+        : `declare it as 'let mut ${named}'`,
+      target.span,
+    );
+  }
+  const structName = resolved.value.struct.name;
+  if (!resolved.value.field.mutable) {
+    return fail(
+      `Field '${resolved.value.field.name}' of '${structName}' is not mutable`,
+      "only fields declared with 'mut' in the struct definition can be written",
+      `declare it as 'struct ${structName} { mut ${resolved.value.field.name} : ... }'`,
+      target.span,
+    );
+  }
+  return resolved;
+}
+
+/**
+ * Checks a field write 'pt.x = value'. A write needs mutability on both the
+ * variable and the field, and the value adopts the field's width.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context holding the struct registry.
+ * @param node - The field assignment statement.
+ * @returns No value, or a diagnostic.
+ */
+export function checkFieldAssign(
+  core: LiteralCore,
+  context: CheckContext,
+  node: FieldWrite,
+): Checked {
+  const prepared = prepareWrite(core, context, node.target);
+  if (!prepared.ok) return prepared;
+  const value = checkAssigned(
+    core,
+    context,
+    node.value,
+    prepared.value.field.type,
+    "Value written to the field",
+  );
+  if (!value.ok) return value;
+  emit(context, {
+    kind: "access",
+    place: prepared.value.place.place,
+    write: true,
+    span: node.span,
+  });
+  return Ok({ type: UNIT });
+}
+
+/**
+ * Checks a compound field write 'pt.x += value'. Only numeric fields may be
+ * updated, mutability follows the field's 'mut', and the value adopts the width.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context holding the struct registry.
+ * @param node - The compound assignment's field fields.
+ * @returns No value, or a diagnostic.
+ */
+export function checkFieldCompoundAssign(
+  core: LiteralCore,
+  context: CheckContext,
+  node: FieldCompound,
+): Checked {
+  const prepared = prepareWrite(core, context, node.target);
+  if (!prepared.ok) return prepared;
+  const field = prepared.value.field;
+  if (!isNumeric(field.type)) {
+    return fail(
+      "Compound assignment requires numeric operands",
+      `the field's type is ${typeName(field.type)}`,
+      "use '+=' only on numeric fields",
+      node.span,
+    );
+  }
+  const value = checkAssigned(
+    core,
+    context,
+    node.value,
+    field.type,
+    `Right side of '${node.operator}='`,
+  );
+  if (!value.ok) return value;
+  emit(context, {
+    kind: "access",
+    place: prepared.value.place.place,
+    write: true,
+    span: node.span,
+  });
+  return Ok({ type: UNIT });
+}
