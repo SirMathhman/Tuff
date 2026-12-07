@@ -27,7 +27,7 @@ describe("executeTuff", () => {
   });
 
   test("returns an error diagnostic for invalid source", () => {
-    const result = executeTuff("abc");
+    const result = executeTuff("@");
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toContain("Unexpected character");
@@ -64,5 +64,9 @@ describe("executeTuff", () => {
 
   test("evaluates braced expressions", () => {
     expect(executeTuff("{ 2 + 3 } * 4")).toEqual({ ok: true, value: 20 });
+  });
+
+  test("evaluates variable declarations in braced blocks", () => {
+    expect(executeTuff("{ let x = 2 + 3; x } * 4")).toEqual({ ok: true, value: 20 });
   });
 });

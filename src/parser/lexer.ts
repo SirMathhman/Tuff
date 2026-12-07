@@ -68,9 +68,60 @@ export interface RightBraceToken {
   end: number;
 }
 
-/** A token produced by the lexer: either a number, operator, parenthesis, or brace. */
+/** A token representing the 'let' keyword. */
+export interface LetKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "let";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing an identifier. */
+export interface IdentifierToken {
+  /** The discriminant tag for this token type. */
+  kind: "identifier";
+  /** The identifier name. */
+  name: string;
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the '=' assignment operator. */
+export interface AssignToken {
+  /** The discriminant tag for this token type. */
+  kind: "assign";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the ';' statement separator. */
+export interface SemicolonToken {
+  /** The discriminant tag for this token type. */
+  kind: "semicolon";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token produced by the lexer. */
 export type Token =
-  NumberToken | OperatorNode | LeftParenToken | RightParenToken | LeftBraceToken | RightBraceToken;
+  | NumberToken
+  | OperatorNode
+  | LeftParenToken
+  | RightParenToken
+  | LeftBraceToken
+  | RightBraceToken
+  | LetKeywordToken
+  | IdentifierToken
+  | AssignToken
+  | SemicolonToken;
 
 /**
  * Tokenizes a source string into an array of tokens or returns a diagnostic error.
@@ -103,6 +154,25 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       tokens.push({ kind: "leftBrace", start: i, end: i + 1 });
     } else if (ch === "}") {
       tokens.push({ kind: "rightBrace", start: i, end: i + 1 });
+    } else if (ch === "=") {
+      tokens.push({ kind: "assign", start: i, end: i + 1 });
+    } else if (ch === ";") {
+      tokens.push({ kind: "semicolon", start: i, end: i + 1 });
+    } else if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
+      let j = i;
+      while (
+        j < source.length &&
+        ((source[j]! >= "a" && source[j]! <= "z") || (source[j]! >= "A" && source[j]! <= "Z"))
+      )
+        j++;
+      const word = source.slice(i, j);
+      if (word === "let") {
+        tokens.push({ kind: "let", start: i, end: j });
+      } else {
+        tokens.push({ kind: "identifier", name: word, start: i, end: j });
+      }
+      i = j;
+      continue;
     } else {
       return Err({ message: `Unexpected character ${JSON.stringify(ch)} at position ${i}` });
     }

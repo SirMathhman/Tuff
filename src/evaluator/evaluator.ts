@@ -1,18 +1,60 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH } from "../depth.ts";
-import type { AstNode } from "../parser/ast.ts";
+import type { AstNode, StatementNode } from "../parser/ast.ts";
+
+/** Environment for variable bindings. */
+interface Environment {
+  /** Map of variable names to their values. */
+  variables: Map<string, number>;
+}
+
+/**
+ * Creates a new empty environment.
+ * @returns A fresh environment with no variables.
+ */
+function createEnvironment(): Environment {
+  return { variables: new Map() };
+}
 
 /**
  * Evaluates an AST node and returns the numeric result or a diagnostic error.
  * @param node - The AST node to evaluate.
  * @param budget - Optional depth budget for tracking recursion.
+ * @param env - Optional environment for variable bindings.
  * @returns The evaluation result containing either a numeric value or a diagnostic error.
  */
-export function evaluate(node: AstNode, budget = createDepthBudget()): Result<number, Diagnostic> {
+export function evaluate(
+  node: AstNode,
+  budget = createDepthBudget(),
+  env = createEnvironment(),
+): Result<number, Diagnostic> {
   switch (node.kind) {
     case "literal":
       return Ok(node.value);
+    case "variableRef": {
+      const value = env.variables.get(node.name);
+      if (value === undefined) {
+        return Err({ message: `Undefined variable '${node.name}'` });
+      }
+      return Ok(value);
+    }
+    case "block": {
+      if (!depthEnter(budget)) {
+        return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
+      }
+      let lastValue = 0;
+      for (const stmt of node.body) {
+        const result = evaluateStatement(stmt, budget, env);
+        if (!result.ok) {
+          depthExit(budget);
+          return result;
+        }
+        lastValue = result.value;
+      }
+      depthExit(budget);
+      return Ok(lastValue);
+    }
     case "unary": {
       if (!depthEnter(budget)) {
         return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
@@ -26,12 +68,12 @@ export function evaluate(node: AstNode, budget = createDepthBudget()): Result<nu
       if (!depthEnter(budget)) {
         return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
       }
-      const left = evaluate(node.left, budget);
+      const left = evaluate(node.left, budget, env);
       if (!left.ok) {
         depthExit(budget);
         return left;
       }
-      const right = evaluate(node.right, budget);
+      const right = evaluate(node.right, budget, env);
       if (!right.ok) {
         depthExit(budget);
         return right;
@@ -64,4 +106,25 @@ export function evaluate(node: AstNode, budget = createDepthBudget()): Result<nu
       return result;
     }
   }
+}
+
+/**
+ * Evaluates a statement and returns the numeric result or a diagnostic error.
+ * @param stmt - The statement to evaluate.
+ * @param budget - Depth budget for tracking recursion.
+ * @param env - Environment for variable bindings.
+ * @returns The evaluation result containing either a numeric value or a diagnostic error.
+ */
+function evaluateStatement(
+  stmt: StatementNode,
+  budget: ReturnType<typeof createDepthBudget>,
+  env: Environment,
+): Result<number, Diagnostic> {
+  if (stmt.kind === "variableDecl") {
+    const value = evaluate(stmt.init, budget, env);
+    if (!value.ok) return value;
+    env.variables.set(stmt.name, value.value);
+    return Ok(value.value);
+  }
+  return evaluate(stmt, budget, env);
 }

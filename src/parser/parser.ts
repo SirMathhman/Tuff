@@ -2,7 +2,7 @@ import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, OperatorNode, Token } from "./lexer.ts";
-import type { AstNode } from "./ast.ts";
+import type { AstNode, StatementNode } from "./ast.ts";
 
 /** Internal parser state. */
 interface ParserState {
@@ -108,7 +108,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a primary expression: number | "(" expression ")" | "{" expression "}"
+ * Parses a primary expression: number | identifier | "(" expression ")" | "{" block "}"
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
@@ -121,22 +121,104 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     state.pos++;
     return Ok({ kind: "literal", value: token.value });
   }
-  if (token.kind === "leftParen" || token.kind === "leftBrace") {
+  if (token.kind === "identifier") {
+    state.pos++;
+    return Ok({ kind: "variableRef", name: token.name });
+  }
+  if (token.kind === "leftParen") {
     if (!depthEnter(state.budget)) return Err(tooDeepError());
     state.pos++;
     const expr = parseExpression(state);
     depthExit(state.budget);
     if (!expr.ok) return expr;
     const closing = peek(state);
-    const expectedKind = token.kind === "leftParen" ? "rightParen" : "rightBrace";
-    if (!closing || closing.kind !== expectedKind) {
-      const closerName = token.kind === "leftParen" ? "parenthesis" : "brace";
-      return Err({ message: `Expected closing ${closerName} at position ${sourceEnd(state)}` });
+    if (!closing || closing.kind !== "rightParen") {
+      return Err({ message: `Expected closing parenthesis at position ${sourceEnd(state)}` });
     }
     state.pos++;
     return expr;
   }
+  if (token.kind === "leftBrace") {
+    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    state.pos++;
+    const block = parseBlock(state);
+    depthExit(state.budget);
+    if (!block.ok) return block;
+    const closing = peek(state);
+    if (!closing || closing.kind !== "rightBrace") {
+      return Err({ message: `Expected closing brace at position ${sourceEnd(state)}` });
+    }
+    state.pos++;
+    return block;
+  }
   return Err(unexpectedTokenError(state));
+}
+
+/**
+ * Parses a block: statement* where statements are separated by semicolons.
+ * @param state - The parser state.
+ * @returns The parsed block node or a diagnostic error.
+ */
+function parseBlock(state: ParserState): Result<AstNode, Diagnostic> {
+  const body: StatementNode[] = [];
+
+  while (true) {
+    const token = peek(state);
+    if (!token || token.kind === "rightBrace") break;
+
+    const stmt = parseStatement(state);
+    if (!stmt.ok) return stmt;
+    body.push(stmt.value);
+
+    const sep = peek(state);
+    if (sep && sep.kind === "semicolon") {
+      state.pos++;
+    } else if (sep && sep.kind === "rightBrace") {
+      break;
+    } else {
+      return Err({
+        message: `Expected semicolon or closing brace at position ${sourceEnd(state)}`,
+      });
+    }
+  }
+
+  return Ok({ kind: "block", body });
+}
+
+/**
+ * Parses a statement: let identifier = expression | expression
+ * @param state - The parser state.
+ * @returns The parsed statement node or a diagnostic error.
+ */
+function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
+  const token = peek(state);
+  if (!token) {
+    return Err({ message: `Unexpected end of input at position ${sourceEnd(state)}` });
+  }
+
+  if (token.kind === "let") {
+    state.pos++;
+    const nameToken = peek(state);
+    if (!nameToken || nameToken.kind !== "identifier") {
+      return Err({ message: `Expected identifier after 'let' at position ${sourceEnd(state)}` });
+    }
+    state.pos++;
+
+    const assignToken = peek(state);
+    if (!assignToken || assignToken.kind !== "assign") {
+      return Err({ message: `Expected '=' after variable name at position ${sourceEnd(state)}` });
+    }
+    state.pos++;
+
+    const init = parseExpression(state);
+    if (!init.ok) return init;
+
+    return Ok({ kind: "variableDecl", name: nameToken.name, init: init.value });
+  }
+
+  const expr = parseExpression(state);
+  if (!expr.ok) return expr;
+  return Ok(expr.value);
 }
 
 /**

@@ -28,5 +28,34 @@ export interface BinaryNode {
   right: AstNode;
 }
 
+/** An AST node representing a variable declaration. */
+export interface VariableDeclNode {
+  /** The discriminant tag for this node type. */
+  kind: "variableDecl";
+  /** The variable name. */
+  name: string;
+  /** The initializer expression. */
+  init: AstNode;
+}
+
+/** An AST node representing a variable reference. */
+export interface VariableRefNode {
+  /** The discriminant tag for this node type. */
+  kind: "variableRef";
+  /** The variable name. */
+  name: string;
+}
+
+/** An AST node representing a block of statements. */
+export interface BlockNode {
+  /** The discriminant tag for this node type. */
+  kind: "block";
+  /** The statements in the block. */
+  body: StatementNode[];
+}
+
+/** A statement in the AST. */
+export type StatementNode = VariableDeclNode | AstNode;
+
 /** A node in the abstract syntax tree produced by parsing. */
-export type AstNode = LiteralNode | UnaryNode | BinaryNode;
+export type AstNode = LiteralNode | UnaryNode | BinaryNode | VariableRefNode | BlockNode;
