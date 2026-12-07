@@ -477,12 +477,13 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
       if (!value.ok) return value;
       return Ok({ kind: "assign", name: token.name, value: value.value });
     }
-    if (nextToken && nextToken.kind === "plusAssign") {
+    if (nextToken && nextToken.kind === "compoundAssign") {
+      const operator = nextToken.operator;
       state.pos++; // consume identifier
-      state.pos++; // consume '+='
+      state.pos++; // consume compound assignment operator
       const value = parseExpression(state);
       if (!value.ok) return value;
-      return Ok({ kind: "compoundAssign", name: token.name, value: value.value });
+      return Ok({ kind: "compoundAssign", name: token.name, operator, value: value.value });
     }
   }
 

@@ -140,7 +140,33 @@ function evaluateNode(
         return Err({ message: "Compound assignment requires numeric operands" });
       }
 
-      binding.value = binding.value + value.value;
+      const left = binding.value;
+      const right = value.value;
+
+      switch (node.operator) {
+        case "+":
+          binding.value = left + right;
+          break;
+        case "-":
+          binding.value = left - right;
+          break;
+        case "*":
+          binding.value = left * right;
+          break;
+        case "/":
+          if (right === 0) {
+            return Err({ message: "Division by zero" });
+          }
+          binding.value = Math.trunc(left / right);
+          break;
+        case "%":
+          if (right === 0) {
+            return Err({ message: "Modulo by zero" });
+          }
+          binding.value = Math.trunc(left) % Math.trunc(right);
+          break;
+      }
+
       return Ok(binding.value);
     }
     case "derefAssign": {
@@ -188,6 +214,27 @@ function evaluateNode(
       while (currentEnv) {
         const binding = currentEnv.variables.get(node.name);
         if (binding !== undefined) {
+          // If the binding holds a reference, resolve it to get the underlying reference
+          if (
+            typeof binding.value === "object" &&
+            binding.value !== null &&
+            "env" in binding.value
+          ) {
+            const refValue = binding.value as Reference;
+            // For nested references, we need to check mutability of the original binding
+            const originalBinding = lookupVariable(refValue.env, refValue.name);
+            if (originalBinding === undefined) {
+              return Err({ message: `Dangling reference to '${refValue.name}'` });
+            }
+            if (node.mutable && !originalBinding.mutable) {
+              return Err({
+                message: `Cannot create mutable reference to immutable variable '${node.name}'`,
+              });
+            }
+            // Return a reference to the original variable, not the intermediate reference
+            return Ok({ env: refValue.env, name: refValue.name, mutable: node.mutable });
+          }
+
           if (node.mutable && !binding.mutable) {
             return Err({
               message: `Cannot create mutable reference to immutable variable '${node.name}'`,

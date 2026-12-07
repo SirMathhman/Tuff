@@ -78,9 +78,12 @@ describe("executeTuff", () => {
     expect(executeTuff("let mut x = 0; x = 1; x")).toEqual({ ok: true, value: 1 });
   });
 
-  test("supports compound assignment with +=", () => {
+  test("supports compound assignment operators", () => {
     expect(executeTuff("let mut x = 1; x += 2; x")).toEqual({ ok: true, value: 3 });
-    expect(executeTuff("let mut y = 10; y += 5; y")).toEqual({ ok: true, value: 15 });
+    expect(executeTuff("let mut y = 10; y -= 3; y")).toEqual({ ok: true, value: 7 });
+    expect(executeTuff("let mut z = 4; z *= 5; z")).toEqual({ ok: true, value: 20 });
+    expect(executeTuff("let mut w = 20; w /= 4; w")).toEqual({ ok: true, value: 5 });
+    expect(executeTuff("let mut v = 10; v %= 3; v")).toEqual({ ok: true, value: 1 });
   });
 
   test("enforces mutability on compound assignment", () => {
@@ -91,12 +94,37 @@ describe("executeTuff", () => {
     }
   });
 
+  test("compound assignment division and modulo by zero", () => {
+    expect(executeTuff("let mut x = 10; x /= 0").ok).toBe(false);
+    expect(executeTuff("let mut y = 10; y %= 0").ok).toBe(false);
+  });
+
   test("supports references with dereferencing", () => {
     expect(executeTuff("let x = 1; let y = &x; *y")).toEqual({ ok: true, value: 1 });
   });
 
   test("supports mutable references that can modify through dereference assignment", () => {
     expect(executeTuff("let mut x = 0; let y = &mut x; *y = 1; x")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("supports nested references", () => {
+    // &&x should resolve to a reference to x
+    expect(executeTuff("let mut x = 1; let y = &x; let z = &y; *z")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    // Chained dereference through reference variable
+    expect(executeTuff("let mut y = 5; let r = &y; *r")).toEqual({ ok: true, value: 5 });
+  });
+
+  test("references use pointer semantics (aliasing)", () => {
+    // Mutation through one reference is visible through another
+    expect(executeTuff("let mut x = 1; let a = &mut x; let b = &mut x; *a = 10; *b")).toEqual({
+      ok: true,
+      value: 10,
+    });
+    // Reference after reassignment sees the new value
+    expect(executeTuff("let mut x = 1; let r = &x; x = 5; *r")).toEqual({ ok: true, value: 5 });
   });
 
   test("enforces binding mutability on assignment", () => {

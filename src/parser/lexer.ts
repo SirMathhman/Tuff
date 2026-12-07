@@ -169,10 +169,12 @@ export interface AssignToken {
   end: number;
 }
 
-/** A token representing the '+=' compound assignment operator. */
-export interface PlusAssignToken {
+/** A token representing a compound assignment operator (+=, -=, *=, /=, %=). */
+export interface CompoundAssignToken {
   /** The discriminant tag for this token type. */
-  kind: "plusAssign";
+  kind: "compoundAssign";
+  /** The compound assignment operator. */
+  operator: "+" | "-" | "*" | "/" | "%";
   /** The starting position in the source. */
   start: number;
   /** The ending position in the source. */
@@ -214,7 +216,7 @@ export type Token =
   | BooleanToken
   | IdentifierToken
   | AssignToken
-  | PlusAssignToken
+  | CompoundAssignToken
   | SemicolonToken
   | AmpersandToken;
 
@@ -253,8 +255,13 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
     }
 
     // Check for compound assignment operators before single-character operators
-    if (ch === "+" && source[i + 1] === "=") {
-      tokens.push({ kind: "plusAssign", start: i, end: i + 2 });
+    if (source[i + 1] === "=" && ["+", "-", "*", "/", "%"].includes(ch)) {
+      tokens.push({
+        kind: "compoundAssign",
+        operator: ch as "+" | "-" | "*" | "/" | "%",
+        start: i,
+        end: i + 2,
+      });
       i += 2;
       continue;
     }

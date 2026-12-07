@@ -58,13 +58,15 @@ export interface AssignNode {
   value: AstNode;
 }
 
-/** An AST node representing compound assignment (x += value). */
+/** An AST node representing compound assignment (x += value, x -= value, etc.). */
 export interface CompoundAssignNode {
   /** The discriminant tag for this node type. */
   kind: "compoundAssign";
   /** The variable name to assign to. */
   name: string;
-  /** The value to add and assign. */
+  /** The compound assignment operator. */
+  operator: "+" | "-" | "*" | "/" | "%";
+  /** The value to combine and assign. */
   value: AstNode;
 }
 

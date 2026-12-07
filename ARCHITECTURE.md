@@ -30,6 +30,7 @@ This document describes the ideal architecture for Tuff — a language interpret
 - Diagnostics always carry a source location once locations exist; no diagnostic may be emitted without one.
 - The evaluator performs no syntax analysis and the parser performs no arithmetic; division/modulo semantics live exclusively in the evaluator.
 - Variable bindings are lexically scoped: a block creates a child environment, and bindings made inside a block are invisible outside it. Top-level programs create a root environment whose bindings persist for the duration of program execution.
+- **Program environment ownership**: Each invocation of `executeTuff` creates a fresh root environment. Programs are pure with respect to shared state — no bindings persist across invocations. The root environment is created by `evaluateProgram` and discarded when evaluation completes. Top-level bindings have the same visibility rules as block-local bindings: they are accessible within the program and any nested blocks, but invisible outside the program.
 - No function pair may be mutually recursive across module boundaries; if two stages need each other, pass the dependency as a parameter.
 - The evaluator must not contain mutual recursion between expression evaluation and statement dispatch; this constraint enables future file splitting.
 - References are resolved lazily: `&x` captures a pointer to the variable slot, not a snapshot of the value. Mutation through one reference is visible through all references to the same slot.

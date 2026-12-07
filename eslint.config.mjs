@@ -59,6 +59,10 @@ export default tseslint.config(
       ],
       // Ban the use of 'any' type.
       "@typescript-eslint/no-explicit-any": "error",
+      // Enforce size limits to catch structural regressions.
+      "max-lines": ["warn", { max: 500, skipBlankLines: true, skipComments: true }],
+      "max-lines-per-function": ["warn", { max: 100, skipBlankLines: true, skipComments: true }],
+      complexity: ["warn", { max: 20 }],
     },
   },
 );
