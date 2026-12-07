@@ -120,6 +120,17 @@ describe("executeTuff", () => {
     expect(executeTuff("let mut y = 5; let r = &y; *r")).toEqual({ ok: true, value: 5 });
   });
 
+  test("nested references derive mutability from the underlying binding", () => {
+    // Writing through a flattened nested reference works when the target is mutable
+    expect(executeTuff("let mut x = 1; let y = &mut x; let z = &y; *z = 2; x")).toEqual({
+      ok: true,
+      value: 2,
+    });
+    // Writing through a flattened nested reference of an immutable target fails
+    const result = executeTuff("let x = 1; let y = &x; let z = &y; *z = 2");
+    expect(result.ok).toBe(false);
+  });
+
   test("references use pointer semantics (aliasing)", () => {
     // Mutation through one reference is visible through another
     expect(executeTuff("let mut x = 1; let a = &mut x; let b = &mut x; *a = 10; *b")).toEqual({

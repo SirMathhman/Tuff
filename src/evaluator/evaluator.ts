@@ -272,10 +272,10 @@ function evalRef(node: NodeOf<"ref">, env: Environment): Result<InternalValue, D
   while (currentEnv) {
     const binding = currentEnv.variables.get(node.name);
     if (binding !== undefined) {
-      // If the binding holds a reference, resolve it to get the underlying reference
+      // If the binding holds a reference, flatten it to the underlying variable.
+      // Mutability is derived from the underlying binding, not the intermediate reference.
       if (typeof binding.value === "object" && binding.value !== null && "env" in binding.value) {
         const refValue = binding.value as Reference;
-        // For nested references, we need to check mutability of the original binding
         const originalBinding = lookupVariable(refValue.env, refValue.name);
         if (originalBinding === undefined) {
           return Err({ message: `Dangling reference to '${refValue.name}'` });
@@ -285,8 +285,11 @@ function evalRef(node: NodeOf<"ref">, env: Environment): Result<InternalValue, D
             message: `Cannot create mutable reference to immutable variable '${node.name}'`,
           });
         }
-        // Return a reference to the original variable, not the intermediate reference
-        return Ok({ env: refValue.env, name: refValue.name, mutable: node.mutable });
+        return Ok({
+          env: refValue.env,
+          name: refValue.name,
+          mutable: originalBinding.mutable,
+        });
       }
 
       if (node.mutable && !binding.mutable) {
@@ -294,7 +297,7 @@ function evalRef(node: NodeOf<"ref">, env: Environment): Result<InternalValue, D
           message: `Cannot create mutable reference to immutable variable '${node.name}'`,
         });
       }
-      return Ok({ env: currentEnv, name: node.name, mutable: node.mutable });
+      return Ok({ env: currentEnv, name: node.name, mutable: binding.mutable });
     }
     currentEnv = currentEnv.parent;
   }
