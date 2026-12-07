@@ -126,3 +126,28 @@ describe("struct mutability, copying, and rejected surfaces", () => {
       expect(result.error.message).toContain("Expected a numeric value, got a struct");
   });
 });
+
+describe("struct names are disjoint from base type names", () => {
+  test("rejects a struct named Char", () => {
+    const result = executeTuff("struct Char { x : Int }; 0");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("cannot use a base type name");
+    }
+  });
+
+  test("rejects a struct named Int", () => {
+    const result = executeTuff("struct Int { x : Int }; 0");
+    expect(result.ok).toBe(false);
+  });
+
+  test("a struct whose rendered name matches a scalar is not that scalar", () => {
+    const result = executeTuff("struct number { x : Int }; let n : Int = number { x : 1 }; n");
+    expect(result.ok).toBe(false);
+  });
+
+  test("Char-typed parameters reject struct values of a colliding name", () => {
+    const result = executeTuff("fn f(c : Char) => c; struct Char { x : Int }; f(Char { x : 1 })");
+    expect(result.ok).toBe(false);
+  });
+});

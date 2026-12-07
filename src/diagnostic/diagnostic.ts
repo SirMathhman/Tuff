@@ -32,7 +32,8 @@ export type DiagnosticDetail =
   | "type.structUnsupported"
   | "type.tupleUnsupported"
   | "type.tupleLengthMismatch"
-  | "type.valuePosition";
+  | "type.valuePosition"
+  | "runtime.internalFault";
 
 /** A diagnostic message produced during parsing, checking, or evaluation. */
 export interface Diagnostic {

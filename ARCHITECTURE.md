@@ -14,15 +14,22 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Types and values
 
-- Types are static: `number`, `bool`, `[T; N]`, `(T, U)`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
-- Eight suffixed integer widths (`I8`–`U64`) are first-class scalars: a suffixed literal declares its width, an unsuffixed one adopts what its operation demands, mixing widths is a static error; out-of-range values never reach run time.
+- Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
+- Eight integer widths (`I8`–`U64`) are first-class scalars: a suffixed literal declares its width; an unsuffixed one adopts its operation's demand. Mixing widths and out-of-range values are static errors.
 - Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero exists.
-- Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain. `==` on references asks whether they have the same target.
-- A `let` annotation `name : TypeName = value` demands that type: unsuffixed literals and arithmetic adopt its narrow width; explicit conflicting widths are static errors.
+- Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
+- A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; explicit conflicting widths are static errors.
 - **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies, never aliasing. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically; a mismatch is false. Annotations share this grammar.
-- Type names come from one shared table every stage consumes: the parser accepts exactly the names the type system defines, plus struct names declared in the program. A name known to one stage but not another is a soundness hole.
-- A program's result is its exit code; ending without a value exits 0; neither references, arrays, nor tuples can be results.
+- Type names come from one shared table every stage consumes: the grammar accepts exactly the names the table defines, plus declared struct names. A name known to one stage but not another is a soundness hole.
+- A program's result is its exit code: `Bool` maps to 0 or 1 and `Char` to its code point; ending without a value exits 0, and references, arrays, structs, and tuples cannot be results.
+
+### Characters
+
+- A character literal writes one Unicode code point in single quotes, with the basic escapes `\n`, `\r`, `\t`, `\\`, `\'`, and `\0`.
+- `Char` is a standalone scalar: two chars compare with equality and the ordering operators, while arithmetic on them and mixing them with integer widths are static errors.
+- The runtime stores a char as its code point, which fits the U32 range; that representation is an implementation detail, never an interop path with `U32`.
+- Chars cross composite boundaries like other scalars: annotations, array elements, tuple elements, struct fields, and `is Char` tests all accept them.
 
 ### Structs
 
@@ -30,6 +37,7 @@ This document describes the architecture Tuff, a statically checked language int
 - Declarations enter one flat registry collected before checking begins, so they may appear in any order and inside blocks, like functions. Used as a statement, a declaration has no value.
 - A declared name serves both as an annotation and as a literal prefix: `Point { x : 3, y : 4 }`. A literal must write each declared field exactly once, entries adopt their field's width like assignments, and an unannotated `let` infers its type from the literal's name.
 - Structs have value semantics like arrays: reading copies the record, never aliasing. Writing a field requires `mut` on both the variable (`let mut`) and the field definition.
+- A struct name is disjoint from the base type names: declaring a struct named `Char`, `Int`, or any width is a static error, because a base name never resolves against the struct registry.
 - Surfaces a struct cannot cross yet — references, function signatures, nesting, whole-record comparison, and program results — get ordinary diagnostics; whole-record comparison reports `type.structUnsupported`.
 
 ### Tuples
@@ -49,7 +57,7 @@ This document describes the architecture Tuff, a statically checked language int
 - `continue` skips to the next iteration of the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a continue outward, and no value construct may contain it.
 - Every place that accepts `=` also accepts the compound operators.
 - `match` is a value construct: `match (scrutinee) { case pattern => value; ... }`. The first arm whose pattern matches produces the value, every arm ends with `;`, and all arms share one type.
-- Patterns are literals and `_` today. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
+- Patterns are literals and `_` today; the literal set should span every scalar kind, `Char` included. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
 
 ### Functions
 
@@ -90,7 +98,7 @@ Source passes through one-way stages. Each consumes only the previous stage's ou
 | Borrow  | `borrow/`  | Acceptance or a diagnostic        |
 | Execute | `runtime/` | Exit code or a runtime diagnostic |
 
-Shared leaves are `result`, `diagnostic`, and `budget`. They import nothing from the stages. Only the public entry point imports every stage.
+Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one, and until a real compiler exists the compiled path runs only interpreter-derived values under a boundary catch.
 
 ### Module responsibilities
 
@@ -139,6 +147,8 @@ Controls the host should have:
 
 Missing today are the size limit, the total budget, the memory bound and the boundary catch. Until they exist, run untrusted programs in a separate process with time and memory limits.
 
+The compiled path runs generated code through the host's function constructor: only interpreter-derived values may reach it, never source text, and its execution must sit behind the boundary catch.
+
 Diagnostics may quote source text. A host that forwards them to a log or a model must treat them as untrusted data.
 
 ## Performance
@@ -153,7 +163,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 
 1. Separate name resolution, typing and lowering.
 2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution.
-3. Coded diagnostics with line and column.
+3. A formatter rendering spans into line and column with a source excerpt.
 4. Host fuel and size budgets.
 5. A command-line runner for files and standard input.
 6. First-class function values, if wanted: one signature table shared by every stage that mentions functions.

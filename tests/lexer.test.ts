@@ -69,7 +69,42 @@ describe("tokenize", () => {
       { kind: "boolean", value: false, start: 5, end: 10 },
     ]);
   });
+  test("records token positions", () => {
+    const result = tokenize("12 + 3");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0]).toEqual({ kind: "number", value: 12, start: 0, end: 2 });
+  });
 
+  test("attaches integer type suffixes to numeric literals", () => {
+    const result = tokenize("100U8 200 I32x");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([
+      { kind: "number", value: 100, suffix: "U8", start: 0, end: 5 },
+      { kind: "number", value: 200, start: 6, end: 9 },
+      { kind: "identifier", name: "I32x", start: 10, end: 14 },
+    ]);
+  });
+
+  test("returns a diagnostic for unexpected characters", () => {
+    const result = tokenize("@");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("Unexpected character");
+    expect(result.error.span).toBeDefined();
+  });
+
+  test("tokenizes two-character and compound assignment operators", () => {
+    const result = tokenize("== != <= >= += -= *= /= %=");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.filter((t) => t.kind === "operator")).toHaveLength(4);
+    expect(result.value.filter((t) => t.kind === "compoundAssign")).toHaveLength(5);
+  });
+});
+
+describe("tokenize character literals", () => {
   test("recognizes character literals with escapes and code points", () => {
     const result = tokenize("'a' '\\n' 'é'");
     expect(result.ok).toBe(true);
@@ -107,39 +142,5 @@ describe("tokenize", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.message).toContain("Unknown escape sequence");
-  });
-
-  test("records token positions", () => {
-    const result = tokenize("12 + 3");
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value[0]).toEqual({ kind: "number", value: 12, start: 0, end: 2 });
-  });
-
-  test("attaches integer type suffixes to numeric literals", () => {
-    const result = tokenize("100U8 200 I32x");
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value).toEqual([
-      { kind: "number", value: 100, suffix: "U8", start: 0, end: 5 },
-      { kind: "number", value: 200, start: 6, end: 9 },
-      { kind: "identifier", name: "I32x", start: 10, end: 14 },
-    ]);
-  });
-
-  test("returns a diagnostic for unexpected characters", () => {
-    const result = tokenize("@");
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.message).toContain("Unexpected character");
-    expect(result.error.span).toBeDefined();
-  });
-
-  test("tokenizes two-character and compound assignment operators", () => {
-    const result = tokenize("== != <= >= += -= *= /= %=");
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.filter((t) => t.kind === "operator")).toHaveLength(4);
-    expect(result.value.filter((t) => t.kind === "compoundAssign")).toHaveLength(5);
   });
 });

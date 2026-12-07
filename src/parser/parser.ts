@@ -195,47 +195,63 @@ function parsePrimaryCore(state: ParserState): Result<AstNode, Diagnostic> {
     return parseIdentifierPrimary(state, token.name, first);
   }
   if (token.kind === "leftBracket") return parseArrayLiteral(state);
-  if (token.kind === "if") {
-    const result = parseIf(state);
-    if (!result.ok) return result;
-    if (result.value.alternate === undefined) {
-      return Err(
-        errorAtCurrent(
-          state,
-          "Expected 'else' after if consequent",
-          "an if without 'else' has no value, but a value is needed here",
-          "add an 'else' branch",
-        ),
-      );
-    }
-    return result;
-  }
-  if (token.kind === "leftParen") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
-    const first = state.pos;
-    state.pos++;
-    const expr = parseExpression(state);
-    // A ',' after the first expression turns the parenthesized group into a
-    // tuple literal; a group of one expression stays a parenthesized group.
-    if (expr.ok && peek(state)?.kind === "comma") {
-      const tuple = parseTupleLiteralTail(state, first, expr.value);
-      depthExit(state.budget);
-      return tuple;
-    }
-    depthExit(state.budget);
-    if (!expr.ok) return expr;
-    const closing = peek(state);
-    if (!closing || closing.kind !== "rightParen") {
-      return Err(
-        errorAtCurrent(state, "Expected closing parenthesis", "a '(' is still open", "add ')'"),
-      );
-    }
-    state.pos++;
-    return expr;
-  }
+  if (token.kind === "if") return parseIfValue(state);
+  if (token.kind === "leftParen") return parseParenGroup(state);
   if (token.kind === "match") return parseMatch(state);
   if (token.kind === "leftBrace") return parseBlock(state);
   return Err(unexpectedTokenError(state));
+}
+
+/**
+ * Parses a parenthesized group, or a tuple literal when a ',' follows the
+ * first expression inside the parentheses.
+ * @param state - The parser state.
+ * @returns The parsed group's expression or tuple node, or a diagnostic error.
+ */
+function parseParenGroup(state: ParserState): Result<AstNode, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
+  const first = state.pos;
+  state.pos++;
+  const expr = parseExpression(state);
+  // A ',' after the first expression turns the parenthesized group into a
+  // tuple literal; a group of one expression stays a parenthesized group.
+  if (expr.ok && peek(state)?.kind === "comma") {
+    const tuple = parseTupleLiteralTail(state, first, expr.value);
+    depthExit(state.budget);
+    return tuple;
+  }
+  depthExit(state.budget);
+  if (!expr.ok) return expr;
+  const closing = peek(state);
+  if (!closing || closing.kind !== "rightParen") {
+    return Err(
+      errorAtCurrent(state, "Expected closing parenthesis", "a '(' is still open", "add ')'"),
+    );
+  }
+  state.pos++;
+  return expr;
+}
+
+/**
+ * Parses an if expression used in value position, which requires an 'else'
+ * branch to produce a value.
+ * @param state - The parser state.
+ * @returns The parsed if node or a diagnostic error.
+ */
+function parseIfValue(state: ParserState): Result<AstNode, Diagnostic> {
+  const result = parseIf(state);
+  if (!result.ok) return result;
+  if (result.value.alternate === undefined) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected 'else' after if consequent",
+        "an if without 'else' has no value, but a value is needed here",
+        "add an 'else' branch",
+      ),
+    );
+  }
+  return result;
 }
 
 /**

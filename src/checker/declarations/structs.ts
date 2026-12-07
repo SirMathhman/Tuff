@@ -60,13 +60,22 @@ function quotedList(names: readonly string[]): string {
 }
 
 /**
- * Declares one struct in the flat namespace, rejecting a duplicate name and
- * any field whose demanded type cannot be a struct field yet.
+ * Declares one struct in the flat namespace, rejecting a name that collides
+ * with a base type name, a duplicate name, and any field whose demanded type
+ * cannot be a struct field yet.
  * @param context - The checking context receiving the signature.
  * @param node - The declaration node.
  * @returns Success or the first diagnostic.
  */
 function declareStruct(context: CheckContext, node: StructDeclNode): Result<void, Diagnostic> {
+  if (isBaseTypeName(node.name)) {
+    return fail(
+      `Struct '${node.name}' cannot use a base type name`,
+      "struct names share one flat namespace with the language's base type names",
+      `rename the struct to something other than '${node.name}'`,
+      node.span,
+    );
+  }
   const existing = context.structs.get(node.name);
   if (existing !== undefined) {
     return fail(

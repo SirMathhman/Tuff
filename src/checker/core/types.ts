@@ -180,13 +180,48 @@ export function hasInferred(type: Type): boolean {
 }
 
 /**
- * Compares two types purely structurally. Permissiveness for the inference
- * placeholder is never encoded here; callers inside an inference context
- * consult the placeholder explicitly and defer instead of failing.
+ * Decides whether two operand types may be compared with each other: equality
+ * needs one shared type (references comparing their pointees), while ordering
+ * needs one shared numeric or character type.
+ * @param a - The left operand's type.
+ * @param b - The right operand's type.
+ * @param equality - Whether the operator is '==' or '!='.
+ * @returns True when the pair may be compared.
+ */
+export function isComparablePair(a: Type, b: Type, equality: boolean): boolean {
+  return equality
+    ? a.kind !== "unit" &&
+        (a.kind === "ref" && b.kind === "ref" ? sameType(a.inner, b.inner) : sameType(a, b))
+    : (isNumeric(a) || a.kind === "char") && (isNumeric(b) || b.kind === "char") && sameType(a, b);
+}
+
+/**
+ * Compares two types purely structurally, by kind and content rather than by
+ * rendered name, so a struct whose name renders like a scalar never compares
+ * equal to it. Permissiveness for the inference placeholder is never encoded
+ * here; callers inside an inference context consult the placeholder
+ * explicitly and defer instead of failing.
  * @param a - The first type.
  * @param b - The second type.
  * @returns True if the types are identical.
  */
 export function sameType(a: Type, b: Type): boolean {
-  return typeName(a) === typeName(b);
+  if (a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case "ref":
+      return a.mutable === (b as RefType).mutable && sameType(a.inner, (b as RefType).inner);
+    case "array":
+      return a.length === (b as ArrayType).length && sameType(a.element, (b as ArrayType).element);
+    case "struct":
+      return a.name === (b as StructType).name;
+    case "tuple": {
+      const other = b as TupleType;
+      return (
+        a.elements.length === other.elements.length &&
+        a.elements.every((element, i) => sameType(element, other.elements[i]!))
+      );
+    }
+    default:
+      return true;
+  }
 }

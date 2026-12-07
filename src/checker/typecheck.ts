@@ -36,8 +36,8 @@ import {
   BOOL,
   CHAR,
   hasInferred,
+  isComparablePair,
   NUMBER,
-  isNumeric,
   sameType,
   typeName,
   UNIT,
@@ -296,10 +296,7 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   const rejected = unsupportedCompare(a, b, operator, span);
   if (rejected !== undefined) return rejected;
   const equality = operator === "==" || operator === "!=";
-  const comparable = equality
-    ? a.kind !== "unit" &&
-      (a.kind === "ref" && b.kind === "ref" ? sameType(a.inner, b.inner) : sameType(a, b))
-    : (isNumeric(a) || a.kind === "char") && (isNumeric(b) || b.kind === "char") && sameType(a, b);
+  const comparable = isComparablePair(a, b, equality);
   if (!comparable) {
     return fail(
       `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,

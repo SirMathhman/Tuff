@@ -38,7 +38,7 @@ export function executeTuff(
   const interpretResult = interpretTuff(tuffSource, options);
   if (!interpretResult.ok) return interpretResult;
 
-  const compiledResult = compileAndExecute(tuffSource, args);
+  const compiledResult = compileAndExecute(tuffSource, args, options);
   if (!compiledResult.ok) return compiledResult;
 
   if (interpretResult.value !== compiledResult.value) {
@@ -100,30 +100,66 @@ function interpretTuff(
 
 /**
  * Compiles a Tuff source string to JavaScript and runs it, passing the
- * arguments to the generated function.
+ * arguments to the generated function. The public boundary never throws: a
+ * throw from the generated code becomes an internal-fault diagnostic.
  * @param tuffSource - The Tuff source code to compile and execute.
  * @param args - Optional arguments passed to the program.
+ * @param options - Optional host limits applied to the compiled run.
  * @returns The compiled program's result, or a diagnostic error.
  */
-function compileAndExecute(tuffSource: string, args: string[] = []): Result<number, Diagnostic> {
-  const compiledJS = compileTuffToJS(tuffSource);
+function compileAndExecute(
+  tuffSource: string,
+  args: string[] = [],
+  options: ExecuteOptions = {},
+): Result<number, Diagnostic> {
+  const compiledJS = compileTuffToJS(tuffSource, options);
   if (!compiledJS.ok) {
     return compiledJS;
   }
 
-  return Ok(new Function("args", compiledJS.value)(args));
+  let value: unknown;
+  try {
+    value = new Function("args", compiledJS.value)(args);
+  } catch (error) {
+    return Err(
+      codedDiagnostic(
+        "runtime.internalFault",
+        `Compiled program threw while running: ${String(error)}`,
+        "generated code must not throw; the compiler produced code outside its contract",
+        "report this as a bug in the compiler",
+        { start: 0, end: tuffSource.length },
+      ),
+    );
+  }
+  return Ok(value as number);
 }
 
 /**
  * Compiles a Tuff source string to a JavaScript function body. Stubbed for
  * now: it interprets the source and returns a body that yields its value.
+ * Only the interpreter's finite numeric result may reach the generated code.
  * @param tuffSource - The Tuff source code to compile.
+ * @param options - Optional host limits applied to the stub's interpretation.
  * @returns The JavaScript source of a function body, or a diagnostic error.
  */
-function compileTuffToJS(tuffSource: string): Result<string, Diagnostic> {
-  // No options, no args, obviously.
-  const interpretResult = interpretTuff(tuffSource);
+function compileTuffToJS(
+  tuffSource: string,
+  options: ExecuteOptions = {},
+): Result<string, Diagnostic> {
+  // No args, obviously.
+  const interpretResult = interpretTuff(tuffSource, options);
   if (!interpretResult.ok) return interpretResult;
+  if (!Number.isFinite(interpretResult.value)) {
+    return Err(
+      codedDiagnostic(
+        "runtime.internalFault",
+        `Interpreter produced a non-finite result (${interpretResult.value})`,
+        "only finite interpreter-derived values may reach the generated code",
+        "report this as a bug in the interpreter",
+        { start: 0, end: tuffSource.length },
+      ),
+    );
+  }
 
   // Stubbed to keep things working
   return Ok("return " + interpretResult.value + ";");
