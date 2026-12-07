@@ -46,19 +46,6 @@ export const UNIT: ScalarType = { kind: "unit" };
  */
 export const INFERRED: ScalarType = { kind: "infer" };
 
-/** Whether return-type inference is currently running. */
-let inferring = false;
-
-/**
- * Opens or closes the inference window. While open, the placeholder compares
- * equal to every type so inference can proceed past unresolved calls; a real
- * check runs only after every placeholder has been replaced or rejected.
- * @param on - True to open the window, false to close it.
- */
-export function setInferring(on: boolean): void {
-  inferring = on;
-}
-
 /** The scalar type of each suffixed integer width, derived from the shared table. */
 export const INTEGER_TYPES: Record<IntegerTypeName, ScalarType> = Object.fromEntries(
   WIDTH_NAMES.map((name) => [name, { kind: SCALAR_FOR_NAME[name] as NarrowKind }]),
@@ -140,14 +127,13 @@ export function hasInferred(type: Type): boolean {
 }
 
 /**
- * Compares two types structurally. Inside an inference window the placeholder
- * compares equal to everything so unresolved calls do not block inference;
- * outside one it is never equal, since real checks must see concrete types.
+ * Compares two types purely structurally. Permissiveness for the inference
+ * placeholder is never encoded here; callers inside an inference context
+ * consult the placeholder explicitly and defer instead of failing.
  * @param a - The first type.
  * @param b - The second type.
  * @returns True if the types are identical.
  */
 export function sameType(a: Type, b: Type): boolean {
-  if (a.kind === "infer" || b.kind === "infer") return inferring;
   return typeName(a) === typeName(b);
 }

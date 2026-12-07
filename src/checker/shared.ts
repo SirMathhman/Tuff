@@ -59,3 +59,30 @@ export function failCoded(
 ): Result<never, Diagnostic> {
   return Err(codedDiagnostic(detail, what, why, fix, span));
 }
+
+/** The sentinel marking a check blocked on a type still being inferred. */
+const inferenceDeferred: Diagnostic = diagnostic(
+  "inference deferred",
+  "a call's return type is not known yet",
+  "retry once the callee resolves",
+  { start: 0, end: 0 },
+);
+
+/**
+ * Builds the deferral result for a position whose type depends on an
+ * unresolved call. The inference loop recognizes it and retries instead of
+ * reporting it, so a placeholder never surfaces as a user-facing failure.
+ * @returns A failed result carrying the deferral sentinel.
+ */
+export function deferInference(): Result<never, Diagnostic> {
+  return Err(inferenceDeferred);
+}
+
+/**
+ * Tests whether an error is the deferral sentinel rather than a real failure.
+ * @param error - The diagnostic carried by a failed result.
+ * @returns True when inference should retry the body instead of failing.
+ */
+export function isDeferring(error: Diagnostic): boolean {
+  return error === inferenceDeferred;
+}

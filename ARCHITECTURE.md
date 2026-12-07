@@ -36,7 +36,8 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Functions
 
-- A declaration reads `fn name(p : T, ...) : R => expr`: one expression-bodied function in the single flat namespace every stage shares. Declarations may appear in any order and inside blocks, may recurse, and duplicate names are static errors.
+- A declaration reads `fn name(p : T, ...) [: R] => expr`: one expression-bodied function in the single flat namespace every stage shares. Declarations may appear in any order and inside blocks, may recurse, and duplicate names are static errors.
+- The return annotation `: R` is optional. Omitted, the checker infers `R` from the body: any path that pins a concrete type makes it inferable, recursion anchors on its pinned paths, and nothing pins it requires the annotation (`type.returnTypeUnknown`). Checking ends with every signature concrete — a placeholder never reaches lowering, borrowing, or execution.
 - A body sees only its parameters and other functions. It captures no surrounding locals, because a recursive call re-enters one lowered region that has no single outer scope.
 - Each argument adopts its parameter's demanded width like a `let` initializer, and arity must match exactly.
 - Only caller-derived references may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference arguments share the caller's storage, so writes through them reach the caller.
@@ -78,7 +79,7 @@ Shared leaves are `result`, `diagnostic`, and `budget`. They import nothing from
 
 - **Syntax** decides grammar only. It does not judge whether a branch has a value; that is a type question. It may reject words that cannot begin a construct (an unknown type name after `is`), but it must not encode type knowledge: the set of legal type names comes from the shared type-name table, not from a list written into the grammar.
 - **Resolve** owns scoping and shadowing, so no later stage looks up a name by string.
-- **Types** owns type rules and mutability. Types are interned, so equality is constant time.
+- **Types** owns type rules and mutability, and resolves omitted return annotations before any lowering begins. Types are interned, so equality is constant time.
 - **Lowering** owns evaluation order and the meaning of places. It is the single definition shared by borrow checking and execution. Each function body lowers once into its own entry/exit region that call sites stitch into the same graph, so borrow rules apply across calls without a second analysis.
 - **Borrow** works only on the flow graph: liveness, then loan and move dataflow. It knows no syntax.
 - **Runtime** executes the flow graph with indexed local slots. It trusts the checker and contains no type casts that the IR could express.
@@ -97,13 +98,14 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ## Potential Problems
 
-- **Superlinear checking**: Many live `&mut` borrows, or references live across many blocks, still cost quadratic time or memory even with capped nesting. Bit sets would reduce this.
-- **Two definitions of meaning**: If the runtime walks the AST while the checker analyzes lowered code, evaluation-order differences become a soundness hole.
-- **Stack depth**: Recursive walks still need bounded budgets. Expression nesting and function-chain lowering now have separate limits, but future recursive passes must choose the right one.
+- **Superlinear checking**: Live `&mut` borrows, or references spanning many blocks, still cost quadratic time or memory even with capped nesting. Bit sets would reduce this.
+- **Two definitions of meaning**: If the runtime walks the AST while the checker analyzes lowered code, evaluation order becomes a soundness hole.
+- **Stack depth**: Recursive walks still need bounded budgets. Expression nesting and function lowering have separate limits; future recursive passes must choose the right one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected. Relaxations need tests for both branches and loops.
-- **Interprocedural origins**: The escape gate assumes every reference parameter is caller-derived; a body-local reference laundered through one slips past it, caught only later by borrow dataflow with a vaguer message. Merge per-call-site argument origins.
-- **Value-construct uniformity**: Every construct usable as a value must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected, so every value construct needs a borrow test mirroring `if`.
-- **Pattern semantics in two places**: Pattern typing lives in the checker, matching in the runtime. A pattern kind added to one without the other is a soundness hole; define the pattern set once and consume it in both stages.
+- **Interprocedural origins**: The escape gate assumes every reference parameter is caller-derived; a body-local reference laundered through one slips past, caught later by borrow dataflow. Merge per-call-site origins.
+- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected, so each needs a borrow test mirroring `if`.
+- **Pattern semantics in two places**: Pattern typing lives in the checker, matching in the runtime. A pattern kind added to one without the other is a soundness hole; define the pattern set once, consumed by both stages.
+- **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; yet a placeholder adopting a demanded shape can mismatch, surfacing at the strict final lowering far from the declaration. Report such conflicts at their source.
 - **Narrow-width arithmetic**: Arithmetic checks only safe-integer overflow, so a `U8` place can hold values past 255. Carry widths into the flow graph and range-check numeric instructions.
 
 ## Security Concerns
@@ -126,6 +128,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 ## Performance
 
 - Borrow analysis is the likeliest hot spot (see Potential Problems).
+- Inference re-lowers every unpinned body once per round, so long dependency chains repeat whole-body work until types resolve; dependency-ordered resolution lowers each body once.
 - Name lookup through scope chains disappears once symbols map to slots.
 - Dispatch over the flow graph is enough until profiling shows otherwise.
 

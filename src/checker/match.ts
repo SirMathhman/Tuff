@@ -2,8 +2,8 @@ import { Ok } from "../result.ts";
 import type { MatchArmNode, MatchNode, PatternNode, StatementNode } from "../parser/ast.ts";
 import type { CheckContext } from "./context.ts";
 import { emit, newLocal } from "./context.ts";
-import { isNumeric, sameType, typeName, type Type } from "./types.ts";
-import { fail, failCoded, type Checked } from "./shared.ts";
+import { hasInferred, isNumeric, sameType, typeName, type Type } from "./types.ts";
+import { deferInference, fail, failCoded, type Checked } from "./shared.ts";
 
 /** Checks one node, enforcing the nesting limit. Provided by the core checker. */
 export type CheckNodeFn = (context: CheckContext, node: StatementNode) => Checked;
@@ -59,6 +59,22 @@ function isExhaustive(arms: MatchArmNode[]): boolean {
 }
 
 /**
+ * Checks one arm's pattern against the scrutinee. Inside an inference window
+ * a placeholder scrutinee defers the whole match until inference pins it.
+ * @param context - The checking context.
+ * @param arm - The arm whose pattern is checked.
+ * @param scrutineeType - The scrutinee's type.
+ * @returns The checked arm value or a diagnostic.
+ */
+function checkArmPattern(context: CheckContext, arm: MatchArmNode, scrutineeType: Type): Checked {
+  const patternCheck = checkPatternType(arm, scrutineeType);
+  if (!patternCheck.ok && context.inferring && hasInferred(scrutineeType)) {
+    return deferInference();
+  }
+  return patternCheck;
+}
+
+/**
  * Checks a match expression: the scrutinee, each arm's pattern and body, the
  * shared result type, and exhaustiveness. A reference result is copied into a
  * shared temporary so borrow checking sees it live past the match, exactly as
@@ -81,7 +97,7 @@ export function checkMatch(
   let resultType: Type | undefined;
   let escapes: boolean | undefined;
   for (const arm of node.arms) {
-    const patternCheck = checkPatternType(arm, scrutineeType);
+    const patternCheck = checkArmPattern(context, arm, scrutineeType);
     if (!patternCheck.ok) return patternCheck;
     const body = checkNode(context, arm.body);
     if (!body.ok) return body;
@@ -98,6 +114,13 @@ export function checkMatch(
     if (resultType === undefined) {
       resultType = type;
     } else if (!sameType(resultType, type)) {
+      // Inside an inference window a pinned arm absorbs the placeholder; two
+      // differing placeholders defer instead of failing.
+      if (context.inferring && (hasInferred(resultType) || hasInferred(type))) {
+        if (hasInferred(resultType) && hasInferred(type)) return deferInference();
+        if (hasInferred(resultType)) resultType = type;
+        continue;
+      }
       return failCoded(
         "match.armTypeMismatch",
         `Match arms have types ${typeName(resultType)} and ${typeName(type)}`,

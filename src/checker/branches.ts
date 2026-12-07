@@ -4,8 +4,8 @@ import { emit, link, newBlock, newLocal } from "./context.ts";
 import type { CheckContext } from "./context.ts";
 import type { CheckNodeFn } from "./match.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { BOOL, sameType, typeName, UNIT, type Type } from "./types.ts";
-import { fail, type Checked, type RefOrigin, type Value } from "./shared.ts";
+import { BOOL, hasInferred, sameType, typeName, UNIT, type Type } from "./types.ts";
+import { deferInference, fail, type Checked, type RefOrigin, type Value } from "./shared.ts";
 import type { LiteralCore } from "./literals.ts";
 
 /** The outcome of checking an if branch. */
@@ -81,16 +81,35 @@ export function checkIf(context: CheckContext, node: IfNode, core: LiteralCore):
   link(context, other.value.end, context.current);
 
   if (node.alternate === undefined) return Ok({ type: UNIT });
-  const { type } = then.value;
-  if (!sameType(type, other.value.type)) {
+  // Inside an inference window a pinned branch type absorbs the placeholder,
+  // so an anchor on any path resolves the construct regardless of order.
+  let absorbedFrom: "first" | "second" | undefined;
+  const firstType = then.value.type;
+  const secondType = other.value.type;
+  if (
+    context.inferring &&
+    !sameType(firstType, secondType) &&
+    (hasInferred(firstType) || hasInferred(secondType))
+  ) {
+    if (hasInferred(firstType) && hasInferred(secondType)) return deferInference();
+    absorbedFrom = hasInferred(firstType) ? "first" : "second";
+  }
+  const type = absorbedFrom === "first" ? secondType : firstType;
+  // An absorbed survivor needs no comparison; the placeholder side spoke last.
+  if (absorbedFrom === undefined && !sameType(type, secondType)) {
     return fail(
-      `If branches have types ${typeName(type)} and ${typeName(other.value.type)}`,
+      `If branches have types ${typeName(type)} and ${typeName(secondType)}`,
       "both branches of an if with 'else' must have the same type",
       "make the branches end in values of one type, or end both with ';'",
       node.span,
     );
   }
-  return type.kind === "ref"
-    ? Ok({ type, temp: result, origin: mergeOrigin(then.value.origin, other.value.origin) })
-    : Ok({ type });
+  // An absorbed construct speaks only through its surviving branch; a merged
+  // pair of concrete branches keeps the conservative both-sides rule.
+  const single = absorbedFrom === "first" ? other.value.origin : then.value.origin;
+  const origin =
+    absorbedFrom === undefined
+      ? mergeOrigin(then.value.origin, other.value.origin)
+      : (single ?? "local");
+  return type.kind === "ref" ? Ok({ type, temp: result, origin }) : Ok({ type });
 }

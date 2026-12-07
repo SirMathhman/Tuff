@@ -24,6 +24,7 @@ import type { CheckContext, VariableInfo } from "./context.ts";
 import type { CheckedProgram, Place } from "./ir.ts";
 import {
   BOOL,
+  hasInferred,
   NUMBER,
   isNumeric,
   sameType,
@@ -37,7 +38,14 @@ import { checkMatch } from "./match.ts";
 import { checkIf } from "./branches.ts";
 import { checkCall, collectFunctions, lowerFunction } from "./functions.ts";
 import { inferReturnTypes } from "./infer.ts";
-import { fail, failCoded, type Checked, type RefOrigin, type Value } from "./shared.ts";
+import {
+  deferInference,
+  fail,
+  failCoded,
+  type Checked,
+  type RefOrigin,
+  type Value,
+} from "./shared.ts";
 import {
   ARITHMETIC_OPERATORS,
   adoptable,
@@ -77,6 +85,11 @@ interface PlaceValue {
 function expectType(context: CheckContext, node: AstNode, expected: Type, role: string): Checked {
   const value = checkNode(context, node);
   if (!value.ok || sameType(value.value.type, expected)) return value;
+  // A placeholder value adopts the demanded concrete shape, letting the
+  // surrounding structure decide; an inferred expectation defers to a later round.
+  if (context.inferring && hasInferred(value.value.type))
+    return Ok({ ...value.value, type: expected });
+  if (context.inferring && hasInferred(expected)) return deferInference();
   return failCoded(
     "type.mismatch",
     `${role} has type ${typeName(value.value.type)}`,
@@ -122,6 +135,8 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
   if (!operand.ok) return operand;
   const { type, place, writable, origin } = operand.value;
   if (type.kind !== "ref") {
+    // Dereferencing a placeholder defers until inference pins the operand.
+    if (context.inferring && hasInferred(type)) return deferInference();
     return fail(
       "Cannot dereference a non-reference value",
       `the operand of '*' has type ${typeName(type)}`,

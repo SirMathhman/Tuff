@@ -4,7 +4,15 @@ import { depthEnter, depthExit } from "../depth.ts";
 import { INTEGER_RANGES, type IntegerTypeName } from "../type-names.ts";
 import type { AstNode, BinaryNode, LiteralNode, StatementNode, UnaryNode } from "../parser/ast.ts";
 import type { CheckContext, Scope } from "./context.ts";
-import { INTEGER_TYPES, isNarrowInteger, NUMBER, sameType, typeName, type Type } from "./types.ts";
+import {
+  hasInferred,
+  INTEGER_TYPES,
+  isNarrowInteger,
+  NUMBER,
+  sameType,
+  typeName,
+  type Type,
+} from "./types.ts";
 import { fail, failCoded, type Checked, type Value } from "./shared.ts";
 
 /** The core checker callbacks the literal machinery needs, injected to keep imports acyclic. */
@@ -158,6 +166,9 @@ export function checkAdopted(
   }
   const value = core.checkNode(context, node);
   if (!value.ok || sameType(value.value.type, target)) return value;
+  // Inside an inference window a placeholder operand adopts the operation's
+  // shared type, so the surrounding structure decides rather than this one.
+  if (context.inferring && hasInferred(value.value.type)) return Ok({ type: target });
   return failCoded(
     "type.mismatch",
     `${role} has type ${typeName(value.value.type)}`,

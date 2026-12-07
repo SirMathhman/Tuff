@@ -66,6 +66,8 @@ export interface CheckContext {
   budget: DepthBudget;
   /** Depth budget for chains of lowered function bodies. */
   callBudget: DepthBudget;
+  /** Whether this context runs inside a return-type inference probe. */
+  inferring: boolean;
 }
 
 /**
@@ -83,6 +85,7 @@ export function createContext(budget: DepthBudget): CheckContext {
     fnDepth: 0,
     budget,
     callBudget: createDepthBudget(MAX_CALL_CHAIN_DEPTH),
+    inferring: false,
   };
 }
 

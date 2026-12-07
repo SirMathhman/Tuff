@@ -140,4 +140,34 @@ describe("inferred return types", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.detail).toBe("type.returnTypeUnknown");
   });
+
+  test("keeps annotated regions intact when an inferred body calls them", () => {
+    const flag = executeTuff("fn flag() : Bool => 1 is Int; fn user() => flag(); user()");
+    expect(flag).toEqual({ ok: true, value: 1 });
+    const sum = executeTuff(
+      "fn double(x : Int) : Int => x + x; fn sum(n : Int) => { let mut t = 0; while (t < n) { t = double(t) + 1 }; t }; sum(3)",
+    );
+    expect(sum).toEqual({ ok: true, value: 3 });
+  });
+
+  test("rejects laundering through an inferred intermediate frame", () => {
+    const source = "fn b(q : *Int) => q; fn a(s : Int) => b(&s); let z = a(1); *z";
+    expect(executeTuff(source).ok).toBe(false);
+  });
+
+  test("pins a recursive function from an anchor on any branch, in any order", () => {
+    const source =
+      "fn pick(n : Int) => if (n == 0) { later(n) } else { 7 }; fn later(n : Int) => n; pick(0) + pick(2)";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 7 });
+  });
+
+  test("reports unpinnable types without leaking the placeholder", () => {
+    const source = "fn use(x : Int) => *spin(x); fn spin(y : Int) => spin(y + 1); use(1)";
+    const result = executeTuff(source);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.detail).toBe("type.returnTypeUnknown");
+      expect(result.error.message).not.toContain("inferred type");
+    }
+  });
 });

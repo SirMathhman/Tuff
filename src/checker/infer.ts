@@ -4,8 +4,7 @@ import { createDepthBudget } from "../depth.ts";
 import { createContext, type FunctionSignature } from "./context.ts";
 import { lowerFunction } from "./functions.ts";
 import type { LiteralCore } from "./literals.ts";
-import { failCoded } from "./shared.ts";
-import { setInferring } from "./types.ts";
+import { failCoded, isDeferring } from "./shared.ts";
 
 /**
  * Discards the region one inference attempt lowered into a probe graph, so a
@@ -22,9 +21,11 @@ function resetRegion(sig: FunctionSignature): void {
 
 /**
  * Infers the omitted return type of every unannotated function by lowering
- * each body against a throwaway probe graph. Rounds repeat until every body
- * resolves or a round makes no progress; unresolved calls compare permissively
- * inside the window, and a real check runs only after every type is concrete.
+ * each body against a throwaway probe graph marked as inferring. Rounds repeat
+ * until every body resolves or a round makes no progress; positions blocked on
+ * a placeholder defer instead of failing, and a real check runs only after
+ * every type is concrete. Every touched signature's probe region is discarded,
+ * including regions probing lowered on behalf of annotated callees.
  * @param signatures - Every declared function's signature.
  * @param core - The core checker callbacks for body checking.
  * @returns Success or the first diagnostic from an inferred or deferred body.
@@ -36,29 +37,27 @@ export function inferReturnTypes(
   const pending = signatures.filter((sig) => sig.ret === undefined);
   if (pending.length === 0) return Ok(undefined);
   const probe = createContext(createDepthBudget());
+  probe.inferring = true;
   for (const sig of signatures) probe.functions.set(sig.node.name, sig);
-  setInferring(true);
-  try {
-    let remaining = pending;
-    while (remaining.length > 0) {
-      const deferred: FunctionSignature[] = [];
-      let progress = false;
-      for (const sig of remaining) {
-        resetRegion(sig);
-        const attempted = lowerFunction(probe, sig, core);
-        if (!attempted.ok) return attempted;
-        if (sig.ret === undefined) deferred.push(sig);
-        else progress = true;
-      }
-      if (!progress) return inferFailed(deferred);
-      remaining = deferred;
+  let remaining = pending;
+  while (remaining.length > 0) {
+    const deferred: FunctionSignature[] = [];
+    let progress = false;
+    for (const sig of remaining) {
+      resetRegion(sig);
+      const attempted = lowerFunction(probe, sig, core);
+      // A deferral is not a failure: the body waits for its callees to pin.
+      if (!attempted.ok && !isDeferring(attempted.error)) return attempted;
+      if (attempted.ok && sig.ret !== undefined) progress = true;
+      else deferred.push(sig);
     }
-    // Every probe region is discarded: the real pass must lower each body fresh.
-    for (const sig of pending) resetRegion(sig);
-    return Ok(undefined);
-  } finally {
-    setInferring(false);
+    if (!progress) return inferFailed(deferred);
+    remaining = deferred;
   }
+  // Every probe region is discarded, annotated callees included: the real pass
+  // must lower each body fresh against the real flow graph.
+  for (const sig of signatures) resetRegion(sig);
+  return Ok(undefined);
 }
 
 /**
@@ -71,7 +70,7 @@ function inferFailed(deferred: readonly FunctionSignature[]): Result<never, Diag
   return failCoded(
     "type.returnTypeUnknown",
     `Cannot infer the return type of '${sig.node.name}'`,
-    "every path through its body leads back to a call whose return type is itself unknown",
+    "no part of its body pins down a type, so every path depends on calls that are themselves unresolved",
     "write ': Type' after the parameter list, or anchor the body with a value of fixed type",
     sig.node.span,
   );
