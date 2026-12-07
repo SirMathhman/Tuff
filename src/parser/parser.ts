@@ -39,15 +39,17 @@ export function parse(tokens: Token[], budget?: DepthBudget): Result<ProgramNode
     if (!stmt.ok) return stmt;
     body.push(stmt.value);
 
-    // Blocks are unique - they don't require a trailing semicolon
-    // After a block, the next statement can follow immediately
+    // Blocks and if-else expressions are unique - they don't require a trailing semicolon
+    // After them, the next statement can follow immediately
     const isBlockStmt = stmt.value.kind === "block";
+    const isIfElseStmt = stmt.value.kind === "ifElse";
+    const noSemicolonNeeded = isBlockStmt || isIfElseStmt;
 
     const sep = peek(state);
     if (sep && sep.kind === "semicolon") {
       state.pos++;
-    } else if (isBlockStmt) {
-      // Block statements don't need semicolons - continue to next statement
+    } else if (noSemicolonNeeded) {
+      // These statements don't need semicolons - continue to next statement
       // Do nothing, loop will continue
     } else if (state.pos < state.tokens.length) {
       return Err(unexpectedTokenError(state));
@@ -259,6 +261,7 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
 
 /**
  * Parses an if-else expression: if (condition) consequent else alternate
+ * Branches can be expressions or blocks (statements)
  * @param state - The parser state.
  * @returns The parsed if-else node or a diagnostic error.
  */
@@ -291,8 +294,8 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
   }
   state.pos++;
 
-  // Parse consequent
-  const consequent = parseExpression(state);
+  // Parse consequent - can be expression or block
+  const consequent = parseBranch(state);
   if (!consequent.ok) {
     depthExit(state.budget);
     return consequent;
@@ -306,8 +309,8 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
   }
   state.pos++;
 
-  // Parse alternate
-  const alternate = parseExpression(state);
+  // Parse alternate - can be expression or block
+  const alternate = parseBranch(state);
   if (!alternate.ok) {
     depthExit(state.budget);
     return alternate;
@@ -320,6 +323,35 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
     consequent: consequent.value,
     alternate: alternate.value,
   });
+}
+
+/**
+ * Parses a branch in an if-else: either an expression or a block with statements
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseBranch(state: ParserState): Result<AstNode, Diagnostic> {
+  const token = peek(state);
+
+  // If it's a block, parse it as a block statement
+  if (token?.kind === "leftBrace") {
+    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    state.pos++;
+    const block = parseBlock(state);
+    depthExit(state.budget);
+    if (!block.ok) return block;
+
+    const closing = peek(state);
+    if (!closing || closing.kind !== "rightBrace") {
+      return Err({ message: `Expected closing brace at position ${sourceEnd(state)}` });
+    }
+    state.pos++;
+
+    return block;
+  }
+
+  // Otherwise, parse as expression
+  return parseExpression(state);
 }
 
 /**
