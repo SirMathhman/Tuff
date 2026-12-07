@@ -158,4 +158,71 @@ describe("executeTuff", () => {
       value: 1,
     });
   });
+
+  // If-else precedence and edge cases
+  test("if-else branches parse full expressions (precedence)", () => {
+    // if (true) 1 else 2 + 3 parses as if (true) 1 else (2+3) = 5
+    expect(executeTuff("if (true) 1 else 2 + 3")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("if (false) 1 else 2 + 3")).toEqual({ ok: true, value: 5 });
+  });
+
+  test("if-else with mixed branch types (expression vs block)", () => {
+    // Expression consequent, block alternate - condition true so else not executed
+    expect(executeTuff("let mut x = 0; if (true) 1 else { x = 2; } x")).toEqual({
+      ok: true,
+      value: 0,
+    });
+    // Block consequent, expression alternate - condition false so else executes
+    expect(executeTuff("let mut x = 0; if (false) { x = 1; } else 2 x")).toEqual({
+      ok: true,
+      value: 0,
+    });
+    // Use if-else result directly via let binding
+    expect(executeTuff("let mut x = 0; let r = if (true) 1 else { x = 2; }; r")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("nested if-else expressions", () => {
+    expect(executeTuff("if (true) if (true) 1 else 2 else 3")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("if (true) if (false) 1 else 2 else 3")).toEqual({ ok: true, value: 2 });
+    expect(executeTuff("if (false) if (true) 1 else 2 else 3")).toEqual({ ok: true, value: 3 });
+  });
+
+  test("if-else with complex conditions", () => {
+    expect(executeTuff("if (1 < 2) 10 else 20")).toEqual({ ok: true, value: 10 });
+    expect(executeTuff("if (1 > 2) 10 else 20")).toEqual({ ok: true, value: 20 });
+    expect(executeTuff("if (1 == 1) 10 else 20")).toEqual({ ok: true, value: 10 });
+  });
+
+  test("if-else with empty blocks", () => {
+    // Empty block evaluates to 0 (default lastValue)
+    expect(executeTuff("if (true) {} else {}")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("if-else in arithmetic context via parenthesization", () => {
+    // Parenthesized if-else can be used in arithmetic
+    expect(executeTuff("(if (true) 1 else 2) * 3")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff("(if (false) 1 else 2) + 10")).toEqual({ ok: true, value: 12 });
+  });
+
+  test("if-else with side effects in sub-expression position", () => {
+    // Side effect through mutable variable assignment in branch
+    expect(
+      executeTuff("let mut x = 0; let r = if (true) { x = 5; x } else { x = 10; x }; x"),
+    ).toEqual({ ok: true, value: 5 });
+  });
+
+  test("if-else where both branches declare local variables with same name", () => {
+    // Each block creates its own scope, so no conflict
+    expect(executeTuff("if (true) { let y = 1; y } else { let y = 2; y }")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("if (false) { let y = 1; y } else { let y = 2; y }")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
 });
