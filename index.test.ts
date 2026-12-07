@@ -193,26 +193,27 @@ describe("executeTuff", () => {
     expect(executeTuff("let mut x = 0; { x = 1; } x")).toEqual({ ok: true, value: 1 });
   });
 
-  test("supports assignment statements as if branches", () => {
+  test("supports assignment statements as if statement branches", () => {
     expect(executeTuff("let mut x = 0; if (true) x = 1; x")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let mut x = 0; if (false) x = 1; x")).toEqual({ ok: true, value: 0 });
     expect(executeTuff("let mut x = 1; if (true) x += 2; x")).toEqual({ ok: true, value: 3 });
   });
 
-  test("supports let declarations as if branches", () => {
+  test("supports let declarations as if statement branches", () => {
     // A bare let branch declares in the enclosing scope (no block wrapper)
     expect(executeTuff("if (true) let y = 5; y")).toEqual({ ok: true, value: 5 });
     expect(executeTuff("if (false) let y = 5; y").ok).toBe(false);
   });
 
-  test("supports if without else that modifies outer variables", () => {
+  test("supports if statements without else that modify outer variables", () => {
     expect(executeTuff("let mut x = 0; if (true) { x = 1; } x")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let mut x = 0; if (false) { x = 1; } x")).toEqual({ ok: true, value: 0 });
   });
 
-  test("if without else evaluates to 0 when condition is false", () => {
-    expect(executeTuff("if (false) 5")).toEqual({ ok: true, value: 0 });
-    expect(executeTuff("if (true) 5")).toEqual({ ok: true, value: 5 });
+  test("if statement is not an expression", () => {
+    // An if without else is a statement: it cannot be used where a value is expected
+    expect(executeTuff("let x = if (true) 5; x").ok).toBe(false);
+    expect(executeTuff("(if (true) 5) + 1").ok).toBe(false);
   });
 
   test("supports if-else with blocks modifying outer variables", () => {

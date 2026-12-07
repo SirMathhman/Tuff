@@ -106,15 +106,27 @@ export interface DerefNode {
   operand: AstNode;
 }
 
-/** An AST node representing an if-else expression. */
+/** An AST node representing an if-else expression. Branches are expressions only. */
 export interface IfElseNode {
   /** The discriminant tag for this node type. */
   kind: "ifElse";
   /** The condition expression. */
   condition: AstNode;
-  /** The statement or expression to evaluate if condition is true. */
+  /** The expression to evaluate if condition is true. */
+  consequent: AstNode;
+  /** The expression to evaluate if condition is false. Undefined when there is no 'else' branch. */
+  alternate?: AstNode;
+}
+
+/** An AST node representing an if-else statement. Branches are statements and produce no value. */
+export interface IfStatementNode {
+  /** The discriminant tag for this node type. */
+  kind: "ifStatement";
+  /** The condition expression. */
+  condition: AstNode;
+  /** The statement to execute if condition is true. */
   consequent: StatementNode;
-  /** The statement or expression to evaluate if condition is false. Undefined when there is no 'else' branch. */
+  /** The statement to execute if condition is false. Undefined when there is no 'else' branch. */
   alternate?: StatementNode;
 }
 
@@ -147,7 +159,13 @@ export type ExpressionNode =
 
 /** A statement in the AST. */
 export type StatementNode =
-  VariableDeclNode | AssignNode | CompoundAssignNode | DerefAssignNode | ExpressionNode | BlockNode;
+  | VariableDeclNode
+  | AssignNode
+  | CompoundAssignNode
+  | DerefAssignNode
+  | ExpressionNode
+  | BlockNode
+  | IfStatementNode;
 
 /** A node in the abstract syntax tree produced by parsing. */
 export type AstNode = ExpressionNode | BlockNode;

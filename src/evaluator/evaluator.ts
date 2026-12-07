@@ -365,6 +365,49 @@ function evalIfElse(
 }
 
 /**
+ * Evaluates an if statement. Statements produce no value, so the result is 0.
+ * @param node - The if statement node.
+ * @param budget - Depth budget for tracking recursion.
+ * @param env - Environment for variable bindings.
+ * @returns The evaluation result containing either an internal value or a diagnostic error.
+ */
+function evalIfStatement(
+  node: NodeOf<"ifStatement">,
+  budget: DepthBudget,
+  env: Environment,
+): Result<InternalValue, Diagnostic> {
+  if (!depthEnter(budget)) {
+    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
+  }
+  const conditionResult = evaluateNode(node.condition, budget, env);
+  if (!conditionResult.ok) {
+    depthExit(budget);
+    return conditionResult;
+  }
+
+  let isTruthy: boolean;
+  if (typeof conditionResult.value === "number") {
+    isTruthy = conditionResult.value !== 0;
+  } else if (isBoolean(conditionResult.value)) {
+    isTruthy = conditionResult.value.value;
+  } else {
+    depthExit(budget);
+    return Err({ message: "If condition must be a boolean or number" });
+  }
+
+  if (isTruthy || node.alternate !== undefined) {
+    const branchToEvaluate = isTruthy ? node.consequent : node.alternate!;
+    const result = evaluateNode(branchToEvaluate, budget, env);
+    depthExit(budget);
+    if (!result.ok) return result;
+  } else {
+    depthExit(budget);
+  }
+  // Statements produce no value
+  return Ok(0);
+}
+
+/**
  * Evaluates a block statement.
  * @param node - The block node.
  * @param budget - Depth budget for tracking recursion.
@@ -563,6 +606,8 @@ function evaluateNode(
       return evalDeref(node, budget, env);
     case "ifElse":
       return evalIfElse(node, budget, env);
+    case "ifStatement":
+      return evalIfStatement(node, budget, env);
     case "block":
       return evalBlock(node, budget, env);
     case "unary":

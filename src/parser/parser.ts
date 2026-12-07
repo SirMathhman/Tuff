@@ -2,7 +2,7 @@ import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
-import type { AstNode, StatementNode, ProgramNode } from "./ast.ts";
+import type { AstNode, StatementNode, ProgramNode, IfStatementNode } from "./ast.ts";
 
 /** Internal parser state. */
 interface ParserState {
@@ -39,11 +39,13 @@ export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode,
     if (!stmt.ok) return stmt;
     body.push(stmt.value);
 
-    // Blocks and if-else expressions are unique - they don't require a trailing semicolon
-    // After them, the next statement can follow immediately
-    const isBlockStmt = stmt.value.kind === "block";
-    const isIfElseStmt = stmt.value.kind === "ifElse";
-    const noSemicolonNeeded = isBlockStmt || isIfElseStmt;
+    // Blocks and if statements are unique - they don't require a trailing semicolon
+    // After them, the next statement can follow immediately. An if-else expression used as a
+    // statement also needs no separator when it is the last statement of its context.
+    const noSemicolonNeeded =
+      stmt.value.kind === "block" ||
+      stmt.value.kind === "ifStatement" ||
+      stmt.value.kind === "ifElse";
 
     const sep = peek(state);
     if (sep && sep.kind === "semicolon") {
@@ -211,7 +213,15 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     return Ok({ kind: "variableRef", name: token.name });
   }
   if (token.kind === "if") {
-    return parseIfElse(state);
+    // In expression position, 'if' is always an if-else expression requiring an 'else' branch
+    const result = parseIfElse(state);
+    if (!result.ok) return result;
+    if (result.value.kind === "ifStatement") {
+      return Err(
+        errorAtCurrent(state, "Expected 'else' after if consequent in expression position"),
+      );
+    }
+    return Ok(result.value);
   }
   if (token.kind === "leftParen") {
     if (!depthEnter(state.budget)) return Err(tooDeepError());
@@ -243,12 +253,13 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses an if-else expression: if (condition) consequent [else alternate]
- * Branches can be any statement (including declarations and assignments), an expression, or a block
+ * Parses an if construct: if (condition) consequent [else alternate]
+ * Returns an if-else expression when an 'else' branch is present, otherwise an if statement.
+ * Expression branches are parsed as expressions; statement branches as statements.
  * @param state - The parser state.
- * @returns The parsed if-else node or a diagnostic error.
+ * @returns The parsed if node or a diagnostic error.
  */
-function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
+function parseIfElse(state: ParserState): Result<AstNode | IfStatementNode, Diagnostic> {
   if (!depthEnter(state.budget)) return Err(tooDeepError());
 
   // Consume 'if' keyword
@@ -284,7 +295,7 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
     return consequent;
   }
 
-  // 'else' is optional: without it, the if-else evaluates to 0 when the condition is false
+  // 'else' is optional: without it, this is an if statement (no value)
   const elseToken = peek(state);
   let alternate: StatementNode | undefined;
   if (elseToken && elseToken.kind === "else") {
@@ -300,16 +311,42 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
   }
 
   depthExit(state.budget);
+  if (alternate === undefined) {
+    return Ok({ kind: "ifStatement", condition: condition.value, consequent: consequent.value });
+  }
+  // An if-else expression requires expression branches; reject statement-only branches
+  if (!isExpressionNode(consequent.value) || !isExpressionNode(alternate)) {
+    return Err(errorAtCurrent(state, "If-else expression branches must be expressions or blocks"));
+  }
   return Ok({
     kind: "ifElse",
     condition: condition.value,
-    consequent: consequent.value,
-    alternate,
+    consequent: consequent.value as AstNode,
+    alternate: alternate as AstNode,
   });
 }
 
 /**
- * Parses a branch in an if-else: any statement (declaration, assignment, etc.),
+ * Checks whether a parsed branch node is valid in an if-else expression branch.
+ * Blocks are allowed; declaration and assignment statements are not.
+ * @param node - The parsed branch node.
+ * @returns True if the node can appear in an if-else expression branch.
+ */
+function isExpressionNode(node: StatementNode): boolean {
+  switch (node.kind) {
+    case "variableDecl":
+    case "assign":
+    case "compoundAssign":
+    case "derefAssign":
+    case "ifStatement":
+      return false;
+    default:
+      return true;
+  }
+}
+
+/**
+ * Parses a branch in an if construct: any statement (declaration, assignment, etc.),
  * an expression, or a block with statements
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
@@ -368,7 +405,7 @@ function parseBlock(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a statement: let [mut] identifier = expression | identifier = expression | *expr = expression | block | expression
+ * Parses a statement: let [mut] identifier = expression | identifier = expression | *expr = expression | block | if statement | expression
  * @param state - The parser state.
  * @returns The parsed statement node or a diagnostic error.
  */
@@ -376,6 +413,15 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   const token = peek(state);
   if (!token) {
     return Err({ message: "Unexpected end of input" });
+  }
+
+  // Check for if statement: if (condition) consequent [else alternate]
+  // Without an 'else' branch this is an if statement; with one it is an if-else expression
+  // whose value can be used (e.g., as the last expression of a program).
+  if (token.kind === "if") {
+    const result = parseIfElse(state);
+    if (!result.ok) return result;
+    return Ok(result.value);
   }
 
   // Check for block statement: { statements }
