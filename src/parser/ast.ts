@@ -50,6 +50,16 @@ export interface AssignNode {
   value: AstNode;
 }
 
+/** An AST node representing dereference assignment (*x = value). */
+export interface DerefAssignNode {
+  /** The discriminant tag for this node type. */
+  kind: "derefAssign";
+  /** The expression that evaluates to a reference. */
+  target: AstNode;
+  /** The value to assign. */
+  value: AstNode;
+}
+
 /** An AST node representing a variable reference. */
 export interface VariableRefNode {
   /** The discriminant tag for this node type. */
@@ -62,6 +72,8 @@ export interface VariableRefNode {
 export interface RefNode {
   /** The discriminant tag for this node type. */
   kind: "ref";
+  /** Whether this is a mutable reference. */
+  mutable: boolean;
   /** The variable name being referenced. */
   name: string;
 }
@@ -91,7 +103,7 @@ export interface ProgramNode {
 }
 
 /** A statement in the AST. */
-export type StatementNode = VariableDeclNode | AssignNode | AstNode;
+export type StatementNode = VariableDeclNode | AssignNode | DerefAssignNode | AstNode;
 
 /** A node in the abstract syntax tree produced by parsing. */
 export type AstNode =

@@ -12,6 +12,8 @@ interface Reference {
   env: Environment;
   /** The variable name. */
   name: string;
+  /** Whether this is a mutable reference. */
+  mutable: boolean;
 }
 
 /** Environment for variable bindings with lexical scoping support. */
@@ -113,7 +115,7 @@ function evaluateInternal(
       let currentEnv: Environment | undefined = env;
       while (currentEnv) {
         if (currentEnv.variables.has(node.name)) {
-          return Ok({ env: currentEnv, name: node.name });
+          return Ok({ env: currentEnv, name: node.name, mutable: node.mutable });
         }
         currentEnv = currentEnv.parent;
       }
@@ -253,6 +255,34 @@ function evaluateStatement(
     const value = evaluateInternal(stmt.value, budget, env);
     if (!value.ok) return value;
     env.variables.set(stmt.name, value.value);
+    return Ok(value.value);
+  }
+  if (stmt.kind === "derefAssign") {
+    // Evaluate the target expression which should give us a reference
+    const targetResult = evaluateInternal(stmt.target, budget, env);
+    if (!targetResult.ok) return targetResult;
+    
+    const targetValue = targetResult.value;
+    if (typeof targetValue === "number") {
+      return Err({ message: "Cannot assign through a non-reference value" });
+    }
+    
+    // Check if the reference is mutable
+    if (!targetValue.mutable) {
+      return Err({ message: "Cannot assign through an immutable reference" });
+    }
+    
+    // Evaluate the value to assign
+    const value = evaluateInternal(stmt.value, budget, env);
+    if (!value.ok) return value;
+    
+    // Assign through the reference
+    const refEnv = targetValue.env;
+    if (!refEnv.variables.has(targetValue.name)) {
+      return Err({ message: `Dangling reference to '${targetValue.name}'` });
+    }
+    refEnv.variables.set(targetValue.name, value.value);
+    
     return Ok(value.value);
   }
   return evaluateInternal(stmt, budget, env);

@@ -81,4 +81,8 @@ describe("executeTuff", () => {
   test("supports references with dereferencing", () => {
     expect(executeTuff("let x = 1; let y = &x; *y")).toEqual({ ok: true, value: 1 });
   });
+
+  test("supports mutable references that can modify through dereference assignment", () => {
+    expect(executeTuff("let mut x = 0; let y = &mut x; *y = 1; x")).toEqual({ ok: true, value: 1 });
+  });
 });

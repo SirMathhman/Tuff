@@ -126,6 +126,8 @@ export interface SemicolonToken {
 export interface AmpersandToken {
   /** The discriminant tag for this token type. */
   kind: "ampersand";
+  /** Whether this is a mutable reference (&mut). */
+  mutable: boolean;
   /** The starting position in the source. */
   start: number;
   /** The ending position in the source. */
@@ -183,7 +185,19 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
     } else if (ch === ";") {
       tokens.push({ kind: "semicolon", start: i, end: i + 1 });
     } else if (ch === "&") {
-      tokens.push({ kind: "ampersand", start: i, end: i + 1 });
+      // Check if followed by 'mut' keyword
+      let k = i + 1;
+      while (k < source.length && /\s/.test(source[k]!)) k++;
+      let isMutable = false;
+      if (
+        source.slice(k, k + 3) === "mut" &&
+        (k + 3 >= source.length || !/[a-zA-Z]/.test(source[k + 3]!))
+      ) {
+        isMutable = true;
+        k += 3;
+      }
+      tokens.push({ kind: "ampersand", mutable: isMutable, start: i, end: k });
+      i = k - 1; // Will be incremented to k at the end of the loop
     } else if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
       let j = i;
       while (
