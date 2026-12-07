@@ -38,6 +38,8 @@ This document describes the ideal architecture for Tuff — a language interpret
 - Mutability is enforced at every write site: direct assignment to an immutable binding, compound assignment to an immutable binding, `&mut` on an immutable binding, and `*r = v` through an immutable reference are all errors. The `mutable` flag on a declaration must be stored with the binding and consulted by every assignment path.
 - Statement-level disambiguation (e.g., dereference assignment vs. dereference expression) must not rely on speculative backtracking over partially parsed subtrees; productions should be structured so the decision is made from token shape alone.
 - If-else branches parse full expressions via `parseExpression`, meaning the if-else "absorbs" trailing binary operators into its last branch. For example, `if (true) 1 else 2 + 3` parses as `if (true) 1 else (2 + 3)`. This is intentional: if-else is a primary-level expression whose branches have the same precedence as any other expression context. To use an if-else result in arithmetic, parenthesize it: `(if (true) 1 else 2) * 3`.
+- The `else` branch is optional. An `if` without `else` evaluates to `0` when the condition is false — the same value an empty block produces. This makes the no-else form a degenerate case of the general if-else rather than a separate production.
+- **Dangling else**: when an `else` is present, it binds to the nearest preceding `if` that lacks one. `if (c1) if (c2) 1 else 2` parses as `if (c1) (if (c2) 1 else 2)`. This rule must be preserved as nesting deepens; tests should cover nested forms.
 
 ## Structure
 
@@ -122,7 +124,7 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 3. **Clarify and test reference semantics** (score: 6): Document whether references are pointers (aliasing the variable slot) or values (snapshot at creation). Add tests for: reference after reassignment, nested references (`&&x`), dereferencing non-references, references across block boundaries, chained dereferences (`**&x`), and `&` on undefined variables.
 
-4. **Implement full language features** (score: 5): Add support for functions, control flow (`while`/`for`), and other Tuff language constructs as defined in the language specification. Each new construct should follow the pattern established by blocks: new token types, parser productions, evaluator cases, and tests. Note: `if`/`else` is now implemented with block support. Compound assignment (`+=`) is implemented; future compound operators (`-=`, `*=`, `/=`, `%=`) should follow the same pattern.
+4. **Implement full language features** (score: 5): Add support for functions, control flow (`while`/`for`), and other Tuff language constructs as defined in the language specification. Each new construct should follow the pattern established by blocks: new token types, parser productions, evaluator cases, and tests. Note: `if`/`else` is implemented with block support and an optional `else` branch (no-else evaluates to `0` when the condition is false). Compound assignment (`+=`) is implemented; future compound operators (`-=`, `*=`, `/=`, `%=`) should follow the same pattern.
 
 5. **Build CLI interface** (score: 4): Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
 
