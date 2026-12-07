@@ -26,6 +26,23 @@ describe("borrow checking", () => {
     expect(rejection(source)).toContain("Borrow conflict");
   });
 
+  test("keeps a reference produced by a match live", () => {
+    const source = "let mut x = 1; let r = match (1) { case 1 => &x; case _ => &x; }; x = 6; *r";
+    expect(rejection(source)).toContain("Borrow conflict");
+  });
+
+  test("rejects two mutable references through a match", () => {
+    const source =
+      "let mut x = 1; let r = match (1) { case 1 => &mut x; case _ => &mut x; }; let s = &mut x; *s = 9; *r";
+    expect(rejection(source)).toContain("Borrow conflict");
+  });
+
+  test("accepts a match result used before its target changes", () => {
+    expect(
+      executeTuff("let mut x = 1; let r = match (1) { case 1 => &x; case _ => &x; }; *r"),
+    ).toEqual({ ok: true, value: 1 });
+  });
+
   test("checks many live references quickly", () => {
     const names = Array.from({ length: 3000 }, (_, i) => `r${i}`);
     const source =

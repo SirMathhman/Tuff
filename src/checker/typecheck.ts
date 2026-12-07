@@ -367,7 +367,9 @@ function isExhaustive(arms: MatchArmNode[]): boolean {
 
 /**
  * Checks a match expression: the scrutinee, each arm's pattern and body, the
- * shared result type, and exhaustiveness.
+ * shared result type, and exhaustiveness. A reference result is copied into a
+ * shared temporary so borrow checking sees it live past the match, exactly as
+ * an if-else does.
  * @param context - The checking context.
  * @param node - The match node.
  * @returns The value or a diagnostic.
@@ -377,17 +379,27 @@ function checkMatch(context: CheckContext, node: MatchNode): Checked {
   if (!scrutinee.ok) return scrutinee;
   const scrutineeType = scrutinee.value.type;
 
+  const result = newLocal(context);
   let resultType: Type | undefined;
   for (const arm of node.arms) {
     const patternCheck = checkPatternType(arm, scrutineeType);
     if (!patternCheck.ok) return patternCheck;
     const body = checkNode(context, arm.body);
     if (!body.ok) return body;
+    const { temp, type } = body.value;
+    if (temp !== undefined) {
+      emit(context, {
+        kind: "store",
+        dest: { local: result, derefs: 0 },
+        src: temp,
+        span: arm.span,
+      });
+    }
     if (resultType === undefined) {
-      resultType = body.value.type;
-    } else if (!sameType(resultType, body.value.type)) {
+      resultType = type;
+    } else if (!sameType(resultType, type)) {
       return fail(
-        `Match arms have types ${typeName(resultType)} and ${typeName(body.value.type)}`,
+        `Match arms have types ${typeName(resultType)} and ${typeName(type)}`,
         "every arm of a match must produce the same type",
         "make each arm end in a value of one type",
         arm.span,
@@ -403,7 +415,9 @@ function checkMatch(context: CheckContext, node: MatchNode): Checked {
       node.span,
     );
   }
-  return Ok({ type: resultType! });
+  return resultType!.kind === "ref"
+    ? Ok({ type: resultType!, temp: result })
+    : Ok({ type: resultType! });
 }
 
 /**

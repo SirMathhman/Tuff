@@ -27,6 +27,8 @@ This document describes the architecture Tuff, a statically checked language int
 - `else if` chains are ordinary nesting, with or without a final `else`. A dangling `else` binds to the nearest `if`.
 - An unbraced `let` as a branch or loop body is a syntax error.
 - Every place that accepts `=` also accepts the compound operators.
+- `match` is a value construct: `match (scrutinee) { case pattern => value; ... }`. The first arm whose pattern matches produces the value, every arm ends with `;`, and all arms share one type.
+- Patterns are literals and `_` today. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
 
 ### Borrowing
 
@@ -88,6 +90,8 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 - **Stack depth**: Recursive walks over syntax or types need one shared nesting budget.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected. Any relaxation needs tests for both branches and loops.
 - **Language growth**: Functions need lifetime rules for returned references. Decide them before adding calls.
+- **Value-construct uniformity**: Every construct usable as a value must lower identically wherever it appears. A construct that skips the shared result-temporary path lets borrows escape a branch undetected, so each new value construct needs a borrow test proving it behaves like `if`.
+- **Pattern semantics in two places**: Pattern typing lives in the checker and pattern matching in the runtime. A pattern kind added to one without the other becomes a soundness hole; the pattern set should be defined once and consumed by both stages.
 
 ## Security Concerns
 
