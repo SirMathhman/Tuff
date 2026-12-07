@@ -172,7 +172,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
     const nameToken = peek(state);
     if (!nameToken || nameToken.kind !== "identifier") {
       depthExit(state.budget);
-      return Err({ message: `Expected identifier after '&' at position ${sourceEnd(state)}` });
+      return Err(errorAtCurrent(state, "Expected identifier after '&'"));
     }
     state.pos++;
     depthExit(state.budget);
@@ -190,7 +190,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   const token = peek(state);
   if (!token) {
-    return Err({ message: `Unexpected end of input at position ${sourceEnd(state)}` });
+    return Err({ message: "Unexpected end of input" });
   }
   if (token.kind === "number") {
     state.pos++;
@@ -215,7 +215,7 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     if (!expr.ok) return expr;
     const closing = peek(state);
     if (!closing || closing.kind !== "rightParen") {
-      return Err({ message: `Expected closing parenthesis at position ${sourceEnd(state)}` });
+      return Err(errorAtCurrent(state, "Expected closing parenthesis"));
     }
     state.pos++;
     return expr;
@@ -228,7 +228,7 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     if (!block.ok) return block;
     const closing = peek(state);
     if (!closing || closing.kind !== "rightBrace") {
-      return Err({ message: `Expected closing brace at position ${sourceEnd(state)}` });
+      return Err(errorAtCurrent(state, "Expected closing brace"));
     }
     state.pos++;
     return block;
@@ -252,7 +252,7 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
   const openParen = peek(state);
   if (!openParen || openParen.kind !== "leftParen") {
     depthExit(state.budget);
-    return Err({ message: `Expected '(' after 'if' at position ${sourceEnd(state)}` });
+    return Err(errorAtCurrent(state, "Expected '(' after 'if'"));
   }
   state.pos++;
 
@@ -267,7 +267,7 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
   const closeParen = peek(state);
   if (!closeParen || closeParen.kind !== "rightParen") {
     depthExit(state.budget);
-    return Err({ message: `Expected ')' after if condition at position ${sourceEnd(state)}` });
+    return Err(errorAtCurrent(state, "Expected ')' after if condition"));
   }
   state.pos++;
 
@@ -282,7 +282,7 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
   const elseToken = peek(state);
   if (!elseToken || elseToken.kind !== "else") {
     depthExit(state.budget);
-    return Err({ message: `Expected 'else' after if consequent at position ${sourceEnd(state)}` });
+    return Err(errorAtCurrent(state, "Expected 'else' after if consequent"));
   }
   state.pos++;
 
@@ -320,7 +320,7 @@ function parseBranch(state: ParserState): Result<AstNode, Diagnostic> {
 
     const closing = peek(state);
     if (!closing || closing.kind !== "rightBrace") {
-      return Err({ message: `Expected closing brace at position ${sourceEnd(state)}` });
+      return Err(errorAtCurrent(state, "Expected closing brace"));
     }
     state.pos++;
 
@@ -353,9 +353,7 @@ function parseBlock(state: ParserState): Result<AstNode, Diagnostic> {
     } else if (sep && sep.kind === "rightBrace") {
       break;
     } else {
-      return Err({
-        message: `Expected semicolon or closing brace at position ${sourceEnd(state)}`,
-      });
+      return Err(errorAtCurrent(state, "Expected semicolon or closing brace"));
     }
   }
 
@@ -370,7 +368,7 @@ function parseBlock(state: ParserState): Result<AstNode, Diagnostic> {
 function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   const token = peek(state);
   if (!token) {
-    return Err({ message: `Unexpected end of input at position ${sourceEnd(state)}` });
+    return Err({ message: "Unexpected end of input" });
   }
 
   // Check for block statement: { statements }
@@ -416,13 +414,13 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
     const mutable = token.mutable;
     const nameToken = peek(state);
     if (!nameToken || nameToken.kind !== "identifier") {
-      return Err({ message: `Expected identifier after 'let' at position ${sourceEnd(state)}` });
+      return Err(errorAtCurrent(state, "Expected identifier after 'let'"));
     }
     state.pos++;
 
     const assignToken = peek(state);
     if (!assignToken || assignToken.kind !== "assign") {
-      return Err({ message: `Expected '=' after variable name at position ${sourceEnd(state)}` });
+      return Err(errorAtCurrent(state, "Expected '=' after variable name"));
     }
     state.pos++;
 
@@ -523,8 +521,10 @@ function consumeOperator(state: ParserState): OperatorToken {
  */
 function unexpectedTokenError(state: ParserState): Diagnostic {
   const token = peek(state);
-  const position = token ? token.start : sourceEnd(state);
-  return { message: `Unexpected token at position ${position}` };
+  if (token && "start" in token && "end" in token) {
+    return { message: "Unexpected token", span: { start: token.start, end: token.end } };
+  }
+  return { message: "Unexpected token" };
 }
 
 /**
@@ -536,11 +536,15 @@ function tooDeepError(): Diagnostic {
 }
 
 /**
- * Returns the end position of the last token in the stream.
+ * Creates a diagnostic error with a message and optional span from current position.
  * @param state - The parser state.
- * @returns The end position of the last token, or 0 if empty.
+ * @param message - The error message.
+ * @returns A diagnostic error with span if available.
  */
-function sourceEnd(state: ParserState): number {
-  const last = state.tokens[state.tokens.length - 1];
-  return last ? last.end : 0;
+function errorAtCurrent(state: ParserState, message: string): Diagnostic {
+  const token = peek(state);
+  if (token && "start" in token && "end" in token) {
+    return { message, span: { start: token.start, end: token.end } };
+  }
+  return { message };
 }

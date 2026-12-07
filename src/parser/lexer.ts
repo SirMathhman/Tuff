@@ -282,7 +282,10 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       i = j;
       continue;
     } else {
-      return Err({ message: `Unexpected character ${JSON.stringify(ch)} at position ${i}` });
+      return Err({
+        message: `Unexpected character ${JSON.stringify(ch)}`,
+        span: { start: i, end: i + 1 },
+      });
     }
     i++;
   }
