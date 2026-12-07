@@ -31,10 +31,11 @@ export const breakSignal: unique symbol = Symbol("tuff.break");
 /** The marker a 'continue' statement evaluates to while unwinding to its loop. */
 export const continueSignal: unique symbol = Symbol("tuff.continue");
 
-/** A runtime value; undefined stands for "no value". */
+/** A runtime value; undefined stands for "no value". A string is a plain JS string. */
 export type Value =
   | number
   | boolean
+  | string
   | Cell
   | ArrayValue
   | StructValue

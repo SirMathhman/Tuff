@@ -94,7 +94,9 @@ export function evalStructLiteral(
 }
 
 /**
- * Evaluates the field read 'pt.x' against live storage.
+ * Evaluates the field read 'pt.x': the base is evaluated once, a string base
+ * yields its code-point count for 'length', and a struct base yields its
+ * named field.
  * @param core - The injected evaluator callbacks.
  * @param node - The field access expression.
  * @param options - Host limits.
@@ -109,6 +111,31 @@ export function evalFieldRead(
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const fields = evalStructRecord(core, node, options, env, folded);
-  return fields.ok ? Ok(fields.value[node.field]) : fields;
+  const base = core.evaluate(node.target, options, env, folded);
+  if (!base.ok) return base;
+  if (typeof base.value === "string") {
+    if (node.field !== "length") {
+      return Err(
+        diagnostic(
+          `String has no member '${node.field}'`,
+          "the checker should have rejected a read of any string member but 'length'",
+          "report this as an internal fault",
+          node.span,
+        ),
+      );
+    }
+    // The checker guarantees 'length': spread counts code points, not units.
+    return Ok([...base.value].length);
+  }
+  if (!isStructValue(base.value)) {
+    return Err(
+      diagnostic(
+        "Accessed a field of a value that is not a struct",
+        "the checker should have rejected a field access on a non-struct",
+        "report this as an internal fault",
+        node.span,
+      ),
+    );
+  }
+  return Ok(base.value[node.field]);
 }

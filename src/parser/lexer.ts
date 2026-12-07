@@ -92,6 +92,12 @@ const CHAR_ESCAPES: Record<string, number> = {
   "0": 0,
 };
 
+/** The escape sequences a string literal recognizes: the character escapes plus an escaped double quote. */
+const STRING_ESCAPES: Record<string, number> = {
+  ...CHAR_ESCAPES,
+  '"': 34,
+};
+
 /** A token representing a numeric literal. */
 export interface NumberToken {
   /** The discriminant tag for this token type. */
@@ -302,6 +308,18 @@ export interface CharToken {
   end: number;
 }
 
+/** A token representing a string literal, such as "hello". */
+export interface StringToken {
+  /** The discriminant tag for this token type. */
+  kind: "string";
+  /** The decoded text of the written string. */
+  value: string;
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing an identifier. */
 export interface IdentifierToken {
   /** The discriminant tag for this token type. */
@@ -448,6 +466,7 @@ export type Token =
   | WildcardToken
   | BooleanToken
   | CharToken
+  | StringToken
   | IdentifierToken
   | AssignToken
   | CompoundAssignToken
@@ -492,6 +511,14 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       if (!charLit.ok) return charLit;
       tokens.push(charLit.value.token);
       i = charLit.value.end;
+      continue;
+    }
+
+    if (ch === '"') {
+      const strLit = scanStringLiteral(source, i);
+      if (!strLit.ok) return strLit;
+      tokens.push(strLit.value.token);
+      i = strLit.value.end;
       continue;
     }
 
@@ -690,6 +717,51 @@ function scanCharLiteral(source: string, i: number): Result<ScannedToken, Diagno
     );
   }
   return Ok({ token: { kind: "char", value, start: i, end: p + 1 }, end: p + 1 });
+}
+
+/**
+ * Scans a string literal starting at the opening double quote: any run of
+ * characters and recognized escape sequences, closed by a matching quote. An
+ * empty literal is legal and denotes the empty string.
+ * @param source - The source text.
+ * @param i - The position of the opening quote.
+ * @returns The scanned token, or a diagnostic for a malformed literal.
+ */
+function scanStringLiteral(source: string, i: number): Result<ScannedToken, Diagnostic> {
+  let p = i + 1;
+  let value = "";
+  while (p < source.length && source[p] !== '"') {
+    if (source[p] === "\\") {
+      const escape = source[p + 1];
+      if (escape === undefined || !Object.hasOwn(STRING_ESCAPES, escape)) {
+        return Err(
+          diagnostic(
+            `Unknown escape sequence \\${escape ?? ""}`,
+            "only \\n, \\r, \\t, \\\\, \\', \\\", and \\0 are recognized escapes",
+            "use one of the supported escapes or write the character itself",
+            { start: p, end: p + 2 },
+          ),
+        );
+      }
+      value += String.fromCodePoint(STRING_ESCAPES[escape]!);
+      p += 2;
+      continue;
+    }
+    const codePoint = source.codePointAt(p)!;
+    value += String.fromCodePoint(codePoint);
+    p += codePoint > 0xffff ? 2 : 1;
+  }
+  if (p >= source.length) {
+    return Err(
+      diagnostic(
+        "Unterminated string literal",
+        "the opening double quote was never closed before the end of the source",
+        "add a closing double quote",
+        { start: i, end: source.length },
+      ),
+    );
+  }
+  return Ok({ token: { kind: "string", value, start: i, end: p + 1 }, end: p + 1 });
 }
 
 /**

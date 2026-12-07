@@ -10,7 +10,7 @@ import type { ArrayShape, TypePointerLevel } from "../../parser/ast.ts";
 export type NarrowKind = Lowercase<IntegerTypeName>;
 
 /** Every scalar kind tag the type system uses. */
-export type ScalarKind = "number" | "bool" | "char" | "unit" | "infer" | NarrowKind;
+export type ScalarKind = "number" | "bool" | "char" | "str" | "unit" | "infer" | NarrowKind;
 
 /** A type with no reference component. */
 export interface ScalarType {
@@ -69,6 +69,16 @@ export const BOOL: ScalarType = { kind: "bool" };
  * a plain number; Char does not interoperate with U32 values.
  */
 export const CHAR: ScalarType = { kind: "char" };
+
+/**
+ * The string type: the pointee of a string handle. A string value itself is
+ * never written as a bare annotation type; a string literal denotes a value
+ * of type {@link STRING_HANDLE}, an immutable reference to a Str.
+ */
+export const STR: ScalarType = { kind: "str" };
+
+/** The static type of a string literal: an immutable reference to a Str. */
+export const STRING_HANDLE: Type = { kind: "ref", mutable: false, inner: STR };
 
 /** The type of constructs with no value. */
 export const UNIT: ScalarType = { kind: "unit" };
@@ -151,6 +161,15 @@ export function isNarrowInteger(type: Type): boolean {
 }
 
 /**
+ * Tests whether a type is a string handle: a reference pointing at a Str.
+ * @param type - The type to test.
+ * @returns True when the type references a string value.
+ */
+export function isStringHandle(type: Type): boolean {
+  return type.kind === "ref" && type.inner.kind === "str";
+}
+
+/**
  * Renders a type for diagnostics.
  * @param type - The type to render.
  * @returns A readable name such as '&mut number', '[I32; 3]', '(U8, Int)', or '&mut U8'.
@@ -163,6 +182,7 @@ export function typeName(type: Type): string {
   if (type.kind === "unit") return "no value";
   if (type.kind === "infer") return "an inferred type";
   if (type.kind === "char") return "Char";
+  if (type.kind === "str") return "Str";
   const narrow = NAME_FOR_KIND[type.kind as NarrowKind];
   return narrow ?? type.kind;
 }

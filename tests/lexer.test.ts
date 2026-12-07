@@ -144,3 +144,37 @@ describe("tokenize character literals", () => {
     expect(result.error.message).toContain("Unknown escape sequence");
   });
 });
+
+describe("tokenize string literals", () => {
+  test("recognizes string literals with escapes and code points", () => {
+    const result = tokenize('"hello"');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([{ kind: "string", value: "hello", start: 0, end: 7 }]);
+    const escapes = tokenize('"a\\nb"');
+    expect(escapes.ok).toBe(true);
+    if (!escapes.ok) return;
+    expect(escapes.value).toEqual([{ kind: "string", value: "a\nb", start: 0, end: 6 }]);
+  });
+
+  test("accepts the empty string literal", () => {
+    const result = tokenize('""');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([{ kind: "string", value: "", start: 0, end: 2 }]);
+  });
+
+  test("rejects an unterminated string literal", () => {
+    const result = tokenize('"abc');
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("Unterminated string literal");
+  });
+
+  test("rejects an unknown escape sequence in a string literal", () => {
+    const result = tokenize('"\\q"');
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("Unknown escape sequence");
+  });
+});

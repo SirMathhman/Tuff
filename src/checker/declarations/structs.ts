@@ -10,10 +10,12 @@ import type {
   StructLiteralNode,
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
-import { emit, type CheckContext, type StructFieldInfo } from "../core/context.ts";
+import { emit, lookup, type CheckContext, type StructFieldInfo } from "../core/context.ts";
 import { walkDeclarations } from "./functions.ts";
 import {
   isNumeric,
+  isStringHandle,
+  NUMBER,
   scalarForName,
   typeName,
   typeForAnnotation,
@@ -320,8 +322,24 @@ function resolveField(
 }
 
 /**
- * Checks a field read 'pt.x': the base must hold a struct value with the
- * named field, and reading copies nothing beyond the scalar itself.
+ * Tests whether a field-access target holds a string value: a string literal
+ * or a variable declared as a string handle. An unknown name is not a string;
+ * the struct path reports it.
+ * @param context - The checking context holding the declared variables.
+ * @param target - The expression before the dot.
+ * @returns True when the target's static type is a string handle.
+ */
+function isStringTarget(context: CheckContext, target: AstNode): boolean {
+  if (target.kind === "stringLiteral") return true;
+  if (target.kind !== "variableRef") return false;
+  const found = lookup(context, target.name, target.span);
+  return found.ok && isStringHandle(found.value.type);
+}
+
+/**
+ * Checks a field read 'pt.x': a string handle supports only '.length', the
+ * count of its Unicode code points; otherwise the base must hold a struct
+ * value with the named field, and reading copies nothing beyond the scalar.
  * @param core - The core checker callbacks.
  * @param context - The checking context holding the struct registry.
  * @param node - The field access expression.
@@ -332,6 +350,15 @@ export function checkFieldRead(
   context: CheckContext,
   node: FieldAccessNode,
 ): Checked {
+  if (isStringTarget(context, node.target)) {
+    if (node.field === "length") return Ok({ type: NUMBER });
+    return fail(
+      `String has no member '${node.field}'`,
+      "a string value only supports reading 'length', its count of Unicode code points",
+      "read '.length' instead",
+      node.span,
+    );
+  }
   const resolved = resolveField(core, context, node);
   if (!resolved.ok) return resolved;
   emit(context, {

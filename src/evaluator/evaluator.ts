@@ -489,6 +489,8 @@ function evaluateValueNode(
     case "booleanLiteral":
     case "charLiteral":
       return Ok(node.value);
+    case "stringLiteral":
+      return Ok(node.value);
     case "unary":
       return evalStore(node.operand, options, env, folded, (value) => Ok(0 - (value as number)));
     case "binary":

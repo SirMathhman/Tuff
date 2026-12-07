@@ -33,6 +33,14 @@ export interface CharLiteralNode extends NodeBase {
   value: number;
 }
 
+/** An AST node representing a string literal, such as "hello". */
+export interface StringLiteralNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "stringLiteral";
+  /** The decoded text of the written string. */
+  value: string;
+}
+
 /** An AST node representing a unary negation operation. */
 export interface UnaryNode extends NodeBase {
   /** The discriminant tag for this node type. */
@@ -422,6 +430,7 @@ export type ExpressionNode =
   | LiteralNode
   | BooleanLiteralNode
   | CharLiteralNode
+  | StringLiteralNode
   | UnaryNode
   | BinaryNode
   | VariableRefNode

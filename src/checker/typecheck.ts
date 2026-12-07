@@ -35,6 +35,7 @@ import type { CheckedProgram } from "./core/ir.ts";
 import {
   BOOL,
   CHAR,
+  STRING_HANDLE,
   hasInferred,
   isComparablePair,
   NUMBER,
@@ -425,6 +426,8 @@ function checkValueExpression(context: CheckContext, node: ValueExpression): Che
       return Ok({ type: BOOL });
     case "charLiteral":
       return Ok({ type: CHAR });
+    case "stringLiteral":
+      return Ok({ type: STRING_HANDLE });
     case "unary":
       return checkNegation(literalCore, context, node);
     case "binary":
