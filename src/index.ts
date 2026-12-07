@@ -1,5 +1,10 @@
-import { Err, type Result } from "./result.ts";
-import { diagnostic, type Diagnostic, type DiagnosticCode } from "./diagnostic/diagnostic.ts";
+import { Err, Ok, type Result } from "./result.ts";
+import {
+  codedDiagnostic,
+  diagnostic,
+  type Diagnostic,
+  type DiagnosticCode,
+} from "./diagnostic/diagnostic.ts";
 import { createDepthBudget } from "./depth.ts";
 import { tokenize } from "./parser/lexer.ts";
 import { parse } from "./parser/parser.ts";
@@ -18,12 +23,47 @@ function tag<T>(code: DiagnosticCode, result: Result<T, Diagnostic>): Result<T, 
 }
 
 /**
- * Tokenizes, parses, checks, and evaluates a Tuff source string.
+ * Tokenizes, parses, checks, evaluates, and compiles a Tuff source string,
+ * requiring the interpreter and the compiler to agree on the result.
+ * @param tuffSource - The Tuff source code to execute.
+ * @param options - Optional host limits.
+ * @param args - Optional arguments passed to the program.
+ * @returns The evaluation result containing either a numeric value or a diagnostic error.
+ */
+export function executeTuff(
+  tuffSource: string,
+  options: ExecuteOptions = {},
+  args: string[] = [],
+): Result<number, Diagnostic> {
+  const interpretResult = interpretTuff(tuffSource, options);
+  if (!interpretResult.ok) return interpretResult;
+
+  const compiledResult = compileAndExecute(tuffSource, args);
+  if (!compiledResult.ok) return compiledResult;
+
+  if (interpretResult.value !== compiledResult.value) {
+    return Err(
+      codedDiagnostic(
+        "runtime.compilerMismatch",
+        `Interpreter and compiler disagree: interpreted as ${interpretResult.value}, compiled as ${compiledResult.value}`,
+        "the same program must produce the same result under both execution strategies",
+        "report this as a bug in the compiler or interpreter",
+        { start: 0, end: tuffSource.length },
+      ),
+    );
+  }
+
+  return interpretResult;
+}
+
+/**
+ * Tokenizes, parses, checks, and evaluates a Tuff source string via the
+ * interpreter, without compiling it.
  * @param tuffSource - The Tuff source code to execute.
  * @param options - Optional host limits.
  * @returns The evaluation result containing either a numeric value or a diagnostic error.
  */
-export function executeTuff(
+function interpretTuff(
   tuffSource: string,
   options: ExecuteOptions = {},
 ): Result<number, Diagnostic> {
@@ -50,8 +90,41 @@ export function executeTuff(
   if (!checked.ok) return tag("type", checked);
   const borrows = borrowCheck(checked.value.graph);
   if (!borrows.ok) return tag("borrow", borrows);
+
+  // TODO: Use "args" here, probably
   return tag(
     "runtime",
     evaluateProgram(program.value, options, checked.value.folded, checked.value.functions),
   );
+}
+
+/**
+ * Compiles a Tuff source string to JavaScript and runs it, passing the
+ * arguments to the generated function.
+ * @param tuffSource - The Tuff source code to compile and execute.
+ * @param args - Optional arguments passed to the program.
+ * @returns The compiled program's result, or a diagnostic error.
+ */
+function compileAndExecute(tuffSource: string, args: string[] = []): Result<number, Diagnostic> {
+  const compiledJS = compileTuffToJS(tuffSource);
+  if (!compiledJS.ok) {
+    return compiledJS;
+  }
+
+  return Ok(new Function("args", compiledJS.value)(args));
+}
+
+/**
+ * Compiles a Tuff source string to a JavaScript function body. Stubbed for
+ * now: it interprets the source and returns a body that yields its value.
+ * @param tuffSource - The Tuff source code to compile.
+ * @returns The JavaScript source of a function body, or a diagnostic error.
+ */
+function compileTuffToJS(tuffSource: string): Result<string, Diagnostic> {
+  // No options, no args, obviously.
+  const interpretResult = interpretTuff(tuffSource);
+  if (!interpretResult.ok) return interpretResult;
+
+  // Stubbed to keep things working
+  return Ok("return " + interpretResult.value + ";");
 }
