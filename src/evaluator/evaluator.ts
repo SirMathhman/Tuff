@@ -275,7 +275,12 @@ function evaluateNode(
         return Err({ message: "If condition must be a boolean or number" });
       }
 
-      const branchToEvaluate = isTruthy ? node.consequent : node.alternate;
+      if (!isTruthy && node.alternate === undefined) {
+        // No 'else' branch and condition is false: the if-else evaluates to 0
+        depthExit(budget);
+        return Ok(0);
+      }
+      const branchToEvaluate = isTruthy ? node.consequent : node.alternate!;
       const result = evaluateNode(branchToEvaluate, budget, env);
       depthExit(budget);
       return result;

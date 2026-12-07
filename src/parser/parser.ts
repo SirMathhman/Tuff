@@ -284,19 +284,19 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
     return consequent;
   }
 
-  // Expect 'else'
+  // 'else' is optional: without it, the if-else evaluates to 0 when the condition is false
   const elseToken = peek(state);
-  if (!elseToken || elseToken.kind !== "else") {
-    depthExit(state.budget);
-    return Err(errorAtCurrent(state, "Expected 'else' after if consequent"));
-  }
-  state.pos++;
+  let alternate: AstNode | undefined;
+  if (elseToken && elseToken.kind === "else") {
+    state.pos++;
 
-  // Parse alternate - can be expression or block
-  const alternate = parseBranch(state);
-  if (!alternate.ok) {
-    depthExit(state.budget);
-    return alternate;
+    // Parse alternate - can be expression or block
+    const altResult = parseBranch(state);
+    if (!altResult.ok) {
+      depthExit(state.budget);
+      return altResult;
+    }
+    alternate = altResult.value;
   }
 
   depthExit(state.budget);
@@ -304,7 +304,7 @@ function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
     kind: "ifElse",
     condition: condition.value,
     consequent: consequent.value,
-    alternate: alternate.value,
+    alternate,
   });
 }
 

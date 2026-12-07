@@ -193,6 +193,16 @@ describe("executeTuff", () => {
     expect(executeTuff("let mut x = 0; { x = 1; } x")).toEqual({ ok: true, value: 1 });
   });
 
+  test("supports if without else that modifies outer variables", () => {
+    expect(executeTuff("let mut x = 0; if (true) { x = 1; } x")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let mut x = 0; if (false) { x = 1; } x")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("if without else evaluates to 0 when condition is false", () => {
+    expect(executeTuff("if (false) 5")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("if (true) 5")).toEqual({ ok: true, value: 5 });
+  });
+
   test("supports if-else with blocks modifying outer variables", () => {
     expect(executeTuff("let mut x = 0; if (true) { x = 1; } else { x = 2; } x")).toEqual({
       ok: true,
