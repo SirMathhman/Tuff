@@ -31,8 +31,7 @@ src/
 │   ├── parser.ts      # AST construction from tokens
 │   └── ast.ts         # AST node type definitions
 ├── evaluator/         # AST evaluation to produce values
-│   ├── evaluator.ts   # Tree-walking evaluator
-│   └── value.ts       # Runtime value types
+│   └── evaluator.ts   # Tree-walking evaluator (value types live in ast.ts until value.ts lands)
 ├── diagnostic/        # Error reporting infrastructure
 │   └── diagnostic.ts  # Diagnostic types, constructors, formatting
 └── result.ts          # Result monad implementation
@@ -62,6 +61,7 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 - **Tests**: `bun test`; unit tests live alongside the public API (`index.test.ts`) and should grow per-module as the codebase splits.
 - **Typecheck**: `tsc --noEmit` must pass with no errors.
 - **Lint**: ESLint (`eslint.config.mjs`) with `@eslint/js` recommended and `typescript-eslint` recommended rules; `npm run lint` must pass with zero warnings. Lint configuration should additionally enforce size limits (see Future Work) so structural regressions are caught automatically.
+- **Format**: Prettier owns all formatting (`format` / `format:check` scripts); ESLint must never emit formatting rules. The two tools are integrated via `eslint-config-prettier` (disables ESLint rules that could conflict with Prettier), and a single aggregate check script gates lint, format, typecheck, and tests together.
 
 ## Potential Problems
 
@@ -69,7 +69,9 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 2. **Integer-only limitation**: The implementation handles integer arithmetic only. Supporting floats, strings, and other types will require extending both the parser and evaluator, plus a decision on numeric overflow behavior (JS numbers silently lose precision beyond 2^53; BigInt may be preferable).
 
-3. **Recursion depth limits are partial**: The parser caps unary nesting at `MAX_DEPTH`, but binary-expression nesting (`1+(1+(1+...))`) and evaluator recursion are unbounded. Deeply nested input can still overflow the stack. A single shared depth budget across parse and evaluate is needed.
+3. **Depth budgets are duplicated, not unified**: The parser and evaluator each define their own `MAX_DEPTH = 200` constant and count depth independently. They happen to agree today, but nothing enforces that they stay in sync, and the parser's counter only guards expression/term levels while `parseUnary` recurses without incrementing it. A single shared depth-budget module (or a limit passed through the pipeline) is needed so one number governs both stages.
+
+4. **Parser positions are token indices, not source spans**: Parser diagnostics report `this.pos`, which is a token index, while lexer diagnostics report a character offset. Neither is a line/column span, and the two coordinate systems are inconsistent with each other. Spans must come from token positions once tokens carry them.
 
 ## Security
 
@@ -89,8 +91,12 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 2. **Enforce size limits via lint**: Extend the ESLint configuration with function-length and file-size rules (e.g., `complexity`, `max-lines`, `max-lines-per-function`) so structural regressions are caught automatically rather than by review.
 
-3. **Unify recursion-depth protection**: Apply a single depth budget across parsing and evaluation so that deeply nested expressions produce a diagnostic instead of a stack overflow, regardless of whether nesting comes from unary operators or binary chains.
+3. **Unify recursion-depth protection**: Replace the duplicated per-module `MAX_DEPTH` constants with a single shared depth budget used by both parsing and evaluation, and make sure every recursive descent path (including `parseUnary`) consumes budget, so deeply nested expressions produce a diagnostic instead of a stack overflow.
 
-4. **Implement full language features**: Add support for variables, functions, control flow, and other Tuff language constructs as defined in the language specification.
+4. **Integrate ESLint and Prettier**: Add `eslint-config-prettier` to the ESLint config so formatting rules can never conflict with Prettier, and add a single aggregate check script (lint + format:check + typecheck + test) as the project gate.
 
-5. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
+5. **Implement full language features**: Add support for variables, functions, control flow, and other Tuff language constructs as defined in the language specification.
+
+6. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
+
+7. **Enforce the no-throw invariant in lint**: The codebase invariant is "execution never throws exceptions," but `Parser.consumeOperator` still contains a defensive `throw`. Enable `typescript-eslint`'s `no-throw-literal`/`@typescript-eslint/no-non-null-assertion`-adjacent review guidance or restructure so unreachable defensive throws are impossible by construction (e.g., pass the already-narrowed token instead of re-checking).

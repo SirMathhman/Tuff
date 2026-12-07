@@ -4,7 +4,8 @@ import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 export type OperatorToken = "+" | "-" | "*" | "/" | "%";
 
 export type Token =
-  { kind: "number"; value: number } | { kind: "operator"; operator: OperatorToken };
+  | { kind: "number"; value: number; start: number; end: number }
+  | { kind: "operator"; operator: OperatorToken; start: number; end: number };
 
 export function tokenize(source: string): Result<Token[], Diagnostic> {
   const tokens: Token[] = [];
@@ -18,12 +19,12 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
     if (ch >= "0" && ch <= "9") {
       let j = i;
       while (j < source.length && source[j]! >= "0" && source[j]! <= "9") j++;
-      tokens.push({ kind: "number", value: Number(source.slice(i, j)) });
+      tokens.push({ kind: "number", value: Number(source.slice(i, j)), start: i, end: j });
       i = j;
       continue;
     }
     if (ch === "+" || ch === "-" || ch === "*" || ch === "/" || ch === "%") {
-      tokens.push({ kind: "operator", operator: ch });
+      tokens.push({ kind: "operator", operator: ch, start: i, end: i + 1 });
     } else {
       return Err({ message: `Unexpected character ${JSON.stringify(ch)} at position ${i}` });
     }

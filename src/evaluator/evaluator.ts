@@ -1,44 +1,61 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
+import { DepthBudget, MAX_DEPTH } from "../depth.ts";
 import type { AstNode } from "../parser/ast.ts";
 
-const MAX_DEPTH = 200;
-
-export function evaluate(node: AstNode, depth = 0): Result<number, Diagnostic> {
-  if (depth > MAX_DEPTH) {
-    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
-  }
+export function evaluate(node: AstNode, budget = new DepthBudget()): Result<number, Diagnostic> {
   switch (node.kind) {
     case "literal":
       return Ok(node.value);
     case "unary": {
-      const operand = evaluate(node.operand, depth + 1);
+      if (!budget.enter()) {
+        return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
+      }
+      const operand = evaluate(node.operand, budget);
+      budget.exit();
       if (!operand.ok) return operand;
       return Ok(-operand.value);
     }
     case "binary": {
-      const left = evaluate(node.left, depth + 1);
-      if (!left.ok) return left;
-      const right = evaluate(node.right, depth + 1);
-      if (!right.ok) return right;
+      if (!budget.enter()) {
+        return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
+      }
+      const left = evaluate(node.left, budget);
+      if (!left.ok) {
+        budget.exit();
+        return left;
+      }
+      const right = evaluate(node.right, budget);
+      if (!right.ok) {
+        budget.exit();
+        return right;
+      }
+      let result: Result<number, Diagnostic>;
       switch (node.operator) {
         case "+":
-          return Ok(left.value + right.value);
+          result = Ok(left.value + right.value);
+          break;
         case "-":
-          return Ok(left.value - right.value);
+          result = Ok(left.value - right.value);
+          break;
         case "*":
-          return Ok(left.value * right.value);
+          result = Ok(left.value * right.value);
+          break;
         case "/":
-          if (right.value === 0) {
-            return Err({ message: "Division by zero" });
-          }
-          return Ok(Math.trunc(left.value / right.value));
+          result =
+            right.value === 0
+              ? Err({ message: "Division by zero" })
+              : Ok(Math.trunc(left.value / right.value));
+          break;
         case "%":
-          if (right.value === 0) {
-            return Err({ message: "Modulo by zero" });
-          }
-          return Ok(Math.trunc(left.value) % Math.trunc(right.value));
+          result =
+            right.value === 0
+              ? Err({ message: "Modulo by zero" })
+              : Ok(Math.trunc(left.value) % Math.trunc(right.value));
+          break;
       }
+      budget.exit();
+      return result;
     }
   }
 }
