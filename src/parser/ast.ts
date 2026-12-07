@@ -34,8 +34,20 @@ export interface VariableDeclNode {
   kind: "variableDecl";
   /** The variable name. */
   name: string;
+  /** Whether the variable is mutable. */
+  mutable: boolean;
   /** The initializer expression. */
   init: AstNode;
+}
+
+/** An AST node representing a variable assignment. */
+export interface AssignNode {
+  /** The discriminant tag for this node type. */
+  kind: "assign";
+  /** The variable name to assign to. */
+  name: string;
+  /** The value to assign. */
+  value: AstNode;
 }
 
 /** An AST node representing a variable reference. */
@@ -63,7 +75,7 @@ export interface ProgramNode {
 }
 
 /** A statement in the AST. */
-export type StatementNode = VariableDeclNode | AstNode;
+export type StatementNode = VariableDeclNode | AssignNode | AstNode;
 
 /** A node in the abstract syntax tree produced by parsing. */
 export type AstNode = LiteralNode | UnaryNode | BinaryNode | VariableRefNode | BlockNode;

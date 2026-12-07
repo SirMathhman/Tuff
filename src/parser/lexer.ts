@@ -72,6 +72,18 @@ export interface RightBraceToken {
 export interface LetKeywordToken {
   /** The discriminant tag for this token type. */
   kind: "let";
+  /** Whether the variable is mutable (has 'mut' keyword). */
+  mutable: boolean;
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the 'mut' keyword. */
+export interface MutKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "mut";
   /** The starting position in the source. */
   start: number;
   /** The ending position in the source. */
@@ -119,6 +131,7 @@ export type Token =
   | LeftBraceToken
   | RightBraceToken
   | LetKeywordToken
+  | MutKeywordToken
   | IdentifierToken
   | AssignToken
   | SemicolonToken;
@@ -167,7 +180,20 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
         j++;
       const word = source.slice(i, j);
       if (word === "let") {
-        tokens.push({ kind: "let", start: i, end: j });
+        // Check if followed by 'mut' keyword
+        let k = j;
+        while (k < source.length && /\s/.test(source[k]!)) k++;
+        let isMutable = false;
+        if (
+          source.slice(k, k + 3) === "mut" &&
+          (k + 3 >= source.length || !/[a-zA-Z]/.test(source[k + 3]!))
+        ) {
+          isMutable = true;
+          j = k + 3;
+        }
+        tokens.push({ kind: "let", mutable: isMutable, start: i, end: j });
+      } else if (word === "mut") {
+        tokens.push({ kind: "mut", start: i, end: j });
       } else {
         tokens.push({ kind: "identifier", name: word, start: i, end: j });
       }

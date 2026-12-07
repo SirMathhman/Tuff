@@ -73,4 +73,8 @@ describe("executeTuff", () => {
   test("evaluates top-level variable declarations", () => {
     expect(executeTuff("let y = { let x = 2 + 3; x } * 4; y")).toEqual({ ok: true, value: 20 });
   });
+
+  test("supports mutable variables with assignment", () => {
+    expect(executeTuff("let mut x = 0; x = 1; x")).toEqual({ ok: true, value: 1 });
+  });
 });

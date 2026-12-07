@@ -163,5 +163,15 @@ function evaluateStatement(
     env.variables.set(stmt.name, value.value);
     return Ok(value.value);
   }
+  if (stmt.kind === "assign") {
+    // Check if variable exists
+    if (!env.variables.has(stmt.name)) {
+      return Err({ message: `Undefined variable '${stmt.name}'` });
+    }
+    const value = evaluate(stmt.value, budget, env);
+    if (!value.ok) return value;
+    env.variables.set(stmt.name, value.value);
+    return Ok(value.value);
+  }
   return evaluate(stmt, budget, env);
 }

@@ -196,7 +196,7 @@ function parseBlock(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a statement: let identifier = expression | expression
+ * Parses a statement: let [mut] identifier = expression | identifier = expression | expression
  * @param state - The parser state.
  * @returns The parsed statement node or a diagnostic error.
  */
@@ -208,6 +208,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
 
   if (token.kind === "let") {
     state.pos++;
+    const mutable = token.mutable;
     const nameToken = peek(state);
     if (!nameToken || nameToken.kind !== "identifier") {
       return Err({ message: `Expected identifier after 'let' at position ${sourceEnd(state)}` });
@@ -223,7 +224,19 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
     const init = parseExpression(state);
     if (!init.ok) return init;
 
-    return Ok({ kind: "variableDecl", name: nameToken.name, init: init.value });
+    return Ok({ kind: "variableDecl", name: nameToken.name, mutable, init: init.value });
+  }
+
+  // Check for assignment: identifier = expression
+  if (token.kind === "identifier") {
+    const nextToken = state.tokens[state.pos + 1];
+    if (nextToken && nextToken.kind === "assign") {
+      state.pos++; // consume identifier
+      state.pos++; // consume '='
+      const value = parseExpression(state);
+      if (!value.ok) return value;
+      return Ok({ kind: "assign", name: token.name, value: value.value });
+    }
   }
 
   const expr = parseExpression(state);
