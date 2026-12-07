@@ -1,11 +1,21 @@
 import { Err, type Result } from "./result.ts";
-import type { Diagnostic } from "./diagnostic/diagnostic.ts";
+import { diagnostic, type Diagnostic, type DiagnosticCode } from "./diagnostic/diagnostic.ts";
 import { createDepthBudget } from "./depth.ts";
 import { tokenize } from "./parser/lexer.ts";
 import { parse } from "./parser/parser.ts";
 import { typecheck } from "./checker/typecheck.ts";
 import { borrowCheck } from "./checker/borrow.ts";
 import { evaluateProgram, type ExecuteOptions } from "./evaluator/evaluator.ts";
+
+/**
+ * Marks a failure with the stage that produced it.
+ * @param code - The stage.
+ * @param result - A stage's result.
+ * @returns The result, with the code on its diagnostic if it failed.
+ */
+function tag<T>(code: DiagnosticCode, result: Result<T, Diagnostic>): Result<T, Diagnostic> {
+  return result.ok ? result : Err({ ...result.error, code });
+}
 
 /**
  * Tokenizes, parses, checks, and evaluates a Tuff source string.
@@ -19,15 +29,26 @@ export function executeTuff(
 ): Result<number, Diagnostic> {
   const budget = createDepthBudget();
   const tokens = tokenize(tuffSource);
-  if (!tokens.ok) return tokens;
+  if (!tokens.ok) return tag("syntax", tokens);
   if (tokens.value.length === 0) {
-    return Err({ message: `Invalid Tuff source: ${JSON.stringify(tuffSource)}` });
+    const span = { start: 0, end: tuffSource.length };
+    return tag(
+      "syntax",
+      Err(
+        diagnostic(
+          `Invalid Tuff source: ${JSON.stringify(tuffSource)}`,
+          "it contains no statements",
+          "provide at least one statement or expression",
+          span,
+        ),
+      ),
+    );
   }
   const program = parse(tokens.value, budget);
-  if (!program.ok) return program;
+  if (!program.ok) return tag("syntax", program);
   const graph = typecheck(program.value, budget);
-  if (!graph.ok) return graph;
+  if (!graph.ok) return tag("type", graph);
   const borrows = borrowCheck(graph.value);
-  if (!borrows.ok) return borrows;
-  return evaluateProgram(program.value, options);
+  if (!borrows.ok) return tag("borrow", borrows);
+  return tag("runtime", evaluateProgram(program.value, options));
 }

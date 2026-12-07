@@ -1,5 +1,5 @@
 import { Err, Ok, type Result } from "../result.ts";
-import type { Diagnostic } from "../diagnostic/diagnostic.ts";
+import { diagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
 
 /** The set of operator characters recognized by the lexer. */
 export type OperatorToken = "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=";
@@ -283,10 +283,14 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       continue;
     }
 
-    return Err({
-      message: `Unexpected character ${JSON.stringify(ch)}`,
-      span: { start: i, end: i + 1 },
-    });
+    return Err(
+      diagnostic(
+        `Unexpected character ${JSON.stringify(ch)}`,
+        "it is not part of the Tuff language",
+        "remove or replace it",
+        { start: i, end: i + 1 },
+      ),
+    );
   }
   return Ok(tokens);
 }

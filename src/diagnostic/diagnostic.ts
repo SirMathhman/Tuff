@@ -6,14 +6,17 @@ export interface SourceSpan {
   end: number;
 }
 
-/** A diagnostic message produced during parsing or evaluation. */
+/** The stage that rejected a program. */
+export type DiagnosticCode = "syntax" | "type" | "borrow" | "runtime";
+
+/** A diagnostic message produced during parsing, checking, or evaluation. */
 export interface Diagnostic {
   /** The human-readable error message. */
   message: string;
   /** Optional source span indicating where the error occurred. */
   span?: SourceSpan;
   /** Optional error code for programmatic handling. */
-  code?: string;
+  code?: DiagnosticCode;
 }
 
 /**

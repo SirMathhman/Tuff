@@ -35,7 +35,10 @@ describe("executeTuff arithmetic", () => {
   });
 
   test("returns an error diagnostic for division by zero", () => {
-    expect(executeTuff("1 / 0")).toEqual({ ok: false, error: { message: "Division by zero" } });
+    expect(executeTuff("1 / 0")).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("Division by zero") },
+    });
   });
 
   test("returns an error diagnostic for incomplete expressions", () => {
@@ -344,5 +347,32 @@ describe("executeTuff block scoping and loops", () => {
 
   test("while is not an expression", () => {
     expect(executeTuff("let x = while (true) 1;").ok).toBe(false);
+  });
+});
+
+describe("executeTuff else-if and compound dereference", () => {
+  test("allows 'else if' without a final 'else'", () => {
+    const source = "let mut x = 0; if (false) { x = 1; } else if (true) { x = 2; } x";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 2 });
+  });
+
+  test("supports compound assignment through a reference", () => {
+    expect(executeTuff("let mut x = 0; let r = &mut x; *r += 1; x")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("let x = 0; let r = &x; *r += 1").ok).toBe(false);
+  });
+});
+
+describe("executeTuff diagnostics", () => {
+  test("explains each rejection and names its stage", () => {
+    const cases = { "": "syntax", "@": "syntax", "1 +": "syntax", "{ let x = 1 }": "syntax" };
+    const later = { "1 + true": "type", "1 / 0": "runtime", "1 % 0": "runtime" };
+    for (const [source, code] of Object.entries({ ...cases, ...later })) {
+      const result = executeTuff(source);
+      expect(result).toMatchObject({ ok: false, error: { code } });
+      if (!result.ok) expect(result.error.message).toContain("Fix:");
+    }
   });
 });

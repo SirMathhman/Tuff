@@ -7,6 +7,7 @@ import type {
   BinaryNode,
   CompoundAssignNode,
   DerefAssignNode,
+  DerefNode,
   IfNode,
   ProgramNode,
   RefNode,
@@ -204,6 +205,17 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
 }
 
 /**
+ * Counts the reference levels of a type.
+ * @param type - The type.
+ * @returns The number of '&'s.
+ */
+function refDepth(type: Type): number {
+  let depth = 0;
+  for (let t = type; t.kind === "ref"; t = t.inner) depth++;
+  return depth;
+}
+
+/**
  * Checks a reference-taking expression.
  * @param context - The checking context.
  * @param node - The reference node.
@@ -218,6 +230,14 @@ function checkRef(context: CheckContext, node: RefNode): Checked {
       `Cannot create mutable reference to immutable variable '${node.name}'`,
       "it was declared without 'mut'",
       `declare it as 'let mut ${node.name}' or use '&${node.name}'`,
+      node.span,
+    );
+  }
+  if (refDepth(type) >= MAX_DEPTH) {
+    return fail(
+      `Reference type nested too deeply (max ${MAX_DEPTH})`,
+      `'&${node.name}' would add another level of reference`,
+      "reference the underlying variable instead",
       node.span,
     );
   }
@@ -367,49 +387,88 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
 }
 
 /**
- * Finds the target of a direct assignment and checks that it is mutable.
+ * Finds a directly assigned variable and checks that it is mutable.
  * @param context - The checking context.
- * @param node - The assignment.
+ * @param name - The variable name.
+ * @param span - The assignment.
  * @returns The variable or a diagnostic.
  */
 function mutableTarget(
   context: CheckContext,
-  node: AssignNode | CompoundAssignNode,
+  name: string,
+  span: SourceSpan,
 ): Result<VariableInfo, Diagnostic> {
-  const found = lookup(context, node.name, node.span);
+  const found = lookup(context, name, span);
   if (!found.ok || found.value.mutable) return found;
   return fail(
-    `Cannot assign to immutable variable '${node.name}'`,
+    `Cannot assign to immutable variable '${name}'`,
     "it was declared without 'mut'",
-    `declare it as 'let mut ${node.name}'`,
+    `declare it as 'let mut ${name}'`,
+    span,
+  );
+}
+
+/**
+ * Checks a direct assignment.
+ * @param context - The checking context.
+ * @param node - The assignment node.
+ * @returns No value, or a diagnostic.
+ */
+function checkAssign(context: CheckContext, node: AssignNode): Checked {
+  const target = mutableTarget(context, node.name, node.span);
+  if (!target.ok) return target;
+  const { local, type } = target.value;
+  const value = expectType(context, node.value, type, `Value assigned to '${node.name}'`);
+  if (!value.ok) return value;
+  const dest = { local, derefs: 0 };
+  emit(context, { kind: "store", dest, src: value.value.temp, span: node.span });
+  return Ok({ type: UNIT });
+}
+
+/**
+ * Finds a place reached through references and checks that it may be written.
+ * @param context - The checking context.
+ * @param node - The dereference.
+ * @returns The place or a diagnostic.
+ */
+function writableDeref(context: CheckContext, node: DerefNode): Result<PlaceValue, Diagnostic> {
+  const target = checkPlace(context, node);
+  if (!target.ok || target.value.writable) return target;
+  return fail(
+    "Cannot assign through an immutable reference",
+    "every reference on the path must be '&mut'",
+    "create the reference with '&mut'",
     node.span,
   );
 }
 
 /**
- * Checks a direct or compound assignment.
+ * Checks a compound assignment to a variable or through a reference.
  * @param context - The checking context.
- * @param node - The assignment node.
+ * @param node - The compound assignment.
  * @returns No value, or a diagnostic.
  */
-function checkAssign(context: CheckContext, node: AssignNode | CompoundAssignNode): Checked {
-  const target = mutableTarget(context, node);
-  if (!target.ok) return target;
-  const { local, type } = target.value;
-  const compound = node.kind === "compoundAssign";
-  if (compound && type.kind !== "number") {
+function checkCompoundAssign(context: CheckContext, node: CompoundAssignNode): Checked {
+  const { target, span } = node;
+  if (target.kind === "variableRef") {
+    const variable = mutableTarget(context, target.name, span);
+    if (!variable.ok) return variable;
+  }
+  const value = expectType(context, node.value, NUMBER, `Right side of '${node.operator}='`);
+  if (!value.ok) return value;
+  const found =
+    target.kind === "deref" ? writableDeref(context, target) : checkPlace(context, target);
+  if (!found.ok) return found;
+  const { place, type } = found.value;
+  if (type.kind !== "number") {
     return fail(
       "Compound assignment requires numeric operands",
-      `'${node.name}' has type ${typeName(type)}`,
-      "use it only on number variables",
-      node.span,
+      `the target has type ${typeName(type)}`,
+      "use it only on numbers",
+      target.span,
     );
   }
-  const value = expectType(context, node.value, type, `Value assigned to '${node.name}'`);
-  if (!value.ok) return value;
-  const place = { local, derefs: 0 };
-  if (compound) emit(context, { kind: "access", place, write: true, span: node.span });
-  else emit(context, { kind: "store", dest: place, src: value.value.temp, span: node.span });
+  emit(context, { kind: "access", place, write: true, span });
   return Ok({ type: UNIT });
 }
 
@@ -422,17 +481,9 @@ function checkAssign(context: CheckContext, node: AssignNode | CompoundAssignNod
 function checkDerefAssign(context: CheckContext, node: DerefAssignNode): Checked {
   const value = checkNode(context, node.value);
   if (!value.ok) return value;
-  const target = checkPlace(context, node.target);
+  const target = writableDeref(context, node.target);
   if (!target.ok) return target;
-  const { place, type, writable } = target.value;
-  if (!writable) {
-    return fail(
-      "Cannot assign through an immutable reference",
-      "every reference on the path must be '&mut'",
-      "create the reference with '&mut'",
-      node.target.span,
-    );
-  }
+  const { place, type } = target.value;
   if (!sameType(type, value.value.type)) {
     return fail(
       `Cannot store ${typeName(value.value.type)} through a reference to ${typeName(type)}`,
@@ -497,8 +548,9 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
     case "variableDecl":
       return checkDeclaration(context, node);
     case "assign":
-    case "compoundAssign":
       return checkAssign(context, node);
+    case "compoundAssign":
+      return checkCompoundAssign(context, node);
     case "derefAssign":
       return checkDerefAssign(context, node);
   }

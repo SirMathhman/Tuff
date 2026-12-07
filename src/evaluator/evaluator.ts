@@ -35,8 +35,16 @@ function arithmetic(
   right: number,
   span: SourceSpan,
 ): Result<number, Diagnostic> {
-  if (right === 0 && operator === "/") return Err({ message: "Division by zero" });
-  if (right === 0 && operator === "%") return Err({ message: "Modulo by zero" });
+  if (right === 0 && (operator === "/" || operator === "%")) {
+    return Err(
+      diagnostic(
+        operator === "/" ? "Division by zero" : "Modulo by zero",
+        `the right side of '${left} ${operator} 0' evaluated to zero`,
+        "guard the operation with 'if (divisor != 0)'",
+        span,
+      ),
+    );
+  }
   const operations = {
     "+": () => left + right,
     "-": () => left - right,
@@ -223,11 +231,12 @@ function evaluate(node: StatementNode, options: ExecuteOptions, env: Environment
       });
     case "compoundAssign":
       return evalStore(node.value, options, env, (value) => {
-        const cell = lookupCell(env, node.name);
+        const cell = evalPlace(node.target, options, env);
+        if (!cell.ok) return cell;
         const { operator, span } = node;
-        const result = arithmetic(operator, cell.value as number, value as number, span);
+        const result = arithmetic(operator, cell.value.value as number, value as number, span);
         if (!result.ok) return result;
-        cell.value = result.value;
+        cell.value.value = result.value;
         return Ok(undefined);
       });
     case "derefAssign":

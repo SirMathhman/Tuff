@@ -70,36 +70,70 @@ function definition(instruction: Instruction): number | undefined {
   }
 }
 
+/** How the live set changes across one instruction. */
+interface LiveChange {
+  /** Locals read for the last time here. */
+  dies: number[];
+  /** The local that starts being live after this instruction. */
+  born?: number;
+}
+
+/** Liveness results, stored as per-instruction changes to keep memory linear. */
+interface Liveness {
+  /** Locals live on entry to each block. */
+  entry: Set<number>[];
+  /** Changes indexed by block and instruction. */
+  changes: LiveChange[][];
+}
+
 /**
- * Computes, for every instruction, which locals may still be read from it on.
- * @param blocks - The flow graph blocks.
- * @returns Live sets indexed by block and instruction.
+ * Walks a block backwards, turning its exit live set into its entry live set.
+ * @param block - The block.
+ * @param live - The exit live set, updated in place.
+ * @returns The change made by each instruction.
  */
-function liveness(blocks: FlowBlock[]): Set<number>[][] {
-  const entry = blocks.map(() => new Set<number>());
-  const live: Set<number>[][] = blocks.map(() => []);
+function walkBack(block: FlowBlock, live: Set<number>): LiveChange[] {
+  const changes: LiveChange[] = [];
+  for (let i = block.instructions.length - 1; i >= 0; i--) {
+    const instruction = block.instructions[i]!;
+    const change: LiveChange = { dies: [] };
+    const defined = definition(instruction);
+    if (defined !== undefined && live.delete(defined)) change.born = defined;
+    for (const local of uses(instruction)) {
+      if (!live.has(local)) {
+        live.add(local);
+        change.dies.push(local);
+      }
+    }
+    changes[i] = change;
+  }
+  return changes;
+}
+
+/**
+ * Computes which locals may still be read at every point.
+ * @param blocks - The flow graph blocks.
+ * @returns The liveness results.
+ */
+function liveness(blocks: FlowBlock[]): Liveness {
+  const result: Liveness = { entry: blocks.map(() => new Set()), changes: [] };
   let changed = true;
   while (changed) {
     changed = false;
     for (let b = blocks.length - 1; b >= 0; b--) {
       const block = blocks[b]!;
-      let after = new Set(block.successors.flatMap((next) => [...entry[next]!]));
-      for (let i = block.instructions.length - 1; i >= 0; i--) {
-        const instruction = block.instructions[i]!;
-        const before = new Set(after);
-        const defined = definition(instruction);
-        if (defined !== undefined) before.delete(defined);
-        for (const local of uses(instruction)) before.add(local);
-        live[b]![i] = before;
-        after = before;
+      const live = new Set<number>();
+      for (const next of block.successors) {
+        for (const local of result.entry[next]!) live.add(local);
       }
-      if (after.size !== entry[b]!.size) {
-        entry[b] = after;
+      result.changes[b] = walkBack(block, live);
+      if (live.size !== result.entry[b]!.size) {
+        result.entry[b] = live;
         changed = true;
       }
     }
   }
-  return live;
+  return result;
 }
 
 /**
@@ -221,19 +255,42 @@ interface Access {
   write: boolean;
 }
 
+/** The locals that are borrowed anywhere in the program. */
+interface Borrowed {
+  /** Targets of any borrow. */
+  any: Set<number>;
+  /** Targets of a '&mut' borrow. */
+  mutable: Set<number>;
+}
+
+/**
+ * Collects every borrow target, so unborrowed locals can be skipped.
+ * @param blocks - The flow graph blocks.
+ * @returns The borrowed locals.
+ */
+function borrowedLocals(blocks: FlowBlock[]): Borrowed {
+  const borrowed: Borrowed = { any: new Set(), mutable: new Set() };
+  for (const instruction of blocks.flatMap((block) => block.instructions)) {
+    if (instruction.kind !== "borrow") continue;
+    borrowed.any.add(instruction.target);
+    if (instruction.mutable) borrowed.mutable.add(instruction.target);
+  }
+  return borrowed;
+}
+
 /**
  * Checks one instruction against the borrow rules.
  * @param graph - The flow graph, for names.
  * @param state - The state before the instruction.
  * @param instruction - The instruction.
- * @param live - The locals live at the instruction.
+ * @param context - The locals live at the instruction and those ever borrowed.
  * @returns A diagnostic if a rule is broken.
  */
 function violation(
   graph: FlowGraph,
   state: State,
   instruction: Instruction,
-  live: Set<number>,
+  context: Surroundings,
 ): Diagnostic | undefined {
   const { span } = instruction;
   const moved = uses(instruction).find((local) => state.moved.has(local));
@@ -246,6 +303,8 @@ function violation(
     );
   }
   const { local, write } = accessOf(instruction);
+  const { live, borrowed } = context;
+  if (!(write ? borrowed.any : borrowed.mutable).has(local)) return undefined;
   const loans = liveLoans(state, live);
   const conflict = loans.has(loanKey(local, true)) || (write && loans.has(loanKey(local, false)));
   if (!conflict) return undefined;
@@ -264,6 +323,36 @@ function violation(
     "finish using the earlier reference first; only one '&mut', or any number of '&', may be live",
     span,
   );
+}
+
+/** What surrounds an instruction being checked. */
+interface Surroundings {
+  /** The locals live at the instruction. */
+  live: Set<number>;
+  /** The locals borrowed anywhere. */
+  borrowed: Borrowed;
+}
+
+/**
+ * Applies an instruction, then forgets locals that are dead and unreachable by
+ * any reference, which keeps states small.
+ * @param state - The state to update.
+ * @param instruction - The instruction.
+ * @param change - The instruction's effect on liveness.
+ * @param borrowed - The locals borrowed anywhere.
+ */
+function step(
+  state: State,
+  instruction: Instruction,
+  change: LiveChange,
+  borrowed: Borrowed,
+): void {
+  transfer(state, instruction);
+  for (const local of change.dies) {
+    if (borrowed.any.has(local) || definition(instruction) === local) continue;
+    state.loans.delete(local);
+    state.moved.delete(local);
+  }
 }
 
 /**
@@ -306,15 +395,19 @@ function clone(state: State): State {
 /**
  * Computes the state on entry to each reachable block.
  * @param blocks - The flow graph blocks.
+ * @param changes - Liveness changes per instruction.
+ * @param borrowed - The locals borrowed anywhere.
  * @returns Entry states indexed by block.
  */
-function entryStates(blocks: FlowBlock[]): State[] {
+function entryStates(blocks: FlowBlock[], changes: LiveChange[][], borrowed: Borrowed): State[] {
   const states: State[] = [{ loans: new Map(), moved: new Set() }];
   const pending = [0];
   while (pending.length > 0) {
     const index = pending.pop()!;
     const state = clone(states[index]!);
-    for (const instruction of blocks[index]!.instructions) transfer(state, instruction);
+    for (const [i, instruction] of blocks[index]!.instructions.entries()) {
+      step(state, instruction, changes[index]![i]!, borrowed);
+    }
     for (const next of blocks[index]!.successors) {
       if (!states[next]) {
         states[next] = clone(state);
@@ -334,14 +427,20 @@ function entryStates(blocks: FlowBlock[]): State[] {
  * @returns Success or the first violation.
  */
 export function borrowCheck(graph: FlowGraph): Result<undefined, Diagnostic> {
-  const live = liveness(graph.blocks);
-  const states = entryStates(graph.blocks);
+  const { entry, changes } = liveness(graph.blocks);
+  const borrowed = borrowedLocals(graph.blocks);
+  const states = entryStates(graph.blocks, changes, borrowed);
   for (const [b, block] of graph.blocks.entries()) {
     const state = clone(states[b]!);
+    const live = new Set(entry[b]);
     for (const [i, instruction] of block.instructions.entries()) {
-      const error = violation(graph, state, instruction, live[b]![i]!);
+      const change = changes[b]![i]!;
+      // 'live' holds the set before this instruction.
+      const error = violation(graph, state, instruction, { live, borrowed });
       if (error) return Err(error);
-      transfer(state, instruction);
+      step(state, instruction, change, borrowed);
+      for (const local of change.dies) live.delete(local);
+      if (change.born !== undefined) live.add(change.born);
     }
   }
   return Ok(undefined);

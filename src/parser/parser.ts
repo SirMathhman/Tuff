@@ -1,16 +1,8 @@
 import { Err, Ok, type Result } from "../result.ts";
-import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
+import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
-import type {
-  AstNode,
-  BlockNode,
-  DerefNode,
-  IfNode,
-  ProgramNode,
-  StatementNode,
-  WhileNode,
-} from "./ast.ts";
+import type { AstNode, BlockNode, IfNode, ProgramNode, StatementNode, WhileNode } from "./ast.ts";
 
 /** The comparison operators, which bind looser than arithmetic. */
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
@@ -80,7 +72,11 @@ function parseSequence(state: ParserState, inBlock: boolean): Result<ParsedSeque
       state.pos++;
       hasTail = false;
     } else if (atEnd()) {
-      if (inBlock && kind === "variableDecl") return Err(unexpectedTokenError(state));
+      if (inBlock && kind === "variableDecl") {
+        return Err(
+          errorAtCurrent(state, "Block ends with a declaration", "'let' needs ';'", "add ';'"),
+        );
+      }
       hasTail = true;
     } else if (braced && (kind === "block" || kind === "if" || kind === "while")) {
       hasTail = false;
@@ -109,7 +105,7 @@ function parseIfTail(state: ParserState): Result<StatementNode | undefined, Diag
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const result = parseComparison(state);
   depthExit(state.budget);
   return result;
@@ -130,8 +126,9 @@ function parseComparison(state: ParserState): Result<AstNode, Diagnostic> {
     return Err(
       errorAtCurrent(
         state,
-        "Chained comparison: a second comparison operator follows a comparison. " +
-          "Comparisons do not chain. Fix: parenthesize one side, e.g. '(a < b) == c'.",
+        "Chained comparison",
+        "comparisons do not chain",
+        "parenthesize one side, e.g. '(a < b) == c'",
       ),
     );
   }
@@ -162,7 +159,7 @@ function parseAdditive(state: ParserState): Result<AstNode, Diagnostic> {
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   let left = parseUnary(state);
   if (!left.ok) {
     depthExit(state.budget);
@@ -213,7 +210,7 @@ function spanFrom(state: ParserState, first: number): SourceSpan {
 function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
   const first = state.pos;
   if (peekOperator(state) === "-") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     state.pos++;
     const operand = parseUnary(state);
     depthExit(state.budget);
@@ -230,7 +227,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 
   // Check for dereference operator: * unary
   if (token?.kind === "operator" && token.operator === "*") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     state.pos++;
     const operand = parseUnary(state);
     depthExit(state.budget);
@@ -240,7 +237,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 
   // Check for reference operator: & identifier or & mut identifier
   if (token?.kind === "ampersand") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     state.pos++;
     // Check if followed by 'mut' keyword
     let mutable = false;
@@ -252,7 +249,14 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
     const nameToken = peek(state);
     if (!nameToken || nameToken.kind !== "identifier") {
       depthExit(state.budget);
-      return Err(errorAtCurrent(state, "Expected identifier after '&'"));
+      return Err(
+        errorAtCurrent(
+          state,
+          "Expected identifier after '&'",
+          "only variables can be referenced",
+          "write '&name'",
+        ),
+      );
     }
     state.pos++;
     depthExit(state.budget);
@@ -270,7 +274,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   const token = peek(state);
   if (!token) {
-    return Err({ message: "Unexpected end of input" });
+    return Err(endOfInputError(state));
   }
   if (token.kind === "number") {
     state.pos++;
@@ -291,22 +295,25 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
       return Err(
         errorAtCurrent(
           state,
-          "Expected 'else' after if consequent. An if without 'else' has no value, " +
-            "but a value is needed here. Fix: add an 'else' branch.",
+          "Expected 'else' after if consequent",
+          "an if without 'else' has no value, but a value is needed here",
+          "add an 'else' branch",
         ),
       );
     }
     return result;
   }
   if (token.kind === "leftParen") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     state.pos++;
     const expr = parseExpression(state);
     depthExit(state.budget);
     if (!expr.ok) return expr;
     const closing = peek(state);
     if (!closing || closing.kind !== "rightParen") {
-      return Err(errorAtCurrent(state, "Expected closing parenthesis"));
+      return Err(
+        errorAtCurrent(state, "Expected closing parenthesis", "a '(' is still open", "add ')'"),
+      );
     }
     state.pos++;
     return expr;
@@ -322,7 +329,7 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
  * @returns The parsed if node or a diagnostic error.
  */
 function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const first = state.pos;
 
   // Consume 'if' keyword
@@ -332,7 +339,14 @@ function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
   const openParen = peek(state);
   if (!openParen || openParen.kind !== "leftParen") {
     depthExit(state.budget);
-    return Err(errorAtCurrent(state, "Expected '(' after 'if'"));
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected '(' after 'if'",
+        "conditions are parenthesized",
+        "write 'if (condition)'",
+      ),
+    );
   }
   state.pos++;
 
@@ -347,7 +361,14 @@ function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
   const closeParen = peek(state);
   if (!closeParen || closeParen.kind !== "rightParen") {
     depthExit(state.budget);
-    return Err(errorAtCurrent(state, "Expected ')' after if condition"));
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected ')' after if condition",
+        "the condition's '(' is still open",
+        "add ')'",
+      ),
+    );
   }
   state.pos++;
 
@@ -374,8 +395,9 @@ function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
     return Err(
       errorAtCurrent(
         state,
-        "If-else branch is a statement. Branches of an if with 'else' must be expressions " +
-          "or blocks. Fix: wrap the statement in '{ ...; }'.",
+        "If-else branch is a statement",
+        "branches of an if with 'else' must be expressions or blocks",
+        "wrap the statement in '{ ...; }'",
       ),
     );
   }
@@ -395,7 +417,7 @@ function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
  * @returns The parsed while node or a diagnostic error.
  */
 function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
 
   // Consume 'while' keyword
   const first = state.pos;
@@ -405,7 +427,14 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
   const openParen = peek(state);
   if (!openParen || openParen.kind !== "leftParen") {
     depthExit(state.budget);
-    return Err(errorAtCurrent(state, "Expected '(' after 'while'"));
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected '(' after 'while'",
+        "conditions are parenthesized",
+        "write 'while (condition)'",
+      ),
+    );
   }
   state.pos++;
 
@@ -420,7 +449,14 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
   const closeParen = peek(state);
   if (!closeParen || closeParen.kind !== "rightParen") {
     depthExit(state.budget);
-    return Err(errorAtCurrent(state, "Expected ')' after while condition"));
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected ')' after while condition",
+        "the condition's '(' is still open",
+        "add ')'",
+      ),
+    );
   }
   state.pos++;
 
@@ -449,8 +485,6 @@ function isExpressionNode(node: StatementNode): boolean {
     case "compoundAssign":
     case "derefAssign":
       return false;
-    case "if":
-      return node.alternate !== undefined;
     default:
       return true;
   }
@@ -466,8 +500,9 @@ function parseBranch(state: ParserState): Result<StatementNode, Diagnostic> {
     return Err(
       errorAtCurrent(
         state,
-        "Declaration used as a branch body. A 'let' outside braces would have no scope. " +
-          "Fix: wrap the declaration in '{ ... }'.",
+        "Declaration used as a branch body",
+        "a 'let' outside braces would have no scope",
+        "wrap the declaration in '{ ... }'",
       ),
     );
   }
@@ -480,7 +515,7 @@ function parseBranch(state: ParserState): Result<StatementNode, Diagnostic> {
  * @returns The parsed block node or a diagnostic error.
  */
 function parseBlock(state: ParserState): Result<BlockNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const first = state.pos;
   state.pos++;
   const sequence = parseSequence(state, true);
@@ -488,7 +523,7 @@ function parseBlock(state: ParserState): Result<BlockNode, Diagnostic> {
   if (!sequence.ok) return sequence;
 
   if (peek(state)?.kind !== "rightBrace") {
-    return Err(errorAtCurrent(state, "Expected closing brace"));
+    return Err(errorAtCurrent(state, "Expected closing brace", "a '{' is still open", "add '}'"));
   }
   state.pos++;
 
@@ -504,7 +539,7 @@ function parseBlock(state: ParserState): Result<BlockNode, Diagnostic> {
 function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   const token = peek(state);
   if (!token) {
-    return Err({ message: "Unexpected end of input" });
+    return Err(endOfInputError(state));
   }
   if (token.kind === "if") return parseIf(state);
   if (token.kind === "while") return parseWhile(state);
@@ -530,13 +565,27 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
   }
   const nameToken = peek(state);
   if (!nameToken || nameToken.kind !== "identifier") {
-    return Err(errorAtCurrent(state, "Expected identifier after 'let'"));
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected identifier after 'let'",
+        "a declaration needs a name that is not a keyword",
+        "write 'let name = value'",
+      ),
+    );
   }
   state.pos++;
 
   const assignToken = peek(state);
   if (!assignToken || assignToken.kind !== "assign") {
-    return Err(errorAtCurrent(state, "Expected '=' after variable name"));
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected '=' after variable name",
+        "every variable needs an initial value",
+        "add '= value'",
+      ),
+    );
   }
   state.pos++;
 
@@ -555,43 +604,25 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
  */
 function parseExpressionOrAssignment(state: ParserState): Result<StatementNode, Diagnostic> {
   const first = state.pos;
-  const target = parseExpression(state);
-  if (!target.ok) return target;
+  const parsed = parseExpression(state);
+  if (!parsed.ok) return parsed;
+  const target = parsed.value;
   const next = peek(state);
-  if (next?.kind === "assign" && target.value.kind === "deref") {
-    return parseDerefAssign(state, target.value, first);
+  if (target.kind !== "variableRef" && target.kind !== "deref") return parsed;
+  if (next?.kind !== "assign" && next?.kind !== "compoundAssign") return parsed;
+
+  state.pos++;
+  const value = parseExpression(state);
+  if (!value.ok) return value;
+  const fields = { value: value.value, span: spanFrom(state, first) };
+  if (next.kind === "compoundAssign") {
+    return Ok({ kind: "compoundAssign", operator: next.operator, target, ...fields });
   }
-  if (target.value.kind !== "variableRef") return target;
-  if (next?.kind !== "assign" && next?.kind !== "compoundAssign") return target;
-
-  state.pos++;
-  const value = parseExpression(state);
-  if (!value.ok) return value;
-  const fields = { name: target.value.name, value: value.value, span: spanFrom(state, first) };
   return Ok(
-    next.kind === "assign"
-      ? { kind: "assign", ...fields }
-      : { kind: "compoundAssign", operator: next.operator, ...fields },
+    target.kind === "deref"
+      ? { kind: "derefAssign", target, ...fields }
+      : { kind: "assign", name: target.name, ...fields },
   );
-}
-
-/**
- * Parses the remainder of a dereference assignment: '=' expression
- * @param state - The parser state, positioned at '='.
- * @param target - The dereference being written to.
- * @param first - Index of the first token of the statement.
- * @returns The parsed assignment or a diagnostic error.
- */
-function parseDerefAssign(
-  state: ParserState,
-  target: DerefNode,
-  first: number,
-): Result<StatementNode, Diagnostic> {
-  state.pos++;
-  const value = parseExpression(state);
-  if (!value.ok) return value;
-  const span = spanFrom(state, first);
-  return Ok({ kind: "derefAssign", target, value: value.value, span });
 }
 
 /**
@@ -638,36 +669,67 @@ function consumeOperator(state: ParserState): OperatorToken {
 }
 
 /**
+ * Finds the source range of the current token, or the end of input.
+ * @param state - The parser state.
+ * @returns The span.
+ */
+function currentSpan(state: ParserState): SourceSpan {
+  const token = peek(state);
+  if (token) return { start: token.start, end: token.end };
+  const end = state.tokens.at(-1)?.end ?? 0;
+  return { start: end, end };
+}
+
+/**
  * Creates a diagnostic error for an unexpected token.
  * @param state - The parser state.
  * @returns A diagnostic error.
  */
 function unexpectedTokenError(state: ParserState): Diagnostic {
-  const token = peek(state);
-  if (token && "start" in token && "end" in token) {
-    return { message: "Unexpected token", span: { start: token.start, end: token.end } };
-  }
-  return { message: "Unexpected token" };
+  return errorAtCurrent(
+    state,
+    "Unexpected token",
+    `a '${peek(state)?.kind ?? "end of input"}' token cannot appear here`,
+    "check for a missing ';' or operator before it",
+  );
+}
+
+/**
+ * Creates a diagnostic error for source that stops mid-construct.
+ * @param state - The parser state.
+ * @returns A diagnostic error.
+ */
+function endOfInputError(state: ParserState): Diagnostic {
+  return errorAtCurrent(
+    state,
+    "Unexpected end of input",
+    "the last construct is incomplete",
+    "finish the expression or statement",
+  );
 }
 
 /**
  * Creates a diagnostic error for exceeding the depth limit.
+ * @param state - The parser state.
  * @returns A diagnostic error.
  */
-function tooDeepError(): Diagnostic {
-  return { message: `Expression nesting too deep (max ${MAX_DEPTH})` };
+function tooDeepError(state: ParserState): Diagnostic {
+  return errorAtCurrent(
+    state,
+    `Expression nesting too deep (max ${MAX_DEPTH})`,
+    "deeper trees could overflow the interpreter's stack",
+    "split the expression using 'let' bindings",
+  );
 }
 
 /**
- * Creates a diagnostic error with a message and optional span from current position.
+ * Creates a diagnostic error at the current position.
  * @param state - The parser state.
- * @param message - The error message.
- * @returns A diagnostic error with span if available.
+ * @param what - What is wrong.
+ * @param why - Why it is an error.
+ * @param fix - How to fix it.
+ * @returns A diagnostic error.
  */
-function errorAtCurrent(state: ParserState, message: string): Diagnostic {
-  const token = peek(state);
-  if (token && "start" in token && "end" in token) {
-    return { message, span: { start: token.start, end: token.end } };
-  }
-  return { message };
+function errorAtCurrent(state: ParserState, what: string, why: string, fix: string): Diagnostic {
+  return diagnostic(what, why, fix, currentSpan(state));
 }

@@ -10,7 +10,10 @@ describe("evaluator", () => {
   });
 
   test("returns a diagnostic for division by zero", () => {
-    expect(executeTuff("1 / 0")).toEqual({ ok: false, error: { message: "Division by zero" } });
+    expect(executeTuff("1 / 0")).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("Division by zero") },
+    });
   });
 
   test("enforces depth limits instead of crashing", () => {

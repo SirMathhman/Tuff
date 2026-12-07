@@ -76,8 +76,8 @@ export interface AssignNode extends NodeBase {
 export interface CompoundAssignNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "compoundAssign";
-  /** The variable name to assign to. */
-  name: string;
+  /** The variable or dereference to update. */
+  target: VariableRefNode | DerefNode;
   /** The compound assignment operator. */
   operator: ArithmeticOperator;
   /** The value to combine and assign. */
