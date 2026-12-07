@@ -4,6 +4,9 @@ import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts"
 import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
 import type { AstNode, StatementNode, ProgramNode, IfStatementNode, WhileNode } from "./ast.ts";
 
+/** The comparison operators, which bind looser than arithmetic. */
+const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
+
 /** Internal parser state. */
 interface ParserState {
   /** The current token position. */
@@ -78,52 +81,53 @@ function parseIfTail(state: ParserState): Result<StatementNode | undefined, Diag
 }
 
 /**
- * Parses an expression: comparison (("+ " | "-") comparison)*
+ * Parses an expression: additive [comparisonOp additive]. Comparisons do not chain.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
   if (!depthEnter(state.budget)) return Err(tooDeepError());
-  let left = parseComparison(state);
-  if (!left.ok) {
-    depthExit(state.budget);
-    return left;
-  }
-  while (isOperator(state, "+", "-")) {
-    const op = consumeOperator(state);
-    const right = parseComparison(state);
-    if (!right.ok) {
-      depthExit(state.budget);
-      return right;
-    }
-    left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
-  }
+  const result = parseComparison(state);
   depthExit(state.budget);
-  return left;
+  return result;
 }
 
 /**
- * Parses a comparison: term (comparisonOp term)*
+ * Parses an optional single comparison between two additive expressions.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseComparison(state: ParserState): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError());
-  let left = parseTerm(state);
-  if (!left.ok) {
-    depthExit(state.budget);
-    return left;
+  const left = parseAdditive(state);
+  if (!left.ok || !isOperator(state, ...COMPARISON_OPERATORS)) return left;
+  const op = consumeOperator(state);
+  const right = parseAdditive(state);
+  if (!right.ok) return right;
+  if (isOperator(state, ...COMPARISON_OPERATORS)) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Chained comparison: a second comparison operator follows a comparison. " +
+          "Comparisons do not chain. Fix: parenthesize one side, e.g. '(a < b) == c'.",
+      ),
+    );
   }
-  while (isOperator(state, "==", "!=", "<", "<=", ">", ">=")) {
+  return Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
+}
+
+/**
+ * Parses an additive expression: term (("+" | "-") term)*
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseAdditive(state: ParserState): Result<AstNode, Diagnostic> {
+  let left = parseTerm(state);
+  while (left.ok && isOperator(state, "+", "-")) {
     const op = consumeOperator(state);
     const right = parseTerm(state);
-    if (!right.ok) {
-      depthExit(state.budget);
-      return right;
-    }
+    if (!right.ok) return right;
     left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
   }
-  depthExit(state.budget);
   return left;
 }
 

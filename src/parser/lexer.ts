@@ -269,7 +269,7 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       continue;
     }
 
-    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
+    if (/[A-Za-z_]/.test(ch)) {
       const word = scanWord(source, i);
       tokens.push(wordToToken(word, i));
       i += word.length;
@@ -366,18 +366,14 @@ function scanPunctuation(ch: string, i: number): ScannedToken | undefined {
 }
 
 /**
- * Scans a run of alphabetic characters starting at the given position.
+ * Scans an identifier or keyword: letters, digits, and underscores.
  * @param source - The source text.
  * @param i - The current position.
  * @returns The scanned word.
  */
 function scanWord(source: string, i: number): string {
   let j = i;
-  while (
-    j < source.length &&
-    ((source[j]! >= "a" && source[j]! <= "z") || (source[j]! >= "A" && source[j]! <= "Z"))
-  )
-    j++;
+  while (j < source.length && /[A-Za-z0-9_]/.test(source[j]!)) j++;
   return source.slice(i, j);
 }
 
@@ -401,7 +397,7 @@ function scanDigits(source: string, i: number): string {
  */
 function wordToToken(word: string, start: number): Token {
   const end = start + word.length;
-  if (word in KEYWORD_MAP) {
+  if (Object.hasOwn(KEYWORD_MAP, word)) {
     return { kind: KEYWORD_MAP[word]!, start, end };
   }
   if (word === "true" || word === "false") {
