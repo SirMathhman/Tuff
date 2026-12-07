@@ -1,7 +1,7 @@
 import { Ok, type Result } from "../result.ts";
 import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import { INTEGER_RANGES, type BaseTypeName } from "../type-names.ts";
+import { INTEGER_RANGES, type BaseTypeName, type IntegerTypeName } from "../type-names.ts";
 import type {
   AssignNode,
   AstNode,
@@ -727,6 +727,24 @@ function checkDerefAssign(context: CheckContext, node: DerefAssignNode): Checked
 }
 
 /**
+ * Checks that a literal value fits its declared width, folding it to that type.
+ * @param value - The literal's magnitude after any negation is applied.
+ * @param name - The suffixed width the literal declares.
+ * @param span - Where the literal is written.
+ * @returns The typed value or an out-of-range diagnostic.
+ */
+function fitWidth(value: number, name: IntegerTypeName, span: SourceSpan): Checked {
+  const [min, max] = INTEGER_RANGES[name];
+  if (value >= min && value <= max) return Ok({ type: INTEGER_TYPES[name] });
+  return fail(
+    `Literal ${value}${name} does not fit ${name}`,
+    `${name} holds values from ${min} to ${max}`,
+    "use a value within that range, or suffix it with a wider integer type",
+    span,
+  );
+}
+
+/**
  * Builds the out-of-range diagnostic for a literal too large for any number.
  * @param span - Where the literal is written.
  * @returns A failed result.
@@ -764,23 +782,17 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
   switch (node.kind) {
     case "literal": {
       if (!Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
-      if (node.suffix !== undefined) {
-        const [min, max] = INTEGER_RANGES[node.suffix];
-        if (node.value < min || node.value > max) {
-          return fail(
-            `Literal ${node.value}${node.suffix} does not fit ${node.suffix}`,
-            `${node.suffix} holds values from ${min} to ${max}`,
-            "use a value within that range, or suffix it with a wider integer type",
-            node.span,
-          );
-        }
-        return Ok({ type: INTEGER_TYPES[node.suffix] });
-      }
+      if (node.suffix !== undefined) return fitWidth(node.value, node.suffix, node.span);
       return Ok({ type: NUMBER });
     }
     case "booleanLiteral":
       return Ok({ type: BOOL });
     case "unary": {
+      // Negation folds into a directly suffixed literal, so '-128I8' is one value.
+      if (node.operand.kind === "literal" && node.operand.suffix !== undefined) {
+        if (!Number.isSafeInteger(-node.operand.value)) return unsafeLiteral(node.span);
+        return fitWidth(-node.operand.value, node.operand.suffix, node.span);
+      }
       const target = numericDemand(context, node.operand) ?? NUMBER;
       const operand = checkAdopted(context, node.operand, target, "Cannot negate: operand");
       return operand.ok ? Ok({ type: target }) : operand;

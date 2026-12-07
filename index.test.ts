@@ -483,6 +483,25 @@ describe("executeTuff suffixed integer literals", () => {
     expect(executeTuff("1 is Int")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let x = 5; x + 1")).toEqual({ ok: true, value: 6 });
   });
+
+  test("accepts the extreme values of every width", () => {
+    expect(executeTuff("-128I8")).toEqual({ ok: true, value: -128 });
+    expect(executeTuff("255U8")).toEqual({ ok: true, value: 255 });
+    expect(executeTuff("65535U16").ok).toBe(true);
+    expect(executeTuff("9007199254740991U64").ok).toBe(true);
+  });
+
+  test("rejects the value just outside a width", () => {
+    expect(executeTuff("-129I8").ok).toBe(false);
+    expect(executeTuff("256U8").ok).toBe(false);
+    expect(executeTuff("-200I8").ok).toBe(false);
+  });
+
+  test("adopts widths through dereferences and comparisons", () => {
+    // 'is' binds tighter than '*', so the dereference is parenthesized first.
+    expect(executeTuff("let x = 7U8; let r = &x; (*r) is U8")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("((100U8 + 1) == 101) is Bool")).toEqual({ ok: true, value: 1 });
+  });
 });
 
 describe("executeTuff else-if and compound dereference", () => {

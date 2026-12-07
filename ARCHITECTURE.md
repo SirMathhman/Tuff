@@ -15,6 +15,7 @@ This document describes the architecture Tuff, a statically checked language int
 ### Types and values
 
 - Types are static: `number`, `bool`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
+- Eight suffixed integer widths (`I8`–`U64`) are first-class scalar types: a suffixed literal declares its width, an unsuffixed literal adopts the width its operation demands, mixing two widths in one expression is a static error, and a value outside its width's range never reaches run time.
 - Numbers are safe integers. Division truncates. Overflow and division by zero are runtime diagnostics, and there is no negative zero.
 - Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain.
 - `==` on references asks whether they have the same target.
@@ -87,15 +88,15 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ## Potential Problems
 
-- **Superlinear checking**: Liveness is stored as per-instruction changes and reference nesting is capped, but many live `&mut` borrows, or many references live across many blocks, still cost quadratic time or memory. Bit sets would reduce this.
+- **Superlinear checking**: Many live `&mut` borrows, or references live across many blocks, still cost quadratic time or memory even with capped nesting. Bit sets would reduce this.
 - **Two definitions of meaning**: If the runtime walks the AST while the checker analyzes lowered code, a difference in evaluation order becomes a soundness hole.
 - **Stack depth**: Recursive walks over syntax or types need one shared nesting budget.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected. Any relaxation needs tests for both branches and loops.
 - **Language growth**: Functions need lifetime rules for returned references. Decide them before adding calls.
-- **Value-construct uniformity**: Every construct usable as a value must lower identically wherever it appears. A construct that skips the shared result-temporary path lets borrows escape a branch undetected, so each new value construct needs a borrow test proving it behaves like `if`.
-- **Pattern semantics in two places**: Pattern typing lives in the checker and pattern matching in the runtime. A pattern kind added to one without the other becomes a soundness hole; the pattern set should be defined once and consumed by both stages.
-- **Type names in two places**: The grammar's list of legal type names and the checker's folding table are separate definitions of the same fact. They must come from one shared table, or a name will parse in one stage and fail in another.
-- **Checker output as a side channel**: Facts written onto AST nodes during checking make the checker's output invisible to its own signature and let the evaluator silently trust unchecked input. Checked facts belong in the checked-value record until lowering can carry them into the flow graph.
+- **Value-construct uniformity**: Every construct usable as a value must lower identically wherever it appears. A construct skipping the shared result-temporary path lets borrows escape a branch undetected, so every value construct needs a borrow test mirroring `if`.
+- **Pattern semantics in two places**: Pattern typing lives in the checker and matching in the runtime. A pattern kind added to one without the other becomes a soundness hole; define the pattern set once and consume it in both stages.
+- **Narrow-width arithmetic**: Run-time arithmetic checks only safe-integer overflow, so a `U8` place can hold values past 255. Carry widths into the flow graph and range-check numeric instructions.
+- **Checker output as a side channel**: Writing facts onto AST nodes hides the checker's output from its own signature and lets the evaluator trust unchecked input; checked facts belong in the checked-value record until lowering carries them.
 
 ## Security Concerns
 

@@ -23,9 +23,9 @@ export type IntegerTypeName = Exclude<BaseTypeName, "Bool" | "Int">;
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 
 /**
- * The inclusive value ranges of the suffixed integer types. Widths wider than
- * a safe integer are capped at Number.MAX_SAFE_INTEGER, which literals beyond
- * that already fail to check.
+ * The inclusive value ranges of the suffixed integer types: the single source
+ * of truth for every stage. Widths wider than a safe integer are capped at
+ * Number.MAX_SAFE_INTEGER, which literals beyond that already fail to check.
  */
 export const INTEGER_RANGES: Record<IntegerTypeName, readonly [number, number]> = {
   I8: [-128, 127],
@@ -37,6 +37,21 @@ export const INTEGER_RANGES: Record<IntegerTypeName, readonly [number, number]> 
   I64: [-MAX_SAFE, MAX_SAFE],
   U64: [0, MAX_SAFE],
 };
+
+/** The eight suffixed integer widths in canonical order, derived from INTEGER_RANGES. */
+export const WIDTH_NAMES: readonly IntegerTypeName[] = Object.keys(
+  INTEGER_RANGES,
+) as IntegerTypeName[];
+
+/**
+ * Maps each base type name to its internal scalar kind tag: 'Bool' is "bool",
+ * 'Int' is "number", and each width is its lowercase name.
+ */
+export const SCALAR_FOR_NAME: Record<BaseTypeName, string> = {
+  Bool: "bool",
+  Int: "number",
+  ...Object.fromEntries(WIDTH_NAMES.map((name) => [name, name.toLowerCase()])),
+} as Record<BaseTypeName, string>;
 
 /**
  * Tests whether a word names one of the suffixed integer types.
