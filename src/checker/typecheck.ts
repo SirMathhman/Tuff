@@ -1,7 +1,7 @@
 import { Ok, type Result } from "../result.ts";
 import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import { INTEGER_RANGES, type BaseTypeName, type IntegerTypeName } from "../type-names.ts";
+import { type BaseTypeName } from "../type-names.ts";
 import type {
   AssignNode,
   AstNode,
@@ -20,13 +20,11 @@ import type {
   WhileNode,
 } from "../parser/ast.ts";
 import { createContext, emit, link, lookup, newBlock, newLocal } from "./context.ts";
-import type { CheckContext, Scope, VariableInfo } from "./context.ts";
+import type { CheckContext, VariableInfo } from "./context.ts";
 import type { FlowGraph, Place } from "./ir.ts";
 import {
   BOOL,
-  INTEGER_TYPES,
   NUMBER,
-  isNarrowInteger,
   isNumeric,
   sameType,
   scalarForName,
@@ -36,9 +34,21 @@ import {
 } from "./types.ts";
 import { checkMatch } from "./match.ts";
 import { fail, type Checked, type Value } from "./shared.ts";
+import {
+  ARITHMETIC_OPERATORS,
+  adoptable,
+  checkAdopted,
+  checkAssigned,
+  checkBinaryPair,
+  checkLiteral,
+  checkNegation,
+  collectDemands,
+  incompatibleWidths,
+  type LiteralCore,
+} from "./literals.ts";
 
-/** The arithmetic operators, whose operands share one numeric type. */
-const ARITHMETIC_OPERATORS = ["+", "-", "*", "/", "%"];
+/** The core checker callbacks handed to the literal machinery. */
+const literalCore: LiteralCore = { checkNode, expectType, tooDeep };
 
 /** The outcome of checking a variable or dereference path. */
 interface PlaceValue {
@@ -159,197 +169,6 @@ function checkOperand(context: CheckContext, node: AstNode): Checked {
 }
 
 /**
- * Resolves the static type of a variable or dereference place expression
- * without emitting instructions: unknown names yield undefined, and each
- * dereference peels one reference layer off the base type.
- * @param context - The checking context.
- * @param node - The place expression.
- * @returns The underlying type, or undefined when it cannot be resolved.
- */
-function peekPlaceType(context: CheckContext, node: AstNode): Type | undefined {
-  if (node.kind === "variableRef") {
-    let scope: Scope | undefined = context.scope;
-    while (scope) {
-      const found = scope.names.get(node.name);
-      if (found) return found.type;
-      scope = scope.parent;
-    }
-    return undefined;
-  }
-  if (node.kind !== "deref") return undefined;
-  const inner = peekPlaceType(context, node.operand);
-  return inner?.kind === "ref" ? inner.inner : inner;
-}
-
-/**
- * Finds the narrow integer type an expression subtree explicitly demands:
- * suffixed literals declare it directly, and reads of narrow-typed places
- * carry it along.
- * @param context - The checking context.
- * @param node - The expression subtree to scan.
- * @returns The demanded narrow integer type, or undefined.
- */
-function numericDemand(context: CheckContext, node: AstNode): Type | undefined {
-  switch (node.kind) {
-    case "literal":
-      return node.suffix === undefined ? undefined : INTEGER_TYPES[node.suffix];
-    case "variableRef":
-    case "deref": {
-      const found = peekPlaceType(context, node);
-      return found !== undefined && isNarrowInteger(found) ? found : undefined;
-    }
-    case "unary":
-      return numericDemand(context, node.operand);
-    case "binary":
-      return numericDemand(context, node.left) ?? numericDemand(context, node.right);
-    default:
-      return undefined;
-  }
-}
-
-/**
- * Collects the distinct narrow integer types demanded across an operation's
- * operands. More than one distinct demand means they cannot share a width.
- * @param context - The checking context.
- * @param sides - The operand expressions to scan.
- * @returns The distinct demands, in order of discovery.
- */
-function collectDemands(context: CheckContext, sides: readonly AstNode[]): Type[] {
-  const demands: Type[] = [];
-  for (const side of sides) {
-    const demand = numericDemand(context, side);
-    if (demand !== undefined && !demands.some((t) => sameType(t, demand))) demands.push(demand);
-  }
-  return demands;
-}
-
-/**
- * Builds the diagnostic for two operands that demand different widths.
- * @param first - The first demanded width.
- * @param second - The conflicting demanded width.
- * @param span - Where the operation is written.
- * @returns A failed result.
- */
-function incompatibleWidths(
-  first: Type,
-  second: Type,
-  span: SourceSpan,
-): Result<never, Diagnostic> {
-  return fail(
-    `Operands demand different integer widths (${typeName(first)} and ${typeName(second)})`,
-    "one expression cannot mix two suffixed integer types",
-    "suffix every literal with one width, or drop the suffixes to keep 'Int'",
-    span,
-  );
-}
-
-/**
- * Tests whether an expression is pure numeric syntax whose unsuffixed literals
- * can all adopt a shared width.
- * @param node - The expression to test.
- * @returns True for unsuffixed literals, negations, and arithmetic binaries.
- */
-function adoptable(node: AstNode): boolean {
-  return (
-    (node.kind === "literal" && node.suffix === undefined) ||
-    node.kind === "unary" ||
-    (node.kind === "binary" && ARITHMETIC_OPERATORS.includes(node.operator))
-  );
-}
-
-/**
- * Checks an operand of a unified numeric operation so that unsuffixed literals
- * adopt the operation's shared numeric type. Purely numeric syntax adopts
- * recursively; every other shape is checked on its own and validated against
- * the target.
- * @param context - The checking context.
- * @param node - The operand expression.
- * @param target - The shared numeric type unsuffixed literals adopt.
- * @param role - What the operand is used as, for diagnostics.
- * @returns The checked value or a diagnostic.
- */
-function checkAdopted(
-  context: CheckContext,
-  node: AstNode,
-  target: Type,
-  role: string,
-): Result<Value, Diagnostic> {
-  if (node.kind === "literal" && node.suffix === undefined) {
-    if (!Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
-    return Ok({ type: target });
-  }
-  if (
-    node.kind === "unary" ||
-    (node.kind === "binary" && ARITHMETIC_OPERATORS.includes(node.operator))
-  ) {
-    // Recursive descent replaces the checkNode call, so it tracks the depth budget itself.
-    if (!depthEnter(context.budget)) return tooDeep(node.span);
-    const value =
-      node.kind === "unary"
-        ? checkAdopted(context, node.operand, target, `Operand of '-'`)
-        : checkBinaryPair(context, node, target);
-    depthExit(context.budget);
-    return value;
-  }
-  const value = checkNode(context, node);
-  if (!value.ok || sameType(value.value.type, target)) return value;
-  return fail(
-    `${role} has type ${typeName(value.value.type)}`,
-    `it must be ${typeName(target)}`,
-    `use a ${typeName(target)} expression`,
-    node.span,
-  );
-}
-
-/**
- * Checks a value written into a place of a known type. A narrow integer target
- * lets unsuffixed literals adopt it; every other target keeps the strict rule
- * that a variable's type never changes.
- * @param context - The checking context.
- * @param node - The value expression.
- * @param target - The target place's static type.
- * @param role - What the value is used as, for diagnostics.
- * @returns The checked value or a diagnostic.
- */
-function checkAssigned(
-  context: CheckContext,
-  node: AstNode,
-  target: Type,
-  role: string,
-): Result<Value, Diagnostic> {
-  if (!isNarrowInteger(target)) return expectType(context, node, target, role);
-  const demand = numericDemand(context, node);
-  if (demand !== undefined && !sameType(demand, target)) {
-    return fail(
-      `${role} demands ${typeName(demand)}, but the target holds ${typeName(target)}`,
-      "a variable's type never changes and widths do not convert implicitly",
-      `suffix every literal with '${typeName(target)}', or assign a value already of ${typeName(target)}`,
-      node.span,
-    );
-  }
-  return checkAdopted(context, node, target, role);
-}
-
-/**
- * Checks both operands of an arithmetic binary against their shared numeric
- * type, producing that type as the operation's result.
- * @param context - The checking context.
- * @param node - The binary node.
- * @param target - The shared numeric type unsuffixed literals adopt.
- * @returns The checked pair's result or a diagnostic.
- */
-function checkBinaryPair(
-  context: CheckContext,
-  node: BinaryNode,
-  target: Type,
-): Result<Value, Diagnostic> {
-  const left = checkAdopted(context, node.left, target, `Left operand of '${node.operator}'`);
-  if (!left.ok) return left;
-  const right = checkAdopted(context, node.right, target, `Right operand of '${node.operator}'`);
-  return right.ok ? Ok({ type: target }) : right;
-}
-
-/**
  * Checks a binary expression. Arithmetic operands share one numeric type: an
  * explicit width from any operand is adopted by unsuffixed literals anywhere
  * in the operation. Comparisons inspect their operands without moving them.
@@ -363,12 +182,12 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   if (first !== undefined && second !== undefined) return incompatibleWidths(first, second, span);
 
   if (ARITHMETIC_OPERATORS.includes(operator)) {
-    return checkBinaryPair(context, node, first ?? NUMBER);
+    return checkBinaryPair(literalCore, context, node, first ?? NUMBER);
   }
 
   const checkSide = (side: AstNode): Checked =>
     first !== undefined && adoptable(side)
-      ? checkAdopted(context, side, first, `Operand of '${operator}'`)
+      ? checkAdopted(literalCore, context, side, first, `Operand of '${operator}'`)
       : checkOperand(context, side);
   const left = checkSide(node.left);
   if (!left.ok) return left;
@@ -656,7 +475,13 @@ function checkAssign(context: CheckContext, node: AssignNode): Checked {
   const target = mutableTarget(context, node.name, node.span);
   if (!target.ok) return target;
   const { local, type } = target.value;
-  const value = checkAssigned(context, node.value, type, `Value assigned to '${node.name}'`);
+  const value = checkAssigned(
+    literalCore,
+    context,
+    node.value,
+    type,
+    `Value assigned to '${node.name}'`,
+  );
   if (!value.ok) return value;
   const dest = { local, derefs: 0 };
   emit(context, { kind: "store", dest, src: value.value.temp, span: node.span });
@@ -704,7 +529,13 @@ function checkCompoundAssign(context: CheckContext, node: CompoundAssignNode): C
       target.span,
     );
   }
-  const value = checkAssigned(context, node.value, type, `Right side of '${node.operator}='`);
+  const value = checkAssigned(
+    literalCore,
+    context,
+    node.value,
+    type,
+    `Right side of '${node.operator}='`,
+  );
   if (!value.ok) return value;
   emit(context, { kind: "access", place, write: true, span });
   return Ok({ type: UNIT });
@@ -720,42 +551,16 @@ function checkDerefAssign(context: CheckContext, node: DerefAssignNode): Checked
   const target = writableDeref(context, node.target);
   if (!target.ok) return target;
   const { place, type } = target.value;
-  const value = checkAssigned(context, node.value, type, "Value stored through a reference");
+  const value = checkAssigned(
+    literalCore,
+    context,
+    node.value,
+    type,
+    "Value stored through a reference",
+  );
   if (!value.ok) return value;
   emit(context, { kind: "store", dest: place, src: value.value.temp, span: node.span });
   return Ok({ type: UNIT });
-}
-
-/**
- * Checks that a literal value fits its declared width, folding it to that type.
- * @param value - The literal's magnitude after any negation is applied.
- * @param name - The suffixed width the literal declares.
- * @param span - Where the literal is written.
- * @returns The typed value or an out-of-range diagnostic.
- */
-function fitWidth(value: number, name: IntegerTypeName, span: SourceSpan): Checked {
-  const [min, max] = INTEGER_RANGES[name];
-  if (value >= min && value <= max) return Ok({ type: INTEGER_TYPES[name] });
-  return fail(
-    `Literal ${value}${name} does not fit ${name}`,
-    `${name} holds values from ${min} to ${max}`,
-    "use a value within that range, or suffix it with a wider integer type",
-    span,
-  );
-}
-
-/**
- * Builds the out-of-range diagnostic for a literal too large for any number.
- * @param span - Where the literal is written.
- * @returns A failed result.
- */
-function unsafeLiteral(span: SourceSpan): Result<never, Diagnostic> {
-  return fail(
-    "Integer literal out of range",
-    `its magnitude exceeds ${Number.MAX_SAFE_INTEGER}`,
-    "use a smaller number",
-    span,
-  );
 }
 
 /**
@@ -780,23 +585,12 @@ function tooDeep(span: SourceSpan): Result<never, Diagnostic> {
  */
 function dispatch(context: CheckContext, node: StatementNode): Checked {
   switch (node.kind) {
-    case "literal": {
-      if (!Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
-      if (node.suffix !== undefined) return fitWidth(node.value, node.suffix, node.span);
-      return Ok({ type: NUMBER });
-    }
+    case "literal":
+      return checkLiteral(node);
     case "booleanLiteral":
       return Ok({ type: BOOL });
-    case "unary": {
-      // Negation folds into a directly suffixed literal, so '-128I8' is one value.
-      if (node.operand.kind === "literal" && node.operand.suffix !== undefined) {
-        if (!Number.isSafeInteger(-node.operand.value)) return unsafeLiteral(node.span);
-        return fitWidth(-node.operand.value, node.operand.suffix, node.span);
-      }
-      const target = numericDemand(context, node.operand) ?? NUMBER;
-      const operand = checkAdopted(context, node.operand, target, "Cannot negate: operand");
-      return operand.ok ? Ok({ type: target }) : operand;
-    }
+    case "unary":
+      return checkNegation(literalCore, context, node);
     case "binary":
       return checkBinary(context, node);
     case "variableRef":
