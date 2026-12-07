@@ -318,17 +318,17 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
     
     // Check if we have: * identifier =
     if (nextToken?.kind === "identifier" && afterNextToken?.kind === "assign") {
+      const nameToken = nextToken; // Save the identifier token before advancing
       state.pos++; // consume '*'
       state.pos++; // consume identifier
       state.pos++; // consume '='
       
-      const nameToken = state.tokens[state.pos - 2]; // Get the identifier we just consumed
       const value = parseExpression(state);
       if (!value.ok) return value;
       
       return Ok({ 
         kind: "derefAssign", 
-        target: { kind: "variableRef", name: (nameToken as any).name }, 
+        target: { kind: "variableRef", name: nameToken.name }, 
         value: value.value 
       });
     }

@@ -117,6 +117,12 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 17. **The lexer fuses keywords into compound tokens** (score: 6): `let mut` and `&mut` are recognized by lookahead inside the lexer and encoded as boolean flags on `LetKeywordToken`/`AmpersandToken`, while a standalone `MutKeywordToken` also exists but is never consumed by the parser. This duplicates keyword recognition logic (the `mut`-lookahead block appears twice), makes error positions imprecise (an `&mut` token spans both words), and means `mut` alone lexes to a token the parser cannot use. Keywords should be lexed individually and combined in the parser, where grammar decisions belong.
 
+18. **Lint error: `any` cast in dereference-assignment parsing** (score: 8): `parseStatement` line 331 uses `(nameToken as any).name` to extract the identifier name after consuming `* identifier =`. This bypasses type safety and fails lint (`@typescript-eslint/no-explicit-any`). The fix is to save the token reference before advancing `state.pos` rather than casting through `any`.
+
+19. **Comparison operators lack chained-comparison semantics** (score: 5): The parser's `parseComparison` loop allows chaining (`1 < 2 < 3` parses as `(1 < 2) < 3` → `1 < 3` → `1`). While this works mechanically because comparisons return 0/1, it produces mathematically misleading results. Most languages either forbid chaining or define explicit semantics. The architecture should decide: either reject chained comparisons at parse time, or document the left-to-right evaluation as intentional.
+
+20. **Comparison operators accept references without type-checking** (score: 4): The evaluator's binary case checks `typeof left.value !== "number"` for all operators including comparisons, which correctly rejects references. However, the error message says "Arithmetic operations require numeric operands" — misleading for comparison operators. The error message should distinguish arithmetic from comparison contexts, or use a generic phrasing like "Operands must be numeric values".
+
 ## Security
 
 - **Input validation**: All user-provided source must be validated before execution. Never execute untrusted code without sandboxing.
@@ -166,3 +172,9 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 17. **Decide and implement nested-reference semantics** (score: 6): Either restrict `&` to plain variable names (rejecting `&y` where `y` holds a reference) or make `resolveValue`/`variableRef` follow reference chains consistently so `&&x`, `**&y`, and mutation through nested references work. Document the chosen semantics and add tests for each form.
 
 18. **Lex keywords individually** (score: 6): Remove the `mut`-lookahead fusion from the lexer. Emit `let`, `mut`, and `&` as separate tokens and combine them in the parser (`let mut x`, `&mut x`). This removes duplicated lookahead code, fixes token spans, and makes the unused `MutKeywordToken` meaningful. Update `LetKeywordToken`/`AmpersandToken` accordingly (drop the `mutable` flags).
+
+19. **Fix lint error in dereference-assignment parsing** (score: 8): Replace `(nameToken as any).name` with a properly typed approach. Save the identifier token before advancing position, or narrow the type via a kind check. The current code fails `bun run lint` with `@typescript-eslint/no-explicit-any`.
+
+20. **Decide on chained-comparison semantics** (score: 5): Either reject `a < b < c` at parse time (emit a diagnostic), or document that comparisons evaluate left-to-right and produce 0/1 intermediate results. Add tests for chained forms once the decision is made.
+
+21. **Improve binary-operator error messages** (score: 4): The evaluator's binary case emits "Arithmetic operations require numeric operands" for all non-numeric operand errors, including comparisons. Use context-appropriate messages or a generic phrasing like "Operands must be numeric values".
