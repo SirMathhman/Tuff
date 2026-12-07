@@ -19,10 +19,18 @@ This document describes the architecture Tuff, a statically checked language int
 - Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero exists.
 - Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain. `==` on references asks whether they have the same target.
 - A `let` annotation `name : TypeName = value` demands that type: unsuffixed literals and arithmetic adopt its narrow width, and explicit conflicting widths are static errors.
-- **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies, never aliasing. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces (references, signatures, nesting, whole-array comparison) report `type.arrayUnsupported`.
+- **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies, never aliasing. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically: a mismatch evaluates to false. Annotations share this grammar.
-- Type names come from one shared table every stage consumes: the parser accepts exactly the names the type system defines. A name known to one stage but not another is a soundness hole.
+- Type names come from one shared table every stage consumes: the parser accepts exactly the names the type system defines, plus struct names declared in the program. A name known to one stage but not another is a soundness hole.
 - A program's result is its exit code; ending without a value exits 0; neither references nor arrays can be results.
+
+### Structs
+
+- `struct Name { [mut] field : T, ... }` declares a named record of plain scalar fields. References, arrays, pointers, and nested structs are rejected as fields; duplicate struct names or field names are static errors.
+- Declarations enter one flat registry collected before checking begins, so they may appear in any order and inside blocks, like functions. Used as a statement, a declaration has no value.
+- A declared name serves both as an annotation and as a literal prefix: `Point { x : 3, y : 4 }`. A literal must write each declared field exactly once, entries adopt their field's width like assignments, and an unannotated `let` infers its type from the literal's name.
+- Structs have value semantics like arrays: reading copies the record, never aliasing. Writing a field requires `mut` on both the variable (`let mut`) and the field definition.
+- Surfaces a struct cannot cross yet — references, function signatures, nesting, whole-record comparison, and program results — get ordinary diagnostics; whole-record comparison reports `type.structUnsupported`.
 
 ### Statements and values
 
@@ -131,17 +139,17 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 - Inference re-lowers every unpinned body once per round, so long dependency chains repeat whole-body work until types resolve; dependency-ordered resolution lowers each body once.
 - Name lookup through scope chains disappears once symbols map to slots.
 - Dispatch over the flow graph is enough until profiling shows otherwise.
-- Reading an array copies its storage: loops should index elements, which touch storage, while whole-array assignment copies all of it.
+- Reading an array or struct copies its storage: loops should index elements, which touch storage, while whole-record assignment copies all of it.
 
 ## Future Work
 
 1. Separate name resolution, typing and lowering.
-2. Execute the flow graph instead of the AST, adding element addressing for indexed array access so one definition of places serves borrow analysis and execution.
+2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution.
 3. Coded diagnostics with line and column.
 4. Host fuel and size budgets.
 5. A command-line runner for files and standard input.
 6. First-class function values, if wanted: one signature table shared by every stage that mentions functions.
 7. `for`, `break` and `continue`, expressed as flow-graph edges.
-8. Arrays crossing boundaries — parameters, returns, comparisons, and references into elements — once element addressing lives in the flow graph.
+8. Composites crossing boundaries — arrays and structs: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph.
 9. A language reference stating the rules under Definitions with examples.
 10. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.
