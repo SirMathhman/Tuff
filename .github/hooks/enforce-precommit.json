@@ -1,7 +1,7 @@
 {
   "version": 1,
   "hooks": {
-    "preToolUse": [
+    "agentStop": [
       {
         "type": "command",
         "bash": "bun run lint && bun run typecheck && bun test",
