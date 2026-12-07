@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { executeTuff } from "./index.ts";
+import { executeTuff } from "../index.ts";
 
 describe("executeTuff arithmetic", () => {
   test("evaluates a literal integer", () => {

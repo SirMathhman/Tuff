@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { tokenize } from "./lexer.ts";
+import { tokenize } from "../src/parser/lexer.ts";
 
 describe("tokenize", () => {
   test("tokenizes numbers and operators", () => {

@@ -94,7 +94,7 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ### Tooling and tests
 
-`bun run check` gates lint (zero warnings), format, types and tests. Lint enforces file, function and complexity limits. No linter expresses a directory limit, so folder sizes are reviewed by hand: every folder holds at most ten direct files, grouped by responsibility once exceeded. Each module has tests beside it; the root keeps only end-to-end tests.
+`bun run check` gates lint (zero warnings), format, types and tests. Lint enforces file, function and complexity limits. No linter expresses a directory limit, so folder sizes are reviewed by hand: every folder holds at most ten direct files, grouped by responsibility once exceeded. All tests live in `tests/`, covering modules and end-to-end behavior.
 
 ## Potential Problems
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { tokenize } from "./lexer.ts";
-import { parse } from "./parser.ts";
-import { createDepthBudget } from "../depth.ts";
+import { tokenize } from "../src/parser/lexer.ts";
+import { parse } from "../src/parser/parser.ts";
+import { createDepthBudget } from "../src/depth.ts";
 
 /**
  * Parses source, failing the test when tokenizing or parsing rejects it.
