@@ -54,6 +54,14 @@ export interface BlockNode {
   body: StatementNode[];
 }
 
+/** An AST node representing a sequence of statements. */
+export interface ProgramNode {
+  /** The discriminant tag for this node type. */
+  kind: "program";
+  /** The statements in the program. */
+  body: StatementNode[];
+}
+
 /** A statement in the AST. */
 export type StatementNode = VariableDeclNode | AstNode;
 

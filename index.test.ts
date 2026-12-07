@@ -69,4 +69,8 @@ describe("executeTuff", () => {
   test("evaluates variable declarations in braced blocks", () => {
     expect(executeTuff("{ let x = 2 + 3; x } * 4")).toEqual({ ok: true, value: 20 });
   });
+
+  test("evaluates top-level variable declarations", () => {
+    expect(executeTuff("let y = { let x = 2 + 3; x } * 4; y")).toEqual({ ok: true, value: 20 });
+  });
 });

@@ -2,7 +2,7 @@ import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, OperatorNode, Token } from "./lexer.ts";
-import type { AstNode, StatementNode } from "./ast.ts";
+import type { AstNode, StatementNode, ProgramNode } from "./ast.ts";
 
 /** Internal parser state. */
 interface ParserState {
@@ -25,19 +25,29 @@ function createParserState(tokens: Token[], budget?: DepthBudget): ParserState {
 }
 
 /**
- * Parses a token stream into an AST.
+ * Parses a token stream into a program AST.
  * @param tokens - The tokens to parse.
  * @param budget - Optional depth budget for tracking recursion.
- * @returns The parsed AST or a diagnostic error.
+ * @returns The parsed program or a diagnostic error.
  */
-export function parse(tokens: Token[], budget?: DepthBudget): Result<AstNode, Diagnostic> {
+export function parse(tokens: Token[], budget?: DepthBudget): Result<ProgramNode, Diagnostic> {
   const state = createParserState(tokens, budget);
-  const result = parseExpression(state);
-  if (!result.ok) return result;
-  if (state.pos < state.tokens.length) {
-    return Err(unexpectedTokenError(state));
+  const body: StatementNode[] = [];
+
+  while (state.pos < state.tokens.length) {
+    const stmt = parseStatement(state);
+    if (!stmt.ok) return stmt;
+    body.push(stmt.value);
+
+    const sep = peek(state);
+    if (sep && sep.kind === "semicolon") {
+      state.pos++;
+    } else if (state.pos < state.tokens.length) {
+      return Err(unexpectedTokenError(state));
+    }
   }
-  return result;
+
+  return Ok({ kind: "program", body });
 }
 
 /**

@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import type { AstNode, StatementNode } from "../parser/ast.ts";
+import type { AstNode, StatementNode, ProgramNode } from "../parser/ast.ts";
 
 /** Environment for variable bindings with lexical scoping support. */
 interface Environment {
@@ -31,6 +31,26 @@ function lookupVariable(env: Environment, name: string): number | undefined {
     return env.variables.get(name);
   }
   return env.parent ? lookupVariable(env.parent, name) : undefined;
+}
+
+/**
+ * Evaluates a program and returns the numeric result or a diagnostic error.
+ * @param program - The program to evaluate.
+ * @param budget - Optional depth budget for tracking recursion.
+ * @returns The evaluation result containing either a numeric value or a diagnostic error.
+ */
+export function evaluateProgram(
+  program: ProgramNode,
+  budget = createDepthBudget(),
+): Result<number, Diagnostic> {
+  const env = createEnvironment();
+  let lastValue = 0;
+  for (const stmt of program.body) {
+    const result = evaluateStatement(stmt, budget, env);
+    if (!result.ok) return result;
+    lastValue = result.value;
+  }
+  return Ok(lastValue);
 }
 
 /**

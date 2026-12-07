@@ -3,7 +3,7 @@ import type { Diagnostic } from "./diagnostic/diagnostic.ts";
 import { createDepthBudget } from "./depth.ts";
 import { tokenize } from "./parser/lexer.ts";
 import { parse } from "./parser/parser.ts";
-import { evaluate } from "./evaluator/evaluator.ts";
+import { evaluateProgram } from "./evaluator/evaluator.ts";
 
 /**
  * Tokenizes, parses, and evaluates a Tuff source string.
@@ -17,7 +17,7 @@ export function executeTuff(tuffSource: string): Result<number, Diagnostic> {
   if (tokens.value.length === 0) {
     return Err({ message: `Invalid Tuff source: ${JSON.stringify(tuffSource)}` });
   }
-  const ast = parse(tokens.value, budget);
-  if (!ast.ok) return ast;
-  return evaluate(ast.value, budget);
+  const program = parse(tokens.value, budget);
+  if (!program.ok) return program;
+  return evaluateProgram(program.value, budget);
 }
