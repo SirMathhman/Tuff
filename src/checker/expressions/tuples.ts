@@ -212,6 +212,14 @@ function prepareWrite(
 ): Result<TupleTarget, Diagnostic> {
   const resolved = resolveTuple(core, context, target);
   if (!resolved.ok) return resolved;
+  if (target.target.kind === "tupleAccess") {
+    return fail(
+      "Nested element writes are not supported yet",
+      "element addressing does not live in the flow graph, so a nested read copies its element and a write through the copy would be silently lost",
+      "write the whole element instead, e.g. 't.0 = (1, 2)'",
+      target.span,
+    );
+  }
   if (!resolved.value.place.writable) {
     const named = target.target.kind === "variableRef" ? target.target.name : undefined;
     return fail(

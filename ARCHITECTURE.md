@@ -14,23 +14,30 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Types and values
 
-- Types are static: `number`, `bool`, `[T; N]`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
-- Eight suffixed integer widths (`I8`–`U64`) are first-class scalars: a suffixed literal declares its width, an unsuffixed one adopts what its operation demands, mixing widths is a static error, and out-of-range values never reach run time.
+- Types are static: `number`, `bool`, `[T; N]`, `(T, U)`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
+- Eight suffixed integer widths (`I8`–`U64`) are first-class scalars: a suffixed literal declares its width, an unsuffixed one adopts what its operation demands, mixing widths is a static error; out-of-range values never reach run time.
 - Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero exists.
 - Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain. `==` on references asks whether they have the same target.
-- A `let` annotation `name : TypeName = value` demands that type: unsuffixed literals and arithmetic adopt its narrow width, and explicit conflicting widths are static errors.
+- A `let` annotation `name : TypeName = value` demands that type: unsuffixed literals and arithmetic adopt its narrow width; explicit conflicting widths are static errors.
 - **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies, never aliasing. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
-- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically: a mismatch evaluates to false. Annotations share this grammar.
+- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically; a mismatch is false. Annotations share this grammar.
 - Type names come from one shared table every stage consumes: the parser accepts exactly the names the type system defines, plus struct names declared in the program. A name known to one stage but not another is a soundness hole.
-- A program's result is its exit code; ending without a value exits 0; neither references nor arrays can be results.
+- A program's result is its exit code; ending without a value exits 0; neither references, arrays, nor tuples can be results.
 
 ### Structs
 
-- `struct Name { [mut] field : T, ... }` declares a named record of plain scalar fields. References, arrays, pointers, and nested structs are rejected as fields; duplicate struct names or field names are static errors.
+- `struct Name { [mut] field : T, ... }` declares a named record of plain scalar fields. References, arrays, tuples, pointers, and nested structs are rejected as fields; duplicate struct names or field names are static errors.
 - Declarations enter one flat registry collected before checking begins, so they may appear in any order and inside blocks, like functions. Used as a statement, a declaration has no value.
 - A declared name serves both as an annotation and as a literal prefix: `Point { x : 3, y : 4 }`. A literal must write each declared field exactly once, entries adopt their field's width like assignments, and an unannotated `let` infers its type from the literal's name.
 - Structs have value semantics like arrays: reading copies the record, never aliasing. Writing a field requires `mut` on both the variable (`let mut`) and the field definition.
 - Surfaces a struct cannot cross yet — references, function signatures, nesting, whole-record comparison, and program results — get ordinary diagnostics; whole-record comparison reports `type.structUnsupported`.
+
+### Tuples
+
+- `(T, U, ...)` is a fixed-length heterogeneous group of at least two elements; `(3)` stays a parenthesized expression. A read names one element directly — `t.0` — and every index is checked statically against the element count.
+- An element may be any type except a reference: a scalar, an array, a struct, or a nested tuple. An annotation demands widths and unsuffixed literals adopt them recursively at every depth; unannotated, each element infers independently.
+- Tuples have value semantics like arrays and structs: reading copies element-wise at every nesting depth. Element writes (`t.0 = 5`, `t.0 += 1`) need `mut` on the variable, and compound writes require numeric elements.
+- Surfaces a tuple cannot cross yet — function signatures and returns, references, whole-tuple comparison, and program results — get ordinary rejections, and whole-tuple comparison reports `type.tupleUnsupported`. `is` does not test tuple shapes, and writes reach only the top level: nested element writes wait on element addressing in the flow graph.
 
 ### Statements and values
 
@@ -140,7 +147,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 - Inference re-lowers every unpinned body once per round, so long dependency chains repeat whole-body work until types resolve; dependency-ordered resolution lowers each body once.
 - Name lookup through scope chains disappears once symbols map to slots.
 - Dispatch over the flow graph is enough until profiling shows otherwise.
-- Reading an array or struct copies its storage: loops should index elements, which touch storage, while whole-record assignment copies all of it.
+- Reading an array, struct, or tuple copies its storage — tuples copy recursively at every nesting depth: loops should index elements, which touch storage, while whole-record assignment copies all of it.
 
 ## Future Work
 
@@ -151,6 +158,6 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 5. A command-line runner for files and standard input.
 6. First-class function values, if wanted: one signature table shared by every stage that mentions functions.
 7. `for`, expressed as flow-graph edges.
-8. Composites crossing boundaries — arrays and structs: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph.
+8. Composites crossing boundaries — arrays, structs, and tuples: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph.
 9. A language reference stating the rules under Definitions with examples.
 10. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.

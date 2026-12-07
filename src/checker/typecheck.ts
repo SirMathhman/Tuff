@@ -441,12 +441,63 @@ function checkValueExpression(context: CheckContext, node: ValueExpression): Che
 }
 
 /**
- * Dispatches type checking for any statement or expression.
+ * Dispatches type checking for any statement or expression: the statements
+ * route here directly, everything else continues through dispatchExpression.
  * @param context - The checking context.
  * @param node - The node to check.
  * @returns The value or a diagnostic.
  */
 function dispatch(context: CheckContext, node: StatementNode): Checked {
+  switch (node.kind) {
+    case "variableDecl":
+      return checkDeclaration(context, node);
+    case "assign":
+      return checkAssign(literalCore, context, node);
+    case "compoundAssign":
+      return checkCompoundAssign(literalCore, context, node);
+    case "derefAssign":
+      return checkDerefAssign(literalCore, context, node);
+    case "indexAssign":
+      return checkIndexAssign(literalCore, context, node);
+    case "fieldAssign":
+      return checkFieldAssign(literalCore, context, node);
+    case "tupleAssign":
+      return checkTupleAssign(literalCore, context, node);
+    case "functionDecl":
+      // Lowered into its own flow-graph region before checking begins.
+      return Ok({ type: UNIT });
+    case "structDecl":
+      // Collected into the struct registry before checking begins.
+      return Ok({ type: UNIT });
+    default:
+      return dispatchExpression(context, node);
+  }
+}
+
+/** The statement kinds dispatch routes directly to themselves. */
+type HandledStatement =
+  | VariableDeclNode
+  | AssignNode
+  | CompoundAssignNode
+  | DerefAssignNode
+  | IndexAssignNode
+  | FieldAssignNode
+  | TupleAssignNode
+  | FunctionDeclNode
+  | StructDeclNode;
+
+/**
+ * Dispatches type checking for expression statements: reads, borrows, loops,
+ * blocks, and composite literals and reads, with the value expressions
+ * continuing through checkValueExpression.
+ * @param context - The checking context.
+ * @param node - The node to check.
+ * @returns The value or a diagnostic.
+ */
+function dispatchExpression(
+  context: CheckContext,
+  node: Exclude<StatementNode, HandledStatement>,
+): Checked {
   switch (node.kind) {
     case "variableRef":
     case "deref":
@@ -460,22 +511,10 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkTransfer(context, node);
     case "block":
       return checkSequence(context, node, checkNode);
-    case "variableDecl":
-      return checkDeclaration(context, node);
-    case "assign":
-      return checkAssign(literalCore, context, node);
-    case "compoundAssign":
-      return checkCompoundAssign(literalCore, context, node);
-    case "derefAssign":
-      return checkDerefAssign(literalCore, context, node);
-    case "indexAssign":
-      return checkIndexAssign(literalCore, context, node);
     case "arrayLiteral":
       return checkArrayLiteral(literalCore, context, node);
     case "tupleLiteral":
       return checkTupleLiteral(literalCore, context, node);
-    case "tupleAssign":
-      return checkTupleAssign(literalCore, context, node);
     case "tupleAccess":
       return checkTupleRead(literalCore, context, node);
     case "structLiteral":
@@ -484,14 +523,6 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkFieldRead(literalCore, context, node);
     case "index":
       return checkIndexRead(literalCore, context, node);
-    case "fieldAssign":
-      return checkFieldAssign(literalCore, context, node);
-    case "functionDecl":
-      // Lowered into its own flow-graph region before checking begins.
-      return Ok({ type: UNIT });
-    case "structDecl":
-      // Collected into the struct registry before checking begins.
-      return Ok({ type: UNIT });
     default:
       return checkValueExpression(context, node);
   }

@@ -38,7 +38,7 @@ import { parseComparison } from "./operators.ts";
  * @returns The parsed program or a diagnostic error.
  */
 export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode, Diagnostic> {
-  const dispatch: ParseDispatch = { expression: parseExpression };
+  const dispatch: ParseDispatch = { expression: parseExpression, primary: parsePrimary };
   const state = createParserState(tokens, budget, dispatch);
   const sequence = parseSequence(state, false);
   if (!sequence.ok) return sequence;

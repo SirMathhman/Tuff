@@ -8,6 +8,8 @@ import type { AstNode } from "./ast.ts";
 export interface ParseDispatch {
   /** Parses an expression. */
   expression: (state: ParserState) => Result<AstNode, Diagnostic>;
+  /** Parses a primary expression, the operand an operator applies to. */
+  primary: (state: ParserState) => Result<AstNode, Diagnostic>;
 }
 
 /** Internal parser state. */

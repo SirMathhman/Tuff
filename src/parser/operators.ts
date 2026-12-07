@@ -15,7 +15,6 @@ import {
   type ParserState,
 } from "./state.ts";
 import { parseTypeName } from "./typename.ts";
-import { parsePrimary } from "./parser.ts";
 
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
 
@@ -205,5 +204,5 @@ function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
     return Ok({ kind: "ref", mutable, name: nameToken.name, span: spanFrom(state, first) });
   }
 
-  return parsePrimary(state);
+  return state.dispatch.primary(state);
 }
