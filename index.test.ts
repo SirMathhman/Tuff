@@ -78,6 +78,19 @@ describe("executeTuff", () => {
     expect(executeTuff("let mut x = 0; x = 1; x")).toEqual({ ok: true, value: 1 });
   });
 
+  test("supports compound assignment with +=", () => {
+    expect(executeTuff("let mut x = 1; x += 2; x")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff("let mut y = 10; y += 5; y")).toEqual({ ok: true, value: 15 });
+  });
+
+  test("enforces mutability on compound assignment", () => {
+    const result = executeTuff("let x = 1; x += 2");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("Cannot assign to immutable variable");
+    }
+  });
+
   test("supports references with dereferencing", () => {
     expect(executeTuff("let x = 1; let y = &x; *y")).toEqual({ ok: true, value: 1 });
   });

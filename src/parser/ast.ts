@@ -58,6 +58,16 @@ export interface AssignNode {
   value: AstNode;
 }
 
+/** An AST node representing compound assignment (x += value). */
+export interface CompoundAssignNode {
+  /** The discriminant tag for this node type. */
+  kind: "compoundAssign";
+  /** The variable name to assign to. */
+  name: string;
+  /** The value to add and assign. */
+  value: AstNode;
+}
+
 /** An AST node representing dereference assignment (*x = value). */
 export interface DerefAssignNode {
   /** The discriminant tag for this node type. */
@@ -135,7 +145,7 @@ export type ExpressionNode =
 
 /** A statement in the AST. */
 export type StatementNode =
-  VariableDeclNode | AssignNode | DerefAssignNode | ExpressionNode | BlockNode;
+  VariableDeclNode | AssignNode | CompoundAssignNode | DerefAssignNode | ExpressionNode | BlockNode;
 
 /** A node in the abstract syntax tree produced by parsing. */
 export type AstNode = ExpressionNode | BlockNode;

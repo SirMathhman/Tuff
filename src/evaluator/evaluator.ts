@@ -124,6 +124,25 @@ function evaluateNode(
       binding.value = value.value;
       return Ok(value.value);
     }
+    case "compoundAssign": {
+      const binding = lookupVariable(env, node.name);
+      if (binding === undefined) {
+        return Err({ message: `Undefined variable '${node.name}'` });
+      }
+      if (!binding.mutable) {
+        return Err({ message: `Cannot assign to immutable variable '${node.name}'` });
+      }
+      const value = evaluateNode(node.value, budget, env);
+      if (!value.ok) return value;
+
+      // Compound assignment requires numeric operands
+      if (typeof binding.value !== "number" || typeof value.value !== "number") {
+        return Err({ message: "Compound assignment requires numeric operands" });
+      }
+
+      binding.value = binding.value + value.value;
+      return Ok(binding.value);
+    }
     case "derefAssign": {
       const targetResult = evaluateNode(node.target, budget, env);
       if (!targetResult.ok) return targetResult;

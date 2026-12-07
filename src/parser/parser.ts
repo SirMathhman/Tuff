@@ -467,7 +467,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
     }
   }
 
-  // Check for assignment: identifier = expression
+  // Check for assignment: identifier = expression or identifier += expression
   if (token.kind === "identifier") {
     const nextToken = state.tokens[state.pos + 1];
     if (nextToken && nextToken.kind === "assign") {
@@ -476,6 +476,13 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
       const value = parseExpression(state);
       if (!value.ok) return value;
       return Ok({ kind: "assign", name: token.name, value: value.value });
+    }
+    if (nextToken && nextToken.kind === "plusAssign") {
+      state.pos++; // consume identifier
+      state.pos++; // consume '+='
+      const value = parseExpression(state);
+      if (!value.ok) return value;
+      return Ok({ kind: "compoundAssign", name: token.name, value: value.value });
     }
   }
 
