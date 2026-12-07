@@ -117,4 +117,19 @@ describe("executeTuff", () => {
     expect(executeTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let x = false; x")).toEqual({ ok: true, value: 0 });
   });
+
+  test("supports comparison operators", () => {
+    expect(executeTuff("1 == 1")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1 == 2")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("1 != 2")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1 != 1")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("1 < 2")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("2 < 1")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("1 <= 1")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("2 <= 1")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("2 > 1")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1 > 2")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("1 >= 1")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1 >= 2")).toEqual({ ok: true, value: 0 });
+  });
 });

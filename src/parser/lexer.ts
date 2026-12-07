@@ -2,7 +2,7 @@ import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 
 /** The set of operator characters recognized by the lexer. */
-export type OperatorToken = "+" | "-" | "*" | "/" | "%";
+export type OperatorToken = "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=";
 
 /** A token representing a numeric literal. */
 export interface NumberToken {
@@ -184,6 +184,20 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       continue;
     }
     if (ch === "+" || ch === "-" || ch === "*" || ch === "/" || ch === "%") {
+      tokens.push({ kind: "operator", operator: ch, start: i, end: i + 1 });
+    } else if (ch === "=" && source[i + 1] === "=") {
+      tokens.push({ kind: "operator", operator: "==", start: i, end: i + 2 });
+      i++; // Skip the second '='
+    } else if (ch === "!" && source[i + 1] === "=") {
+      tokens.push({ kind: "operator", operator: "!=", start: i, end: i + 2 });
+      i++; // Skip the second '='
+    } else if (ch === "<" && source[i + 1] === "=") {
+      tokens.push({ kind: "operator", operator: "<=", start: i, end: i + 2 });
+      i++; // Skip the second '='
+    } else if (ch === ">" && source[i + 1] === "=") {
+      tokens.push({ kind: "operator", operator: ">=", start: i, end: i + 2 });
+      i++; // Skip the second '='
+    } else if (ch === "<" || ch === ">") {
       tokens.push({ kind: "operator", operator: ch, start: i, end: i + 1 });
     } else if (ch === "(") {
       tokens.push({ kind: "leftParen", start: i, end: i + 1 });

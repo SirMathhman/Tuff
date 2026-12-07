@@ -216,6 +216,24 @@ function evaluateInternal(
               ? Err({ message: "Modulo by zero" })
               : Ok(Math.trunc(left.value) % Math.trunc(right.value));
           break;
+        case "==":
+          result = Ok(left.value === right.value ? 1 : 0);
+          break;
+        case "!=":
+          result = Ok(left.value !== right.value ? 1 : 0);
+          break;
+        case "<":
+          result = Ok(left.value < right.value ? 1 : 0);
+          break;
+        case "<=":
+          result = Ok(left.value <= right.value ? 1 : 0);
+          break;
+        case ">":
+          result = Ok(left.value > right.value ? 1 : 0);
+          break;
+        case ">=":
+          result = Ok(left.value >= right.value ? 1 : 0);
+          break;
       }
       depthExit(budget);
       return result;

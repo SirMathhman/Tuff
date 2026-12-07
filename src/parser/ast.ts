@@ -29,7 +29,7 @@ export interface BinaryNode {
   /** The discriminant tag for this node type. */
   kind: "binary";
   /** The binary operator. */
-  operator: "+" | "-" | "*" | "/" | "%";
+  operator: "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=";
   /** The left operand. */
   left: AstNode;
   /** The right operand. */

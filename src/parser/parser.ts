@@ -51,18 +51,43 @@ export function parse(tokens: Token[], budget?: DepthBudget): Result<ProgramNode
 }
 
 /**
- * Parses an expression: term (("+" | "-") term)*
+ * Parses an expression: comparison (("+ " | "-") comparison)*
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  let left = parseComparison(state);
+  if (!left.ok) {
+    depthExit(state.budget);
+    return left;
+  }
+  while (isOperator(state, "+", "-")) {
+    const op = consumeOperator(state);
+    const right = parseComparison(state);
+    if (!right.ok) {
+      depthExit(state.budget);
+      return right;
+    }
+    left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
+  }
+  depthExit(state.budget);
+  return left;
+}
+
+/**
+ * Parses a comparison: term (comparisonOp term)*
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseComparison(state: ParserState): Result<AstNode, Diagnostic> {
   if (!depthEnter(state.budget)) return Err(tooDeepError());
   let left = parseTerm(state);
   if (!left.ok) {
     depthExit(state.budget);
     return left;
   }
-  while (isOperator(state, "+", "-")) {
+  while (isOperator(state, "==", "!=", "<", "<=", ">", ">=")) {
     const op = consumeOperator(state);
     const right = parseTerm(state);
     if (!right.ok) {
