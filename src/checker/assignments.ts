@@ -1,0 +1,139 @@
+import { Ok, type Result } from "../result.ts";
+import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
+import type { AssignNode, CompoundAssignNode, DerefAssignNode, DerefNode } from "../parser/ast.ts";
+import { emit, lookup } from "./context.ts";
+import type { CheckContext, VariableInfo } from "./context.ts";
+import { fail, type Checked, type PlaceValue } from "./shared.ts";
+import { UNIT, isNumeric, typeName } from "./types.ts";
+import { checkAssigned, type LiteralCore } from "./literals.ts";
+import { checkIndexCompoundAssign } from "./arrays.ts";
+
+/**
+ * Finds a directly assigned variable and checks that it is mutable.
+ * @param context - The checking context.
+ * @param name - The variable name.
+ * @param span - The assignment.
+ * @returns The variable or a diagnostic.
+ */
+function mutableTarget(
+  context: CheckContext,
+  name: string,
+  span: SourceSpan,
+): Result<VariableInfo, Diagnostic> {
+  const found = lookup(context, name, span);
+  if (!found.ok || found.value.mutable) return found;
+  return fail(
+    `Cannot assign to immutable variable '${name}'`,
+    "it was declared without 'mut'",
+    `declare it as 'let mut ${name}'`,
+    span,
+  );
+}
+
+/**
+ * Checks a direct assignment.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The assignment node.
+ * @returns No value, or a diagnostic.
+ */
+export function checkAssign(core: LiteralCore, context: CheckContext, node: AssignNode): Checked {
+  const target = mutableTarget(context, node.name, node.span);
+  if (!target.ok) return target;
+  const { local, type } = target.value;
+  const value = checkAssigned(core, context, node.value, type, `Value assigned to '${node.name}'`);
+  if (!value.ok) return value;
+  // A stored reference decides which frame the variable points into from now on.
+  if (type.kind === "ref") target.value.origin = value.value.origin ?? "local";
+  const dest = { local, derefs: 0 };
+  emit(context, { kind: "store", dest, src: value.value.temp, span: node.span });
+  return Ok({ type: UNIT });
+}
+
+/**
+ * Finds a place reached through references and checks that it may be written.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The dereference.
+ * @returns The place or a diagnostic.
+ */
+function writableDeref(
+  core: LiteralCore,
+  context: CheckContext,
+  node: DerefNode,
+): Result<PlaceValue, Diagnostic> {
+  const target = core.checkPlace(context, node);
+  if (!target.ok || target.value.writable) return target;
+  return fail(
+    "Cannot assign through an immutable reference",
+    "every reference on the path must be '&mut'",
+    "create the reference with '&mut'",
+    node.span,
+  );
+}
+
+/**
+ * Checks a compound assignment to a variable or through a reference.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The compound assignment.
+ * @returns No value, or a diagnostic.
+ */
+export function checkCompoundAssign(
+  core: LiteralCore,
+  context: CheckContext,
+  node: CompoundAssignNode,
+): Checked {
+  const { target, span } = node;
+  if (target.kind === "index") {
+    return checkIndexCompoundAssign(core, context, {
+      target,
+      operator: node.operator,
+      value: node.value,
+      span,
+    });
+  }
+  if (target.kind === "variableRef") {
+    const variable = mutableTarget(context, target.name, span);
+    if (!variable.ok) return variable;
+  }
+  const found =
+    target.kind === "deref"
+      ? writableDeref(core, context, target)
+      : core.checkPlace(context, target);
+  if (!found.ok) return found;
+  const { place, type } = found.value;
+  if (!isNumeric(type)) {
+    return fail(
+      "Compound assignment requires numeric operands",
+      `the target has type ${typeName(type)}`,
+      "use it only on numbers",
+      target.span,
+    );
+  }
+  const value = checkAssigned(core, context, node.value, type, `Right side of '${node.operator}='`);
+  if (!value.ok) return value;
+  emit(context, { kind: "access", place, write: true, span });
+  return Ok({ type: UNIT });
+}
+
+/**
+ * Checks a write through a reference.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The dereference assignment.
+ * @returns No value, or a diagnostic.
+ */
+export function checkDerefAssign(
+  core: LiteralCore,
+  context: CheckContext,
+  node: DerefAssignNode,
+): Checked {
+  const target = writableDeref(core, context, node.target);
+  if (!target.ok) return target;
+  const { place, type } = target.value;
+  const value = checkAssigned(core, context, node.value, type, "Value stored through a reference");
+  if (!value.ok) return value;
+  emit(context, { kind: "store", dest: place, src: value.value.temp, span: node.span });
+  return Ok({ type: UNIT });
+}

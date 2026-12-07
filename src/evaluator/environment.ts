@@ -6,8 +6,11 @@ export interface Cell {
   value: Value;
 }
 
+/** A fixed-size array value: contiguous scalar element values. */
+export type ArrayValue = (number | boolean)[];
+
 /** A runtime value; undefined stands for "no value". */
-export type Value = number | boolean | Cell | undefined;
+export type Value = number | boolean | Cell | ArrayValue | undefined;
 
 /** Environment for variable bindings with lexical scoping support. */
 export interface Environment {

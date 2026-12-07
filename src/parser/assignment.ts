@@ -22,7 +22,9 @@ export function parseExpressionOrAssignment(
   if (!parsed.ok) return parsed;
   const target = parsed.value;
   const next = peek(state);
-  if (target.kind !== "variableRef" && target.kind !== "deref") return parsed;
+  const assignable =
+    target.kind === "variableRef" || target.kind === "deref" || target.kind === "index";
+  if (!assignable) return parsed;
   if (next?.kind !== "assign" && next?.kind !== "compoundAssign") return parsed;
 
   state.pos++;
@@ -32,9 +34,7 @@ export function parseExpressionOrAssignment(
   if (next.kind === "compoundAssign") {
     return Ok({ kind: "compoundAssign", operator: next.operator, target, ...fields });
   }
-  return Ok(
-    target.kind === "deref"
-      ? { kind: "derefAssign", target, ...fields }
-      : { kind: "assign", name: target.name, ...fields },
-  );
+  if (target.kind === "deref") return Ok({ kind: "derefAssign", target, ...fields });
+  if (target.kind === "index") return Ok({ kind: "indexAssign", target, ...fields });
+  return Ok({ kind: "assign", name: target.name, ...fields });
 }

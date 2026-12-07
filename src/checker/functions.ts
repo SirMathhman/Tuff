@@ -23,10 +23,25 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
+  const arrayed = node.params.find((p) => p.annotation.array !== undefined)?.annotation ?? node.ret;
+  if (arrayed?.array !== undefined) {
+    return failCoded(
+      "type.arrayUnsupported",
+      `Function '${node.name}' cannot mention an array in its signature`,
+      "parameters and results cross the call boundary as scalars or references, which arrays are not yet",
+      "pass or return individual elements instead, like 'xs[0]'",
+      node.span,
+    );
+  }
   context.functions.set(node.name, {
     node,
-    paramTypes: node.params.map((p) => typeForAnnotation(p.annotation.pointers, p.annotation.name)),
-    ret: node.ret === undefined ? undefined : typeForAnnotation(node.ret.pointers, node.ret.name),
+    paramTypes: node.params.map((p) =>
+      typeForAnnotation(p.annotation.pointers, p.annotation.name, p.annotation.array),
+    ),
+    ret:
+      node.ret === undefined
+        ? undefined
+        : typeForAnnotation(node.ret.pointers, node.ret.name, node.ret.array),
   });
   return Ok(undefined);
 }
@@ -49,8 +64,9 @@ function visitStatements(
 }
 
 /**
- * Walks one node's children looking for function declarations anywhere, since
- * names are collected globally before any checking.
+ * Walks a structural node's children looking for function declarations, since
+ * names are collected globally before any checking. Every other statement kind
+ * is handled by visitChildren.
  * @param context - The checking context collecting signatures.
  * @param node - The node to walk.
  * @returns Success or the first duplicate-declaration diagnostic.
@@ -79,11 +95,31 @@ function visit(context: CheckContext, node: StatementNode | ProgramNode): Result
       );
     case "variableDecl":
       return visit(context, node.init);
+    default:
+      return visitChildren(context, node);
+  }
+}
+
+/**
+ * Visits the children of every non-structural statement, so declarations hide
+ * inside values and expressions are still found.
+ * @param context - The checking context collecting signatures.
+ * @param node - The node to walk.
+ * @returns Success or the first duplicate-declaration diagnostic.
+ */
+function visitChildren(context: CheckContext, node: StatementNode): Result<void, Diagnostic> {
+  switch (node.kind) {
     case "assign":
-    case "derefAssign":
-      return visit(context, node.value);
     case "compoundAssign":
+    case "derefAssign":
+    case "indexAssign":
       return visit(context, node.value);
+    case "index": {
+      const target = visit(context, node.target);
+      return target.ok ? visit(context, node.index) : target;
+    }
+    case "arrayLiteral":
+      return visitStatements(context, node.elements);
     case "call":
       return visitStatements(context, node.args);
     case "binary": {
@@ -177,6 +213,16 @@ export function lowerFunction(
     return body;
   }
   const { type, temp, origin } = body.value;
+  if (type.kind === "array") {
+    restore();
+    return failCoded(
+      "type.arrayUnsupported",
+      `Function '${sig.node.name}' cannot return an array`,
+      "a function's result crosses the call boundary as a scalar or reference, which arrays are not yet",
+      "return one element of the array instead, like 'xs[0]'",
+      sig.node.body.span,
+    );
+  }
   if (sig.ret === undefined && !hasInferred(type)) sig.ret = type;
   if (type.kind === "ref" && origin !== "caller") {
     restore();

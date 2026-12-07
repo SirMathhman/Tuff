@@ -54,12 +54,17 @@ const KEYWORD_MAP: Record<
 };
 
 /** Characters that map directly to single-character token kinds. */
-const PUNCTUATION_MAP: Record<string, "assign" | "semicolon" | "ampersand" | "colon" | "comma"> = {
+const PUNCTUATION_MAP: Record<
+  string,
+  "assign" | "semicolon" | "ampersand" | "colon" | "comma" | "leftBracket" | "rightBracket"
+> = {
   "=": "assign",
   ";": "semicolon",
   "&": "ampersand",
   ":": "colon",
   ",": "comma",
+  "[": "leftBracket",
+  "]": "rightBracket",
 };
 
 /** A token representing a numeric literal. */
@@ -324,6 +329,26 @@ export interface FnKeywordToken {
   end: number;
 }
 
+/** A token representing a '[' array or index opener. */
+export interface LeftBracketToken {
+  /** The discriminant tag for this token type. */
+  kind: "leftBracket";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing a ']' array or index closer. */
+export interface RightBracketToken {
+  /** The discriminant tag for this token type. */
+  kind: "rightBracket";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token produced by the lexer. */
 export type Token =
   | NumberToken
@@ -350,7 +375,9 @@ export type Token =
   | AmpersandToken
   | ColonToken
   | CommaToken
-  | FnKeywordToken;
+  | FnKeywordToken
+  | LeftBracketToken
+  | RightBracketToken;
 
 /**
  * Tokenizes a source string into an array of tokens or returns a diagnostic error.

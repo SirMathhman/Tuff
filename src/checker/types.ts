@@ -4,7 +4,7 @@ import {
   type BaseTypeName,
   type IntegerTypeName,
 } from "../type-names.ts";
-import type { TypePointerLevel } from "../parser/ast.ts";
+import type { ArrayShape, TypePointerLevel } from "../parser/ast.ts";
 
 /** A narrow integer scalar kind, derived from the shared width names. */
 export type NarrowKind = Lowercase<IntegerTypeName>;
@@ -28,8 +28,18 @@ export interface RefType {
   inner: Type;
 }
 
+/** The type of a fixed-size array of scalar elements. */
+export interface ArrayType {
+  /** The discriminant tag. */
+  kind: "array";
+  /** The shared element type; always a scalar. */
+  element: ScalarType;
+  /** The number of elements; always positive. */
+  length: number;
+}
+
 /** A Tuff static type. */
-export type Type = ScalarType | RefType;
+export type Type = ScalarType | RefType | ArrayType;
 
 /** The number type. */
 export const NUMBER: ScalarType = { kind: "number" };
@@ -72,14 +82,23 @@ export function scalarForName(name: BaseTypeName): ScalarKind {
 }
 
 /**
- * Builds the static type an annotation names: the base name's scalar wrapped
- * in one reference layer per pointer level, outermost first as written.
+ * Builds the static type an annotation names: the base name's scalar (or an
+ * array of it when a length is written), wrapped in one reference layer per
+ * pointer level, outermost first as written.
  * @param pointers - The pointer levels written before the base name.
  * @param name - The base type name.
+ * @param array - The declared array shape when the annotation writes '[name; length]'.
  * @returns The type the annotation declares.
  */
-export function typeForAnnotation(pointers: readonly TypePointerLevel[], name: BaseTypeName): Type {
-  let type: Type = { kind: scalarForName(name) };
+export function typeForAnnotation(
+  pointers: readonly TypePointerLevel[],
+  name: BaseTypeName,
+  array?: ArrayShape,
+): Type {
+  let type: Type =
+    array === undefined
+      ? { kind: scalarForName(name) }
+      : { kind: "array", element: { kind: scalarForName(name) }, length: array.length };
   for (let i = pointers.length - 1; i >= 0; i--) {
     type = { kind: "ref", mutable: pointers[i]!.mutable, inner: type };
   }
@@ -92,7 +111,8 @@ export function typeForAnnotation(pointers: readonly TypePointerLevel[], name: B
  * @returns True for 'number' and every suffixed integer width.
  */
 export function isNumeric(type: Type): boolean {
-  return type.kind !== "ref" && NUMERIC_KINDS.includes(type.kind);
+  if (type.kind === "ref" || type.kind === "array") return false;
+  return NUMERIC_KINDS.includes(type.kind);
 }
 
 /**
@@ -101,16 +121,18 @@ export function isNumeric(type: Type): boolean {
  * @returns True for 'I8' through 'U64', but not for 'Int', 'bool', or references.
  */
 export function isNarrowInteger(type: Type): boolean {
-  return type.kind !== "ref" && Object.hasOwn(NAME_FOR_KIND, type.kind);
+  if (type.kind === "ref" || type.kind === "array") return false;
+  return Object.hasOwn(NAME_FOR_KIND, type.kind);
 }
 
 /**
  * Renders a type for diagnostics.
  * @param type - The type to render.
- * @returns A readable name such as '&mut number' or '&mut U8'.
+ * @returns A readable name such as '&mut number', '[I32; 3]', or '&mut U8'.
  */
 export function typeName(type: Type): string {
   if (type.kind === "ref") return `&${type.mutable ? "mut " : ""}${typeName(type.inner)}`;
+  if (type.kind === "array") return `[${typeName(type.element)}; ${type.length}]`;
   if (type.kind === "unit") return "no value";
   if (type.kind === "infer") return "an inferred type";
   const narrow = NAME_FOR_KIND[type.kind as NarrowKind];
@@ -123,7 +145,9 @@ export function typeName(type: Type): string {
  * @returns True when the placeholder occurs anywhere inside it.
  */
 export function hasInferred(type: Type): boolean {
-  return type.kind === "infer" || (type.kind === "ref" && hasInferred(type.inner));
+  if (type.kind === "infer") return true;
+  if (type.kind === "ref") return hasInferred(type.inner);
+  return type.kind === "array" && hasInferred(type.element);
 }
 
 /**

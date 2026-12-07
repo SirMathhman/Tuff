@@ -6,6 +6,7 @@ import {
   type DiagnosticDetail,
   type SourceSpan,
 } from "../diagnostic/diagnostic.ts";
+import type { Place } from "./ir.ts";
 import type { Type } from "./types.ts";
 
 /** Where the storage a reference points into belongs. */
@@ -18,6 +19,18 @@ export interface Value {
   /** The temporary holding the value, present only for references. */
   temp?: number;
   /** Which frame a reference's target lives in, present only for references. */
+  origin?: RefOrigin;
+}
+
+/** The outcome of resolving a variable or dereference expression to storage. */
+export interface PlaceValue {
+  /** The storage location the expression names. */
+  place: Place;
+  /** The static type stored at the location. */
+  type: Type;
+  /** Whether writing through the location is allowed by mutability. */
+  writable: boolean;
+  /** Which frame a reference target lives in, present only on references. */
   origin?: RefOrigin;
 }
 

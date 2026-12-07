@@ -1,0 +1,113 @@
+import { describe, expect, test } from "bun:test";
+import { executeTuff } from "./index.ts";
+
+describe("fixed-size arrays end to end", () => {
+  test("runs the motivating example", () => {
+    expect(executeTuff("let array : [I32; 3] = [1, 2, 3]; array[0] + array[1] + array[2]")).toEqual(
+      { ok: true, value: 6 },
+    );
+  });
+
+  test("infers element type and length without an annotation", () => {
+    expect(executeTuff("let xs = [1, 2, 3]; xs[2] * 10")).toEqual({ ok: true, value: 30 });
+    // Unsuffixed literals adopt the one suffixed demand across the elements.
+    expect(executeTuff("let xs = [1, 2U8, 3]; xs[0] + xs[1]")).toEqual({ ok: true, value: 3 });
+  });
+
+  test("rejects elements that demand conflicting widths", () => {
+    const failed = executeTuff("let xs = [1U8, 2U16]; xs[0]");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error.detail).toBe("type.widthConflict");
+  });
+
+  test("writes indexed elements only through a 'mut' variable", () => {
+    const source = "let mut xs = [1, 2, 3]; xs[0] += 10; xs[2] = 5; xs[0] + xs[1] + xs[2]";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 18 });
+    const immutable = executeTuff("let xs = [1, 2, 3]; xs[0] = 9");
+    expect(immutable.ok).toBe(false);
+    if (!immutable.ok) {
+      expect(immutable.error.message).toContain(
+        "Cannot assign to an element of immutable variable 'xs'",
+      );
+    }
+    const compound = executeTuff("let xs = [1, 2, 3]; xs[0] += 1");
+    expect(compound.ok).toBe(false);
+    if (!compound.ok) {
+      expect(compound.error.message).toContain(
+        "Cannot assign to an element of immutable variable 'xs'",
+      );
+    }
+  });
+
+  test("sums elements with a while loop over live storage", () => {
+    const source =
+      "let mut xs = [1, 2, 3]; let mut i = 0; let mut s = 0; while (i < 3) { s += xs[i]; i += 1 } s";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 6 });
+  });
+
+  test("bounds-checks literal indices statically and computed ones at run time", () => {
+    const staticFail = executeTuff("let xs = [1, 2, 3]; xs[3]");
+    expect(staticFail.ok).toBe(false);
+    if (!staticFail.ok) {
+      expect(staticFail.error.detail).toBe("type.indexOutOfBounds");
+      expect(staticFail.error.message).toContain("out of range for [number; 3]");
+    }
+    const runtimeFail = executeTuff("let xs = [1, 2, 3]; let i = 3; xs[i]");
+    expect(runtimeFail.ok).toBe(false);
+    if (!runtimeFail.ok) {
+      expect(runtimeFail.error.code).toBe("runtime");
+      expect(runtimeFail.error.message).toContain("Array index 3 is out of range");
+    }
+  });
+
+  test("adopts the annotated width for unsuffixed literals and rejects length mismatches", () => {
+    expect(executeTuff("let xs : [U8; 2] = [1, 2]; xs[1] + 5U8")).toEqual({ ok: true, value: 7 });
+    const mismatch = executeTuff("let xs : [I32; 4] = [1, 2, 3]; xs[0]");
+    expect(mismatch.ok).toBe(false);
+    if (!mismatch.ok) expect(mismatch.error.detail).toBe("type.arrayLengthMismatch");
+  });
+
+  test("copies arrays when they are read, so writes never reach the original", () => {
+    const source = "let a = [1, 2, 3]; let mut b = a; b[0] = 99; a[0]";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 1 });
+    expect(executeTuff(`${source}; b[0]`)).toEqual({ ok: true, value: 99 });
+  });
+
+  test("rejects arrays on unsupported surfaces with type.arrayUnsupported", () => {
+    for (const source of [
+      "let xs = [1, 2]; &xs",
+      "fn f(a : [Int; 2]) : Int => a[0]; f([1, 2])",
+      "fn f() => { let xs = [1, 2]; xs }; f()",
+      "let xs = [1, 2]; xs",
+    ]) {
+      const failed = executeTuff(source);
+      expect(failed.ok).toBe(false);
+      if (!failed.ok) expect(failed.error.detail).toBe("type.arrayUnsupported");
+    }
+  });
+
+  test("rejects indexing non-arrays and comparing whole arrays", () => {
+    const indexed = executeTuff("let x = 5; x[0]");
+    expect(indexed.ok).toBe(false);
+    if (!indexed.ok) expect(indexed.error.message).toContain("Only arrays can be indexed");
+    const compared = executeTuff("let xs = [1, 2]; let ys = [3, 4]; xs == ys");
+    expect(compared.ok).toBe(false);
+    if (!compared.ok) expect(compared.error.message).toContain("Cannot compare [number; 2]");
+  });
+
+  test("folds 'is' tests written against an array annotation", () => {
+    const head = "let xs : [I32; 3] = [1, 2, 3]";
+    expect(executeTuff(`${head}; xs is [I32; 3]`)).toEqual({ ok: true, value: 1 });
+    expect(executeTuff(`${head}; xs is [I32; 4]`)).toEqual({ ok: true, value: 0 });
+    expect(executeTuff(`${head}; xs is [Bool; 3]`)).toEqual({ ok: true, value: 0 });
+  });
+
+  test("rejects empty array literals at parse time", () => {
+    const failed = executeTuff("let xs = []; xs");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.code).toBe("syntax");
+      expect(failed.error.message).toContain("Expected an element inside '['");
+    }
+  });
+});

@@ -53,12 +53,20 @@ export interface BinaryNode extends NodeBase {
   right: AstNode;
 }
 
-/** An explicit declaration annotation written after ':': pointer levels then a base name. */
+/** The length written inside an array annotation '[element; length]'. */
+export interface ArrayShape {
+  /** The element count the annotation declares; always positive. */
+  length: number;
+}
+
+/** An explicit declaration annotation written after ':': pointer levels then a base name, or an array shape. */
 export interface DeclarationAnnotation {
-  /** The pointer levels written before the base name, outermost first. */
+  /** The pointer levels written before the base name, outermost first. Empty for arrays. */
   pointers: TypePointerLevel[];
-  /** The base type name. */
+  /** The base type name; for an array annotation, the element type name. */
   name: BaseTypeName;
+  /** The array length when the annotation is written '[name; length]', undefined otherwise. */
+  array?: ArrayShape;
 }
 
 /** An AST node representing a variable declaration. */
@@ -85,16 +93,44 @@ export interface AssignNode extends NodeBase {
   value: AstNode;
 }
 
-/** An AST node representing compound assignment (x += value, x -= value, etc.). */
+/** An AST node representing compound assignment (x += value, *p += value, xs[i] += value, etc.). */
 export interface CompoundAssignNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "compoundAssign";
-  /** The variable or dereference to update. */
-  target: VariableRefNode | DerefNode;
+  /** The place to update. */
+  target: VariableRefNode | DerefNode | IndexNode;
   /** The compound assignment operator. */
   operator: ArithmeticOperator;
   /** The value to combine and assign. */
   value: AstNode;
+}
+
+/** An AST node reading one element of an array by index. */
+export interface IndexNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "index";
+  /** The expression naming the array to read from. */
+  target: AstNode;
+  /** The expression producing the position to read. */
+  index: AstNode;
+}
+
+/** An AST node writing one element of an array by index (xs[i] = value). */
+export interface IndexAssignNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "indexAssign";
+  /** The indexed place to write. */
+  target: IndexNode;
+  /** The value to store. */
+  value: AstNode;
+}
+
+/** An AST node representing an array literal '[a, b, c]' with at least one element. */
+export interface ArrayLiteralNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "arrayLiteral";
+  /** The elements, in written order. */
+  elements: AstNode[];
 }
 
 /** An AST node representing dereference assignment (*x = value, **x = value). */
@@ -207,10 +243,12 @@ export interface IsTypeNode extends NodeBase {
   kind: "isType";
   /** The expression being tested. */
   operand: AstNode;
-  /** The pointer levels written before the base name, outermost first. */
+  /** The pointer levels written before the base name, outermost first. Empty for arrays. */
   pointers: TypePointerLevel[];
-  /** The base type name. */
+  /** The base type name; for an array test, the element type name. */
   name: BaseTypeName;
+  /** The array length when the test is written 'is [name; length]', undefined otherwise. */
+  array?: ArrayShape;
 }
 
 /** One parameter of a function declaration: a name with its demanded type. */
@@ -276,6 +314,8 @@ export type ExpressionNode =
   | VariableRefNode
   | RefNode
   | DerefNode
+  | IndexNode
+  | ArrayLiteralNode
   | IfNode
   | MatchNode
   | IsTypeNode
@@ -288,6 +328,7 @@ export type StatementNode =
   | AssignNode
   | CompoundAssignNode
   | DerefAssignNode
+  | IndexAssignNode
   | ExpressionNode
   | BlockNode
   | WhileNode;

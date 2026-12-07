@@ -13,7 +13,7 @@ import {
   typeName,
   type Type,
 } from "./types.ts";
-import { fail, failCoded, type Checked, type Value } from "./shared.ts";
+import { fail, failCoded, type Checked, type PlaceValue, type Value } from "./shared.ts";
 
 /** The core checker callbacks the literal machinery needs, injected to keep imports acyclic. */
 export interface LiteralCore {
@@ -21,6 +21,8 @@ export interface LiteralCore {
   checkNode: (context: CheckContext, node: StatementNode) => Checked;
   /** Checks that a node has the required type. */
   expectType: (context: CheckContext, node: AstNode, expected: Type, role: string) => Checked;
+  /** Resolves a variable or dereference expression to the storage it names. */
+  checkPlace: (context: CheckContext, node: AstNode) => Result<PlaceValue, Diagnostic>;
   /** Builds the nesting-limit diagnostic for a violated budget. */
   tooDeep: (span: SourceSpan, max: number) => Result<never, Diagnostic>;
 }
@@ -67,6 +69,10 @@ export function numericDemand(context: CheckContext, node: AstNode): Type | unde
     case "deref": {
       const found = peekPlaceType(context, node);
       return found !== undefined && isNarrowInteger(found) ? found : undefined;
+    }
+    case "index": {
+      const found = peekPlaceType(context, node.target);
+      return found?.kind === "array" && isNarrowInteger(found.element) ? found.element : undefined;
     }
     case "unary":
       return numericDemand(context, node.operand);

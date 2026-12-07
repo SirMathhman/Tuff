@@ -3,13 +3,18 @@ import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import { type BaseTypeName } from "../type-names.ts";
 import type {
+  ArrayLiteralNode,
+  ArrayShape,
   AssignNode,
   AstNode,
   BinaryNode,
+  BlockNode,
   CompoundAssignNode,
   DerefAssignNode,
   DerefNode,
   FunctionDeclNode,
+  IndexAssignNode,
+  IndexNode,
   IsTypeNode,
   ProgramNode,
   RefNode,
@@ -17,11 +22,12 @@ import type {
   StatementNode,
   TypePointerLevel,
   VariableDeclNode,
+  VariableRefNode,
   WhileNode,
 } from "../parser/ast.ts";
 import { createContext, emit, link, lookup, newBlock, newLocal } from "./context.ts";
-import type { CheckContext, VariableInfo } from "./context.ts";
-import type { CheckedProgram, Place } from "./ir.ts";
+import type { CheckContext } from "./context.ts";
+import type { CheckedProgram } from "./ir.ts";
 import {
   BOOL,
   hasInferred,
@@ -36,13 +42,21 @@ import {
 } from "./types.ts";
 import { checkMatch } from "./match.ts";
 import { checkIf } from "./branches.ts";
+import { checkAssign, checkCompoundAssign, checkDerefAssign } from "./assignments.ts";
 import { checkCall, collectFunctions, lowerFunction } from "./functions.ts";
 import { inferReturnTypes } from "./infer.ts";
+import {
+  checkArrayInitializer,
+  checkArrayLiteral,
+  checkIndexAssign,
+  checkIndexRead,
+} from "./arrays.ts";
 import {
   deferInference,
   fail,
   failCoded,
   type Checked,
+  type PlaceValue,
   type RefOrigin,
   type Value,
 } from "./shared.ts";
@@ -59,20 +73,8 @@ import {
   type LiteralCore,
 } from "./literals.ts";
 
-/** The core checker callbacks handed to the literal machinery. */
-const literalCore: LiteralCore = { checkNode, expectType, tooDeep };
-
-/** The outcome of checking a variable or dereference path. */
-interface PlaceValue {
-  /** The location named. */
-  place: Place;
-  /** The type stored there. */
-  type: Type;
-  /** Whether the location may be written through this path. */
-  writable: boolean;
-  /** Which frame a reference-typed path's target belongs to. */
-  origin?: RefOrigin;
-}
+/** The core checker callbacks handed to the literal and array machinery. */
+const literalCore: LiteralCore = { checkNode, expectType, checkPlace, tooDeep };
 
 /**
  * Checks that a node has the required type.
@@ -228,6 +230,14 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   if (!right.ok) return right;
   const a = left.value.type;
   const b = right.value.type;
+  if (a.kind === "array" || b.kind === "array") {
+    return fail(
+      `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,
+      "comparisons are defined on scalars and references; an array has no ordering or identity",
+      "compare individual elements instead, like 'xs[0] < ys[0]'",
+      span,
+    );
+  }
   const equality = operator === "==" || operator === "!=";
   const comparable = equality
     ? a.kind !== "unit" &&
@@ -254,13 +264,28 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
 /**
  * Tests whether a static type matches an 'is' type name exactly: each pointer
  * level must agree with one reference layer, mutability included, and the base
- * name must name the innermost scalar.
+ * name must name the innermost scalar. An array test additionally requires the
+ * element name and length to agree.
  * @param type - The operand's static type.
  * @param pointers - The pointer levels written before the base name.
  * @param name - The base type name.
+ * @param array - The declared array shape when the test writes '[name; length]'.
  * @returns True when the type matches the name exactly.
  */
-function matchesTypeName(type: Type, pointers: TypePointerLevel[], name: BaseTypeName): boolean {
+function matchesTypeName(
+  type: Type,
+  pointers: TypePointerLevel[],
+  name: BaseTypeName,
+  array?: ArrayShape,
+): boolean {
+  if (array !== undefined) {
+    return (
+      pointers.length === 0 &&
+      type.kind === "array" &&
+      type.element.kind === scalarForName(name) &&
+      type.length === array.length
+    );
+  }
   let current: Type = type;
   for (const level of pointers) {
     if (current.kind !== "ref" || current.mutable !== level.mutable) return false;
@@ -281,7 +306,10 @@ function matchesTypeName(type: Type, pointers: TypePointerLevel[], name: BaseTyp
 function checkIsType(context: CheckContext, node: IsTypeNode): Checked {
   const operand = checkOperand(context, node.operand);
   if (!operand.ok) return operand;
-  context.folded.set(node, matchesTypeName(operand.value.type, node.pointers, node.name));
+  context.folded.set(
+    node,
+    matchesTypeName(operand.value.type, node.pointers, node.name, node.array),
+  );
   const { temp } = operand.value;
   if (temp !== undefined) {
     emit(context, {
@@ -315,6 +343,15 @@ function checkRef(context: CheckContext, node: RefNode): Checked {
   const found = lookup(context, node.name, node.span);
   if (!found.ok) return found;
   const { local, type, mutable } = found.value;
+  if (type.kind === "array") {
+    return failCoded(
+      "type.arrayUnsupported",
+      `Cannot take a reference to array '${node.name}'`,
+      "references into arrays are not supported: an array is copied when it is read, so a reference would alias storage the language copies",
+      "use the array directly instead of '&name'",
+      node.span,
+    );
+  }
   if (node.mutable && !mutable) {
     return fail(
       `Cannot create mutable reference to immutable variable '${node.name}'`,
@@ -399,12 +436,15 @@ function checkSequence(context: CheckContext, node: Sequence): Checked {
 function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checked {
   const target =
     node.annotation !== undefined
-      ? typeForAnnotation(node.annotation.pointers, node.annotation.name)
+      ? typeForAnnotation(node.annotation.pointers, node.annotation.name, node.annotation.array)
       : undefined;
+  const role = `Initializer of '${node.name}'`;
   const init =
     target === undefined
       ? checkNode(context, node.init)
-      : checkAssigned(literalCore, context, node.init, target, `Initializer of '${node.name}'`);
+      : target.kind === "array" && node.init.kind === "arrayLiteral"
+        ? checkArrayInitializer(literalCore, context, node.init, target, role)
+        : checkAssigned(literalCore, context, node.init, target, role);
   if (!init.ok) return init;
   const { type, temp } = init.value;
   if (type.kind === "unit") {
@@ -432,128 +472,6 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
 }
 
 /**
- * Finds a directly assigned variable and checks that it is mutable.
- * @param context - The checking context.
- * @param name - The variable name.
- * @param span - The assignment.
- * @returns The variable or a diagnostic.
- */
-function mutableTarget(
-  context: CheckContext,
-  name: string,
-  span: SourceSpan,
-): Result<VariableInfo, Diagnostic> {
-  const found = lookup(context, name, span);
-  if (!found.ok || found.value.mutable) return found;
-  return fail(
-    `Cannot assign to immutable variable '${name}'`,
-    "it was declared without 'mut'",
-    `declare it as 'let mut ${name}'`,
-    span,
-  );
-}
-
-/**
- * Checks a direct assignment.
- * @param context - The checking context.
- * @param node - The assignment node.
- * @returns No value, or a diagnostic.
- */
-function checkAssign(context: CheckContext, node: AssignNode): Checked {
-  const target = mutableTarget(context, node.name, node.span);
-  if (!target.ok) return target;
-  const { local, type } = target.value;
-  const value = checkAssigned(
-    literalCore,
-    context,
-    node.value,
-    type,
-    `Value assigned to '${node.name}'`,
-  );
-  if (!value.ok) return value;
-  // A stored reference decides which frame the variable points into from now on.
-  if (type.kind === "ref") target.value.origin = value.value.origin ?? "local";
-  const dest = { local, derefs: 0 };
-  emit(context, { kind: "store", dest, src: value.value.temp, span: node.span });
-  return Ok({ type: UNIT });
-}
-
-/**
- * Finds a place reached through references and checks that it may be written.
- * @param context - The checking context.
- * @param node - The dereference.
- * @returns The place or a diagnostic.
- */
-function writableDeref(context: CheckContext, node: DerefNode): Result<PlaceValue, Diagnostic> {
-  const target = checkPlace(context, node);
-  if (!target.ok || target.value.writable) return target;
-  return fail(
-    "Cannot assign through an immutable reference",
-    "every reference on the path must be '&mut'",
-    "create the reference with '&mut'",
-    node.span,
-  );
-}
-
-/**
- * Checks a compound assignment to a variable or through a reference.
- * @param context - The checking context.
- * @param node - The compound assignment.
- * @returns No value, or a diagnostic.
- */
-function checkCompoundAssign(context: CheckContext, node: CompoundAssignNode): Checked {
-  const { target, span } = node;
-  if (target.kind === "variableRef") {
-    const variable = mutableTarget(context, target.name, span);
-    if (!variable.ok) return variable;
-  }
-  const found =
-    target.kind === "deref" ? writableDeref(context, target) : checkPlace(context, target);
-  if (!found.ok) return found;
-  const { place, type } = found.value;
-  if (!isNumeric(type)) {
-    return fail(
-      "Compound assignment requires numeric operands",
-      `the target has type ${typeName(type)}`,
-      "use it only on numbers",
-      target.span,
-    );
-  }
-  const value = checkAssigned(
-    literalCore,
-    context,
-    node.value,
-    type,
-    `Right side of '${node.operator}='`,
-  );
-  if (!value.ok) return value;
-  emit(context, { kind: "access", place, write: true, span });
-  return Ok({ type: UNIT });
-}
-
-/**
- * Checks a write through a reference.
- * @param context - The checking context.
- * @param node - The dereference assignment.
- * @returns No value, or a diagnostic.
- */
-function checkDerefAssign(context: CheckContext, node: DerefAssignNode): Checked {
-  const target = writableDeref(context, node.target);
-  if (!target.ok) return target;
-  const { place, type } = target.value;
-  const value = checkAssigned(
-    literalCore,
-    context,
-    node.value,
-    type,
-    "Value stored through a reference",
-  );
-  if (!value.ok) return value;
-  emit(context, { kind: "store", dest: place, src: value.value.temp, span: node.span });
-  return Ok({ type: UNIT });
-}
-
-/**
  * Builds the nesting-limit diagnostic.
  * @param span - Where the limit was exceeded.
  * @param max - The limit the violated budget enforces.
@@ -569,12 +487,34 @@ function tooDeep(span: SourceSpan, max: number): Result<never, Diagnostic> {
 }
 
 /**
- * Dispatches type checking for any statement or expression.
+ * The expression kinds dispatched by checkValueExpression: every statement kind
+ * that dispatch handles directly is excluded from this union.
+ */
+type ValueExpression = Exclude<
+  StatementNode,
+  | VariableDeclNode
+  | FunctionDeclNode
+  | AssignNode
+  | CompoundAssignNode
+  | DerefAssignNode
+  | IndexAssignNode
+  | ArrayLiteralNode
+  | IndexNode
+  | VariableRefNode
+  | RefNode
+  | DerefNode
+  | BlockNode
+  | WhileNode
+>;
+
+/**
+ * Checks the value expressions dispatch routes here: literals and arithmetic
+ * on one side, branches, tests, and calls on the other.
  * @param context - The checking context.
- * @param node - The node to check.
+ * @param node - The value expression to check.
  * @returns The value or a diagnostic.
  */
-function dispatch(context: CheckContext, node: StatementNode): Checked {
+function checkValueExpression(context: CheckContext, node: ValueExpression): Checked {
   switch (node.kind) {
     case "literal":
       return checkLiteral(node);
@@ -584,17 +524,30 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkNegation(literalCore, context, node);
     case "binary":
       return checkBinary(context, node);
-    case "variableRef":
-    case "deref":
-      return checkRead(context, node);
-    case "ref":
-      return checkRef(context, node);
     case "if":
       return checkIf(context, node, literalCore);
     case "match":
       return checkMatch(context, node, checkNode);
     case "isType":
       return checkIsType(context, node);
+    case "call":
+      return checkCall(context, node, literalCore);
+  }
+}
+
+/**
+ * Dispatches type checking for any statement or expression.
+ * @param context - The checking context.
+ * @param node - The node to check.
+ * @returns The value or a diagnostic.
+ */
+function dispatch(context: CheckContext, node: StatementNode): Checked {
+  switch (node.kind) {
+    case "variableRef":
+    case "deref":
+      return checkRead(context, node);
+    case "ref":
+      return checkRef(context, node);
     case "while":
       return checkWhile(context, node);
     case "block":
@@ -602,16 +555,22 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
     case "variableDecl":
       return checkDeclaration(context, node);
     case "assign":
-      return checkAssign(context, node);
+      return checkAssign(literalCore, context, node);
     case "compoundAssign":
-      return checkCompoundAssign(context, node);
+      return checkCompoundAssign(literalCore, context, node);
     case "derefAssign":
-      return checkDerefAssign(context, node);
-    case "call":
-      return checkCall(context, node, literalCore);
+      return checkDerefAssign(literalCore, context, node);
+    case "indexAssign":
+      return checkIndexAssign(literalCore, context, node);
+    case "arrayLiteral":
+      return checkArrayLiteral(literalCore, context, node);
+    case "index":
+      return checkIndexRead(literalCore, context, node);
     case "functionDecl":
       // Lowered into its own flow-graph region before checking begins.
       return Ok({ type: UNIT });
+    default:
+      return checkValueExpression(context, node);
   }
 }
 
@@ -660,6 +619,15 @@ export function typecheck(
       "Expected a numeric value, got a reference",
       "a program's result is its exit code",
       "dereference it with '*'",
+      program.body.at(-1)!.span,
+    );
+  }
+  if (result.value.type.kind === "array") {
+    return failCoded(
+      "type.arrayUnsupported",
+      "Expected a numeric value, got an array",
+      "a program's result is its exit code",
+      "end the program with a number, like an element read 'xs[0]'",
       program.body.at(-1)!.span,
     );
   }

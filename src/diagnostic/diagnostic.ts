@@ -24,7 +24,10 @@ export type DiagnosticDetail =
   | "type.undefinedFunction"
   | "type.arityMismatch"
   | "type.referenceEscape"
-  | "type.returnTypeUnknown";
+  | "type.returnTypeUnknown"
+  | "type.indexOutOfBounds"
+  | "type.arrayUnsupported"
+  | "type.arrayLengthMismatch";
 
 /** A diagnostic message produced during parsing, checking, or evaluation. */
 export interface Diagnostic {

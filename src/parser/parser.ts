@@ -29,6 +29,7 @@ import {
 import { parseMatch } from "./match.ts";
 import { parseCallArguments, parseFunction } from "./function.ts";
 import { parseExpressionOrAssignment } from "./assignment.ts";
+import { parseArrayLiteral, parseIndexTail } from "./arrays.ts";
 
 /** The comparison operators, which bind looser than arithmetic. */
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
@@ -217,6 +218,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
     operand: operand.value,
     pointers: typeName.value.pointers,
     name: typeName.value.name,
+    ...(typeName.value.array === undefined ? {} : { array: typeName.value.array }),
     span: spanFrom(state, first),
   });
 }
@@ -287,11 +289,24 @@ function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a primary expression: number | boolean | identifier | if-else | match | "(" expression ")" | "{" block "}"
+ * Parses a primary expression followed by any postfix index chains:
+ * number | boolean | identifier | array literal | if-else | match | "(" expression ")" | "{" block "}",
+ * then zero or more '[' index ']' suffixes binding tightest.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
 function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
+  const base = parsePrimaryCore(state);
+  if (!base.ok) return base;
+  return parseIndexTail(state, base.value);
+}
+
+/**
+ * Parses a primary expression without postfix indexes.
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parsePrimaryCore(state: ParserState): Result<AstNode, Diagnostic> {
   const token = peek(state);
   if (!token) {
     return Err(endOfInputError(state));
@@ -321,6 +336,7 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     if (!args.ok) return args;
     return Ok({ kind: "call", callee: token.name, args: args.value, span: spanFrom(state, first) });
   }
+  if (token.kind === "leftBracket") return parseArrayLiteral(state);
   if (token.kind === "if") {
     const result = parseIf(state);
     if (!result.ok) return result;
@@ -518,6 +534,7 @@ function isExpressionNode(node: StatementNode): boolean {
     case "assign":
     case "compoundAssign":
     case "derefAssign":
+    case "indexAssign":
       return false;
     default:
       return true;
