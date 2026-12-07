@@ -109,6 +109,8 @@ function evaluateInternal(
   switch (node.kind) {
     case "literal":
       return Ok(node.value);
+    case "booleanLiteral":
+      return Ok(node.value ? 1 : 0);
     case "variableRef": {
       const binding = lookupVariable(env, node.name);
       if (binding === undefined) {

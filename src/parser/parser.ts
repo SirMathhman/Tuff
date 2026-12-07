@@ -172,7 +172,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a primary expression: number | identifier | "(" expression ")" | "{" block "}"
+ * Parses a primary expression: number | boolean | identifier | "(" expression ")" | "{" block "}"
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
@@ -184,6 +184,10 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   if (token.kind === "number") {
     state.pos++;
     return Ok({ kind: "literal", value: token.value });
+  }
+  if (token.kind === "boolean") {
+    state.pos++;
+    return Ok({ kind: "booleanLiteral", value: token.value });
   }
   if (token.kind === "identifier") {
     state.pos++;

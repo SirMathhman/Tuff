@@ -6,6 +6,14 @@ export interface LiteralNode {
   value: number;
 }
 
+/** An AST node representing a boolean literal. */
+export interface BooleanLiteralNode {
+  /** The discriminant tag for this node type. */
+  kind: "booleanLiteral";
+  /** The boolean value. */
+  value: boolean;
+}
+
 /** An AST node representing a unary negation operation. */
 export interface UnaryNode {
   /** The discriminant tag for this node type. */
@@ -108,6 +116,7 @@ export type StatementNode = VariableDeclNode | AssignNode | DerefAssignNode | As
 /** A node in the abstract syntax tree produced by parsing. */
 export type AstNode =
   | LiteralNode
+  | BooleanLiteralNode
   | UnaryNode
   | BinaryNode
   | VariableRefNode

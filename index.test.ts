@@ -107,4 +107,14 @@ describe("executeTuff", () => {
     const result = executeTuff("let x = 1; let y = &mut x; *y = 5");
     expect(result.ok).toBe(false);
   });
+
+  test("evaluates boolean literals as numeric values", () => {
+    expect(executeTuff("true")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("false")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("supports boolean variables", () => {
+    expect(executeTuff("let x = true; x")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let x = false; x")).toEqual({ ok: true, value: 0 });
+  });
 });

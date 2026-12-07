@@ -90,6 +90,18 @@ export interface MutKeywordToken {
   end: number;
 }
 
+/** A token representing a boolean literal. */
+export interface BooleanToken {
+  /** The discriminant tag for this token type. */
+  kind: "boolean";
+  /** The boolean value. */
+  value: boolean;
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing an identifier. */
 export interface IdentifierToken {
   /** The discriminant tag for this token type. */
@@ -144,6 +156,7 @@ export type Token =
   | RightBraceToken
   | LetKeywordToken
   | MutKeywordToken
+  | BooleanToken
   | IdentifierToken
   | AssignToken
   | SemicolonToken
@@ -221,6 +234,8 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
         tokens.push({ kind: "let", mutable: isMutable, start: i, end: j });
       } else if (word === "mut") {
         tokens.push({ kind: "mut", start: i, end: j });
+      } else if (word === "true" || word === "false") {
+        tokens.push({ kind: "boolean", value: word === "true", start: i, end: j });
       } else {
         tokens.push({ kind: "identifier", name: word, start: i, end: j });
       }
