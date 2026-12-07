@@ -164,11 +164,17 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
     return Ok({ kind: "deref", operand: operand.value });
   }
 
-  // Check for reference operator: & identifier or &mut identifier
+  // Check for reference operator: & identifier or & mut identifier
   if (token?.kind === "ampersand") {
     if (!depthEnter(state.budget)) return Err(tooDeepError());
     state.pos++;
-    const mutable = token.mutable;
+    // Check if followed by 'mut' keyword
+    let mutable = false;
+    const maybeMut = peek(state);
+    if (maybeMut && maybeMut.kind === "mut") {
+      mutable = true;
+      state.pos++;
+    }
     const nameToken = peek(state);
     if (!nameToken || nameToken.kind !== "identifier") {
       depthExit(state.budget);
@@ -412,7 +418,13 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
 
   if (token.kind === "let") {
     state.pos++;
-    const mutable = token.mutable;
+    // Check if followed by 'mut' keyword
+    let mutable = false;
+    const maybeMut = peek(state);
+    if (maybeMut && maybeMut.kind === "mut") {
+      mutable = true;
+      state.pos++;
+    }
     const nameToken = peek(state);
     if (!nameToken || nameToken.kind !== "identifier") {
       return Err(errorAtCurrent(state, "Expected identifier after 'let'"));
