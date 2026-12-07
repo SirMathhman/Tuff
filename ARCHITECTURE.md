@@ -10,6 +10,7 @@ This document describes the ideal architecture for Tuff — a language interpret
 - **AST node**: The syntactic structure produced by the parser. Nodes are plain data; they never contain evaluation logic.
 - **Value**: The runtime representation of a Tuff value (currently integers; future types may include floats, strings, booleans, etc.).
 - **Diagnostic**: A structured error that answers four questions: what went wrong, where it happened (source span), why it is an error, and how to fix it.
+- **Grouping delimiter**: A matched pair of tokens — `(`…`)` or `{`…`}` — that wraps an expression and overrides precedence. Both pairs are semantically identical today; the language must decide whether braces ever diverge (e.g., blocks) before that distinction is load-bearing.
 
 ### Invariants
 
@@ -47,7 +48,7 @@ src/
 
 ### Module responsibilities
 
-- **Lexer**: Converts source text into a stream of tokens, recording each token's start/end position. Pure function, no side effects.
+- **Lexer**: Converts source text into a stream of tokens, recording each token's start/end position. Pure function, no side effects. Token recognition should be table-driven (a character → token-kind map) rather than a growing if/else chain, so adding delimiters or operators does not require editing control flow.
 - **Parser**: Builds an AST from tokens. Produces parse diagnostics for syntax errors. Recursive-descent levels (expression, term, unary, primary) stay inside this module.
 - **Evaluator**: Walks the AST and computes values. Produces runtime diagnostics for semantic errors (e.g., division by zero).
 - **Diagnostic**: Defines structured error types with location information and a formatter.
@@ -74,6 +75,10 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 4. **Diagnostics report raw character offsets, not spans**: Tokens carry `start`/`end` offsets and parser errors derive positions from them, but every diagnostic is still a bare `{ message: string }` with an offset embedded in prose. There is no structured span, no error code, and no line/column mapping. Spans must become first-class fields of `Diagnostic`.
 
+5. **Delimiter handling scales by duplication**: Each new grouping delimiter adds two token interfaces, two lexer branches, and a special case in `parsePrimary`. The parser already branches on `leftParen || leftBrace` and re-derives the expected closer via ternaries. A third delimiter (e.g., `[`…`]`) would triple this pattern. Delimiters should be modeled as a data-driven set with a single open/close pairing rule.
+
+6. **Token naming is inconsistent**: The operator token interface is named `OperatorNode` while every sibling is named `*Token`, and "node" collides with AST terminology (`AstNode`). This invites confusion between lexical tokens and syntactic nodes; the interface should be renamed before more token types are added.
+
 ## Security
 
 - **Input validation**: All user-provided source must be validated before execution. Never execute untrusted code without sandboxing.
@@ -96,6 +101,8 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 4. **Enforce the no-throw invariant**: The codebase invariant is "execution never throws exceptions," but `consumeOperator` in `parser.ts` still contains a defensive `throw`. Restructure so unreachable defensive throws are impossible by construction — e.g., have `isOperator`/`peekOperator` return the narrowed token directly, or pass the already-checked token into the consume step — rather than re-checking and throwing.
 
-5. **Implement full language features**: Add support for variables, functions, control flow, and other Tuff language constructs as defined in the language specification.
+5. **Model delimiters and lexing data-driven**: Replace the if/else character dispatch in the lexer with a character → token-kind lookup table, and replace the paren/brace special-casing in `parsePrimary` with a generic "open delimiter → matching close delimiter" rule. New delimiters should then cost one table entry, not edits in three places. Also rename `OperatorNode` to `OperatorToken` so token naming is uniform and does not collide with AST terminology.
 
-6. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
+6. **Implement full language features**: Add support for variables, functions, control flow, and other Tuff language constructs as defined in the language specification.
+
+7. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.

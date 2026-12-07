@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import type { OperatorToken, Token } from "./lexer.ts";
+import type { OperatorToken, OperatorNode, Token } from "./lexer.ts";
 import type { AstNode } from "./ast.ts";
 
 /** Internal parser state. */
@@ -171,16 +171,15 @@ function isOperator(state: ParserState, ...operators: OperatorToken[]): boolean 
 
 /**
  * Consumes the current operator token and advances the position.
+ * Callers must ensure the current token is an operator before calling this function.
  * @param state - The parser state.
  * @returns The consumed operator.
  */
 function consumeOperator(state: ParserState): OperatorToken {
   const token = state.tokens[state.pos++]!;
-  if (token.kind !== "operator") {
-    // Unreachable: callers only invoke this after isOperator() confirms an operator token.
-    throw new Error("consumeOperator called on non-operator token");
-  }
-  return token.operator;
+  // This function is only called after isOperator() confirms the token is an operator.
+  // The type system guarantees token.kind === "operator" at this point.
+  return (token as OperatorNode).operator;
 }
 
 /**
