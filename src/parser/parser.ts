@@ -1,130 +1,198 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { DepthBudget, MAX_DEPTH } from "../depth.ts";
+import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, Token } from "./lexer.ts";
 import type { AstNode } from "./ast.ts";
 
-/** Recursive-descent parser that converts a token stream into an AST. */
-export class Parser {
-  private pos = 0;
+/** Internal parser state. */
+interface ParserState {
+  /** The current token position. */
+  pos: number;
+  /** The tokens to parse. */
+  tokens: Token[];
+  /** The depth budget for tracking recursion. */
+  budget: DepthBudget;
+}
 
-  constructor(
-    private readonly tokens: Token[],
-    private readonly budget = new DepthBudget(),
-  ) {}
+/**
+ * Creates a new parser state.
+ * @param tokens - The tokens to parse.
+ * @param budget - Optional depth budget (creates one if not provided).
+ * @returns A fresh parser state.
+ */
+function createParserState(tokens: Token[], budget?: DepthBudget): ParserState {
+  return { pos: 0, tokens, budget: budget ?? createDepthBudget() };
+}
 
-  parse(): Result<AstNode, Diagnostic> {
-    const result = this.parseExpression();
-    if (!result.ok) return result;
-    if (this.pos < this.tokens.length) {
-      return Err(this.unexpectedTokenError());
-    }
-    return result;
+/**
+ * Parses a token stream into an AST.
+ * @param tokens - The tokens to parse.
+ * @param budget - Optional depth budget for tracking recursion.
+ * @returns The parsed AST or a diagnostic error.
+ */
+export function parse(tokens: Token[], budget?: DepthBudget): Result<AstNode, Diagnostic> {
+  const state = createParserState(tokens, budget);
+  const result = parseExpression(state);
+  if (!result.ok) return result;
+  if (state.pos < state.tokens.length) {
+    return Err(unexpectedTokenError(state));
   }
+  return result;
+}
 
-  // expression := term (("+" | "-") term)*
-  private parseExpression(): Result<AstNode, Diagnostic> {
-    if (!this.budget.enter()) return Err(this.tooDeepError());
-    let left = this.parseTerm();
-    if (!left.ok) {
-      this.budget.exit();
-      return left;
-    }
-    while (this.isOperator("+", "-")) {
-      const op = this.consumeOperator();
-      const right = this.parseTerm();
-      if (!right.ok) {
-        this.budget.exit();
-        return right;
-      }
-      left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
-    }
-    this.budget.exit();
+/**
+ * Parses an expression: term (("+" | "-") term)*
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  let left = parseTerm(state);
+  if (!left.ok) {
+    depthExit(state.budget);
     return left;
   }
+  while (isOperator(state, "+", "-")) {
+    const op = consumeOperator(state);
+    const right = parseTerm(state);
+    if (!right.ok) {
+      depthExit(state.budget);
+      return right;
+    }
+    left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
+  }
+  depthExit(state.budget);
+  return left;
+}
 
-  // term := unary (("*" | "/" | "%") unary)*
-  private parseTerm(): Result<AstNode, Diagnostic> {
-    if (!this.budget.enter()) return Err(this.tooDeepError());
-    let left = this.parseUnary();
-    if (!left.ok) {
-      this.budget.exit();
-      return left;
-    }
-    while (this.isOperator("*", "/", "%")) {
-      const op = this.consumeOperator();
-      const right = this.parseUnary();
-      if (!right.ok) {
-        this.budget.exit();
-        return right;
-      }
-      left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
-    }
-    this.budget.exit();
+/**
+ * Parses a term: unary (("*" | "/" | "%") unary)*
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  let left = parseUnary(state);
+  if (!left.ok) {
+    depthExit(state.budget);
     return left;
   }
-
-  // unary := "-" unary | primary
-  private parseUnary(): Result<AstNode, Diagnostic> {
-    if (this.peekOperator() !== "-") {
-      return this.parsePrimary();
+  while (isOperator(state, "*", "/", "%")) {
+    const op = consumeOperator(state);
+    const right = parseUnary(state);
+    if (!right.ok) {
+      depthExit(state.budget);
+      return right;
     }
-    if (!this.budget.enter()) return Err(this.tooDeepError());
-    this.pos++;
-    const operand = this.parseUnary();
-    this.budget.exit();
-    if (!operand.ok) return operand;
-    return Ok({ kind: "unary", operator: "-", operand: operand.value });
+    left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
   }
+  depthExit(state.budget);
+  return left;
+}
 
-  // primary := number
-  private parsePrimary(): Result<AstNode, Diagnostic> {
-    const token = this.peek();
-    if (!token) {
-      return Err({ message: `Unexpected end of input at position ${this.sourceEnd()}` });
-    }
-    if (token.kind === "number") {
-      this.pos++;
-      return Ok({ kind: "literal", value: token.value });
-    }
-    return Err(this.unexpectedTokenError());
+/**
+ * Parses a unary expression: "-" unary | primary
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
+  if (peekOperator(state) !== "-") {
+    return parsePrimary(state);
   }
+  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  state.pos++;
+  const operand = parseUnary(state);
+  depthExit(state.budget);
+  if (!operand.ok) return operand;
+  return Ok({ kind: "unary", operator: "-", operand: operand.value });
+}
 
-  private peek(): Token | undefined {
-    return this.tokens[this.pos];
+/**
+ * Parses a primary expression: number
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
+  const token = peek(state);
+  if (!token) {
+    return Err({ message: `Unexpected end of input at position ${sourceEnd(state)}` });
   }
+  if (token.kind === "number") {
+    state.pos++;
+    return Ok({ kind: "literal", value: token.value });
+  }
+  return Err(unexpectedTokenError(state));
+}
 
-  private peekOperator(): OperatorToken | undefined {
-    const token = this.peek();
-    return token?.kind === "operator" ? token.operator : undefined;
-  }
+/**
+ * Peeks at the current token without consuming it.
+ * @param state - The parser state.
+ * @returns The current token or undefined if at end.
+ */
+function peek(state: ParserState): Token | undefined {
+  return state.tokens[state.pos];
+}
 
-  private isOperator(...operators: OperatorToken[]): boolean {
-    const op = this.peekOperator();
-    return op !== undefined && operators.includes(op);
-  }
+/**
+ * Peeks at the current operator token if present.
+ * @param state - The parser state.
+ * @returns The operator token or undefined.
+ */
+function peekOperator(state: ParserState): OperatorToken | undefined {
+  const token = peek(state);
+  return token?.kind === "operator" ? token.operator : undefined;
+}
 
-  private consumeOperator(): OperatorToken {
-    const token = this.tokens[this.pos++]!;
-    if (token.kind !== "operator") {
-      // Unreachable: callers only invoke this after isOperator() confirms an operator token.
-      throw new Error("consumeOperator called on non-operator token");
-    }
-    return token.operator;
-  }
+/**
+ * Checks if the current token is one of the specified operators.
+ * @param state - The parser state.
+ * @param operators - The operators to check for.
+ * @returns True if the current token matches one of the operators.
+ */
+function isOperator(state: ParserState, ...operators: OperatorToken[]): boolean {
+  const op = peekOperator(state);
+  return op !== undefined && operators.includes(op);
+}
 
-  private unexpectedTokenError(): Diagnostic {
-    const token = this.peek();
-    const position = token ? token.start : this.sourceEnd();
-    return { message: `Unexpected token at position ${position}` };
+/**
+ * Consumes the current operator token and advances the position.
+ * @param state - The parser state.
+ * @returns The consumed operator.
+ */
+function consumeOperator(state: ParserState): OperatorToken {
+  const token = state.tokens[state.pos++]!;
+  if (token.kind !== "operator") {
+    // Unreachable: callers only invoke this after isOperator() confirms an operator token.
+    throw new Error("consumeOperator called on non-operator token");
   }
+  return token.operator;
+}
 
-  private tooDeepError(): Diagnostic {
-    return { message: `Expression nesting too deep (max ${MAX_DEPTH})` };
-  }
+/**
+ * Creates a diagnostic error for an unexpected token.
+ * @param state - The parser state.
+ * @returns A diagnostic error.
+ */
+function unexpectedTokenError(state: ParserState): Diagnostic {
+  const token = peek(state);
+  const position = token ? token.start : sourceEnd(state);
+  return { message: `Unexpected token at position ${position}` };
+}
 
-  private sourceEnd(): number {
-    const last = this.tokens[this.tokens.length - 1];
-    return last ? last.end : 0;
-  }
+/**
+ * Creates a diagnostic error for exceeding the depth limit.
+ * @returns A diagnostic error.
+ */
+function tooDeepError(): Diagnostic {
+  return { message: `Expression nesting too deep (max ${MAX_DEPTH})` };
+}
+
+/**
+ * Returns the end position of the last token in the stream.
+ * @param state - The parser state.
+ * @returns The end position of the last token, or 0 if empty.
+ */
+function sourceEnd(state: ParserState): number {
+  const last = state.tokens[state.tokens.length - 1];
+  return last ? last.end : 0;
 }

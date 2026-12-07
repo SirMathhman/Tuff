@@ -4,10 +4,32 @@ import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 /** The set of operator characters recognized by the lexer. */
 export type OperatorToken = "+" | "-" | "*" | "/" | "%";
 
+/** A token representing a numeric literal. */
+export interface NumberToken {
+  /** The discriminant tag for this token type. */
+  kind: "number";
+  /** The numeric value. */
+  value: number;
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing an operator. */
+export interface OperatorNode {
+  /** The discriminant tag for this token type. */
+  kind: "operator";
+  /** The operator character. */
+  operator: OperatorToken;
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token produced by the lexer: either a number or an operator. */
-export type Token =
-  | { kind: "number"; value: number; start: number; end: number }
-  | { kind: "operator"; operator: OperatorToken; start: number; end: number };
+export type Token = NumberToken | OperatorNode;
 
 /**
  * Tokenizes a source string into an array of tokens or returns a diagnostic error.

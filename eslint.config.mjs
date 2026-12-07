@@ -43,8 +43,20 @@ export default tseslint.config(
       "jsdoc/require-property": "error",
       // Require property descriptions in TypeScript interfaces.
       "jsdoc/require-property-description": "error",
-      // Ban inline type literals; use named interfaces or types instead.
-      "@typescript-eslint/no-type-literal": "error",
+      // Enforce using interfaces instead of type literals for object type definitions.
+      "@typescript-eslint/consistent-type-definitions": ["error", "interface"],
+      // Ban inline type literals (object types in unions, intersections, etc).
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "TSTypeLiteral",
+          message: "Type literals are not allowed. Use named interfaces or types instead.",
+        },
+        {
+          selector: "ClassDeclaration",
+          message: "Classes are not allowed. Use functions and closures instead.",
+        },
+      ],
     },
   },
 );

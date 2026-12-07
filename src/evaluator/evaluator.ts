@@ -1,6 +1,6 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { DepthBudget, MAX_DEPTH } from "../depth.ts";
+import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH } from "../depth.ts";
 import type { AstNode } from "../parser/ast.ts";
 
 /**
@@ -9,31 +9,31 @@ import type { AstNode } from "../parser/ast.ts";
  * @param budget - Optional depth budget for tracking recursion.
  * @returns The evaluation result containing either a numeric value or a diagnostic error.
  */
-export function evaluate(node: AstNode, budget = new DepthBudget()): Result<number, Diagnostic> {
+export function evaluate(node: AstNode, budget = createDepthBudget()): Result<number, Diagnostic> {
   switch (node.kind) {
     case "literal":
       return Ok(node.value);
     case "unary": {
-      if (!budget.enter()) {
+      if (!depthEnter(budget)) {
         return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
       }
       const operand = evaluate(node.operand, budget);
-      budget.exit();
+      depthExit(budget);
       if (!operand.ok) return operand;
       return Ok(-operand.value);
     }
     case "binary": {
-      if (!budget.enter()) {
+      if (!depthEnter(budget)) {
         return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
       }
       const left = evaluate(node.left, budget);
       if (!left.ok) {
-        budget.exit();
+        depthExit(budget);
         return left;
       }
       const right = evaluate(node.right, budget);
       if (!right.ok) {
-        budget.exit();
+        depthExit(budget);
         return right;
       }
       let result: Result<number, Diagnostic>;
@@ -60,7 +60,7 @@ export function evaluate(node: AstNode, budget = new DepthBudget()): Result<numb
               : Ok(Math.trunc(left.value) % Math.trunc(right.value));
           break;
       }
-      budget.exit();
+      depthExit(budget);
       return result;
     }
   }
