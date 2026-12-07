@@ -437,42 +437,22 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   }
 
   // Check for block statement: { statements }
-  // Use speculative parsing with lookahead: try parsing as block, then check what follows.
-  // If an operator follows, it was actually a grouping expression (handled by parseExpression).
+  // In statement position, '{' is unconditionally a block. Braced grouping expressions are
+  // only available in expression position (e.g., inside parentheses or as an operand).
   if (token.kind === "leftBrace") {
-    const savedPos = state.pos;
-
     if (!depthEnter(state.budget)) return Err(tooDeepError());
     state.pos++;
     const block = parseBlock(state);
     depthExit(state.budget);
+    if (!block.ok) return block;
 
-    if (block.ok) {
-      const closing = peek(state);
-      if (closing && closing.kind === "rightBrace") {
-        state.pos++; // consume '}'
-
-        // Check what comes after the block to decide if it's a statement or expression
-        const afterBlock = peek(state);
-
-        // If nothing follows, or semicolon/another statement starts, it's a block statement
-        // If an operator follows, backtrack and let it be parsed as an expression
-        const isBlockStatement =
-          !afterBlock ||
-          afterBlock.kind === "semicolon" ||
-          afterBlock.kind === "rightBrace" ||
-          afterBlock.kind === "identifier" ||
-          afterBlock.kind === "let" ||
-          afterBlock.kind === "if";
-
-        if (isBlockStatement) {
-          return block;
-        }
-      }
+    const closing = peek(state);
+    if (!closing || closing.kind !== "rightBrace") {
+      return Err(errorAtCurrent(state, "Expected closing brace"));
     }
+    state.pos++; // consume '}'
 
-    // Backtrack - this was not a block statement, fall through to expression parsing
-    state.pos = savedPos;
+    return block;
   }
 
   if (token.kind === "let") {

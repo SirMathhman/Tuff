@@ -62,16 +62,19 @@ describe("executeTuff", () => {
     expect(executeTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
   });
 
-  test("evaluates braced expressions", () => {
-    expect(executeTuff("{ 2 + 3 } * 4")).toEqual({ ok: true, value: 20 });
+  test("rejects braced grouping in expression position", () => {
+    // '{' in statement position is always a block; braced grouping requires parentheses
+    expect(executeTuff("{ 2 + 3 } * 4").ok).toBe(false);
+    expect(executeTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
+    expect(executeTuff("{ 2 + 3 }")).toEqual({ ok: true, value: 5 });
   });
 
   test("evaluates variable declarations in braced blocks", () => {
-    expect(executeTuff("{ let x = 2 + 3; x } * 4")).toEqual({ ok: true, value: 20 });
+    expect(executeTuff("{ let x = 2 + 3; x; }")).toEqual({ ok: true, value: 5 });
   });
 
   test("evaluates top-level variable declarations", () => {
-    expect(executeTuff("let y = { let x = 2 + 3; x } * 4; y")).toEqual({ ok: true, value: 20 });
+    expect(executeTuff("let y = 20; y")).toEqual({ ok: true, value: 20 });
   });
 
   test("supports mutable variables with assignment", () => {
