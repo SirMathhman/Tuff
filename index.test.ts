@@ -176,6 +176,7 @@ describe("executeTuff", () => {
   });
 
   test("supports comparison operators", () => {
+    // Comparisons evaluate to booleans; the public boundary renders them as 1/0.
     expect(executeTuff("1 == 1")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("1 == 2")).toEqual({ ok: true, value: 0 });
     expect(executeTuff("1 != 2")).toEqual({ ok: true, value: 1 });
@@ -188,6 +189,12 @@ describe("executeTuff", () => {
     expect(executeTuff("1 > 2")).toEqual({ ok: true, value: 0 });
     expect(executeTuff("1 >= 1")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("1 >= 2")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("comparisons produce booleans usable in boolean contexts", () => {
+    // A comparison result is a boolean, not a number: arithmetic on it is rejected.
+    expect(executeTuff("(1 < 2) + 1").ok).toBe(false);
+    expect(executeTuff("if (1 < 2) 10 else 20")).toEqual({ ok: true, value: 10 });
   });
 
   test("prevents comparing booleans with numbers", () => {
@@ -302,5 +309,32 @@ describe("executeTuff", () => {
       ok: true,
       value: 2,
     });
+  });
+
+  test("supports while loops", () => {
+    expect(executeTuff("let mut x = 0; while (x < 4) { x += 1; } x")).toEqual({
+      ok: true,
+      value: 4,
+    });
+    expect(executeTuff("let mut x = 0; while (false) { x += 1; } x")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("while loop body accepts bare statements", () => {
+    expect(executeTuff("let mut x = 0; while (x < 3) x += 1; x")).toEqual({ ok: true, value: 3 });
+  });
+
+  test("while condition must be a boolean", () => {
+    expect(executeTuff("let mut x = 0; while (x) { x += 1; }").ok).toBe(false);
+    expect(executeTuff("let mut x = 0; while (x < 2) { x += 1; } x")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("while is not an expression", () => {
+    expect(executeTuff("let x = while (true) 1;").ok).toBe(false);
   });
 });

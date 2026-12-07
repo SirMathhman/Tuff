@@ -130,6 +130,16 @@ export interface IfStatementNode {
   alternate?: StatementNode;
 }
 
+/** An AST node representing a while loop statement. Produces no value. */
+export interface WhileNode {
+  /** The discriminant tag for this node type. */
+  kind: "while";
+  /** The condition expression. Must evaluate to a boolean. */
+  condition: AstNode;
+  /** The body statement executed on each iteration. */
+  body: StatementNode;
+}
+
 /** An AST node representing a block of statements. */
 export interface BlockNode {
   /** The discriminant tag for this node type. */
@@ -165,7 +175,8 @@ export type StatementNode =
   | DerefAssignNode
   | ExpressionNode
   | BlockNode
-  | IfStatementNode;
+  | IfStatementNode
+  | WhileNode;
 
 /** A node in the abstract syntax tree produced by parsing. */
 export type AstNode = ExpressionNode | BlockNode;

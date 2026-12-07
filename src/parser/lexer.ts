@@ -135,6 +135,16 @@ export interface ElseKeywordToken {
   end: number;
 }
 
+/** A token representing the 'while' keyword. */
+export interface WhileKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "while";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing a boolean literal. */
 export interface BooleanToken {
   /** The discriminant tag for this token type. */
@@ -213,6 +223,7 @@ export type Token =
   | MutKeywordToken
   | IfKeywordToken
   | ElseKeywordToken
+  | WhileKeywordToken
   | BooleanToken
   | IdentifierToken
   | AssignToken
@@ -302,6 +313,8 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
         tokens.push({ kind: "if", start: i, end: j });
       } else if (word === "else") {
         tokens.push({ kind: "else", start: i, end: j });
+      } else if (word === "while") {
+        tokens.push({ kind: "while", start: i, end: j });
       } else if (word === "true" || word === "false") {
         tokens.push({ kind: "boolean", value: word === "true", start: i, end: j });
       } else {

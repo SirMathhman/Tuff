@@ -2,7 +2,7 @@ import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
-import type { AstNode, StatementNode, ProgramNode, IfStatementNode } from "./ast.ts";
+import type { AstNode, StatementNode, ProgramNode, IfStatementNode, WhileNode } from "./ast.ts";
 
 /** Internal parser state. */
 interface ParserState {
@@ -45,7 +45,8 @@ export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode,
     const noSemicolonNeeded =
       stmt.value.kind === "block" ||
       stmt.value.kind === "ifStatement" ||
-      stmt.value.kind === "ifElse";
+      stmt.value.kind === "ifElse" ||
+      stmt.value.kind === "while";
 
     const sep = peek(state);
     if (sep && sep.kind === "semicolon") {
@@ -339,6 +340,49 @@ function parseIfElse(state: ParserState): Result<AstNode | IfStatementNode, Diag
 }
 
 /**
+ * Parses a while loop statement: while (condition) body
+ * The condition must be parenthesized; the body is any statement or block.
+ * @param state - The parser state.
+ * @returns The parsed while node or a diagnostic error.
+ */
+function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError());
+
+  // Consume 'while' keyword
+  state.pos++;
+
+  // Expect '('
+  const openParen = peek(state);
+  if (!openParen || openParen.kind !== "leftParen") {
+    depthExit(state.budget);
+    return Err(errorAtCurrent(state, "Expected '(' after 'while'"));
+  }
+  state.pos++;
+
+  // Parse condition
+  const condition = parseExpression(state);
+  if (!condition.ok) {
+    depthExit(state.budget);
+    return condition;
+  }
+
+  // Expect ')'
+  const closeParen = peek(state);
+  if (!closeParen || closeParen.kind !== "rightParen") {
+    depthExit(state.budget);
+    return Err(errorAtCurrent(state, "Expected ')' after while condition"));
+  }
+  state.pos++;
+
+  // Parse body - can be any statement or block
+  const body = parseBranch(state);
+  depthExit(state.budget);
+  if (!body.ok) return body;
+
+  return Ok({ kind: "while", condition: condition.value, body: body.value });
+}
+
+/**
  * Checks whether a parsed branch node is valid in an if-else expression branch.
  * Blocks are allowed; declaration and assignment statements are not.
  * @param node - The parsed branch node.
@@ -434,6 +478,11 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
     const result = parseIfElse(state);
     if (!result.ok) return result;
     return Ok(result.value);
+  }
+
+  // Check for while loop statement: while (condition) body
+  if (token.kind === "while") {
+    return parseWhile(state);
   }
 
   // Check for block statement: { statements }

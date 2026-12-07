@@ -411,6 +411,52 @@ function evalIfStatement(
 }
 
 /**
+ * Evaluates a while loop statement. The condition must evaluate to a boolean.
+ * Loops produce no value, so the result is 0.
+ * @param node - The while node.
+ * @param budget - Depth budget for tracking recursion.
+ * @param env - Environment for variable bindings.
+ * @returns The evaluation result containing either an internal value or a diagnostic error.
+ */
+function evalWhile(
+  node: NodeOf<"while">,
+  budget: DepthBudget,
+  env: Environment,
+): Result<InternalValue, Diagnostic> {
+  if (!depthEnter(budget)) {
+    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
+  }
+  let iterations = 0;
+  while (true) {
+    const conditionResult = evaluateNode(node.condition, budget, env);
+    if (!conditionResult.ok) {
+      depthExit(budget);
+      return conditionResult;
+    }
+    if (!isBoolean(conditionResult.value)) {
+      depthExit(budget);
+      return Err({ message: "While condition must be a boolean" });
+    }
+    if (!conditionResult.value.value) break;
+
+    const bodyResult = evaluateNode(node.body, budget, env);
+    if (!bodyResult.ok) {
+      depthExit(budget);
+      return bodyResult;
+    }
+    iterations++;
+    // Guard against unbounded loops exhausting the shared depth budget counter.
+    if (iterations > MAX_DEPTH * MAX_DEPTH) {
+      depthExit(budget);
+      return Err({ message: "While loop exceeded maximum iteration count" });
+    }
+  }
+  depthExit(budget);
+  // Statements produce no value
+  return Ok(0);
+}
+
+/**
  * Evaluates a block statement.
  * @param node - The block node.
  * @param budget - Depth budget for tracking recursion.
@@ -487,14 +533,20 @@ function evalComparison(
   switch (operator) {
     case "==":
       if (leftIsBool && rightIsBool) {
-        return Ok((left as BooleanValue).value === (right as BooleanValue).value ? 1 : 0);
+        return Ok({
+          kind: "boolean",
+          value: (left as BooleanValue).value === (right as BooleanValue).value,
+        });
       }
-      return Ok(left === right ? 1 : 0);
+      return Ok({ kind: "boolean", value: left === right });
     case "!=":
       if (leftIsBool && rightIsBool) {
-        return Ok((left as BooleanValue).value !== (right as BooleanValue).value ? 1 : 0);
+        return Ok({
+          kind: "boolean",
+          value: (left as BooleanValue).value !== (right as BooleanValue).value,
+        });
       }
-      return Ok(left !== right ? 1 : 0);
+      return Ok({ kind: "boolean", value: left !== right });
     default: {
       if (!leftIsNum || !rightIsNum) {
         return Err({ message: "Ordering comparisons require numeric operands" });
@@ -503,13 +555,13 @@ function evalComparison(
       const r = right as number;
       switch (operator) {
         case "<":
-          return Ok(l < r ? 1 : 0);
+          return Ok({ kind: "boolean", value: l < r });
         case "<=":
-          return Ok(l <= r ? 1 : 0);
+          return Ok({ kind: "boolean", value: l <= r });
         case ">":
-          return Ok(l > r ? 1 : 0);
+          return Ok({ kind: "boolean", value: l > r });
         case ">=":
-          return Ok(l >= r ? 1 : 0);
+          return Ok({ kind: "boolean", value: l >= r });
         default:
           return Err({ message: `Unknown comparison operator: ${operator}` });
       }
@@ -611,6 +663,8 @@ function evaluateNode(
       return evalIfElse(node, budget, env);
     case "ifStatement":
       return evalIfStatement(node, budget, env);
+    case "while":
+      return evalWhile(node, budget, env);
     case "block":
       return evalBlock(node, budget, env);
     case "unary":
