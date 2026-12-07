@@ -123,9 +123,8 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
     depthExit(state.budget);
     return left;
   }
-  // Only treat "*" as multiplication if we're in an infix position (i.e., there's a left operand)
-  // and the next token is not at the start of an expression
-  while (isOperator(state, "/", "%") || (isOperator(state, "*") && !isStartOfExpression(state))) {
+  // Since parseUnary already handles prefix "*", any "*" seen here is infix multiplication.
+  while (isOperator(state, "*", "/", "%")) {
     const op = consumeOperator(state);
     const right = parseUnary(state);
     if (!right.ok) {
@@ -136,28 +135,6 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
   }
   depthExit(state.budget);
   return left;
-}
-
-/**
- * Checks if the current position is at the start of an expression (not infix).
- * This is used to distinguish between prefix dereference (*) and infix multiplication (*).
- * @param state - The parser state.
- * @returns True if we're at the start of an expression.
- */
-function isStartOfExpression(state: ParserState): boolean {
-  // If this is the first token, we're at the start
-  if (state.pos === 0) return true;
-
-  // Look backwards to see what came before
-  const prevToken = state.tokens[state.pos - 1];
-  if (!prevToken) return true;
-
-  // After certain tokens, we expect a new expression (start of expression)
-  // Before certain tokens, we expect an infix operator (not start of expression)
-  const startTokens = ["semicolon", "leftParen", "leftBrace", "assign"];
-  const infixTokens = ["operator", "identifier", "number", "rightParen", "rightBrace"];
-
-  return startTokens.includes(prevToken.kind) || !infixTokens.includes(prevToken.kind);
 }
 
 /**
