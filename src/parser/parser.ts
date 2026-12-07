@@ -23,27 +23,45 @@ export class Parser {
 
   // expression := term (("+" | "-") term)*
   private parseExpression(): Result<AstNode, Diagnostic> {
+    const depthError = this.enter();
+    if (depthError) return Err(depthError);
     let left = this.parseTerm();
-    if (!left.ok) return left;
+    if (!left.ok) {
+      this.depth--;
+      return left;
+    }
     while (this.isOperator("+", "-")) {
       const op = this.consumeOperator();
       const right = this.parseTerm();
-      if (!right.ok) return right;
+      if (!right.ok) {
+        this.depth--;
+        return right;
+      }
       left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
     }
+    this.depth--;
     return left;
   }
 
   // term := unary (("*" | "/" | "%") unary)*
   private parseTerm(): Result<AstNode, Diagnostic> {
+    const depthError = this.enter();
+    if (depthError) return Err(depthError);
     let left = this.parseUnary();
-    if (!left.ok) return left;
+    if (!left.ok) {
+      this.depth--;
+      return left;
+    }
     while (this.isOperator("*", "/", "%")) {
       const op = this.consumeOperator();
       const right = this.parseUnary();
-      if (!right.ok) return right;
+      if (!right.ok) {
+        this.depth--;
+        return right;
+      }
       left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
     }
+    this.depth--;
     return left;
   }
 
@@ -51,12 +69,7 @@ export class Parser {
   private parseUnary(): Result<AstNode, Diagnostic> {
     if (this.peekOperator() === "-") {
       this.pos++;
-      this.depth++;
-      if (this.depth > MAX_DEPTH) {
-        return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
-      }
       const operand = this.parseUnary();
-      this.depth--;
       if (!operand.ok) return operand;
       return Ok({ kind: "unary", operator: "-", operand: operand.value });
     }
@@ -93,8 +106,17 @@ export class Parser {
   private consumeOperator(): OperatorToken {
     const token = this.tokens[this.pos++]!;
     if (token.kind !== "operator") {
+      // Unreachable: callers only invoke this after isOperator() confirms an operator token.
       throw new Error("consumeOperator called on non-operator token");
     }
     return token.operator;
+  }
+
+  private enter(): Diagnostic | undefined {
+    this.depth++;
+    if (this.depth > MAX_DEPTH) {
+      return { message: `Expression nesting too deep (max ${MAX_DEPTH})` };
+    }
+    return undefined;
   }
 }

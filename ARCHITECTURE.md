@@ -57,9 +57,11 @@ src/
 
 Evaluation is direct tree-walking over the AST. This is acceptable at current scale. If performance ever matters, the AST is the stable seam: a compiler/bytecode backend can replace `evaluator/` without touching `parser/`.
 
-## Current State
+### Tooling
 
-The layered structure above is in place: `src/result.ts`, `src/diagnostic/`, `src/parser/` (lexer, AST, recursive-descent parser), and `src/evaluator/`. `executeTuff` parses arithmetic expressions (`+ - * / %`, standard precedence, unary minus) into an AST and evaluates it; failures are returned as diagnostics, never thrown. Results are integers (division and modulo truncate toward zero). The parser enforces a recursion-depth limit so deeply nested input produces a diagnostic instead of a stack overflow. Tests live in `index.test.ts` and run via `bun test`; `package.json` has `test` and `typecheck` scripts.
+- **Tests**: `bun test`; unit tests live alongside the public API (`index.test.ts`) and should grow per-module as the codebase splits.
+- **Typecheck**: `tsc --noEmit` must pass with no errors.
+- **Lint**: ESLint (`eslint.config.mjs`) with `@eslint/js` recommended and `typescript-eslint` recommended rules; `npm run lint` must pass with zero warnings. Lint configuration should additionally enforce size limits (see Future Work) so structural regressions are caught automatically.
 
 ## Potential Problems
 
@@ -67,7 +69,7 @@ The layered structure above is in place: `src/result.ts`, `src/diagnostic/`, `sr
 
 2. **Integer-only limitation**: The implementation handles integer arithmetic only. Supporting floats, strings, and other types will require extending both the parser and evaluator, plus a decision on numeric overflow behavior (JS numbers silently lose precision beyond 2^53; BigInt may be preferable).
 
-3. **No lint enforcement**: There is a `typecheck` script but no linter configured. Adding one would catch style and complexity regressions automatically.
+3. **Recursion depth limits are partial**: The parser caps unary nesting at `MAX_DEPTH`, but binary-expression nesting (`1+(1+(1+...))`) and evaluator recursion are unbounded. Deeply nested input can still overflow the stack. A single shared depth budget across parse and evaluate is needed.
 
 ## Security
 
@@ -83,10 +85,12 @@ The layered structure above is in place: `src/result.ts`, `src/diagnostic/`, `sr
 
 ## Future Work
 
-1. **Structured diagnostics**: Give `Diagnostic` a source span (start/end offsets or line/column), an error code, and a human-readable message. Update all emission sites.
+1. **Structured diagnostics**: Give `Diagnostic` a source span (start/end offsets or line/column), an error code, and a human-readable message. Update all emission sites. Tokens must carry positions so the parser and lexer can attach spans.
 
-2. **Add lint configuration**: Configure a linter with function-length and file-size rules and wire it into CI alongside `typecheck`.
+2. **Enforce size limits via lint**: Extend the ESLint configuration with function-length and file-size rules (e.g., `complexity`, `max-lines`, `max-lines-per-function`) so structural regressions are caught automatically rather than by review.
 
-3. **Implement full language features**: Add support for variables, functions, control flow, and other Tuff language constructs as defined in the language specification.
+3. **Unify recursion-depth protection**: Apply a single depth budget across parsing and evaluation so that deeply nested expressions produce a diagnostic instead of a stack overflow, regardless of whether nesting comes from unary operators or binary chains.
 
-4. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
+4. **Implement full language features**: Add support for variables, functions, control flow, and other Tuff language constructs as defined in the language specification.
+
+5. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.

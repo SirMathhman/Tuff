@@ -42,4 +42,11 @@ describe("executeTuff", () => {
     expect(executeTuff("1 +").ok).toBe(false);
     expect(executeTuff("").ok).toBe(false);
   });
+
+  test("returns a diagnostic instead of crashing on deeply nested input", () => {
+    const deep = "-".repeat(500) + "1";
+    expect(executeTuff(deep).ok).toBe(false);
+    const nested = "1+".repeat(500) + "1";
+    expect(executeTuff(nested).ok).toBe(false);
+  });
 });
