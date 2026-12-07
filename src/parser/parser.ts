@@ -1,6 +1,6 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
+import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
 import type { AstNode, StatementNode, ProgramNode } from "./ast.ts";
 
@@ -17,20 +17,20 @@ interface ParserState {
 /**
  * Creates a new parser state.
  * @param tokens - The tokens to parse.
- * @param budget - Optional depth budget (creates one if not provided).
+ * @param budget - Depth budget for tracking recursion.
  * @returns A fresh parser state.
  */
-function createParserState(tokens: Token[], budget?: DepthBudget): ParserState {
-  return { pos: 0, tokens, budget: budget ?? createDepthBudget() };
+function createParserState(tokens: Token[], budget: DepthBudget): ParserState {
+  return { pos: 0, tokens, budget };
 }
 
 /**
  * Parses a token stream into a program AST.
  * @param tokens - The tokens to parse.
- * @param budget - Optional depth budget for tracking recursion.
+ * @param budget - Depth budget for tracking recursion.
  * @returns The parsed program or a diagnostic error.
  */
-export function parse(tokens: Token[], budget?: DepthBudget): Result<ProgramNode, Diagnostic> {
+export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode, Diagnostic> {
   const state = createParserState(tokens, budget);
   const body: StatementNode[] = [];
 
@@ -372,7 +372,8 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   }
 
   // Check for block statement: { statements }
-  // Use backtracking: try parsing as block, then check what follows
+  // Use speculative parsing with lookahead: try parsing as block, then check what follows.
+  // If an operator follows, it was actually a grouping expression (handled by parseExpression).
   if (token.kind === "leftBrace") {
     const savedPos = state.pos;
 
@@ -386,7 +387,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
       if (closing && closing.kind === "rightBrace") {
         state.pos++; // consume '}'
 
-        // Check what comes after the block
+        // Check what comes after the block to decide if it's a statement or expression
         const afterBlock = peek(state);
 
         // If nothing follows, or semicolon/another statement starts, it's a block statement
@@ -405,7 +406,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
       }
     }
 
-    // Backtrack - this was not a block statement
+    // Backtrack - this was not a block statement, fall through to expression parsing
     state.pos = savedPos;
   }
 
