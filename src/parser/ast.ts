@@ -58,6 +58,22 @@ export interface VariableRefNode {
   name: string;
 }
 
+/** An AST node representing taking a reference to a variable. */
+export interface RefNode {
+  /** The discriminant tag for this node type. */
+  kind: "ref";
+  /** The variable name being referenced. */
+  name: string;
+}
+
+/** An AST node representing dereferencing a reference. */
+export interface DerefNode {
+  /** The discriminant tag for this node type. */
+  kind: "deref";
+  /** The expression that evaluates to a reference. */
+  operand: AstNode;
+}
+
 /** An AST node representing a block of statements. */
 export interface BlockNode {
   /** The discriminant tag for this node type. */
@@ -78,4 +94,11 @@ export interface ProgramNode {
 export type StatementNode = VariableDeclNode | AssignNode | AstNode;
 
 /** A node in the abstract syntax tree produced by parsing. */
-export type AstNode = LiteralNode | UnaryNode | BinaryNode | VariableRefNode | BlockNode;
+export type AstNode =
+  | LiteralNode
+  | UnaryNode
+  | BinaryNode
+  | VariableRefNode
+  | RefNode
+  | DerefNode
+  | BlockNode;

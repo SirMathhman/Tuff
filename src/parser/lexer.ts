@@ -122,6 +122,16 @@ export interface SemicolonToken {
   end: number;
 }
 
+/** A token representing the '&' reference operator. */
+export interface AmpersandToken {
+  /** The discriminant tag for this token type. */
+  kind: "ampersand";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token produced by the lexer. */
 export type Token =
   | NumberToken
@@ -134,7 +144,8 @@ export type Token =
   | MutKeywordToken
   | IdentifierToken
   | AssignToken
-  | SemicolonToken;
+  | SemicolonToken
+  | AmpersandToken;
 
 /**
  * Tokenizes a source string into an array of tokens or returns a diagnostic error.
@@ -171,6 +182,8 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       tokens.push({ kind: "assign", start: i, end: i + 1 });
     } else if (ch === ";") {
       tokens.push({ kind: "semicolon", start: i, end: i + 1 });
+    } else if (ch === "&") {
+      tokens.push({ kind: "ampersand", start: i, end: i + 1 });
     } else if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
       let j = i;
       while (

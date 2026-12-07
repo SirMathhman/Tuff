@@ -77,6 +77,8 @@ function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
 
 /**
  * Parses a term: unary (("*" | "/" | "%") unary)*
+ * Note: "*" can also be a dereference operator in prefix position, but here we only
+ * handle it as multiplication in infix position. Prefix dereference is handled in parseUnary.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
@@ -87,7 +89,9 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
     depthExit(state.budget);
     return left;
   }
-  while (isOperator(state, "*", "/", "%")) {
+  // Only treat "*" as multiplication if we're in an infix position (i.e., there's a left operand)
+  // and the next token is not at the start of an expression
+  while (isOperator(state, "/", "%") || (isOperator(state, "*") && !isStartOfExpression(state))) {
     const op = consumeOperator(state);
     const right = parseUnary(state);
     if (!right.ok) {
@@ -101,20 +105,69 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a unary expression: "-" unary | primary
+ * Checks if the current position is at the start of an expression (not infix).
+ * This is used to distinguish between prefix dereference (*) and infix multiplication (*).
+ * @param state - The parser state.
+ * @returns True if we're at the start of an expression.
+ */
+function isStartOfExpression(state: ParserState): boolean {
+  // If this is the first token, we're at the start
+  if (state.pos === 0) return true;
+  
+  // Look backwards to see what came before
+  const prevToken = state.tokens[state.pos - 1];
+  if (!prevToken) return true;
+  
+  // After certain tokens, we expect a new expression (start of expression)
+  // Before certain tokens, we expect an infix operator (not start of expression)
+  const startTokens = ["semicolon", "leftParen", "leftBrace", "assign"];
+  const infixTokens = ["operator", "identifier", "number", "rightParen", "rightBrace"];
+  
+  return startTokens.includes(prevToken.kind) || !infixTokens.includes(prevToken.kind);
+}
+
+/**
+ * Parses a unary expression: "-" unary | "&" primary | "*" unary | primary
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
-  if (peekOperator(state) !== "-") {
-    return parsePrimary(state);
+  if (peekOperator(state) === "-") {
+    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    state.pos++;
+    const operand = parseUnary(state);
+    depthExit(state.budget);
+    if (!operand.ok) return operand;
+    return Ok({ kind: "unary", operator: "-", operand: operand.value });
   }
-  if (!depthEnter(state.budget)) return Err(tooDeepError());
-  state.pos++;
-  const operand = parseUnary(state);
-  depthExit(state.budget);
-  if (!operand.ok) return operand;
-  return Ok({ kind: "unary", operator: "-", operand: operand.value });
+
+  const token = peek(state);
+
+  // Check for dereference operator: * unary
+  if (token?.kind === "operator" && token.operator === "*") {
+    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    state.pos++;
+    const operand = parseUnary(state);
+    depthExit(state.budget);
+    if (!operand.ok) return operand;
+    return Ok({ kind: "deref", operand: operand.value });
+  }
+
+  // Check for reference operator: & identifier
+  if (token?.kind === "ampersand") {
+    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    state.pos++;
+    const nameToken = peek(state);
+    if (!nameToken || nameToken.kind !== "identifier") {
+      depthExit(state.budget);
+      return Err({ message: `Expected identifier after '&' at position ${sourceEnd(state)}` });
+    }
+    state.pos++;
+    depthExit(state.budget);
+    return Ok({ kind: "ref", name: nameToken.name });
+  }
+
+  return parsePrimary(state);
 }
 
 /**
