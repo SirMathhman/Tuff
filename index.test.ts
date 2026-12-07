@@ -504,6 +504,44 @@ describe("executeTuff suffixed integer literals", () => {
   });
 });
 
+describe("executeTuff annotated declarations", () => {
+  test("evaluates an annotated declaration of its initializer", () => {
+    expect(executeTuff("let x : U8 = 100U8; x")).toEqual({ ok: true, value: 100 });
+  });
+
+  test("unsuffixed literals and arithmetic adopt the annotated width", () => {
+    expect(executeTuff("let x : U8 = 1; x is U8")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let y : I16 = 2 + 3; y * 2")).toEqual({ ok: true, value: 10 });
+  });
+
+  test("rejects an explicitly different width than the annotation", () => {
+    expect(executeTuff("let x : U8 = 100I8").ok).toBe(false);
+    expect(executeTuff("let x : Int = 100U8").ok).toBe(false);
+  });
+
+  test("accepts scalar and pointer annotations with matching types", () => {
+    expect(executeTuff("let b : Bool = true; b")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let x = 7; let p : *Int = &x; *p")).toEqual({ ok: true, value: 7 });
+    expect(executeTuff("let mut x = 1; let p : *mut Int = &mut x; *p")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("rejects a pointer annotation whose mutability disagrees", () => {
+    expect(executeTuff("let mut x = 1; let p : *Int = &mut x").ok).toBe(false);
+  });
+
+  test("rejects an unknown type name after ':'", () => {
+    const result = executeTuff("let x : Foo = 1");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("syntax");
+      expect(result.error.message).toContain("Fix:");
+    }
+  });
+});
+
 describe("executeTuff else-if and compound dereference", () => {
   test("allows 'else if' without a final 'else'", () => {
     const source = "let mut x = 0; if (false) { x = 1; } else if (true) { x = 2; } x";

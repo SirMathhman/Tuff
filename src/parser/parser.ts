@@ -2,7 +2,15 @@ import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, Token } from "./lexer.ts";
-import type { AstNode, BlockNode, IfNode, ProgramNode, StatementNode, WhileNode } from "./ast.ts";
+import type {
+  AstNode,
+  BlockNode,
+  DeclarationAnnotation,
+  IfNode,
+  ProgramNode,
+  StatementNode,
+  WhileNode,
+} from "./ast.ts";
 import { parseTypeName } from "./typename.ts";
 import {
   consumeOperator,
@@ -567,7 +575,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
 }
 
 /**
- * Parses a variable declaration: let [mut] identifier = expression
+ * Parses a variable declaration: let [mut] identifier [: typeName] = expression
  * @param state - The parser state.
  * @returns The parsed declaration node or a diagnostic error.
  */
@@ -594,6 +602,15 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
   }
   state.pos++;
 
+  // An optional ': typeName' annotation follows the name.
+  let annotation: DeclarationAnnotation | undefined;
+  if (peek(state)?.kind === "colon") {
+    state.pos++;
+    const parsed = parseTypeName(state);
+    if (!parsed.ok) return parsed;
+    annotation = parsed.value;
+  }
+
   const assignToken = peek(state);
   if (!assignToken || assignToken.kind !== "assign") {
     return Err(
@@ -611,7 +628,14 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
   if (!init.ok) return init;
 
   const span = spanFrom(state, first);
-  return Ok({ kind: "variableDecl", name: nameToken.name, mutable, init: init.value, span });
+  return Ok({
+    kind: "variableDecl",
+    name: nameToken.name,
+    mutable,
+    ...(annotation === undefined ? {} : { annotation }),
+    init: init.value,
+    span,
+  });
 }
 
 /**

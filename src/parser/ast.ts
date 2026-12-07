@@ -53,6 +53,14 @@ export interface BinaryNode extends NodeBase {
   right: AstNode;
 }
 
+/** An explicit declaration annotation written after ':': pointer levels then a base name. */
+export interface DeclarationAnnotation {
+  /** The pointer levels written before the base name, outermost first. */
+  pointers: TypePointerLevel[];
+  /** The base type name. */
+  name: BaseTypeName;
+}
+
 /** An AST node representing a variable declaration. */
 export interface VariableDeclNode extends NodeBase {
   /** The discriminant tag for this node type. */
@@ -61,6 +69,8 @@ export interface VariableDeclNode extends NodeBase {
   name: string;
   /** Whether the variable is mutable. */
   mutable: boolean;
+  /** The explicit type annotation after ':', if written. */
+  annotation?: DeclarationAnnotation;
   /** The initializer expression. */
   init: AstNode;
 }

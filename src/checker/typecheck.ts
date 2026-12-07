@@ -29,6 +29,7 @@ import {
   sameType,
   scalarForName,
   typeName,
+  typeForAnnotation,
   UNIT,
   type Type,
 } from "./types.ts";
@@ -419,13 +420,22 @@ function checkSequence(context: CheckContext, node: Sequence): Checked {
 }
 
 /**
- * Checks a variable declaration. Redeclaring a name shadows it.
+ * Checks a variable declaration. Redeclaring a name shadows it. An annotation
+ * after ':' is the demanded type: unsuffixed literals and arithmetic adopt its
+ * width, and every other initializer must have exactly that type.
  * @param context - The checking context.
  * @param node - The declaration node.
  * @returns No value, or a diagnostic.
  */
 function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checked {
-  const init = checkNode(context, node.init);
+  const target =
+    node.annotation !== undefined
+      ? typeForAnnotation(node.annotation.pointers, node.annotation.name)
+      : undefined;
+  const init =
+    target === undefined
+      ? checkNode(context, node.init)
+      : checkAssigned(literalCore, context, node.init, target, `Initializer of '${node.name}'`);
   if (!init.ok) return init;
   const { type, temp } = init.value;
   if (type.kind === "unit") {

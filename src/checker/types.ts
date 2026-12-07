@@ -4,6 +4,7 @@ import {
   type BaseTypeName,
   type IntegerTypeName,
 } from "../type-names.ts";
+import type { TypePointerLevel } from "../parser/ast.ts";
 
 /** A narrow integer scalar kind, derived from the shared width names. */
 export type NarrowKind = Lowercase<IntegerTypeName>;
@@ -62,6 +63,21 @@ const NUMERIC_KINDS: readonly ScalarKind[] = [
  */
 export function scalarForName(name: BaseTypeName): ScalarKind {
   return SCALAR_FOR_NAME[name] as ScalarKind;
+}
+
+/**
+ * Builds the static type an annotation names: the base name's scalar wrapped
+ * in one reference layer per pointer level, outermost first as written.
+ * @param pointers - The pointer levels written before the base name.
+ * @param name - The base type name.
+ * @returns The type the annotation declares.
+ */
+export function typeForAnnotation(pointers: readonly TypePointerLevel[], name: BaseTypeName): Type {
+  let type: Type = { kind: scalarForName(name) };
+  for (let i = pointers.length - 1; i >= 0; i--) {
+    type = { kind: "ref", mutable: pointers[i]!.mutable, inner: type };
+  }
+  return type;
 }
 
 /**

@@ -13,8 +13,8 @@ export interface ParsedTypeName {
 }
 
 /**
- * Parses the type name after 'is': a chain of '*' / '*mut' pointer levels, then
- * a base name from the shared table.
+ * Parses a type name written after 'is' or a declaration's ':': a chain of
+ * '*' / '*mut' pointer levels, then a base name from the shared table.
  * @param state - The parser state.
  * @returns The pointer levels and base name, or a diagnostic error.
  */
@@ -34,9 +34,9 @@ export function parseTypeName(state: ParserState): Result<ParsedTypeName, Diagno
     return Err(
       errorAtCurrent(
         state,
-        "Expected a type name after 'is'",
+        "Expected a type name after 'is' or ':'",
         "only 'Bool', 'Int', suffixed integer widths like 'U8', and '*' / '*mut' pointer types are known",
-        "write 'is Bool', 'is Int', 'is U8', 'is *Int', or 'is *mut Int'",
+        "write 'Bool', 'Int', 'U8', '*Int', or '*mut Int'",
       ),
     );
   }
