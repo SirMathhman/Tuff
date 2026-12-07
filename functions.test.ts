@@ -95,4 +95,23 @@ bump(&mut x)`;
   test("declares functions inside blocks", () => {
     expect(executeTuff("{ fn inner() : Int => 5; inner() }")).toEqual({ ok: true, value: 5 });
   });
+
+  test("checks call chains deeper than expression nesting", () => {
+    let chain = "";
+    for (let i = 300; i >= 1; i--)
+      chain += `fn f${i}(x : Int) : Int => ${i === 1 ? "x" : `f${i - 1}(x)`}; `;
+    const result = executeTuff(`${chain} f300(1)`);
+    expect(result.ok).toBe(true);
+  });
+
+  test("rejects laundering a body-local reference through a parameter", () => {
+    const source = "fn b(q : *Int) : *Int => q; fn a(s : Int) : *Int => b(&s); let z = a(1); *z";
+    expect(executeTuff(source).ok).toBe(false);
+  });
+
+  test("rejects laundering when the dangling read happens in an intermediate frame", () => {
+    const source =
+      "fn b(q : *Int) : *Int => q; fn a(s : Int) : *Int => b(&s); fn c() : Int => { let r = a(1); *r }; c()";
+    expect(executeTuff(source).ok).toBe(false);
+  });
 });

@@ -141,11 +141,16 @@ export function lowerFunction(
 
   const outerCurrent = context.current;
   const outerScope = context.scope;
+  const outerBudget = context.budget;
   const restore = (): void => {
     context.current = outerCurrent;
     context.scope = outerScope;
     context.fnDepth--;
+    context.budget = outerBudget;
   };
+  // A lowering chain descends through one body per linked function, so it
+  // runs against the dedicated chain budget rather than expression nesting.
+  context.budget = context.callBudget;
   context.current = entry;
   // The body sees its parameters and the flat function namespace only: a
   // recursive call re-enters this same region, so there is no single outer

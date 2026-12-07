@@ -34,6 +34,14 @@ This document describes the architecture Tuff, a statically checked language int
 - `match` is a value construct: `match (scrutinee) { case pattern => value; ... }`. The first arm whose pattern matches produces the value, every arm ends with `;`, and all arms share one type.
 - Patterns are literals and `_` today. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
 
+### Functions
+
+- A declaration reads `fn name(p : T, ...) : R => expr`: one expression-bodied function in the single flat namespace every stage shares. Declarations may appear in any order and inside blocks, may recurse, and duplicate names are static errors.
+- A body sees only its parameters and other functions. It captures no surrounding locals, because a recursive call re-enters one lowered region that has no single outer scope.
+- Each argument adopts its parameter's demanded width like a `let` initializer, and arity must match exactly.
+- Only caller-derived references may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference arguments share the caller's storage, so writes through them reach the caller.
+- Calls execute as frames nested inside the caller. A host call-depth cap (default 512) turns runaway recursion into a runtime diagnostic, never a stack overflow.
+
 ### Borrowing
 
 - `&r` refers to `r` itself, even when `r` holds a reference.
@@ -71,7 +79,7 @@ Shared leaves are `result`, `diagnostic`, and `budget`. They import nothing from
 - **Syntax** decides grammar only. It does not judge whether a branch has a value; that is a type question. It may reject words that cannot begin a construct (an unknown type name after `is`), but it must not encode type knowledge: the set of legal type names comes from the shared type-name table, not from a list written into the grammar.
 - **Resolve** owns scoping and shadowing, so no later stage looks up a name by string.
 - **Types** owns type rules and mutability. Types are interned, so equality is constant time.
-- **Lowering** owns evaluation order and the meaning of places. It is the single definition shared by borrow checking and execution.
+- **Lowering** owns evaluation order and the meaning of places. It is the single definition shared by borrow checking and execution. Each function body lowers once into its own entry/exit region that call sites stitch into the same graph, so borrow rules apply across calls without a second analysis.
 - **Borrow** works only on the flow graph: liveness, then loan and move dataflow. It knows no syntax.
 - **Runtime** executes the flow graph with indexed local slots. It trusts the checker and contains no type casts that the IR could express.
 
@@ -85,18 +93,18 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ### Tooling and tests
 
-`bun run check` gates lint (zero warnings), format, types and tests. Lint enforces file, function, complexity and directory limits. Each module has tests beside it; the root keeps only end-to-end tests. A random-program test runs accepted programs on an interpreter that tracks reference validity, to look for checker holes.
+`bun run check` gates lint (zero warnings), format, types and tests. Lint enforces file, function and complexity limits. No linter expresses a directory limit, so folder sizes are reviewed by hand: every folder holds at most ten direct files, grouped by responsibility once exceeded. Each module has tests beside it; the root keeps only end-to-end tests.
 
 ## Potential Problems
 
 - **Superlinear checking**: Many live `&mut` borrows, or references live across many blocks, still cost quadratic time or memory even with capped nesting. Bit sets would reduce this.
-- **Two definitions of meaning**: If the runtime walks the AST while the checker analyzes lowered code, a difference in evaluation order becomes a soundness hole.
-- **Stack depth**: Recursive walks over syntax or types need one shared nesting budget.
-- **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected. Any relaxation needs tests for both branches and loops.
-- **Language growth**: Functions need lifetime rules for returned references. Decide them before adding calls.
-- **Value-construct uniformity**: Every construct usable as a value must lower identically wherever it appears. A construct skipping the shared result-temporary path lets borrows escape a branch undetected, so every value construct needs a borrow test mirroring `if`.
-- **Pattern semantics in two places**: Pattern typing lives in the checker and matching in the runtime. A pattern kind added to one without the other becomes a soundness hole; define the pattern set once and consume it in both stages.
-- **Narrow-width arithmetic**: Run-time arithmetic checks only safe-integer overflow, so a `U8` place can hold values past 255. Carry widths into the flow graph and range-check numeric instructions.
+- **Two definitions of meaning**: If the runtime walks the AST while the checker analyzes lowered code, evaluation-order differences become a soundness hole.
+- **Stack depth**: Recursive walks still need bounded budgets. Expression nesting and function-chain lowering now have separate limits, but future recursive passes must choose the right one.
+- **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected. Relaxations need tests for both branches and loops.
+- **Interprocedural origins**: The escape gate assumes every reference parameter is caller-derived; a body-local reference laundered through one slips past it, caught only later by borrow dataflow with a vaguer message. Merge per-call-site argument origins.
+- **Value-construct uniformity**: Every construct usable as a value must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected, so every value construct needs a borrow test mirroring `if`.
+- **Pattern semantics in two places**: Pattern typing lives in the checker, matching in the runtime. A pattern kind added to one without the other is a soundness hole; define the pattern set once and consume it in both stages.
+- **Narrow-width arithmetic**: Arithmetic checks only safe-integer overflow, so a `U8` place can hold values past 255. Carry widths into the flow graph and range-check numeric instructions.
 
 ## Security Concerns
 
@@ -107,6 +115,7 @@ Controls the host should have:
 - A source-size limit applied before lexing.
 - A single fuel budget covering checking and execution, so nested loops and costly programs stop. A per-loop iteration limit does not do this.
 - Nesting limits for syntax and types.
+- A runtime call-depth cap, so runaway recursion becomes a diagnostic rather than a host-stack overflow.
 - Bounded memory for analysis.
 - A catch at the public boundary that reports an internal fault as a diagnostic.
 
@@ -127,6 +136,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 3. Coded diagnostics with line and column.
 4. Host fuel and size budgets.
 5. A command-line runner for files and standard input.
-6. Functions, with a written lifetime model.
+6. First-class function values, if wanted: one signature table shared by every stage that mentions functions.
 7. `for`, `break` and `continue`, expressed as flow-graph edges.
 8. A language reference stating the rules under Definitions with examples.
+9. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.

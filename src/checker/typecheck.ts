@@ -115,7 +115,7 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
     });
   }
 
-  if (!depthEnter(context.budget)) return tooDeep(node.span);
+  if (!depthEnter(context.budget)) return tooDeep(node.span, context.budget.max);
   const operand = checkPlace(context, node.operand);
   depthExit(context.budget);
   if (!operand.ok) return operand;
@@ -540,13 +540,14 @@ function checkDerefAssign(context: CheckContext, node: DerefAssignNode): Checked
 /**
  * Builds the nesting-limit diagnostic.
  * @param span - Where the limit was exceeded.
+ * @param max - The limit the violated budget enforces.
  * @returns A failed result.
  */
-function tooDeep(span: SourceSpan): Result<never, Diagnostic> {
+function tooDeep(span: SourceSpan, max: number): Result<never, Diagnostic> {
   return fail(
-    `Expression nesting too deep (max ${MAX_DEPTH})`,
-    "deeper trees could overflow the interpreter's stack",
-    "split the expression using 'let' bindings",
+    `Nesting too deep (max ${max})`,
+    "deeper trees or longer call chains could overflow the interpreter's stack",
+    "split the expression using 'let' bindings, or shorten the function call chain",
     span,
   );
 }
@@ -607,7 +608,7 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
 function checkNode(context: CheckContext, node: StatementNode): Checked {
   if (!depthEnter(context.budget)) {
     depthExit(context.budget);
-    return tooDeep(node.span);
+    return tooDeep(node.span, context.budget.max);
   }
   const result = dispatch(context, node);
   depthExit(context.budget);

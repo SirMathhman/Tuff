@@ -1,6 +1,6 @@
 import { Err, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
-import type { DepthBudget } from "../depth.ts";
+import { createDepthBudget, MAX_CALL_CHAIN_DEPTH, type DepthBudget } from "../depth.ts";
 import type { FunctionDeclNode, IsTypeNode } from "../parser/ast.ts";
 import type { FlowGraph, Instruction } from "./ir.ts";
 import type { RefOrigin } from "./shared.ts";
@@ -64,6 +64,8 @@ export interface CheckContext {
   fnDepth: number;
   /** Depth budget for tracking recursion. */
   budget: DepthBudget;
+  /** Depth budget for chains of lowered function bodies. */
+  callBudget: DepthBudget;
 }
 
 /**
@@ -80,6 +82,7 @@ export function createContext(budget: DepthBudget): CheckContext {
     functions: new Map(),
     fnDepth: 0,
     budget,
+    callBudget: createDepthBudget(MAX_CALL_CHAIN_DEPTH),
   };
 }
 

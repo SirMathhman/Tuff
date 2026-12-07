@@ -13,8 +13,8 @@ export interface LiteralCore {
   checkNode: (context: CheckContext, node: StatementNode) => Checked;
   /** Checks that a node has the required type. */
   expectType: (context: CheckContext, node: AstNode, expected: Type, role: string) => Checked;
-  /** Builds the nesting-limit diagnostic. */
-  tooDeep: (span: SourceSpan) => Result<never, Diagnostic>;
+  /** Builds the nesting-limit diagnostic for a violated budget. */
+  tooDeep: (span: SourceSpan, max: number) => Result<never, Diagnostic>;
 }
 
 /** The arithmetic operators, whose operands share one numeric type. */
@@ -148,7 +148,7 @@ export function checkAdopted(
     (node.kind === "binary" && ARITHMETIC_OPERATORS.includes(node.operator))
   ) {
     // Recursive descent replaces the checkNode call, so it tracks the depth budget itself.
-    if (!depthEnter(context.budget)) return core.tooDeep(node.span);
+    if (!depthEnter(context.budget)) return core.tooDeep(node.span, context.budget.max);
     const value =
       node.kind === "unary"
         ? checkAdopted(core, context, node.operand, target, `Operand of '-'`)

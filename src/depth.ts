@@ -1,18 +1,24 @@
 /** Maximum expression nesting depth allowed. */
 export const MAX_DEPTH = 200;
 
+/** Maximum function lowering chain depth, sized above the runtime cap. */
+export const MAX_CALL_CHAIN_DEPTH = 1024;
+
 /** A budget tracker for limiting recursion depth. */
 export interface DepthBudget {
   /** The current depth counter. */
   depth: number;
+  /** The depth this budget permits. */
+  max: number;
 }
 
 /**
  * Creates a new depth budget tracker.
+ * @param max - The depth limit this budget enforces. Defaults to expression nesting.
  * @returns A fresh depth budget with zero depth.
  */
-export function createDepthBudget(): DepthBudget {
-  return { depth: 0 };
+export function createDepthBudget(max = MAX_DEPTH): DepthBudget {
+  return { depth: 0, max };
 }
 
 /**
@@ -22,7 +28,7 @@ export function createDepthBudget(): DepthBudget {
  */
 export function depthEnter(budget: DepthBudget): boolean {
   budget.depth++;
-  return budget.depth <= MAX_DEPTH;
+  return budget.depth <= budget.max;
 }
 
 /**
