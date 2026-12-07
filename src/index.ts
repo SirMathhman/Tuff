@@ -4,6 +4,11 @@ import { tokenize } from "./parser/lexer.ts";
 import { Parser } from "./parser/parser.ts";
 import { evaluate } from "./evaluator/evaluator.ts";
 
+/**
+ * Tokenizes, parses, and evaluates a Tuff source string.
+ * @param tuffSource - The Tuff source code to execute.
+ * @returns The evaluation result containing either a numeric value or a diagnostic error.
+ */
 export function executeTuff(tuffSource: string): Result<number, Diagnostic> {
   const tokens = tokenize(tuffSource);
   if (!tokens.ok) return tokens;

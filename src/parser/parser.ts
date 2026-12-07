@@ -4,6 +4,7 @@ import { DepthBudget, MAX_DEPTH } from "../depth.ts";
 import type { OperatorToken, Token } from "./lexer.ts";
 import type { AstNode } from "./ast.ts";
 
+/** Recursive-descent parser that converts a token stream into an AST. */
 export class Parser {
   private pos = 0;
 

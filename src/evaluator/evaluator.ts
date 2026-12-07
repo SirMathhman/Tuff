@@ -3,6 +3,12 @@ import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { DepthBudget, MAX_DEPTH } from "../depth.ts";
 import type { AstNode } from "../parser/ast.ts";
 
+/**
+ * Evaluates an AST node and returns the numeric result or a diagnostic error.
+ * @param node - The AST node to evaluate.
+ * @param budget - Optional depth budget for tracking recursion.
+ * @returns The evaluation result containing either a numeric value or a diagnostic error.
+ */
 export function evaluate(node: AstNode, budget = new DepthBudget()): Result<number, Diagnostic> {
   switch (node.kind) {
     case "literal":

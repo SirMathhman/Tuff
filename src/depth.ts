@@ -1,5 +1,7 @@
+/** Maximum expression nesting depth allowed. */
 export const MAX_DEPTH = 200;
 
+/** Tracks recursion depth to prevent stack overflow on deeply nested expressions. */
 export class DepthBudget {
   private depth = 0;
 

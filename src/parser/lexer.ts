@@ -1,12 +1,19 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 
+/** The set of operator characters recognized by the lexer. */
 export type OperatorToken = "+" | "-" | "*" | "/" | "%";
 
+/** A token produced by the lexer: either a number or an operator. */
 export type Token =
   | { kind: "number"; value: number; start: number; end: number }
   | { kind: "operator"; operator: OperatorToken; start: number; end: number };
 
+/**
+ * Tokenizes a source string into an array of tokens or returns a diagnostic error.
+ * @param source - The source code to tokenize.
+ * @returns A result containing either an array of tokens or a diagnostic error.
+ */
 export function tokenize(source: string): Result<Token[], Diagnostic> {
   const tokens: Token[] = [];
   let i = 0;
