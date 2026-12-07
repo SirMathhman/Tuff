@@ -1,5 +1,6 @@
 import { Err, Ok, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
+import { isIntegerTypeName, type IntegerTypeName } from "../type-names.ts";
 
 /** The set of operator characters recognized by the lexer. */
 export type OperatorToken = "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=";
@@ -64,6 +65,8 @@ export interface NumberToken {
   kind: "number";
   /** The numeric value. */
   value: number;
+  /** The suffixed integer type name written directly after the digits, if any. */
+  suffix?: IntegerTypeName;
   /** The starting position in the source. */
   start: number;
   /** The ending position in the source. */
@@ -355,8 +358,8 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
 
     if (ch >= "0" && ch <= "9") {
       const digits = scanDigits(source, i);
-      tokens.push({ kind: "number", value: Number(digits), start: i, end: i + digits.length });
-      i += digits.length;
+      const end = scanSuffix(source, i, digits, tokens);
+      i = end;
       continue;
     }
 
@@ -482,6 +485,35 @@ function scanDigits(source: string, i: number): string {
   let j = i;
   while (j < source.length && source[j]! >= "0" && source[j]! <= "9") j++;
   return source.slice(i, j);
+}
+
+/**
+ * Emits a number token for the scanned digits, attaching an immediately
+ * following word as a type suffix when it names a suffixed integer type.
+ * @param source - The source text.
+ * @param start - The digits' start position.
+ * @param digits - The scanned digit run.
+ * @param tokens - The token stream receiving the number token.
+ * @returns The source position just past the emitted token.
+ */
+function scanSuffix(source: string, start: number, digits: string, tokens: Token[]): number {
+  const afterDigits = start + digits.length;
+  const next = source[afterDigits];
+  if (next !== undefined && /[A-Za-z_]/.test(next)) {
+    const word = scanWord(source, afterDigits);
+    if (isIntegerTypeName(word)) {
+      tokens.push({
+        kind: "number",
+        value: Number(digits),
+        suffix: word,
+        start,
+        end: afterDigits + word.length,
+      });
+      return afterDigits + word.length;
+    }
+  }
+  tokens.push({ kind: "number", value: Number(digits), start, end: afterDigits });
+  return afterDigits;
 }
 
 /**

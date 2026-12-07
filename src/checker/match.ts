@@ -2,7 +2,7 @@ import { Ok } from "../result.ts";
 import type { MatchArmNode, MatchNode, PatternNode, StatementNode } from "../parser/ast.ts";
 import type { CheckContext } from "./context.ts";
 import { emit, newLocal } from "./context.ts";
-import { sameType, typeName, type Type } from "./types.ts";
+import { isNumeric, sameType, typeName, type Type } from "./types.ts";
 import { fail, failCoded, type Checked } from "./shared.ts";
 
 /** Checks one node, enforcing the nesting limit. Provided by the core checker. */
@@ -35,7 +35,8 @@ function checkPatternType(arm: MatchArmNode, scrutinee: Type): Checked {
       arm.span,
     );
   }
-  if (scrutinee.kind !== expected) {
+  const matchesKind = expected === "bool" ? scrutinee.kind === "bool" : isNumeric(scrutinee);
+  if (!matchesKind) {
     return failCoded(
       "match.patternTypeMismatch",
       `Match pattern has type ${expected}`,

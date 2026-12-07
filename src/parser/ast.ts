@@ -1,4 +1,5 @@
 import type { SourceSpan } from "../diagnostic/diagnostic.ts";
+import type { BaseTypeName, IntegerTypeName } from "../type-names.ts";
 
 /** Fields shared by every AST node. */
 export interface NodeBase {
@@ -12,6 +13,8 @@ export interface LiteralNode extends NodeBase {
   kind: "literal";
   /** The numeric value. */
   value: number;
+  /** The suffixed integer type name written directly after the digits, if any. */
+  suffix?: IntegerTypeName;
 }
 
 /** An AST node representing a boolean literal. */
@@ -188,9 +191,6 @@ export interface TypePointerLevel {
   mutable: boolean;
 }
 
-/** A base type name written after 'is': 'Bool' or 'Int'. */
-export type TypeNameNode = "Bool" | "Int";
-
 /** An AST node testing whether its operand has a named type. */
 export interface IsTypeNode extends NodeBase {
   /** The discriminant tag for this node type. */
@@ -200,7 +200,7 @@ export interface IsTypeNode extends NodeBase {
   /** The pointer levels written before the base name, outermost first. */
   pointers: TypePointerLevel[];
   /** The base type name. */
-  name: TypeNameNode;
+  name: BaseTypeName;
   /** The statically folded result, set by the checker. Undefined until then. */
   result?: boolean;
 }

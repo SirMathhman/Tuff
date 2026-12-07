@@ -1,6 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
+import { BASE_TYPE_NAMES, type BaseTypeName } from "../type-names.ts";
 import type { OperatorToken, Token } from "./lexer.ts";
 import type {
   AstNode,
@@ -9,7 +10,6 @@ import type {
   ProgramNode,
   StatementNode,
   TypePointerLevel,
-  TypeNameNode,
   WhileNode,
 } from "./ast.ts";
 import {
@@ -31,15 +31,12 @@ import { parseMatch } from "./match.ts";
 /** The comparison operators, which bind looser than arithmetic. */
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
 
-/** The base type names an 'is' test accepts. */
-const TYPE_NAMES: TypeNameNode[] = ["Bool", "Int"];
-
 /** A parsed type name: pointer levels followed by a base name. */
 interface ParsedTypeName {
   /** The pointer levels written before the base name, outermost first. */
   pointers: TypePointerLevel[];
   /** The base type name. */
-  name: TypeNameNode;
+  name: BaseTypeName;
 }
 
 /**
@@ -232,7 +229,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 
 /**
  * Parses the type name after 'is': a chain of '*' / '*mut' pointer levels, then
- * the base name 'Bool' or 'Int'.
+ * a base name from the shared table.
  * @param state - The parser state.
  * @returns The pointer levels and base name, or a diagnostic error.
  */
@@ -253,13 +250,13 @@ function parseTypeName(state: ParserState): Result<ParsedTypeName, Diagnostic> {
       errorAtCurrent(
         state,
         "Expected a type name after 'is'",
-        "only 'Bool', 'Int', and '*' / '*mut' pointer types are known",
-        "write 'is Bool', 'is Int', 'is *Int', or 'is *mut Int'",
+        "only 'Bool', 'Int', suffixed integer widths like 'U8', and '*' / '*mut' pointer types are known",
+        "write 'is Bool', 'is Int', 'is U8', 'is *Int', or 'is *mut Int'",
       ),
     );
   }
   state.pos++;
-  return Ok({ pointers, name: token.name as TypeNameNode });
+  return Ok({ pointers, name: token.name as BaseTypeName });
 }
 
 /**
@@ -268,7 +265,7 @@ function parseTypeName(state: ParserState): Result<ParsedTypeName, Diagnostic> {
  * @returns True when the word names a base type.
  */
 function isTypeName(name: string): boolean {
-  return TYPE_NAMES.includes(name as TypeNameNode);
+  return BASE_TYPE_NAMES.includes(name as BaseTypeName);
 }
 
 /**
@@ -347,8 +344,15 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     return Err(endOfInputError(state));
   }
   if (token.kind === "number") {
+    const first = state.pos;
     state.pos++;
-    return Ok({ kind: "literal", value: token.value, span: spanFrom(state, state.pos - 1) });
+    const literal: AstNode = {
+      kind: "literal",
+      value: token.value,
+      ...(token.suffix === undefined ? {} : { suffix: token.suffix }),
+      span: spanFrom(state, first),
+    };
+    return Ok(literal);
   }
   if (token.kind === "boolean") {
     state.pos++;

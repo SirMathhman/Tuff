@@ -443,6 +443,48 @@ describe("executeTuff is type tests", () => {
   });
 });
 
+describe("executeTuff suffixed integer literals", () => {
+  test("folds a type test on a suffixed literal", () => {
+    expect(executeTuff("100U8 is U8")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("100U8 is Int")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("let y = -42I8; y is I8")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("unsuffixed literals adopt the shared operand width", () => {
+    expect(executeTuff("(100U8 + 1) is U8")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("((1 + 2) * 3I8) is I8")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("variables carry their initializer's width", () => {
+    expect(executeTuff("let x = 200U8; x is U8")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let mut x = 100U8; x += 1; x is U8")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let x = 7I16; let r = &x; r is *I16")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("matches numeric patterns against narrow scrutinees", () => {
+    const source = "let x = 2I8; match (x) { case 2 => 1; case _ => 0; }";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 1 });
+  });
+
+  test("rejects out-of-range suffixed literals statically", () => {
+    const result = executeTuff("300U8");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("does not fit U8");
+    }
+  });
+
+  test("rejects mixing two suffixed widths in one expression", () => {
+    expect(executeTuff("100U8 + 1I8").ok).toBe(false);
+    expect(executeTuff("let mut x = 100U8; x = 1I8;").ok).toBe(false);
+  });
+
+  test("keeps unsuffixed literals as Int by default", () => {
+    expect(executeTuff("1 is Int")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let x = 5; x + 1")).toEqual({ ok: true, value: 6 });
+  });
+});
+
 describe("executeTuff else-if and compound dereference", () => {
   test("allows 'else if' without a final 'else'", () => {
     const source = "let mut x = 0; if (false) { x = 1; } else if (true) { x = 2; } x";
