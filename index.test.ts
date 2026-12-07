@@ -132,4 +132,12 @@ describe("executeTuff", () => {
     expect(executeTuff("1 >= 1")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("1 >= 2")).toEqual({ ok: true, value: 0 });
   });
+
+  test("prevents comparing booleans with numbers", () => {
+    const result = executeTuff("true == 1");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("Cannot compare");
+    }
+  });
 });

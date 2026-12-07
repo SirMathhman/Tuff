@@ -3,8 +3,14 @@ import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { AstNode, StatementNode, ProgramNode } from "../parser/ast.ts";
 
-/** An internal value that can be either a number or a reference. */
-type InternalValue = number | Reference;
+/** A boolean value wrapper to distinguish from numbers. */
+interface BooleanValue {
+  /** The boolean value. */
+  value: boolean;
+}
+
+/** An internal value that can be a number, boolean, or reference. */
+type InternalValue = number | BooleanValue | Reference;
 
 /** A reference to a variable in an environment. */
 interface Reference {
@@ -91,6 +97,10 @@ export function evaluateProgram(
   if (typeof lastValue === "number") {
     return Ok(lastValue);
   }
+  if (typeof lastValue === "object" && lastValue !== null && "value" in lastValue) {
+    // It's a boolean - convert to number
+    return Ok((lastValue as BooleanValue).value ? 1 : 0);
+  }
   return Err({ message: "Expected a numeric value, got a reference" });
 }
 
@@ -110,7 +120,7 @@ function evaluateInternal(
     case "literal":
       return Ok(node.value);
     case "booleanLiteral":
-      return Ok(node.value ? 1 : 0);
+      return Ok({ value: node.value });
     case "variableRef": {
       const binding = lookupVariable(env, node.name);
       if (binding === undefined) {
@@ -189,10 +199,73 @@ function evaluateInternal(
         depthExit(budget);
         return right;
       }
+      // Check if we're doing a comparison operation
+      const isComparison = ["==", "!=", "<", "<=", ">", ">="].includes(node.operator);
+      
+      if (isComparison) {
+        // For comparisons, check type compatibility
+        const leftIsBool = typeof left.value === "object" && left.value !== null && "value" in left.value;
+        const rightIsBool = typeof right.value === "object" && right.value !== null && "value" in right.value;
+        const leftIsNum = typeof left.value === "number";
+        const rightIsNum = typeof right.value === "number";
+        
+        // Prevent comparing booleans with numbers
+        if ((leftIsBool && rightIsNum) || (leftIsNum && rightIsBool)) {
+          depthExit(budget);
+          return Err({ message: "Cannot compare boolean with number" });
+        }
+        
+        let result: Result<InternalValue, Diagnostic>;
+        switch (node.operator) {
+          case "==":
+            if (leftIsBool && rightIsBool) {
+              result = Ok((left.value as BooleanValue).value === (right.value as BooleanValue).value ? 1 : 0);
+            } else {
+              result = Ok(left.value === right.value ? 1 : 0);
+            }
+            break;
+          case "!=":
+            if (leftIsBool && rightIsBool) {
+              result = Ok((left.value as BooleanValue).value !== (right.value as BooleanValue).value ? 1 : 0);
+            } else {
+              result = Ok(left.value !== right.value ? 1 : 0);
+            }
+            break;
+          case "<":
+          case "<=":
+          case ">":
+          case ">=":
+            // Ordering comparisons only work on numbers
+            if (!leftIsNum || !rightIsNum) {
+              depthExit(budget);
+              return Err({ message: "Ordering comparisons require numeric operands" });
+            }
+            switch (node.operator) {
+              case "<":
+                result = Ok((left.value as number) < (right.value as number) ? 1 : 0);
+                break;
+              case "<=":
+                result = Ok((left.value as number) <= (right.value as number) ? 1 : 0);
+                break;
+              case ">":
+                result = Ok((left.value as number) > (right.value as number) ? 1 : 0);
+                break;
+              case ">=":
+                result = Ok((left.value as number) >= (right.value as number) ? 1 : 0);
+                break;
+            }
+            break;
+        }
+        depthExit(budget);
+        return result;
+      }
+      
+      // Arithmetic operations require both operands to be numbers
       if (typeof left.value !== "number" || typeof right.value !== "number") {
         depthExit(budget);
         return Err({ message: "Arithmetic operations require numeric operands" });
       }
+      
       let result: Result<InternalValue, Diagnostic>;
       switch (node.operator) {
         case "+":
@@ -215,24 +288,6 @@ function evaluateInternal(
             right.value === 0
               ? Err({ message: "Modulo by zero" })
               : Ok(Math.trunc(left.value) % Math.trunc(right.value));
-          break;
-        case "==":
-          result = Ok(left.value === right.value ? 1 : 0);
-          break;
-        case "!=":
-          result = Ok(left.value !== right.value ? 1 : 0);
-          break;
-        case "<":
-          result = Ok(left.value < right.value ? 1 : 0);
-          break;
-        case "<=":
-          result = Ok(left.value <= right.value ? 1 : 0);
-          break;
-        case ">":
-          result = Ok(left.value > right.value ? 1 : 0);
-          break;
-        case ">=":
-          result = Ok(left.value >= right.value ? 1 : 0);
           break;
       }
       depthExit(budget);
@@ -257,6 +312,10 @@ export function evaluate(
   if (!result.ok) return result;
   if (typeof result.value === "number") {
     return Ok(result.value);
+  }
+  if (typeof result.value === "object" && result.value !== null && "value" in result.value) {
+    // It's a boolean - convert to number
+    return Ok((result.value as BooleanValue).value ? 1 : 0);
   }
   return Err({ message: "Expected a numeric value, got a reference" });
 }
