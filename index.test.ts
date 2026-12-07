@@ -149,6 +149,6 @@ describe("executeTuff", () => {
   });
 
   test("supports blocks as statements that can modify outer variables", () => {
-    expect(executeTuff("let mut x = 0; { x = 1; }; x")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let mut x = 0; { x = 1; } x")).toEqual({ ok: true, value: 1 });
   });
 });

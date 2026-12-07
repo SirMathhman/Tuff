@@ -39,9 +39,16 @@ export function parse(tokens: Token[], budget?: DepthBudget): Result<ProgramNode
     if (!stmt.ok) return stmt;
     body.push(stmt.value);
 
+    // Blocks are unique - they don't require a trailing semicolon
+    // After a block, the next statement can follow immediately
+    const isBlockStmt = stmt.value.kind === "block";
+
     const sep = peek(state);
     if (sep && sep.kind === "semicolon") {
       state.pos++;
+    } else if (isBlockStmt) {
+      // Block statements don't need semicolons - continue to next statement
+      // Do nothing, loop will continue
     } else if (state.pos < state.tokens.length) {
       return Err(unexpectedTokenError(state));
     }
