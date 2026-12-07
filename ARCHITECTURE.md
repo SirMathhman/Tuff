@@ -18,6 +18,7 @@ This document describes the architecture Tuff, a statically checked language int
 - Numbers are safe integers. Division truncates. Overflow and division by zero are runtime diagnostics, and there is no negative zero.
 - Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain.
 - `==` on references asks whether they have the same target.
+- `is` tests an expression's static type against a name: `Bool`, `Int`, or a chain of `*` / `*mut` pointer levels over one. The result folds statically, so a mismatch evaluates to false rather than failing.
 - A program's result is its exit code. A program ending without a value exits 0, and a reference cannot be a result.
 
 ### Statements and values

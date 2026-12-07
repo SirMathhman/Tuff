@@ -25,6 +25,13 @@ describe("tokenize", () => {
     expect(kinds).toContain("case");
   });
 
+  test("recognizes the is keyword", () => {
+    const result = tokenize("true is Bool");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toEqual(["boolean", "is", "identifier"]);
+  });
+
   test("tokenizes the arrow and wildcard", () => {
     const result = tokenize("case _ => 1");
     expect(result.ok).toBe(true);

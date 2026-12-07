@@ -399,6 +399,50 @@ describe("executeTuff match expressions", () => {
   });
 });
 
+describe("executeTuff is type tests", () => {
+  test("folds scalar type tests statically", () => {
+    expect(executeTuff("true is Bool")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("false is Bool")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1 is Int")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1 is Bool")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("true is Int")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("tests reference types exactly, mutability included", () => {
+    expect(executeTuff("let x = 1; let r = &x; r is *Int")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let x = 1; let r = &x; r is *mut Int")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("let mut x = 1; let r = &mut x; r is *mut Int")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("let mut x = 1; let r = &mut x; r is *Int")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("tests nested pointer types level by level", () => {
+    const source = "let mut x = 1; let mut r = &mut x; let rr = &mut r;";
+    expect(executeTuff(`${source} rr is *mut *mut Int`)).toEqual({ ok: true, value: 1 });
+    expect(executeTuff(`${source} rr is **Int`)).toEqual({ ok: true, value: 0 });
+    expect(executeTuff(`${source} rr is *mut *Int`)).toEqual({ ok: true, value: 0 });
+  });
+
+  test("binds tighter than comparisons", () => {
+    expect(executeTuff("(1 < 2) is Bool")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1 is Int == true")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("rejects unknown type names after is", () => {
+    const result = executeTuff("1 is Foo");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("syntax");
+      expect(result.error.message).toContain("Fix:");
+    }
+  });
+});
+
 describe("executeTuff else-if and compound dereference", () => {
   test("allows 'else if' without a final 'else'", () => {
     const source = "let mut x = 0; if (false) { x = 1; } else if (true) { x = 2; } x";

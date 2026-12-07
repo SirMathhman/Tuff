@@ -2,7 +2,16 @@ import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, Token } from "./lexer.ts";
-import type { AstNode, BlockNode, IfNode, ProgramNode, StatementNode, WhileNode } from "./ast.ts";
+import type {
+  AstNode,
+  BlockNode,
+  IfNode,
+  ProgramNode,
+  StatementNode,
+  TypePointerLevel,
+  TypeNameNode,
+  WhileNode,
+} from "./ast.ts";
 import {
   consumeOperator,
   createParserState,
@@ -21,6 +30,17 @@ import { parseMatch } from "./match.ts";
 
 /** The comparison operators, which bind looser than arithmetic. */
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
+
+/** The base type names an 'is' test accepts. */
+const TYPE_NAMES: TypeNameNode[] = ["Bool", "Int"];
+
+/** A parsed type name: pointer levels followed by a base name. */
+interface ParsedTypeName {
+  /** The pointer levels written before the base name, outermost first. */
+  pointers: TypePointerLevel[];
+  /** The base type name. */
+  name: TypeNameNode;
+}
 
 /**
  * Parses a token stream into a program AST.
@@ -188,11 +208,76 @@ function binaryNode(operator: OperatorToken, left: AstNode, right: AstNode): Ast
 }
 
 /**
- * Parses a unary expression: "-" unary | "&" primary | "*" unary | primary
+ * Parses a unary expression, then an optional postfix 'is' type test. The 'is'
+ * binds tightest, so it applies to the whole unary operand, including '&', '*'
+ * and '-' prefixes.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
+  const first = state.pos;
+  const operand = parseUnaryOperand(state);
+  if (!operand.ok || peek(state)?.kind !== "is") return operand;
+  state.pos++;
+  const typeName = parseTypeName(state);
+  if (!typeName.ok) return typeName;
+  return Ok({
+    kind: "isType",
+    operand: operand.value,
+    pointers: typeName.value.pointers,
+    name: typeName.value.name,
+    span: spanFrom(state, first),
+  });
+}
+
+/**
+ * Parses the type name after 'is': a chain of '*' / '*mut' pointer levels, then
+ * the base name 'Bool' or 'Int'.
+ * @param state - The parser state.
+ * @returns The pointer levels and base name, or a diagnostic error.
+ */
+function parseTypeName(state: ParserState): Result<ParsedTypeName, Diagnostic> {
+  const pointers: TypePointerLevel[] = [];
+  while (isOperator(state, "*")) {
+    state.pos++;
+    let mutable = false;
+    if (peek(state)?.kind === "mut") {
+      mutable = true;
+      state.pos++;
+    }
+    pointers.push({ mutable });
+  }
+  const token = peek(state);
+  if (!token || token.kind !== "identifier" || !isTypeName(token.name)) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected a type name after 'is'",
+        "only 'Bool', 'Int', and '*' / '*mut' pointer types are known",
+        "write 'is Bool', 'is Int', 'is *Int', or 'is *mut Int'",
+      ),
+    );
+  }
+  state.pos++;
+  return Ok({ pointers, name: token.name as TypeNameNode });
+}
+
+/**
+ * Checks whether a word is one of the known base type names.
+ * @param name - The identifier text.
+ * @returns True when the word names a base type.
+ */
+function isTypeName(name: string): boolean {
+  return TYPE_NAMES.includes(name as TypeNameNode);
+}
+
+/**
+ * Parses a unary expression without its postfix 'is': "-" unary | "&" primary |
+ * "*" unary | primary
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
   const first = state.pos;
   if (peekOperator(state) === "-") {
     if (!depthEnter(state.budget)) return Err(tooDeepError(state));

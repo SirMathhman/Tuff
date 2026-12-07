@@ -182,6 +182,29 @@ export interface MatchNode extends NodeBase {
   arms: MatchArmNode[];
 }
 
+/** One pointer level of a type name written after 'is'. */
+export interface TypePointerLevel {
+  /** Whether the level is written '*mut' rather than '*'. */
+  mutable: boolean;
+}
+
+/** A base type name written after 'is': 'Bool' or 'Int'. */
+export type TypeNameNode = "Bool" | "Int";
+
+/** An AST node testing whether its operand has a named type. */
+export interface IsTypeNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "isType";
+  /** The expression being tested. */
+  operand: AstNode;
+  /** The pointer levels written before the base name, outermost first. */
+  pointers: TypePointerLevel[];
+  /** The base type name. */
+  name: TypeNameNode;
+  /** The statically folded result, set by the checker. Undefined until then. */
+  result?: boolean;
+}
+
 /** A statement sequence that may end in a value. */
 export interface Sequence extends NodeBase {
   /** The statements in order, including the tail expression if there is one. */
@@ -212,7 +235,8 @@ export type ExpressionNode =
   | RefNode
   | DerefNode
   | IfNode
-  | MatchNode;
+  | MatchNode
+  | IsTypeNode;
 
 /** A statement in the AST. */
 export type StatementNode =

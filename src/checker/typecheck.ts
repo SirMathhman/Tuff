@@ -9,10 +9,13 @@ import type {
   DerefAssignNode,
   DerefNode,
   IfNode,
+  IsTypeNode,
   ProgramNode,
   RefNode,
   Sequence,
   StatementNode,
+  TypePointerLevel,
+  TypeNameNode,
   VariableDeclNode,
   WhileNode,
 } from "../parser/ast.ts";
@@ -179,6 +182,50 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
     if (temp !== undefined) {
       emit(context, { kind: "access", place: { local: temp, derefs: 0 }, write: false, span });
     }
+  }
+  return Ok({ type: BOOL });
+}
+
+/**
+ * Tests whether a static type matches an 'is' type name exactly: each pointer
+ * level must agree with one reference layer, mutability included, and the base
+ * name must name the innermost scalar.
+ * @param type - The operand's static type.
+ * @param pointers - The pointer levels written before the base name.
+ * @param name - The base type name.
+ * @returns True when the type matches the name exactly.
+ */
+function matchesTypeName(type: Type, pointers: TypePointerLevel[], name: TypeNameNode): boolean {
+  let current: Type = type;
+  for (const level of pointers) {
+    if (current.kind !== "ref" || current.mutable !== level.mutable) return false;
+    current = current.inner;
+  }
+  const scalar = name === "Bool" ? "bool" : "number";
+  return current.kind === scalar;
+}
+
+/**
+ * Checks an 'is' type test. The result is folded statically: the checker decides
+ * it once and the evaluator consumes it, because runtime values carry no type
+ * information. The operand is inspected without being moved, like a comparison
+ * operand.
+ * @param context - The checking context.
+ * @param node - The is-type node.
+ * @returns A bool value carrying the folded result on the node.
+ */
+function checkIsType(context: CheckContext, node: IsTypeNode): Checked {
+  const operand = checkOperand(context, node.operand);
+  if (!operand.ok) return operand;
+  node.result = matchesTypeName(operand.value.type, node.pointers, node.name);
+  const { temp } = operand.value;
+  if (temp !== undefined) {
+    emit(context, {
+      kind: "access",
+      place: { local: temp, derefs: 0 },
+      write: false,
+      span: node.span,
+    });
   }
   return Ok({ type: BOOL });
 }
@@ -522,6 +569,8 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkIf(context, node);
     case "match":
       return checkMatch(context, node, checkNode);
+    case "isType":
+      return checkIsType(context, node);
     case "while":
       return checkWhile(context, node);
     case "block":

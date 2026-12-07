@@ -4,6 +4,7 @@ import type {
   ArithmeticOperator,
   AstNode,
   BinaryNode,
+  IsTypeNode,
   MatchNode,
   PatternNode,
   ProgramNode,
@@ -141,6 +142,22 @@ function evalMatch(node: MatchNode, options: ExecuteOptions, env: Environment): 
 }
 
 /**
+ * Evaluates an 'is' type test. The result is folded statically by the checker,
+ * because runtime values carry no type information and cannot distinguish '&T'
+ * from '&mut T'. The operand is still evaluated so its runtime behaviour, such
+ * as division by zero, is preserved.
+ * @param node - The is-type node.
+ * @param options - Host limits.
+ * @param env - Variable bindings.
+ * @returns The folded boolean result, or a runtime diagnostic from the operand.
+ */
+function evalIsType(node: IsTypeNode, options: ExecuteOptions, env: Environment): Evaluated {
+  const operand = evaluate(node.operand, options, env);
+  if (!operand.ok) return operand;
+  return Ok(node.result === true);
+}
+
+/**
  * Evaluates a while loop.
  * @param node - The while node.
  * @param options - Host limits.
@@ -258,6 +275,8 @@ function evaluate(node: StatementNode, options: ExecuteOptions, env: Environment
       });
     case "match":
       return evalMatch(node, options, env);
+    case "isType":
+      return evalIsType(node, options, env);
     case "while":
       return evalWhile(node, options, env);
     case "block":

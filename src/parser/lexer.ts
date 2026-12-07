@@ -37,7 +37,10 @@ const TWO_CHAR_PUNCTUATION: Record<string, "arrow"> = {
 };
 
 /** Mapping from keyword words to their token kinds. */
-const KEYWORD_MAP: Record<string, "let" | "mut" | "if" | "else" | "while" | "match" | "case"> = {
+const KEYWORD_MAP: Record<
+  string,
+  "let" | "mut" | "if" | "else" | "while" | "match" | "case" | "is"
+> = {
   let: "let",
   mut: "mut",
   if: "if",
@@ -45,6 +48,7 @@ const KEYWORD_MAP: Record<string, "let" | "mut" | "if" | "else" | "while" | "mat
   while: "while",
   match: "match",
   case: "case",
+  is: "is",
 };
 
 /** Characters that map directly to single-character token kinds. */
@@ -188,6 +192,16 @@ export interface CaseKeywordToken {
   end: number;
 }
 
+/** A token representing the 'is' keyword. */
+export interface IsKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "is";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing the '=>' arm separator. */
 export interface ArrowToken {
   /** The discriminant tag for this token type. */
@@ -289,6 +303,7 @@ export type Token =
   | WhileKeywordToken
   | MatchKeywordToken
   | CaseKeywordToken
+  | IsKeywordToken
   | ArrowToken
   | WildcardToken
   | BooleanToken

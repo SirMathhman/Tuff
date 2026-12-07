@@ -67,4 +67,29 @@ describe("parse", () => {
     const program = parse(tokens.value, createDepthBudget());
     expect(program.ok).toBe(false);
   });
+
+  test("parses an is type test with pointer levels", () => {
+    const tokens = tokenize("x is *mut Int");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    const node = program.value.body[0]!;
+    expect(node.kind).toBe("isType");
+    if (node.kind !== "isType") return;
+    expect(node.name).toBe("Int");
+    expect(node.pointers).toEqual([{ mutable: true }]);
+    expect(node.operand.kind).toBe("variableRef");
+  });
+
+  test("rejects unknown type names after is", () => {
+    const tokens = tokenize("1 is Foo");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(false);
+    if (program.ok) return;
+    expect(program.error.message).toContain("type name");
+  });
 });
