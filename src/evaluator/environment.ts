@@ -9,8 +9,37 @@ export interface Cell {
 /** A fixed-size array value: contiguous scalar element values. */
 export type ArrayValue = (number | boolean)[];
 
+/** The marker separating struct records from cells and other object values. */
+const structTag: unique symbol = Symbol("tuff.struct");
+
+/** A struct value: one entry per declared field, holding that field's scalar value. */
+export interface StructValue {
+  /** The marker distinguishing a struct record from every other object value. */
+  [structTag]: true;
+  /** One entry per declared field, keyed by the field name. */
+  [field: string]: number | boolean;
+}
+
 /** A runtime value; undefined stands for "no value". */
-export type Value = number | boolean | Cell | ArrayValue | undefined;
+export type Value = number | boolean | Cell | ArrayValue | StructValue | undefined;
+
+/**
+ * Creates a fresh, empty struct record tagged as a struct value.
+ * @returns The new record, ready for its field entries.
+ */
+export function makeStructValue(): StructValue {
+  return { [structTag]: true } as StructValue;
+}
+
+/**
+ * Tests whether a runtime value is a struct record rather than a cell, array,
+ * or scalar.
+ * @param value - The runtime value.
+ * @returns True when the value carries the struct marker.
+ */
+export function isStructValue(value: Value): value is StructValue {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && structTag in value;
+}
 
 /** Environment for variable bindings with lexical scoping support. */
 export interface Environment {

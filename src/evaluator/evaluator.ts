@@ -11,6 +11,7 @@ import type {
   CompoundAssignNode,
   DerefAssignNode,
   DerefNode,
+  FieldAssignNode,
   FunctionDeclNode,
   IndexNode,
   IsTypeNode,
@@ -20,12 +21,25 @@ import type {
   RefNode,
   Sequence,
   StatementNode,
+  StructDeclNode,
   VariableDeclNode,
   VariableRefNode,
   WhileNode,
 } from "../parser/ast.ts";
-import { createCallFrame, createEnvironment, lookupCell, lookupFunction } from "./environment.ts";
+import {
+  createCallFrame,
+  createEnvironment,
+  isStructValue,
+  lookupCell,
+  lookupFunction,
+} from "./environment.ts";
 import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
+import {
+  evalFieldRead,
+  evalStructLiteral,
+  evalStructRecord,
+  type StructEvalCore,
+} from "./structs.ts";
 
 /** Limits a host may impose on execution. */
 export interface ExecuteOptions {
@@ -39,7 +53,10 @@ export interface ExecuteOptions {
 export const DEFAULT_MAX_CALL_DEPTH = 512;
 
 /** An evaluated value or a runtime diagnostic. */
-type Evaluated = Result<Value, Diagnostic>;
+export type Evaluated = Result<Value, Diagnostic>;
+
+/** The evaluator callbacks struct evaluation needs; its functions hoist. */
+const structCore: StructEvalCore = { evalPlace, evaluate };
 
 /**
  * Applies an arithmetic operator.
@@ -456,6 +473,14 @@ function evalCompoundAssign(
     slot.value.array[slot.value.position] = result.value;
     return Ok(undefined);
   }
+  if (node.target.kind === "fieldAccess") {
+    const fields = evalStructRecord(structCore, node.target, options, env, folded);
+    if (!fields.ok) return fields;
+    const result = combine(fields.value[node.target.field] as number);
+    if (!result.ok) return result;
+    fields.value[node.target.field] = result.value;
+    return Ok(undefined);
+  }
   const cell = evalPlace(node.target, options, env, folded);
   if (!cell.ok) return cell;
   const result = combine(cell.value.value as number);
@@ -492,9 +517,11 @@ type ValueNode = Exclude<
   StatementNode,
   | VariableDeclNode
   | FunctionDeclNode
+  | StructDeclNode
   | AssignNode
   | CompoundAssignNode
   | DerefAssignNode
+  | FieldAssignNode
   | VariableRefNode
   | RefNode
   | DerefNode
@@ -536,6 +563,10 @@ function evaluateValueNode(
       });
     case "arrayLiteral":
       return evalArrayLiteral(node, options, env, folded);
+    case "structLiteral":
+      return evalStructLiteral(structCore, node, options, env, folded);
+    case "fieldAccess":
+      return evalFieldRead(structCore, node, options, env, folded);
     case "index":
       return evalIndexRead(node, options, env, folded);
     case "indexAssign":
@@ -565,10 +596,11 @@ function evaluate(
 ): Evaluated {
   switch (node.kind) {
     case "variableRef": {
-      // Reading an array copies it, so assignment and passing give arrays
-      // value semantics; storage itself is only reached through places.
+      // Reading an array or struct copies it, so assignment and passing give
+      // them value semantics; storage itself is only reached through places.
       const value = lookupCell(env, node.name).value;
-      return Ok(Array.isArray(value) ? [...value] : value);
+      if (Array.isArray(value)) return Ok([...value]);
+      return Ok(isStructValue(value) ? { ...value } : value);
     }
     case "ref":
       return Ok(lookupCell(env, node.name));
@@ -607,9 +639,21 @@ function evaluate(
         cell.value.value = value;
         return Ok(undefined);
       });
+    case "fieldAssign":
+      return evalStore(node.value, options, env, folded, (written) => {
+        const fields = evalStructRecord(structCore, node.target, options, env, folded);
+        if (!fields.ok) return fields;
+        // The checker guarantees the field exists and the value matches it.
+        fields.value[node.target.field] = written as number | boolean;
+        return Ok(undefined);
+      });
     case "functionDecl":
       // Declarations lower into flow-graph regions at check time and build
       // their frames at call time; executing one binds nothing.
+      return Ok(undefined);
+    case "structDecl":
+      // Declarations register their shape in the checker's registry before
+      // checking begins; executing one binds nothing.
       return Ok(undefined);
     default:
       return evaluateValueNode(node, options, env, folded);

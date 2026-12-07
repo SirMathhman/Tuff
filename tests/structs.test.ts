@@ -1,0 +1,112 @@
+import { describe, expect, test } from "bun:test";
+import { executeTuff } from "../index.ts";
+
+describe("struct declarations end to end", () => {
+  test("runs the motivating example", () => {
+    const source =
+      "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 7 });
+  });
+
+  test("infers the struct type from the name without an annotation", () => {
+    // Unsuffixed literals adopt the declared field widths.
+    expect(executeTuff("struct P { a : U8, b : I32 } let p = P { a : 1, b : 2 }; p.b + 5")).toEqual(
+      { ok: true, value: 7 },
+    );
+    expect(executeTuff("struct P { a : U8 } let p = P { a : 2 }; p.a + 1U8")).toEqual({
+      ok: true,
+      value: 3,
+    });
+  });
+
+  test("writes fields only when both the variable and the field are 'mut'", () => {
+    const source =
+      "struct S { mut a : I32, b : I32 } let mut s = S { a : 1, b : 2 }; s.a += 5; s.a * 10 + s.b";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 62 });
+    const immutableVar = executeTuff("struct S { mut a : I32 } let s = S { a : 1 }; s.a = 9");
+    expect(immutableVar.ok).toBe(false);
+    if (!immutableVar.ok) {
+      expect(immutableVar.error.message).toContain(
+        "Cannot assign to a field of immutable variable 's'",
+      );
+    }
+    const immutableField = executeTuff("struct S { a : I32 } let mut s = S { a : 1 }; s.a = 9");
+    expect(immutableField.ok).toBe(false);
+    if (!immutableField.ok) {
+      expect(immutableField.error.message).toContain("Field 'a' of 'S' is not mutable");
+    }
+  });
+
+  test("copies structs on read so mutations do not leak", () => {
+    const source =
+      "struct S { mut x : I32 } let mut s = S { x : 1 }; let mut copy = s; copy.x = 9; s.x";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 1 });
+  });
+
+  test("collects declarations before checking so any order works", () => {
+    const usedFirst = "let mut s = S { a : 4 }; struct S { mut a : I32 }; s.a + 1";
+    expect(executeTuff(usedFirst)).toEqual({ ok: true, value: 5 });
+    const nested =
+      "let n = if (1 == 1) { struct Q { v : I32 } let q = Q { v : 6 }; q.v } else { 0I32 }; n";
+    expect(executeTuff(nested)).toEqual({ ok: true, value: 6 });
+  });
+
+  test("rejects duplicate struct names", () => {
+    const failed = executeTuff("struct P { x : Int } struct P { y : Int } 0");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.message).toContain("Struct 'P' is declared twice");
+    }
+  });
+
+  test("checks literals against the declared fields", () => {
+    const unknown = executeTuff("struct P { x : I32 } Point { x : 1 }");
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.error.message).toContain("Unknown struct 'Point'");
+    const extra = executeTuff("struct P { x : I32 } P { x : 1, z : 2 }");
+    expect(extra.ok).toBe(false);
+    if (!extra.ok) expect(extra.error.message).toContain("Struct 'P' has no field 'z'");
+    const missing = executeTuff("struct P { x : I32, y : I32 } P { x : 1 }");
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error.message).toContain("does not write 'y'");
+    const twice = executeTuff("struct P { x : I32 } P { x : 1, x : 2 }");
+    expect(twice.ok).toBe(false);
+    if (!twice.ok) expect(twice.error.message).toContain("writes 'x' twice");
+  });
+
+  test("reads fields of struct-typed values only where they exist", () => {
+    const onScalar = executeTuff("let x = 1; x.foo");
+    expect(onScalar.ok).toBe(false);
+    if (!onScalar.ok) expect(onScalar.error.message).toContain("Only structs have fields");
+    const unknownField = executeTuff("struct P { x : I32 } let p = P { x : 1 }; p.z");
+    expect(unknownField.ok).toBe(false);
+    if (!unknownField.ok) expect(unknownField.error.message).toContain("has no field 'z'");
+  });
+
+  test("rejects comparing whole structs with a coded diagnostic", () => {
+    const source = "struct P { x : I32 } let p = P { x : 1 }; let q = P { x : 2 }; p == q";
+    const failed = executeTuff(source);
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.detail).toBe("type.structUnsupported");
+      expect(failed.error.message).toContain("Cannot compare P with P using '=='");
+    }
+  });
+
+  test("keeps nesting and call-boundary uses out of scope", () => {
+    const nested = executeTuff("struct A { v : I32 } struct B { a : A } 0");
+    expect(nested.ok).toBe(false);
+    if (!nested.ok) {
+      expect(nested.error.message).toContain("cannot declare field 'a' with struct type 'A'");
+    }
+    const signature = executeTuff("struct P { x : I32 } fn f(p : P) => p.x; 0");
+    expect(signature.ok).toBe(false);
+    if (!signature.ok) {
+      expect(signature.error.message).toContain("cannot mention struct 'P' in its signature");
+    }
+    const result = executeTuff("struct P { x : I32 } P { x : 1 }");
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(result.error.message).toContain("Expected a numeric value, got a struct");
+  });
+});
