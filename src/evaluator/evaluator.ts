@@ -16,10 +16,18 @@ interface Reference {
   mutable: boolean;
 }
 
+/** A variable binding with its value and mutability. */
+interface Binding {
+  /** The value stored in this binding. */
+  value: InternalValue;
+  /** Whether this binding is mutable. */
+  mutable: boolean;
+}
+
 /** Environment for variable bindings with lexical scoping support. */
 interface Environment {
-  /** Map of variable names to their values. */
-  variables: Map<string, InternalValue>;
+  /** Map of variable names to their bindings. */
+  variables: Map<string, Binding>;
   /** Parent environment for nested scopes. */
   parent?: Environment;
 }
@@ -37,9 +45,9 @@ function createEnvironment(parent?: Environment): Environment {
  * Looks up a variable in the environment chain.
  * @param env - The environment to search.
  * @param name - The variable name to find.
- * @returns The variable value or undefined if not found.
+ * @returns The variable binding or undefined if not found.
  */
-function lookupVariable(env: Environment, name: string): InternalValue | undefined {
+function lookupVariable(env: Environment, name: string): Binding | undefined {
   if (env.variables.has(name)) {
     return env.variables.get(name);
   }
@@ -56,11 +64,11 @@ function resolveValue(value: InternalValue): Result<number, Diagnostic> {
     return Ok(value);
   }
   // It's a reference - look up the actual value
-  const referenced = lookupVariable(value.env, value.name);
-  if (referenced === undefined) {
+  const binding = lookupVariable(value.env, value.name);
+  if (binding === undefined) {
     return Err({ message: `Dangling reference to '${value.name}'` });
   }
-  return resolveValue(referenced);
+  return resolveValue(binding.value);
 }
 
 /**
@@ -102,19 +110,24 @@ function evaluateInternal(
     case "literal":
       return Ok(node.value);
     case "variableRef": {
-      const value = lookupVariable(env, node.name);
-      if (value === undefined) {
+      const binding = lookupVariable(env, node.name);
+      if (binding === undefined) {
         return Err({ message: `Undefined variable '${node.name}'` });
       }
       // Return the value as-is without resolving references
       // References should only be resolved when explicitly dereferenced
-      return Ok(value);
+      return Ok(binding.value);
     }
     case "ref": {
       // Find the environment that contains this variable and create a reference to it
       let currentEnv: Environment | undefined = env;
       while (currentEnv) {
-        if (currentEnv.variables.has(node.name)) {
+        const binding = currentEnv.variables.get(node.name);
+        if (binding !== undefined) {
+          // If trying to create a mutable reference, check that the binding is mutable
+          if (node.mutable && !binding.mutable) {
+            return Err({ message: `Cannot create mutable reference to immutable variable '${node.name}'` });
+          }
           return Ok({ env: currentEnv, name: node.name, mutable: node.mutable });
         }
         currentEnv = currentEnv.parent;
@@ -243,18 +256,22 @@ function evaluateStatement(
   if (stmt.kind === "variableDecl") {
     const value = evaluateInternal(stmt.init, budget, env);
     if (!value.ok) return value;
-    // Store the value as-is (could be a number or a reference)
-    env.variables.set(stmt.name, value.value);
+    // Store the value with its mutability flag
+    env.variables.set(stmt.name, { value: value.value, mutable: stmt.mutable });
     return Ok(value.value);
   }
   if (stmt.kind === "assign") {
-    // Check if variable exists
-    if (!env.variables.has(stmt.name)) {
+    // Check if variable exists and is mutable
+    const binding = lookupVariable(env, stmt.name);
+    if (binding === undefined) {
       return Err({ message: `Undefined variable '${stmt.name}'` });
+    }
+    if (!binding.mutable) {
+      return Err({ message: `Cannot assign to immutable variable '${stmt.name}'` });
     }
     const value = evaluateInternal(stmt.value, budget, env);
     if (!value.ok) return value;
-    env.variables.set(stmt.name, value.value);
+    binding.value = value.value;
     return Ok(value.value);
   }
   if (stmt.kind === "derefAssign") {
@@ -277,11 +294,14 @@ function evaluateStatement(
     if (!value.ok) return value;
     
     // Assign through the reference
-    const refEnv = targetValue.env;
-    if (!refEnv.variables.has(targetValue.name)) {
+    const refBinding = targetValue.env.variables.get(targetValue.name);
+    if (refBinding === undefined) {
       return Err({ message: `Dangling reference to '${targetValue.name}'` });
     }
-    refEnv.variables.set(targetValue.name, value.value);
+    if (!refBinding.mutable) {
+      return Err({ message: `Cannot assign through mutable reference to immutable variable '${targetValue.name}'` });
+    }
+    refBinding.value = value.value;
     
     return Ok(value.value);
   }

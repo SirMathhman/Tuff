@@ -281,27 +281,27 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
     return Ok({ kind: "variableDecl", name: nameToken.name, mutable, init: init.value });
   }
 
-  // Check for dereference assignment: *expr = expression
-  // We need to look ahead to see if this is actually an assignment or just a dereference expression
+  // Check for dereference assignment: *identifier = expression
+  // Since & targets are identifiers only, we can structurally check for this pattern
   if (token.kind === "operator" && token.operator === "*") {
-    // Save state in case we need to backtrack
-    const savedPos = state.pos;
+    const nextToken = state.tokens[state.pos + 1];
+    const afterNextToken = state.tokens[state.pos + 2];
     
-    state.pos++; // consume '*'
-    const target = parseUnary(state);
-    if (!target.ok) {
-      state.pos = savedPos; // backtrack
-    } else {
-      const assignToken = peek(state);
-      if (assignToken && assignToken.kind === "assign") {
-        // This is a dereference assignment
-        state.pos++; // consume '='
-        const value = parseExpression(state);
-        if (!value.ok) return value;
-        return Ok({ kind: "derefAssign", target: target.value, value: value.value });
-      }
-      // Not an assignment, backtrack and let it be parsed as an expression
-      state.pos = savedPos;
+    // Check if we have: * identifier =
+    if (nextToken?.kind === "identifier" && afterNextToken?.kind === "assign") {
+      state.pos++; // consume '*'
+      state.pos++; // consume identifier
+      state.pos++; // consume '='
+      
+      const nameToken = state.tokens[state.pos - 2]; // Get the identifier we just consumed
+      const value = parseExpression(state);
+      if (!value.ok) return value;
+      
+      return Ok({ 
+        kind: "derefAssign", 
+        target: { kind: "variableRef", name: (nameToken as any).name }, 
+        value: value.value 
+      });
     }
   }
 

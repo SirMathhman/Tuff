@@ -85,4 +85,26 @@ describe("executeTuff", () => {
   test("supports mutable references that can modify through dereference assignment", () => {
     expect(executeTuff("let mut x = 0; let y = &mut x; *y = 1; x")).toEqual({ ok: true, value: 1 });
   });
+
+  test("enforces binding mutability on assignment", () => {
+    const result = executeTuff("let x = 1; x = 2");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("Cannot assign to immutable variable");
+    }
+  });
+
+  test("prevents creating mutable reference to immutable variable", () => {
+    const result = executeTuff("let x = 1; let y = &mut x");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("Cannot create mutable reference to immutable variable");
+    }
+  });
+
+  test("prevents writing through mutable reference to immutable variable", () => {
+    // This should fail at reference creation time, not at write time
+    const result = executeTuff("let x = 1; let y = &mut x; *y = 5");
+    expect(result.ok).toBe(false);
+  });
 });
