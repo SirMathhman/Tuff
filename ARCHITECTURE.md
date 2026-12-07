@@ -26,6 +26,7 @@ The codebase should follow a layered architecture with unidirectional dependenci
 ```
 src/
 ├── index.ts           # Public API entry point (re-exports)
+├── depth.ts           # Shared recursion-depth budget used by parser and evaluator
 ├── parser/            # Lexing and parsing Tuff source into AST
 │   ├── lexer.ts       # Tokenization (source -> tokens, with positions)
 │   ├── parser.ts      # AST construction from tokens
@@ -40,8 +41,8 @@ src/
 ### Dependency direction
 
 - `index.ts` → `parser/`, `evaluator/`
-- `evaluator/` → `parser/ast.ts`, `diagnostic/`, `result.ts`
-- `parser/` → `diagnostic/`, `result.ts`
+- `evaluator/` → `parser/ast.ts`, `diagnostic/`, `result.ts`, `depth.ts`
+- `parser/` → `diagnostic/`, `result.ts`, `depth.ts`
 - No circular dependencies between layers.
 
 ### Module responsibilities
@@ -69,9 +70,9 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 2. **Integer-only limitation**: The implementation handles integer arithmetic only. Supporting floats, strings, and other types will require extending both the parser and evaluator, plus a decision on numeric overflow behavior (JS numbers silently lose precision beyond 2^53; BigInt may be preferable).
 
-3. **Depth budgets are duplicated, not unified**: The parser and evaluator each define their own `MAX_DEPTH = 200` constant and count depth independently. They happen to agree today, but nothing enforces that they stay in sync, and the parser's counter only guards expression/term levels while `parseUnary` recurses without incrementing it. A single shared depth-budget module (or a limit passed through the pipeline) is needed so one number governs both stages.
+3. **Depth budgets are shared but not wired end-to-end**: `src/depth.ts` provides a single `MAX_DEPTH` budget, but `executeTuff` never threads one budget through the pipeline — the parser creates its own and the evaluator creates another, so total stack usage can reach roughly twice the intended limit. Additionally, `parsePrimary` recurses into `parseExpression` for parenthesized subexpressions without consuming budget at the parenthesis itself; the guard holds today only because `parseExpression` enters budget on its first call. Any future primary-level recursion (e.g., function-call arguments) must consume budget explicitly or it will be unguarded.
 
-4. **Parser positions are token indices, not source spans**: Parser diagnostics report `this.pos`, which is a token index, while lexer diagnostics report a character offset. Neither is a line/column span, and the two coordinate systems are inconsistent with each other. Spans must come from token positions once tokens carry them.
+4. **Diagnostics report raw character offsets, not spans**: Tokens carry `start`/`end` offsets and parser errors derive positions from them, but every diagnostic is still a bare `{ message: string }` with an offset embedded in prose. There is no structured span, no error code, and no line/column mapping. Spans must become first-class fields of `Diagnostic`.
 
 ## Security
 
@@ -87,16 +88,14 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 ## Future Work
 
-1. **Structured diagnostics**: Give `Diagnostic` a source span (start/end offsets or line/column), an error code, and a human-readable message. Update all emission sites. Tokens must carry positions so the parser and lexer can attach spans.
+1. **Structured diagnostics**: Give `Diagnostic` a source span (start/end offsets or line/column), an error code, and a human-readable message. Update all emission sites. Tokens already carry positions; the remaining work is making spans first-class fields instead of prose embedded in messages.
 
 2. **Enforce size limits via lint**: Extend the ESLint configuration with function-length and file-size rules (e.g., `complexity`, `max-lines`, `max-lines-per-function`) so structural regressions are caught automatically rather than by review.
 
-3. **Unify recursion-depth protection**: Replace the duplicated per-module `MAX_DEPTH` constants with a single shared depth budget used by both parsing and evaluation, and make sure every recursive descent path (including `parseUnary`) consumes budget, so deeply nested expressions produce a diagnostic instead of a stack overflow.
+3. **Thread one depth budget through the pipeline**: `executeTuff` should create a single `DepthBudget` and pass it to both `parse` and `evaluate`, so the combined parse+evaluate stack stays within one `MAX_DEPTH`-derived limit. Make `parsePrimary` consume budget explicitly when descending into parenthesized subexpressions so future primary-level recursion cannot bypass the guard.
 
-4. **Integrate ESLint and Prettier**: Add `eslint-config-prettier` to the ESLint config so formatting rules can never conflict with Prettier, and add a single aggregate check script (lint + format:check + typecheck + test) as the project gate.
+4. **Enforce the no-throw invariant**: The codebase invariant is "execution never throws exceptions," but `consumeOperator` in `parser.ts` still contains a defensive `throw`. Restructure so unreachable defensive throws are impossible by construction — e.g., have `isOperator`/`peekOperator` return the narrowed token directly, or pass the already-checked token into the consume step — rather than re-checking and throwing.
 
 5. **Implement full language features**: Add support for variables, functions, control flow, and other Tuff language constructs as defined in the language specification.
 
 6. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
-
-7. **Enforce the no-throw invariant in lint**: The codebase invariant is "execution never throws exceptions," but `Parser.consumeOperator` still contains a defensive `throw`. Enable `typescript-eslint`'s `no-throw-literal`/`@typescript-eslint/no-non-null-assertion`-adjacent review guidance or restructure so unreachable defensive throws are impossible by construction (e.g., pass the already-narrowed token instead of re-checking).

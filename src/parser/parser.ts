@@ -122,8 +122,10 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     return Ok({ kind: "literal", value: token.value });
   }
   if (token.kind === "leftParen") {
+    if (!depthEnter(state.budget)) return Err(tooDeepError());
     state.pos++;
     const expr = parseExpression(state);
+    depthExit(state.budget);
     if (!expr.ok) return expr;
     const closing = peek(state);
     if (!closing || closing.kind !== "rightParen") {
