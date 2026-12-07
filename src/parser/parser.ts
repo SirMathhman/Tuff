@@ -347,7 +347,7 @@ function parseBlock(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a statement: let [mut] identifier = expression | identifier = expression | *expr = expression | expression
+ * Parses a statement: let [mut] identifier = expression | identifier = expression | *expr = expression | block | expression
  * @param state - The parser state.
  * @returns The parsed statement node or a diagnostic error.
  */
@@ -355,6 +355,44 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   const token = peek(state);
   if (!token) {
     return Err({ message: `Unexpected end of input at position ${sourceEnd(state)}` });
+  }
+
+  // Check for block statement: { statements }
+  // Use backtracking: try parsing as block, then check what follows
+  if (token.kind === "leftBrace") {
+    const savedPos = state.pos;
+
+    if (!depthEnter(state.budget)) return Err(tooDeepError());
+    state.pos++;
+    const block = parseBlock(state);
+    depthExit(state.budget);
+
+    if (block.ok) {
+      const closing = peek(state);
+      if (closing && closing.kind === "rightBrace") {
+        state.pos++; // consume '}'
+
+        // Check what comes after the block
+        const afterBlock = peek(state);
+
+        // If nothing follows, or semicolon/another statement starts, it's a block statement
+        // If an operator follows, backtrack and let it be parsed as an expression
+        const isBlockStatement =
+          !afterBlock ||
+          afterBlock.kind === "semicolon" ||
+          afterBlock.kind === "rightBrace" ||
+          afterBlock.kind === "identifier" ||
+          afterBlock.kind === "let" ||
+          afterBlock.kind === "if";
+
+        if (isBlockStatement) {
+          return block;
+        }
+      }
+    }
+
+    // Backtrack - this was not a block statement
+    state.pos = savedPos;
   }
 
   if (token.kind === "let") {
