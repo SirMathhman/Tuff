@@ -1,20 +1,36 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH } from "../depth.ts";
+import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { AstNode, StatementNode } from "../parser/ast.ts";
 
-/** Environment for variable bindings. */
+/** Environment for variable bindings with lexical scoping support. */
 interface Environment {
   /** Map of variable names to their values. */
   variables: Map<string, number>;
+  /** Parent environment for nested scopes. */
+  parent?: Environment;
 }
 
 /**
  * Creates a new empty environment.
+ * @param parent - Optional parent environment for nested scopes.
  * @returns A fresh environment with no variables.
  */
-function createEnvironment(): Environment {
-  return { variables: new Map() };
+function createEnvironment(parent?: Environment): Environment {
+  return { variables: new Map(), parent };
+}
+
+/**
+ * Looks up a variable in the environment chain.
+ * @param env - The environment to search.
+ * @param name - The variable name to find.
+ * @returns The variable value or undefined if not found.
+ */
+function lookupVariable(env: Environment, name: string): number | undefined {
+  if (env.variables.has(name)) {
+    return env.variables.get(name);
+  }
+  return env.parent ? lookupVariable(env.parent, name) : undefined;
 }
 
 /**
@@ -33,7 +49,7 @@ export function evaluate(
     case "literal":
       return Ok(node.value);
     case "variableRef": {
-      const value = env.variables.get(node.name);
+      const value = lookupVariable(env, node.name);
       if (value === undefined) {
         return Err({ message: `Undefined variable '${node.name}'` });
       }
@@ -43,9 +59,10 @@ export function evaluate(
       if (!depthEnter(budget)) {
         return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
       }
+      const blockEnv = createEnvironment(env);
       let lastValue = 0;
       for (const stmt of node.body) {
-        const result = evaluateStatement(stmt, budget, env);
+        const result = evaluateStatement(stmt, budget, blockEnv);
         if (!result.ok) {
           depthExit(budget);
           return result;
@@ -117,7 +134,7 @@ export function evaluate(
  */
 function evaluateStatement(
   stmt: StatementNode,
-  budget: ReturnType<typeof createDepthBudget>,
+  budget: DepthBudget,
   env: Environment,
 ): Result<number, Diagnostic> {
   if (stmt.kind === "variableDecl") {
