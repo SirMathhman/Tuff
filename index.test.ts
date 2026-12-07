@@ -131,6 +131,21 @@ describe("executeTuff", () => {
     expect(result.ok).toBe(false);
   });
 
+  test("mutation through multi-level nested references (three hops)", () => {
+    // Mutable target: writes through a 3-hop chain land on the underlying slot
+    expect(
+      executeTuff("let mut x = 1; let a = &mut x; let b = &mut a; let c = &mut b; *c = 7; x"),
+    ).toEqual({ ok: true, value: 7 });
+    // Reads through a 3-hop chain resolve to the underlying value
+    expect(
+      executeTuff("let mut x = 3; let a = &mut x; let b = &mut a; let c = &mut b; *c"),
+    ).toEqual({ ok: true, value: 3 });
+    // Immutable target: creating a mutable reference at any hop fails
+    expect(executeTuff("let x = 1; let a = &x; let b = &mut a; let c = &mut b; *c = 2").ok).toBe(
+      false,
+    );
+  });
+
   test("references use pointer semantics (aliasing)", () => {
     // Mutation through one reference is visible through another
     expect(executeTuff("let mut x = 1; let a = &mut x; let b = &mut x; *a = 10; *b")).toEqual({
