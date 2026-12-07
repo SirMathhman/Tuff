@@ -2,7 +2,6 @@ import { Err, Ok, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import type {
   ArithmeticOperator,
-  ArrayLiteralNode,
   AssignNode,
   AstNode,
   BinaryNode,
@@ -15,7 +14,6 @@ import type {
   DerefNode,
   FieldAssignNode,
   FunctionDeclNode,
-  IndexNode,
   IsTypeNode,
   MatchNode,
   PatternNode,
@@ -40,7 +38,8 @@ import {
   lookupFunction,
   rejectUnwindInValue,
 } from "./environment.ts";
-import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
+import type { Cell, Environment, Value } from "./environment.ts";
+import { evalArrayLiteral, evalIndexRead, evalIndexedSlot, type ArrayEvalCore } from "./arrays.ts";
 import {
   evalFieldRead,
   evalStructLiteral,
@@ -64,6 +63,9 @@ export type Evaluated = Result<Value, Diagnostic>;
 
 /** The evaluator callbacks struct evaluation needs; its functions hoist. */
 const structCore: StructEvalCore = { evalPlace, evaluate };
+
+/** The evaluator callbacks array evaluation needs; its functions hoist. */
+const arrayCore: ArrayEvalCore = { evalPlace, evaluate };
 
 /**
  * Applies an arithmetic operator.
@@ -365,102 +367,6 @@ function evalPlace(
   return Ok(isPlace ? (operand.value.value as Cell) : operand.value);
 }
 
-/** An array storage position validated at run time. */
-interface IndexedSlot {
-  /** The array the Tuff variable holds. */
-  array: ArrayValue;
-  /** The element position, known to be in range. */
-  position: number;
-}
-
-/**
- * Resolves an indexed write or read to its backing array and a validated
- * position. A computed index that falls outside the array becomes a runtime
- * diagnostic, mirroring the overflow and division-by-zero checks.
- * @param node - The index expression naming the storage.
- * @param options - Host limits.
- * @param env - Variable bindings.
- * @param folded - The statically folded 'is' results.
- * @returns The slot or a runtime diagnostic.
- */
-function evalIndexedSlot(
-  node: IndexNode,
-  options: ExecuteOptions,
-  env: Environment,
-  folded: ReadonlyMap<IsTypeNode, boolean>,
-): Result<IndexedSlot, Diagnostic> {
-  const cell = evalPlace(node.target, options, env, folded);
-  if (!cell.ok) return cell;
-  const array = cell.value.value;
-  if (!Array.isArray(array)) {
-    return Err(
-      diagnostic(
-        "Indexed a value that is not an array",
-        "the checker should have rejected indexing a non-array",
-        "report this as an internal fault",
-        node.span,
-      ),
-    );
-  }
-  const index = evaluate(node.index, options, env, folded);
-  if (!index.ok) return index;
-  const position = index.value as number;
-  if (!Number.isSafeInteger(position) || position < 0 || position >= array.length) {
-    return Err(
-      diagnostic(
-        `Array index ${position} is out of range`,
-        `the array holds ${array.length} element${array.length === 1 ? "" : "s"}, so valid indices run from 0 to ${array.length - 1}`,
-        "use an index within that range",
-        node.span,
-      ),
-    );
-  }
-  return Ok({ array, position });
-}
-
-/**
- * Evaluates an array literal into a fresh JavaScript array, one evaluated
- * element per written value.
- * @param node - The array literal.
- * @param options - Host limits.
- * @param env - Variable bindings.
- * @param folded - The statically folded 'is' results.
- * @returns The new array value, or a runtime diagnostic.
- */
-function evalArrayLiteral(
-  node: ArrayLiteralNode,
-  options: ExecuteOptions,
-  env: Environment,
-  folded: ReadonlyMap<IsTypeNode, boolean>,
-): Evaluated {
-  const elements: ArrayValue = [];
-  for (const element of node.elements) {
-    const value = rejectUnwindInValue(evaluate(element, options, env, folded), node.span);
-    if (!value.ok) return value;
-    // The checker guarantees every element is a scalar, never a reference.
-    elements.push(value.value as number | boolean);
-  }
-  return Ok(elements);
-}
-
-/**
- * Evaluates the indexed read 'xs[i]' against live storage.
- * @param node - The index expression.
- * @param options - Host limits.
- * @param env - Variable bindings.
- * @param folded - The statically folded 'is' results.
- * @returns The element value, or a runtime diagnostic.
- */
-function evalIndexRead(
-  node: IndexNode,
-  options: ExecuteOptions,
-  env: Environment,
-  folded: ReadonlyMap<IsTypeNode, boolean>,
-): Evaluated {
-  const slot = evalIndexedSlot(node, options, env, folded);
-  return slot.ok ? Ok(slot.value.array[slot.value.position]) : slot;
-}
-
 /**
  * Evaluates a compound assignment, updating a variable, reference path, or
  * indexed element in place. The right side runs first, matching the checker's
@@ -483,7 +389,7 @@ function evalCompoundAssign(
   const combine = (base: number): Result<number, Diagnostic> =>
     arithmetic(operator, base, value as number, span);
   if (node.target.kind === "index") {
-    const slot = evalIndexedSlot(node.target, options, env, folded);
+    const slot = evalIndexedSlot(arrayCore, node.target, options, env, folded);
     if (!slot.ok) return slot;
     const result = combine(slot.value.array[slot.value.position] as number);
     if (!result.ok) return result;
@@ -584,22 +490,54 @@ function evaluateValueNode(
         return node.alternate === undefined ? Ok(undefined) : result;
       });
     case "arrayLiteral":
-      return evalArrayLiteral(node, options, env, folded);
+      return evalArrayLiteral(arrayCore, node, options, env, folded);
     case "structLiteral":
       return evalStructLiteral(structCore, node, options, env, folded);
     case "fieldAccess":
       return evalFieldRead(structCore, node, options, env, folded);
     case "index":
-      return evalIndexRead(node, options, env, folded);
+      return evalIndexRead(arrayCore, node, options, env, folded);
     case "indexAssign":
       return evalStore(node.value, options, env, folded, (written) => {
-        const slot = evalIndexedSlot(node.target, options, env, folded);
+        const slot = evalIndexedSlot(arrayCore, node.target, options, env, folded);
         if (!slot.ok) return slot;
         // The checker guarantees the stored value matches the element type.
         slot.value.array[slot.value.position] = written as number | boolean;
         return Ok(undefined);
       });
   }
+}
+
+/**
+ * Reads a variable reference. Reading an array or struct copies it, so
+ * assignment and passing give them value semantics; storage itself is only
+ * reached through places.
+ * @param env - Variable bindings.
+ * @param name - The variable to read.
+ * @returns The variable's value, copied for arrays and structs.
+ */
+function evalVariableRef(env: Environment, name: string): Evaluated {
+  const value = lookupCell(env, name).value;
+  if (Array.isArray(value)) return Ok([...value]);
+  return Ok(isStructValue(value) ? { ...value } : value);
+}
+
+/**
+ * Reads a dereference: the place the operand names yields its stored value.
+ * @param node - The dereference node.
+ * @param options - Host limits.
+ * @param env - Variable bindings.
+ * @param folded - The statically folded 'is' results.
+ * @returns The stored value or a runtime diagnostic.
+ */
+function evalDerefRead(
+  node: DerefNode,
+  options: ExecuteOptions,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
+  const cell = evalPlace(node, options, env, folded);
+  return cell.ok ? Ok(cell.value.value) : cell;
 }
 
 /**
@@ -617,19 +555,12 @@ function evaluate(
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
   switch (node.kind) {
-    case "variableRef": {
-      // Reading an array or struct copies it, so assignment and passing give
-      // them value semantics; storage itself is only reached through places.
-      const value = lookupCell(env, node.name).value;
-      if (Array.isArray(value)) return Ok([...value]);
-      return Ok(isStructValue(value) ? { ...value } : value);
-    }
+    case "variableRef":
+      return evalVariableRef(env, node.name);
     case "ref":
       return Ok(lookupCell(env, node.name));
-    case "deref": {
-      const cell = evalPlace(node, options, env, folded);
-      return cell.ok ? Ok(cell.value.value) : cell;
-    }
+    case "deref":
+      return evalDerefRead(node, options, env, folded);
     case "while":
       return evalWhile(node, options, env, folded);
     case "break":

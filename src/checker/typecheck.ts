@@ -19,7 +19,6 @@ import type {
   IndexNode,
   ProgramNode,
   RefNode,
-  Sequence,
   StatementNode,
   StructDeclNode,
   StructLiteralNode,
@@ -27,7 +26,7 @@ import type {
   VariableRefNode,
   WhileNode,
 } from "../parser/ast.ts";
-import { createContext, emit, link, lookup, newBlock, newLocal } from "./core/context.ts";
+import { createContext, emit, lookup, newLocal } from "./core/context.ts";
 import type { CheckContext } from "./core/context.ts";
 import type { CheckedProgram } from "./core/ir.ts";
 import {
@@ -44,6 +43,7 @@ import { checkMatch } from "./expressions/match.ts";
 import { checkIf } from "./expressions/branches.ts";
 import { checkAssign, checkCompoundAssign, checkDerefAssign } from "./expressions/assignments.ts";
 import { checkRef } from "./expressions/references.ts";
+import { checkSequence, checkTransfer, checkWhile } from "./statements/flow.ts";
 import { checkIsType } from "./expressions/is-types.ts";
 import { checkCall, collectFunctions, lowerFunction } from "./declarations/functions.ts";
 import { inferReturnTypes } from "./declarations/infer.ts";
@@ -67,7 +67,6 @@ import {
   type Checked,
   type PlaceValue,
   type RefOrigin,
-  type Value,
 } from "./core/shared.ts";
 import {
   ARITHMETIC_OPERATORS,
@@ -301,129 +300,6 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
 }
 
 /**
- * Checks a while loop.
- * @param context - The checking context.
- * @param node - The while node.
- * @returns The value or a diagnostic.
- */
-function checkWhile(context: CheckContext, node: WhileNode): Checked {
-  const head = newBlock(context);
-  link(context, context.current, head);
-  context.current = head;
-  const condition = expectType(context, node.condition, BOOL, "While condition");
-  if (!condition.ok) return condition;
-  const test = context.current;
-
-  context.current = newBlock(context);
-  link(context, test, context.current);
-  // The loop's jump targets exist before the body is checked, so a 'break' or
-  // 'continue' inside the body can link directly to where control resumes.
-  const exit = newBlock(context);
-  context.loops.push({ exit, next: head });
-  const body = checkNode(context, node.body);
-  context.loops.pop();
-  if (!body.ok) return body;
-  link(context, context.current, head);
-
-  context.current = exit;
-  link(context, test, context.current);
-  return Ok({ type: UNIT });
-}
-
-/**
- * Checks a 'break' statement. It exits the innermost 'while' enclosing it in
- * the same body, so it links the current block to that loop's exit; outside
- * any loop, including across a function boundary, it is rejected, and a value
- * position rejects it because it produces no value.
- * @param context - The checking context.
- * @param node - The break node.
- * @returns No value, or a diagnostic.
- */
-function checkBreak(context: CheckContext, node: BreakNode): Checked {
-  const targets = context.loops.at(-1);
-  if (targets === undefined) {
-    return fail(
-      "'break' used outside a loop",
-      "break exits the innermost enclosing 'while', no while encloses this point, and a call boundary never carries a break outward",
-      "move the 'break' inside a 'while' body, or remove it",
-      node.span,
-    );
-  }
-  if (context.valuePosition) {
-    return failCoded(
-      "type.valuePosition",
-      "'break' used where a value is required",
-      "break produces no value, and a position that must produce one cannot contain it",
-      "produce a value in that position, or move the 'break' into statement position",
-      node.span,
-    );
-  }
-  link(context, context.current, targets.exit);
-  // Code after the break never runs, so lowering continues in a fresh block
-  // that no edge reaches.
-  context.current = newBlock(context);
-  return Ok({ type: UNIT });
-}
-
-/**
- * Checks a 'continue' statement. It skips to the next iteration of the
- * innermost 'while' enclosing it in the same body, so it links the current
- * block to that loop's condition re-test; outside any loop, including across
- * a function boundary, it is rejected, and a value position rejects it
- * because it produces no value.
- * @param context - The checking context.
- * @param node - The continue node.
- * @returns No value, or a diagnostic.
- */
-function checkContinue(context: CheckContext, node: ContinueNode): Checked {
-  const targets = context.loops.at(-1);
-  if (targets === undefined) {
-    return fail(
-      "'continue' used outside a loop",
-      "continue skips to the next iteration of the innermost enclosing 'while', no while encloses this point, and a call boundary never carries a continue outward",
-      "move the 'continue' inside a 'while' body, or remove it",
-      node.span,
-    );
-  }
-  if (context.valuePosition) {
-    return failCoded(
-      "type.valuePosition",
-      "'continue' used where a value is required",
-      "continue produces no value, and a position that must produce one cannot contain it",
-      "produce a value in that position, or move the 'continue' into statement position",
-      node.span,
-    );
-  }
-  link(context, context.current, targets.next);
-  // Code after the continue never runs, so lowering continues in a fresh block
-  // that no edge reaches.
-  context.current = newBlock(context);
-  return Ok({ type: UNIT });
-}
-
-/**
- * Checks the statements of a program or block in a new scope.
- * @param context - The checking context.
- * @param node - The sequence.
- * @returns The value of the tail expression, or no value.
- */
-function checkSequence(context: CheckContext, node: Sequence): Checked {
-  const parent = context.scope;
-  context.scope = { names: new Map(), locals: [], parent };
-  let result: Value = { type: UNIT };
-  for (const [index, statement] of node.body.entries()) {
-    const value = checkNode(context, statement);
-    if (!value.ok) return value;
-    if (node.hasTail && index === node.body.length - 1) result = value.value;
-  }
-  for (const local of context.scope.locals.reverse()) {
-    emit(context, { kind: "drop", local, span: node.span });
-  }
-  context.scope = parent;
-  return Ok(result);
-}
-
-/**
  * Checks a variable declaration. Redeclaring a name shadows it. An annotation
  * after ':' is the demanded type: unsuffixed literals and arithmetic adopt its
  * width, and every other initializer must have exactly that type.
@@ -555,13 +431,12 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
     case "ref":
       return checkRef(context, node);
     case "while":
-      return checkWhile(context, node);
+      return checkWhile(context, node, literalCore);
     case "break":
-      return checkBreak(context, node);
     case "continue":
-      return checkContinue(context, node);
+      return checkTransfer(context, node);
     case "block":
-      return checkSequence(context, node);
+      return checkSequence(context, node, checkNode);
     case "variableDecl":
       return checkDeclaration(context, node);
     case "assign":
@@ -633,7 +508,7 @@ export function typecheck(
     const lowered = lowerFunction(context, sig, literalCore);
     if (!lowered.ok) return lowered;
   }
-  const result = checkSequence(context, program);
+  const result = checkSequence(context, program, checkNode);
   if (!result.ok) return result;
   if (result.value.type.kind === "ref") {
     return fail(

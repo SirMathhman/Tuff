@@ -153,4 +153,12 @@ describe("continue statements", () => {
       executeTuff("while (true) { match (1) { case 1 => { continue }; case _ => 1; }; break; }").ok,
     ).toBe(false);
   });
+
+  test("bounds a loop of only continue statements with the iteration cap", () => {
+    const result = executeTuff("while (true) { continue; }", { maxIterations: 100 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("maximum iteration count");
+    }
+  });
 });

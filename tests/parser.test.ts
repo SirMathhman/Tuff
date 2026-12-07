@@ -26,50 +26,57 @@ describe("parse", () => {
     expect(program.value.body[0]!.kind).toBe("while");
   });
 
-  test("parses break statements", () => {
-    const tokens = tokenize("while (true) { break; }");
+  for (const keyword of ["break", "continue"] as const) {
+    test(`parses ${keyword} statements`, () => {
+      const tokens = tokenize(`while (true) { ${keyword}; }`);
+      expect(tokens.ok).toBe(true);
+      if (!tokens.ok) return;
+      const program = parse(tokens.value, createDepthBudget());
+      if (!program.ok) return;
+      const loop = program.value.body[0]!;
+      if (loop.kind !== "while") return;
+      const body = loop.body;
+      if (body.kind !== "block") return;
+      expect(body.body[0]!.kind).toBe(keyword);
+    });
+
+    test(`rejects ${keyword} where a value is required`, () => {
+      const declared = tokenize(`let x = ${keyword};`);
+      const branch = tokenize(`if (true) ${keyword} else 2`);
+      expect(declared.ok && branch.ok).toBe(true);
+      if (!declared.ok || !branch.ok) return;
+      expect(parse(declared.value, createDepthBudget()).ok).toBe(false);
+      expect(parse(branch.value, createDepthBudget()).ok).toBe(false);
+    });
+  }
+
+  test("parses an is type test with pointer levels", () => {
+    const tokens = tokenize("x is *mut Int");
     expect(tokens.ok).toBe(true);
     if (!tokens.ok) return;
     const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(true);
     if (!program.ok) return;
-    const loop = program.value.body[0]!;
-    if (loop.kind !== "while") return;
-    const body = loop.body;
-    if (body.kind !== "block") return;
-    expect(body.body[0]!.kind).toBe("break");
+    const node = program.value.body[0]!;
+    expect(node.kind).toBe("isType");
+    if (node.kind !== "isType") return;
+    expect(node.name).toBe("Int");
+    expect(node.pointers).toEqual([{ mutable: true }]);
+    expect(node.operand.kind).toBe("variableRef");
   });
 
-  test("rejects break where a value is required", () => {
-    const declared = tokenize("let x = break;");
-    const branch = tokenize("if (true) break else 2");
-    expect(declared.ok && branch.ok).toBe(true);
-    if (!declared.ok || !branch.ok) return;
-    expect(parse(declared.value, createDepthBudget()).ok).toBe(false);
-    expect(parse(branch.value, createDepthBudget()).ok).toBe(false);
-  });
-
-  test("parses continue statements", () => {
-    const tokens = tokenize("while (true) { continue; }");
+  test("rejects unknown type names after is", () => {
+    const tokens = tokenize("1 is Foo");
     expect(tokens.ok).toBe(true);
     if (!tokens.ok) return;
     const program = parse(tokens.value, createDepthBudget());
-    if (!program.ok) return;
-    const loop = program.value.body[0]!;
-    if (loop.kind !== "while") return;
-    const body = loop.body;
-    if (body.kind !== "block") return;
-    expect(body.body[0]!.kind).toBe("continue");
+    expect(program.ok).toBe(false);
+    if (program.ok) return;
+    expect(program.error.message).toContain("type name");
   });
+});
 
-  test("rejects continue where a value is required", () => {
-    const declared = tokenize("let x = continue;");
-    const branch = tokenize("if (true) continue else 2");
-    expect(declared.ok && branch.ok).toBe(true);
-    if (!declared.ok || !branch.ok) return;
-    expect(parse(declared.value, createDepthBudget()).ok).toBe(false);
-    expect(parse(branch.value, createDepthBudget()).ok).toBe(false);
-  });
-
+describe("parse separators and diagnostics", () => {
   test("requires separators after non-exempt statements", () => {
     // If constructs require ';' — adjacency is a parse error, not a silent drop
     const adjacent = tokenize("if (true) 1 2");
@@ -110,30 +117,5 @@ describe("parse", () => {
     if (!tokens.ok) return;
     const program = parse(tokens.value, createDepthBudget());
     expect(program.ok).toBe(false);
-  });
-
-  test("parses an is type test with pointer levels", () => {
-    const tokens = tokenize("x is *mut Int");
-    expect(tokens.ok).toBe(true);
-    if (!tokens.ok) return;
-    const program = parse(tokens.value, createDepthBudget());
-    expect(program.ok).toBe(true);
-    if (!program.ok) return;
-    const node = program.value.body[0]!;
-    expect(node.kind).toBe("isType");
-    if (node.kind !== "isType") return;
-    expect(node.name).toBe("Int");
-    expect(node.pointers).toEqual([{ mutable: true }]);
-    expect(node.operand.kind).toBe("variableRef");
-  });
-
-  test("rejects unknown type names after is", () => {
-    const tokens = tokenize("1 is Foo");
-    expect(tokens.ok).toBe(true);
-    if (!tokens.ok) return;
-    const program = parse(tokens.value, createDepthBudget());
-    expect(program.ok).toBe(false);
-    if (program.ok) return;
-    expect(program.error.message).toContain("type name");
   });
 });

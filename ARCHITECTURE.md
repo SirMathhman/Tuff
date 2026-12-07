@@ -39,7 +39,7 @@ This document describes the architecture Tuff, a statically checked language int
 - `else if` chains are ordinary nesting, with or without a final `else`. A dangling `else` binds to the nearest `if`.
 - An unbraced `let` as a branch or loop body is a syntax error.
 - `break` exits the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a break outward, and no value construct may contain it — every arm of a `match` must produce a value.
-- `continue` skips to the next iteration of the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, and a call boundary never carries a continue outward.
+- `continue` skips to the next iteration of the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a continue outward, and no value construct may contain it.
 - Every place that accepts `=` also accepts the compound operators.
 - `match` is a value construct: `match (scrutinee) { case pattern => value; ... }`. The first arm whose pattern matches produces the value, every arm ends with `;`, and all arms share one type.
 - Patterns are literals and `_` today. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
@@ -113,7 +113,7 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 - **Stack depth**: Recursive walks need bounded budgets. Expression nesting and function lowering have separate limits; each future recursive pass must pick one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught later by borrow dataflow. Merge per-call-site origins.
-- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected; each needs a borrow test mirroring `if`. An unwinding transfer such as `break` must reach every value construct the same way: one unwinding path per construct, consumed wherever it is built, so a signal leaking into a result becomes a fault, not data.
+- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected; each needs a borrow test mirroring `if`. Unwinding transfers (`break`, `continue`) must reach every value construct the same way: one unwinding path per construct, consumed wherever it is built, so a signal leaking into a result becomes a fault, not data.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; yet a placeholder adopting a demanded shape can mismatch far from the declaration at final lowering. Report conflicts at their source.
 - **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255; carry widths into the flow graph and range-check.
 
