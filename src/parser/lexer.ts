@@ -3,7 +3,8 @@ import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 
 export type OperatorToken = "+" | "-" | "*" | "/" | "%";
 
-export type Token = { kind: "number"; value: number } | { kind: "operator"; operator: OperatorToken };
+export type Token =
+  { kind: "number"; value: number } | { kind: "operator"; operator: OperatorToken };
 
 export function tokenize(source: string): Result<Token[], Diagnostic> {
   const tokens: Token[] = [];

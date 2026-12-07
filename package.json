@@ -6,13 +6,16 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/bun": "latest",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
+    "prettier": "^3.10.2",
     "typescript-eslint": "^8.74.0"
   },
   "peerDependencies": {
