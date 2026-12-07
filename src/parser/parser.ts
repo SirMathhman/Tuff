@@ -27,6 +27,7 @@ import { parseMatch } from "./match.ts";
 import { parseCallArguments, parseFunction } from "./function.ts";
 import { parseExpressionOrAssignment } from "./assignment.ts";
 import { parseArrayLiteral } from "./arrays.ts";
+import { parseTupleLiteralTail } from "./tuples.ts";
 import { parseMemberTail, parseStructDecl, parseStructLiteral } from "./structs.ts";
 import { parseComparison } from "./operators.ts";
 
@@ -207,8 +208,16 @@ function parsePrimaryCore(state: ParserState): Result<AstNode, Diagnostic> {
   }
   if (token.kind === "leftParen") {
     if (!depthEnter(state.budget)) return Err(tooDeepError(state));
+    const first = state.pos;
     state.pos++;
     const expr = parseExpression(state);
+    // A ',' after the first expression turns the parenthesized group into a
+    // tuple literal; a group of one expression stays a parenthesized group.
+    if (expr.ok && peek(state)?.kind === "comma") {
+      const tuple = parseTupleLiteralTail(state, first, expr.value);
+      depthExit(state.budget);
+      return tuple;
+    }
     depthExit(state.budget);
     if (!expr.ok) return expr;
     const closing = peek(state);
@@ -390,6 +399,7 @@ function isExpressionNode(node: StatementNode): boolean {
     case "derefAssign":
     case "indexAssign":
     case "fieldAssign":
+    case "tupleAssign":
     case "break":
     case "continue":
       return false;

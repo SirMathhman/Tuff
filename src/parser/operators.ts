@@ -113,6 +113,16 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
   state.pos++;
   const typeName = parseTypeName(state);
   if (!typeName.ok) return typeName;
+  if (typeName.value.tuple !== undefined) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "'is' cannot test tuple types",
+        "'is' tests base scalar names, pointer levels, and array shapes only — tuple values are tested by reading their elements",
+        "test against 'Bool', 'Int', a width like 'U8', '*' / '*mut', or an array shape '[name; length]'",
+      ),
+    );
+  }
   if (!isBaseTypeName(typeName.value.name)) {
     return Err(
       errorAtCurrent(

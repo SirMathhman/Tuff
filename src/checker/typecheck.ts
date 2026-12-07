@@ -22,6 +22,9 @@ import type {
   StatementNode,
   StructDeclNode,
   StructLiteralNode,
+  TupleAccessNode,
+  TupleAssignNode,
+  TupleLiteralNode,
   VariableDeclNode,
   VariableRefNode,
   WhileNode,
@@ -53,6 +56,12 @@ import {
   checkIndexAssign,
   checkIndexRead,
 } from "./expressions/arrays.ts";
+import {
+  checkTupleAssign,
+  checkTupleInitializer,
+  checkTupleLiteral,
+  checkTupleRead,
+} from "./expressions/tuples.ts";
 import {
   checkFieldAssign,
   checkFieldRead,
@@ -213,7 +222,7 @@ function checkOperand(context: CheckContext, node: AstNode): Checked {
 
 /**
  * Builds the rejection for comparing a composite shape that has no ordering
- * or identity, when either side is an array or a struct.
+ * or identity, when either side is an array, a struct, or a tuple.
  * @param a - The left operand's static type.
  * @param b - The right operand's static type.
  * @param operator - The comparison operator as written.
@@ -241,6 +250,15 @@ function unsupportedCompare(
       `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,
       "comparisons are defined on scalars and references; a struct value has no ordering or identity",
       "compare individual fields instead, like 'pt.x == other.x'",
+      span,
+    );
+  }
+  if (a.kind === "tuple" || b.kind === "tuple") {
+    return failCoded(
+      "type.tupleUnsupported",
+      `Cannot compare ${typeName(a)} with ${typeName(b)} using '${operator}'`,
+      "comparisons are defined on scalars and references; a tuple has no ordering or identity",
+      "compare individual elements instead, like 't.0 == other.0'",
       span,
     );
   }
@@ -320,7 +338,9 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
       ? checkNode(context, node.init)
       : target.kind === "array" && node.init.kind === "arrayLiteral"
         ? checkArrayInitializer(literalCore, context, node.init, target, role)
-        : checkAssigned(literalCore, context, node.init, target, role);
+        : target.kind === "tuple" && node.init.kind === "tupleLiteral"
+          ? checkTupleInitializer(literalCore, context, node.init, target, role)
+          : checkAssigned(literalCore, context, node.init, target, role);
   if (!init.ok) return init;
   const { type, temp } = init.value;
   if (type.kind === "unit") {
@@ -377,6 +397,9 @@ type ValueExpression = Exclude<
   | IndexAssignNode
   | FieldAssignNode
   | ArrayLiteralNode
+  | TupleLiteralNode
+  | TupleAccessNode
+  | TupleAssignNode
   | StructLiteralNode
   | FieldAccessNode
   | IndexNode
@@ -449,6 +472,12 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkIndexAssign(literalCore, context, node);
     case "arrayLiteral":
       return checkArrayLiteral(literalCore, context, node);
+    case "tupleLiteral":
+      return checkTupleLiteral(literalCore, context, node);
+    case "tupleAssign":
+      return checkTupleAssign(literalCore, context, node);
+    case "tupleAccess":
+      return checkTupleRead(literalCore, context, node);
     case "structLiteral":
       return checkStructLiteral(literalCore, context, node);
     case "fieldAccess":
@@ -532,6 +561,14 @@ export function typecheck(
       "Expected a numeric value, got a struct",
       "a program's result is its exit code",
       "end the program with a number, like a field read 'pt.x'",
+      program.body.at(-1)!.span,
+    );
+  }
+  if (result.value.type.kind === "tuple") {
+    return fail(
+      "Expected a numeric value, got a tuple",
+      "a program's result is its exit code",
+      "end the program with a number, like an element read 't.0'",
       program.body.at(-1)!.span,
     );
   }

@@ -80,6 +80,12 @@ export function numericDemand(context: CheckContext, node: AstNode): Type | unde
       const found = peekPlaceType(context, node.target);
       return found?.kind === "array" && isNarrowInteger(found.element) ? found.element : undefined;
     }
+    case "tupleAccess": {
+      const found = peekPlaceType(context, node.target);
+      if (found?.kind !== "tuple") return undefined;
+      const element = found.elements[node.index]!;
+      return isNarrowInteger(element) ? element : undefined;
+    }
     case "fieldAccess": {
       const found = peekPlaceType(context, node.target);
       if (found?.kind !== "struct") return undefined;

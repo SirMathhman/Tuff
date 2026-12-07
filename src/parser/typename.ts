@@ -12,14 +12,16 @@ import {
   type ParserState,
 } from "./state.ts";
 
-/** A parsed type name: pointer levels followed by a base name, or an array shape. */
+/** A parsed type name: pointer levels followed by a base name, an array shape, or a tuple. */
 export interface ParsedTypeName {
-  /** The pointer levels written before the base name, outermost first. Empty for arrays. */
+  /** The pointer levels written before the base name, outermost first. Empty for arrays and tuples. */
   pointers: TypePointerLevel[];
-  /** The base type name or a declared struct name; for an array annotation, the element type name. */
+  /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple. */
   name: string;
   /** The declared length when the name is an array shape '[name; length]'. */
   array?: ArrayShape;
+  /** The element annotations when the name is a tuple '(T, U)'; at least two entries. */
+  tuple?: ParsedTypeName[];
 }
 
 /**
@@ -41,6 +43,9 @@ export function parseTypeName(
   // An array annotation stands alone: it parses as one flat shape, never
   // wrapped in pointer levels and never nested inside another array.
   if (peek(state)?.kind === "leftBracket") return parseArrayName(state);
+  // A tuple annotation is a parenthesized element list; each element parses
+  // like this whole annotation, so tuples nest and hold any element type.
+  if (peek(state)?.kind === "leftParen") return parseTupleName(state, allowStructNames);
   const pointers: TypePointerLevel[] = [];
   // Budget units held open, one per parsed level, released on every exit path.
   let opened = 0;
@@ -160,6 +165,59 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
   }
   state.pos++;
   return Ok({ pointers: [], name, array: { length: lengthToken.value } });
+}
+
+/**
+ * Parses a tuple type name: '(' element ',' element ')' with at least two
+ * elements, each itself parsed like a type annotation so tuples nest freely.
+ * One unit of the shared nesting budget is held for the whole open paren, so a
+ * deeply nested tuple is rejected instead of overflowing the stack in later
+ * stages. A trailing comma is rejected, since a tuple counts its elements.
+ * @param state - The parser state, positioned at '('.
+ * @param allowStructNames - Whether an element name may be a declared struct name.
+ * @returns The tuple annotation, or a diagnostic error.
+ */
+function parseTupleName(
+  state: ParserState,
+  allowStructNames: boolean,
+): Result<ParsedTypeName, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
+  state.pos++; // consume '('
+  const elements: ParsedTypeName[] = [];
+  for (;;) {
+    const element = parseTypeName(state, allowStructNames);
+    if (!element.ok) {
+      depthExit(state.budget);
+      return element;
+    }
+    elements.push(element.value);
+    if (peek(state)?.kind !== "comma") break;
+    state.pos++;
+  }
+  if (peek(state)?.kind !== "rightParen") {
+    depthExit(state.budget);
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected ',' or ')' in the tuple type",
+        "elements are separated by commas and a '(' is still open",
+        "separate elements with ',', then close with ')'",
+      ),
+    );
+  }
+  state.pos++;
+  depthExit(state.budget);
+  if (elements.length < 2) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected at least two elements in the tuple type",
+        "a tuple holds at least two elements, so a one-element group is not a tuple",
+        "write a second element, e.g. '(I32, Int)'",
+      ),
+    );
+  }
+  return Ok({ pointers: [], name: "", tuple: elements });
 }
 
 /**

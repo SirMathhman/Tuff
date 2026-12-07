@@ -7,7 +7,7 @@ import type {
   IsTypeNode,
   StatementNode,
 } from "../parser/ast.ts";
-import type { ArrayValue, Cell, Environment } from "./environment.ts";
+import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
 import { rejectUnwindInValue } from "./environment.ts";
 import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
 
@@ -34,8 +34,8 @@ export interface ArrayEvalCore {
 
 /** An array storage position validated at run time. */
 interface IndexedSlot {
-  /** The array the Tuff variable holds. */
-  array: ArrayValue;
+  /** The array the Tuff variable holds; widened because a tuple is also an array at run time. */
+  array: Value[];
   /** The element position, known to be in range. */
   position: number;
 }

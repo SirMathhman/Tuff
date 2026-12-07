@@ -59,14 +59,16 @@ export interface ArrayShape {
   length: number;
 }
 
-/** An explicit declaration annotation written after ':': pointer levels then a base or struct name, or an array shape. */
+/** An explicit declaration annotation written after ':': pointer levels then a base or struct name, an array shape, or a tuple. */
 export interface DeclarationAnnotation {
-  /** The pointer levels written before the base name, outermost first. Empty for arrays. */
+  /** The pointer levels written before the base name, outermost first. Empty for arrays and tuples. */
   pointers: TypePointerLevel[];
-  /** The base type name or a declared struct name; for an array annotation, the element type name. */
+  /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple annotation. */
   name: string;
   /** The array length when the annotation is written '[name; length]', undefined otherwise. */
   array?: ArrayShape;
+  /** The element annotations when the annotation is written '(T, U)', undefined otherwise; at least two entries. */
+  tuple?: DeclarationAnnotation[];
 }
 
 /** One field of a struct declaration: a name, optional mutability, and a demanded type. */
@@ -155,12 +157,12 @@ export interface AssignNode extends NodeBase {
   value: AstNode;
 }
 
-/** An AST node representing compound assignment (x += value, *p += value, xs[i] += value, pt.x += value, etc.). */
+/** An AST node representing compound assignment (x += value, *p += value, xs[i] += value, pt.x += value, t.0 += value, etc.). */
 export interface CompoundAssignNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "compoundAssign";
   /** The place to update. */
-  target: VariableRefNode | DerefNode | IndexNode | FieldAccessNode;
+  target: VariableRefNode | DerefNode | IndexNode | FieldAccessNode | TupleAccessNode;
   /** The compound assignment operator. */
   operator: ArithmeticOperator;
   /** The value to combine and assign. */
@@ -193,6 +195,34 @@ export interface ArrayLiteralNode extends NodeBase {
   kind: "arrayLiteral";
   /** The elements, in written order. */
   elements: AstNode[];
+}
+
+/** An AST node representing a tuple literal '(a, b)' with at least two elements. */
+export interface TupleLiteralNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "tupleLiteral";
+  /** The elements, in written order; at least two. */
+  elements: AstNode[];
+}
+
+/** An AST node reading one element of a tuple value by a directly written index. */
+export interface TupleAccessNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "tupleAccess";
+  /** The expression naming the tuple to read from. */
+  target: AstNode;
+  /** The element index written directly after '.', always a non-negative integer. */
+  index: number;
+}
+
+/** An AST node writing one element of a tuple value (t.0 = value). */
+export interface TupleAssignNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "tupleAssign";
+  /** The element place to write. */
+  target: TupleAccessNode;
+  /** The value to store. */
+  value: AstNode;
 }
 
 /** An AST node representing dereference assignment (*x = value, **x = value). */
@@ -390,6 +420,8 @@ export type ExpressionNode =
   | DerefNode
   | IndexNode
   | ArrayLiteralNode
+  | TupleLiteralNode
+  | TupleAccessNode
   | StructLiteralNode
   | FieldAccessNode
   | IfNode
@@ -407,6 +439,7 @@ export type StatementNode =
   | DerefAssignNode
   | IndexAssignNode
   | FieldAssignNode
+  | TupleAssignNode
   | ExpressionNode
   | BlockNode
   | WhileNode

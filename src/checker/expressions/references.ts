@@ -36,6 +36,14 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
       node.span,
     );
   }
+  if (type.kind === "tuple") {
+    return fail(
+      `Cannot take a reference to tuple '${node.name}'`,
+      "references to tuples are not supported: a tuple is copied when it is read, so a reference would alias storage the language copies",
+      `use the tuple directly instead of '&${node.name}'`,
+      node.span,
+    );
+  }
   if (node.mutable && !mutable) {
     return fail(
       `Cannot create mutable reference to immutable variable '${node.name}'`,

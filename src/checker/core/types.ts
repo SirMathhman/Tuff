@@ -46,8 +46,16 @@ export interface StructType {
   name: string;
 }
 
+/** The type of a tuple value with heterogeneous element types. */
+export interface TupleType {
+  /** The discriminant tag. */
+  kind: "tuple";
+  /** The element types, in written order; always at least two. */
+  elements: Type[];
+}
+
 /** A Tuff static type. */
-export type Type = ScalarType | RefType | ArrayType | StructType;
+export type Type = ScalarType | RefType | ArrayType | StructType | TupleType;
 
 /** The number type. */
 export const NUMBER: ScalarType = { kind: "number" };
@@ -120,6 +128,7 @@ export function typeForAnnotation(
  */
 export function isNumeric(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "struct") return false;
+  if (type.kind === "tuple") return false;
   return NUMERIC_KINDS.includes(type.kind);
 }
 
@@ -130,17 +139,19 @@ export function isNumeric(type: Type): boolean {
  */
 export function isNarrowInteger(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "struct") return false;
+  if (type.kind === "tuple") return false;
   return Object.hasOwn(NAME_FOR_KIND, type.kind);
 }
 
 /**
  * Renders a type for diagnostics.
  * @param type - The type to render.
- * @returns A readable name such as '&mut number', '[I32; 3]', or '&mut U8'.
+ * @returns A readable name such as '&mut number', '[I32; 3]', '(U8, Int)', or '&mut U8'.
  */
 export function typeName(type: Type): string {
   if (type.kind === "ref") return `&${type.mutable ? "mut " : ""}${typeName(type.inner)}`;
   if (type.kind === "array") return `[${typeName(type.element)}; ${type.length}]`;
+  if (type.kind === "tuple") return `(${type.elements.map(typeName).join(", ")})`;
   if (type.kind === "struct") return type.name;
   if (type.kind === "unit") return "no value";
   if (type.kind === "infer") return "an inferred type";
@@ -156,6 +167,7 @@ export function typeName(type: Type): string {
 export function hasInferred(type: Type): boolean {
   if (type.kind === "infer") return true;
   if (type.kind === "ref") return hasInferred(type.inner);
+  if (type.kind === "tuple") return type.elements.some(hasInferred);
   return type.kind === "array" && hasInferred(type.element);
 }
 

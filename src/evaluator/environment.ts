@@ -22,6 +22,9 @@ export interface StructValue {
   [field: string]: number | boolean;
 }
 
+/** A tuple value: element values in written order; the checker guarantees the shape. */
+export type TupleValue = Value[];
+
 /** The marker a 'break' statement evaluates to while unwinding to its loop. */
 export const breakSignal: unique symbol = Symbol("tuff.break");
 
@@ -35,6 +38,7 @@ export type Value =
   | Cell
   | ArrayValue
   | StructValue
+  | TupleValue
   | typeof breakSignal
   | typeof continueSignal
   | undefined;
@@ -99,6 +103,24 @@ export function makeStructValue(): StructValue {
  */
 export function isStructValue(value: Value): value is StructValue {
   return typeof value === "object" && value !== null && !Array.isArray(value) && structTag in value;
+}
+
+/**
+ * Copies a value recursively so a read never shares composite storage: arrays
+ * and tuples copy element-wise, struct records copy their field entries, and
+ * scalars pass through. Elements are copies already, so nested composites
+ * inside tuples get value semantics at every depth.
+ * @param value - The value to copy.
+ * @returns A value sharing no storage with the original.
+ */
+export function copyValue(value: Value): Value {
+  if (Array.isArray(value)) return value.map(copyValue);
+  if (isStructValue(value)) {
+    const copy = makeStructValue();
+    for (const field of Object.keys(value)) copy[field] = value[field]!;
+    return copy;
+  }
+  return value;
 }
 
 /** Environment for variable bindings with lexical scoping support. */

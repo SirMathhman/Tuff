@@ -29,6 +29,8 @@ export type DiagnosticDetail =
   | "type.arrayUnsupported"
   | "type.arrayLengthMismatch"
   | "type.structUnsupported"
+  | "type.tupleUnsupported"
+  | "type.tupleLengthMismatch"
   | "type.valuePosition";
 
 /** A diagnostic message produced during parsing, checking, or evaluation. */

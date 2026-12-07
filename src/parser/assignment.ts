@@ -26,7 +26,8 @@ export function parseExpressionOrAssignment(
     target.kind === "variableRef" ||
     target.kind === "deref" ||
     target.kind === "index" ||
-    target.kind === "fieldAccess";
+    target.kind === "fieldAccess" ||
+    target.kind === "tupleAccess";
   if (!assignable) return parsed;
   if (next?.kind !== "assign" && next?.kind !== "compoundAssign") return parsed;
 
@@ -40,5 +41,6 @@ export function parseExpressionOrAssignment(
   if (target.kind === "deref") return Ok({ kind: "derefAssign", target, ...fields });
   if (target.kind === "index") return Ok({ kind: "indexAssign", target, ...fields });
   if (target.kind === "fieldAccess") return Ok({ kind: "fieldAssign", target, ...fields });
+  if (target.kind === "tupleAccess") return Ok({ kind: "tupleAssign", target, ...fields });
   return Ok({ kind: "assign", name: target.name, ...fields });
 }

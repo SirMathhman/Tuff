@@ -217,14 +217,27 @@ export function parseMemberTail(state: ParserState, target: AstNode): Result<Ast
     const first = state.pos;
     state.pos++; // consume '.'
     const nameToken = peek(state);
+    // '.0' reads an element of a tuple value; '.field' reads a struct field.
+    if (
+      nameToken?.kind === "number" &&
+      nameToken.suffix === undefined &&
+      Number.isSafeInteger(nameToken.value) &&
+      nameToken.value >= 0
+    ) {
+      const index = nameToken.value;
+      state.pos++;
+      depthExit(state.budget);
+      node = { kind: "tupleAccess", target: node, index, span: spanFrom(state, first) };
+      continue;
+    }
     if (!nameToken || nameToken.kind !== "identifier") {
       depthExit(state.budget);
       return Err(
         errorAtCurrent(
           state,
-          "Expected a field name after '.'",
-          "'.field' names the field to read on a struct value",
-          "write '.x' after the struct expression",
+          "Expected a field name or tuple index after '.'",
+          "'.field' names the field to read on a struct value and '.index' names one element of a tuple value",
+          "write '.x' or '.0' after the value expression",
         ),
       );
     }

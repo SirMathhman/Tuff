@@ -44,12 +44,18 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
+  const annotations = [...node.params.map((p) => p.annotation), ...(node.ret ? [node.ret] : [])];
+  if (annotations.some((annotation) => annotation.tuple !== undefined)) {
+    return fail(
+      `Function '${node.name}' cannot mention a tuple in its signature`,
+      "parameters and results cross the call boundary as scalars or references, which tuples are not yet",
+      "pass or return individual elements instead, like 't.0'",
+      node.span,
+    );
+  }
   // A bare struct name parses now that signatures may mention them; a struct
   // value itself cannot cross the call boundary yet, so it is rejected here.
-  for (const annotation of [
-    ...node.params.map((p) => p.annotation),
-    ...(node.ret ? [node.ret] : []),
-  ]) {
+  for (const annotation of annotations) {
     if (!isBaseTypeName(annotation.name)) {
       return fail(
         `Function '${node.name}' cannot mention struct '${annotation.name}' in its signature`,
@@ -157,14 +163,17 @@ function visitChildren(pass: WalkPass, node: StatementNode): Result<void, Diagno
     case "derefAssign":
     case "indexAssign":
     case "fieldAssign":
+    case "tupleAssign":
       return visit(pass, node.value);
     case "index": {
       const target = visit(pass, node.target);
       return target.ok ? visit(pass, node.index) : target;
     }
     case "fieldAccess":
+    case "tupleAccess":
       return visit(pass, node.target);
     case "arrayLiteral":
+    case "tupleLiteral":
       return visitStatements(pass, node.elements);
     case "structLiteral":
       return visitStatements(
@@ -298,6 +307,15 @@ export function lowerFunction(
       `Function '${sig.node.name}' cannot return an array`,
       "a function's result crosses the call boundary as a scalar or reference, which arrays are not yet",
       "return one element of the array instead, like 'xs[0]'",
+      sig.node.body.span,
+    );
+  }
+  if (type.kind === "tuple") {
+    restore();
+    return fail(
+      `Function '${sig.node.name}' cannot return a tuple`,
+      "a function's result crosses the call boundary as a scalar or reference, which tuples are not yet",
+      "return one element of the tuple instead, like 't.0'",
       sig.node.body.span,
     );
   }

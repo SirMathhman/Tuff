@@ -78,10 +78,14 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
   }
   const fields = new Map<string, StructFieldInfo>();
   for (const field of node.fields) {
-    if (field.annotation.pointers.length > 0 || field.annotation.array !== undefined) {
+    if (
+      field.annotation.pointers.length > 0 ||
+      field.annotation.array !== undefined ||
+      field.annotation.tuple !== undefined
+    ) {
       return fail(
         `Struct '${node.name}' cannot declare field '${field.name}' with this type`,
-        "struct fields hold plain scalar values; references, arrays, and other structs are not supported as fields yet",
+        "struct fields hold plain scalar values; references, arrays, tuples, and other structs are not supported as fields yet",
         `declare it as '${field.name} : I32' or another scalar type`,
         field.span,
       );
@@ -130,9 +134,48 @@ export function collectStructs(
 }
 
 /**
+ * Resolves the element annotations of a tuple annotation into element types.
+ * Each element resolves like a whole annotation, so tuples nest and hold
+ * scalars, arrays, nested tuples, and structs; references are rejected because
+ * a tuple holds element values, not paths into storage.
+ * @param context - The checking context holding the struct registry.
+ * @param elements - The written element annotations.
+ * @param span - Where the annotation is used, for diagnostics.
+ * @returns The resolved element types or a diagnostic.
+ */
+function resolveTupleElements(
+  context: CheckContext,
+  elements: readonly DeclarationAnnotation[],
+  span: SourceSpan,
+): Result<Type[], Diagnostic> {
+  const resolved: Type[] = [];
+  for (const [index, element] of elements.entries()) {
+    if (element.pointers.length > 0) {
+      return fail(
+        `Element ${index} of the tuple cannot be a reference`,
+        "a tuple holds element values, not paths into storage, so a reference element would alias storage the language copies",
+        "use a scalar, array, nested tuple, or struct element instead",
+        span,
+      );
+    }
+    if (element.tuple !== undefined) {
+      const inner = resolveTupleElements(context, element.tuple, span);
+      if (!inner.ok) return inner;
+      resolved.push({ kind: "tuple", elements: inner.value });
+      continue;
+    }
+    const inner = resolveAnnotationType(context, element, span);
+    if (!inner.ok) return inner;
+    resolved.push(inner.value);
+  }
+  return Ok(resolved);
+}
+
+/**
  * Resolves a declaration annotation to its static type. Base names build their
  * scalar, reference, or array shape as usual; a bare struct name denotes the
- * declared struct value.
+ * declared struct value; a parenthesized element list denotes a tuple whose
+ * elements resolve the same way.
  * @param context - The checking context holding the struct registry.
  * @param annotation - The written annotation.
  * @param span - Where the annotation is used, for diagnostics.
@@ -143,6 +186,10 @@ export function resolveAnnotationType(
   annotation: DeclarationAnnotation,
   span: SourceSpan,
 ): Result<Type, Diagnostic> {
+  if (annotation.tuple !== undefined) {
+    const elements = resolveTupleElements(context, annotation.tuple, span);
+    return elements.ok ? Ok({ kind: "tuple", elements: elements.value }) : elements;
+  }
   if (isBaseTypeName(annotation.name)) {
     // A base name never resolves against the struct registry.
     const { pointers, name, array } = annotation;

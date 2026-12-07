@@ -29,17 +29,18 @@ import type {
 import {
   breakSignal,
   continueSignal,
+  copyValue,
   createCallFrame,
   createEnvironment,
   isBreakSignal,
   isContinueSignal,
-  isStructValue,
   lookupCell,
   lookupFunction,
   rejectUnwindInValue,
 } from "./environment.ts";
 import type { Cell, Environment, Value } from "./environment.ts";
 import { evalArrayLiteral, evalIndexRead, evalIndexedSlot, type ArrayEvalCore } from "./arrays.ts";
+import { evalTupleLiteral, evalTupleRead, evalTupleSlot, type TupleEvalCore } from "./tuples.ts";
 import {
   evalFieldRead,
   evalStructLiteral,
@@ -66,6 +67,9 @@ const structCore: StructEvalCore = { evalPlace, evaluate };
 
 /** The evaluator callbacks array evaluation needs; its functions hoist. */
 const arrayCore: ArrayEvalCore = { evalPlace, evaluate };
+
+/** The evaluator callbacks tuple evaluation needs; its functions hoist. */
+const tupleCore: TupleEvalCore = { evalPlace, evaluate };
 
 /**
  * Applies an arithmetic operator.
@@ -404,6 +408,14 @@ function evalCompoundAssign(
     fields.value[node.target.field] = result.value;
     return Ok(undefined);
   }
+  if (node.target.kind === "tupleAccess") {
+    const slot = evalTupleSlot(tupleCore, node.target, options, env, folded);
+    if (!slot.ok) return slot;
+    const result = combine(slot.value.tuple[slot.value.position] as number);
+    if (!result.ok) return result;
+    slot.value.tuple[slot.value.position] = result.value;
+    return Ok(undefined);
+  }
   const cell = evalPlace(node.target, options, env, folded);
   if (!cell.ok) return cell;
   const result = combine(cell.value.value as number);
@@ -505,21 +517,31 @@ function evaluateValueNode(
         slot.value.array[slot.value.position] = written as number | boolean;
         return Ok(undefined);
       });
+    case "tupleLiteral":
+      return evalTupleLiteral(tupleCore, node, options, env, folded);
+    case "tupleAccess":
+      return evalTupleRead(tupleCore, node, options, env, folded);
+    case "tupleAssign":
+      return evalStore(node.value, options, env, folded, (written) => {
+        const slot = evalTupleSlot(tupleCore, node.target, options, env, folded);
+        if (!slot.ok) return slot;
+        // The checker guarantees the stored value matches the element type.
+        slot.value.tuple[slot.value.position] = written;
+        return Ok(undefined);
+      });
   }
 }
 
 /**
- * Reads a variable reference. Reading an array or struct copies it, so
- * assignment and passing give them value semantics; storage itself is only
- * reached through places.
+ * Reads a variable reference. Reading an array, tuple, or struct copies it
+ * recursively, so assignment and passing give them value semantics; storage
+ * itself is only reached through places.
  * @param env - Variable bindings.
  * @param name - The variable to read.
- * @returns The variable's value, copied for arrays and structs.
+ * @returns The variable's value, copied for composite values.
  */
 function evalVariableRef(env: Environment, name: string): Evaluated {
-  const value = lookupCell(env, name).value;
-  if (Array.isArray(value)) return Ok([...value]);
-  return Ok(isStructValue(value) ? { ...value } : value);
+  return Ok(copyValue(lookupCell(env, name).value));
 }
 
 /**
