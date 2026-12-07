@@ -84,45 +84,21 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 ## Potential Problems
 
-1. ~~**Diagnostics lack structure**~~ (resolved): Diagnostics now include optional `SourceSpan` (start/end offsets) and `code` fields. Parser and lexer emission sites have been updated to include spans where token positions are available.
+1. **Integer-only limitation** (score: 5): The implementation handles integer arithmetic only. Supporting floats, strings, and other types will require extending both the parser and evaluator, plus a decision on numeric overflow behavior (JS numbers silently lose precision beyond 2^53; BigInt may be preferable).
 
-2. **Integer-only limitation** (score: 5): The implementation handles integer arithmetic only. Supporting floats, strings, and other types will require extending both the parser and evaluator, plus a decision on numeric overflow behavior (JS numbers silently lose precision beyond 2^53; BigInt may be preferable).
+2. **Top-level environment ownership is undefined** (score: 8): `evaluateProgram` creates a root environment and mutates it via `let` declarations. While this works for simple programs, there is no clear ownership model: who creates the root environment, and when should it be discarded? The architecture should define whether programs are pure (no side effects on shared state) or whether they can maintain persistent state across invocations.
 
-3. ~~**Depth budgets are shared but not wired end-to-end**~~ (resolved): Depth budget is now mandatory in the parser (no default parameters). Internal functions must receive the budget explicitly, making omissions compile-time errors.
+3. **No distinction between program-level and block-level scoping** (score: 4): Both `evaluateProgram` and block evaluation create environments, but the semantics are identical. This is fine for now, but as the language grows (e.g., adding global vs. local variables, or module-level exports), the distinction will matter. The architecture should anticipate whether top-level bindings have different visibility rules than block-local ones.
 
-4. ~~**Diagnostics report raw character offsets, not spans**~~ (resolved): Spans are now first-class fields of `Diagnostic` via the `SourceSpan` interface. Error codes are also supported for programmatic handling.
+4. **Reference semantics on reassignment are undocumented** (score: 6): When a mutable variable is reassigned, existing references to that slot silently resolve to the new value (pointer semantics). This may be intentional, but it is untested and undocumented. If value semantics are desired, references must snapshot at creation time.
 
-5. ~~**Delimiter handling scales by duplication**~~ (resolved): The lexer now uses data-driven lookup tables (`DELIMITER_MAP`, `SINGLE_CHAR_OPERATORS`, `TWO_CHAR_OPERATORS`) instead of if/else chains. Adding new delimiters requires only table entries.
+5. **Dereference assignment uses speculative backtracking** (score: 7): `parseStatement` handles `*expr = value` by parsing a unary expression, then rewinding `state.pos` if no `=` follows. Backtracking works today but is fragile: it silently discards parse side effects, doubles work on failure, and will break as soon as statements can have observable structure beyond token position. Because `&`-references are only valid on identifiers, the dereference-assignment target is structurally limited — the statement production can decide between `derefAssign` and expression without backtracking (peek past `*` for an identifier followed by `=`), or the dereference form can be restricted to `*identifier = expr`.
 
-6. ~~**Token naming is inconsistent**~~ (resolved): Renamed `OperatorNode` to `OperatorTokenInterface` to follow the `*Token` naming convention and avoid collision with AST terminology.
+6. **Nested references are broken** (score: 6): `&&x` parses (the parser allows `&` before any identifier, including one produced by `&`), but evaluation fails with "Cannot dereference a non-reference value" because `variableRef` returns the stored value as-is while `resolveValue` chases chains. Either restrict `&` targets to plain variables (parser-level) or make reference resolution follow chains consistently. Chained reads like `**&y` fail for the same reason.
 
-7. ~~**Mutual recursion between `evaluateInternal` and `evaluateStatement`**~~ (resolved): Consolidated into a single `evaluateNode` dispatch function, eliminating mutual recursion and enabling future file splitting.
+7. **Comparison operators lack chained-comparison semantics** (score: 5): The parser's `parseComparison` loop allows chaining (`1 < 2 < 3` parses as `(1 < 2) < 3` → `1 < 3` → `1`). While this works mechanically because comparisons return 0/1, it produces mathematically misleading results. Most languages either forbid chaining or define explicit semantics. The architecture should decide: either reject chained comparisons at parse time, or document the left-to-right evaluation as intentional.
 
-8. **Top-level environment ownership is undefined** (score: 8): `evaluateProgram` creates a root environment and mutates it via `let` declarations. While this works for simple programs, there is no clear ownership model: who creates the root environment, and when should it be discarded? The architecture should define whether programs are pure (no side effects on shared state) or whether they can maintain persistent state across invocations.
-
-9. ~~**`StatementNode` type is circular**~~ (resolved): Separated `ExpressionNode` from `StatementNode`. `ExpressionNode` is the union of nodes that `parseExpression` returns; `StatementNode` includes declarations, assignments, and expression nodes. The type hierarchy is now acyclic.
-
-10. **No distinction between program-level and block-level scoping** (score: 4): Both `evaluateProgram` and block evaluation create environments, but the semantics are identical. This is fine for now, but as the language grows (e.g., adding global vs. local variables, or module-level exports), the distinction will matter. The architecture should anticipate whether top-level bindings have different visibility rules than block-local ones.
-
-11. ~~**Environment propagation bug in unary evaluation**~~ (resolved): Fixed in earlier commit. All recursive calls now propagate the current environment explicitly.
-
-12. ~~**Context-sensitive `*` disambiguation is heuristic**~~ (resolved): Removed `isStartOfExpression()` heuristic. The disambiguation is now structural: `parseUnary` handles prefix `*` (dereference), and the binary loop in `parseTerm` only sees infix `*` (multiplication) when a left operand exists.
-
-13. **Reference semantics on reassignment are undocumented** (score: 6): When a mutable variable is reassigned, existing references to that slot silently resolve to the new value (pointer semantics). This may be intentional, but it is untested and undocumented. If value semantics are desired, references must snapshot at creation time.
-
-14. ~~**Mutability of bindings is never enforced**~~ (resolved): Binding mutability is now fully enforced. The evaluator stores per-binding mutability via a `Binding` interface (`{ value, mutable }`) in the environment. Direct assignment to an immutable binding errors, `&mut` on an immutable binding errors at reference creation, and `*r = v` verifies both that the reference is mutable and that the target binding is mutable. Tests cover all enforcement paths.
-
-15. **Dereference assignment uses speculative backtracking** (score: 7): `parseStatement` handles `*expr = value` by parsing a unary expression, then rewinding `state.pos` if no `=` follows. Backtracking works today but is fragile: it silently discards parse side effects, doubles work on failure, and will break as soon as statements can have observable structure beyond token position. Because `&`-references are only valid on identifiers, the dereference-assignment target is structurally limited — the statement production can decide between `derefAssign` and expression without backtracking (peek past `*` for an identifier followed by `=`), or the dereference form can be restricted to `*identifier = expr`.
-
-16. **Nested references are broken** (score: 6): `&&x` parses (the parser allows `&` before any identifier, including one produced by `&`), but evaluation fails with "Cannot dereference a non-reference value" because `variableRef` returns the stored value as-is while `resolveValue` chases chains. Either restrict `&` targets to plain variables (parser-level) or make reference resolution follow chains consistently. Chained reads like `**&y` fail for the same reason.
-
-17. ~~**The lexer fuses keywords into compound tokens**~~ (resolved): Keywords are now lexed individually (`let`, `mut`, `&` as separate tokens). The parser combines them where grammar decisions belong. Removed `mutable` flags from `LetKeywordToken` and `AmpersandToken`.
-
-18. ~~**Lint error: `any` cast in dereference-assignment parsing**~~ (resolved): Fixed by saving the token reference before advancing `state.pos` rather than casting through `any`.
-
-19. **Comparison operators lack chained-comparison semantics** (score: 5): The parser's `parseComparison` loop allows chaining (`1 < 2 < 3` parses as `(1 < 2) < 3` → `1 < 3` → `1`). While this works mechanically because comparisons return 0/1, it produces mathematically misleading results. Most languages either forbid chaining or define explicit semantics. The architecture should decide: either reject chained comparisons at parse time, or document the left-to-right evaluation as intentional.
-
-20. **Comparison operators accept references without type-checking** (score: 4): The evaluator's binary case checks `typeof left.value !== "number"` for all operators including comparisons, which correctly rejects references. However, the error message says "Arithmetic operations require numeric operands" — misleading for comparison operators. The error message should distinguish arithmetic from comparison contexts, or use a generic phrasing like "Operands must be numeric values".
+8. **Comparison operators accept references without type-checking** (score: 4): The evaluator's binary case checks `typeof left.value !== "number"` for all operators including comparisons, which correctly rejects references. However, the error message says "Arithmetic operations require numeric operands" — misleading for comparison operators. The error message should distinguish arithmetic from comparison contexts, or use a generic phrasing like "Operands must be numeric values".
 
 ## Security
 
@@ -138,44 +114,22 @@ Evaluation is direct tree-walking over the AST. This is acceptable at current sc
 
 ## Future Work
 
-1. ~~**Fix environment propagation in unary evaluation**~~ (resolved): Fixed. All recursive calls now propagate the current environment explicitly. Default parameters removed from internal functions.
+1. **Define program environment ownership** (score: 8): Clarify whether programs are pure (each invocation creates a fresh root environment) or whether they can maintain persistent state across invocations. Document the lifecycle: who creates the root environment, when it is discarded, and whether top-level bindings have different visibility rules than block-local ones.
 
-2. ~~**Break mutual recursion in the evaluator**~~ (resolved): Consolidated into single `evaluateNode` dispatch function. This unblocks splitting the evaluator into multiple files.
+2. **Enforce size limits via lint** (score: 7): Extend the ESLint configuration with function-length and file-size rules (e.g., `complexity`, `max-lines`, `max-lines-per-function`) so structural regressions are caught automatically rather than by review.
 
-3. ~~**Replace `isStartOfExpression` with structural precedence**~~ (resolved): Removed heuristic. Parser now uses structural precedence: `parseUnary` handles prefix operators, `parseTerm` only sees infix `*` when a left operand exists.
+3. **Clarify and test reference semantics** (score: 6): Document whether references are pointers (aliasing the variable slot) or values (snapshot at creation). Add tests for: reference after reassignment, nested references (`&&x`), dereferencing non-references, references across block boundaries, chained dereferences (`**&x`), and `&` on undefined variables.
 
-4. **Define program environment ownership** (score: 8): Clarify whether programs are pure (each invocation creates a fresh root environment) or whether they can maintain persistent state across invocations. Document the lifecycle: who creates the root environment, when it is discarded, and whether top-level bindings have different visibility rules than block-local ones.
+4. **Implement full language features** (score: 5): Add support for functions, control flow (`while`/`for`), and other Tuff language constructs as defined in the language specification. Each new construct should follow the pattern established by blocks: new token types, parser productions, evaluator cases, and tests. Note: `if`/`else` is now implemented with block support.
 
-5. ~~**Structured diagnostics**~~ (resolved): `Diagnostic` now includes optional `SourceSpan` (start/end offsets) and `code` fields. Parser and lexer emission sites updated to include spans where available.
+5. **Build CLI interface** (score: 4): Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
 
-6. **Enforce size limits via lint** (score: 7): Extend the ESLint configuration with function-length and file-size rules (e.g., `complexity`, `max-lines`, `max-lines-per-function`) so structural regressions are caught automatically rather than by review.
+6. **Add comprehensive test coverage for top-level programs** (score: 3): The current test suite covers block-scoped variables but lacks comprehensive tests for top-level programs. Add tests for: multiple top-level declarations, redeclaration behavior, undefined variable references at top level, interaction between top-level and block-scoped bindings, and empty programs.
 
-7. ~~**Thread one depth budget through the pipeline explicitly**~~ (resolved): Depth budget is now mandatory in the parser. Default parameters removed; budget must be passed explicitly.
+7. **Remove backtracking from dereference-assignment parsing** (score: 7): Restructure `parseStatement` so the `*expr = value` decision is made without speculative parsing. Since reference targets are identifiers only, peek `* identifier =` to commit to `derefAssign`; otherwise fall through to expression parsing. Delete the save/restore-pos logic.
 
-8. ~~**Rename `OperatorNode` to `OperatorToken`**~~ (resolved): Renamed to `OperatorTokenInterface` to follow naming conventions and avoid AST terminology collision.
+8. **Decide and implement nested-reference semantics** (score: 6): Either restrict `&` to plain variable names (rejecting `&y` where `y` holds a reference) or make `resolveValue`/`variableRef` follow reference chains consistently so `&&x`, `**&y`, and mutation through nested references work. Document the chosen semantics and add tests for each form.
 
-9. ~~**Model delimiters and lexing data-driven**~~ (resolved): Lexer now uses lookup tables (`DELIMITER_MAP`, `SINGLE_CHAR_OPERATORS`, `TWO_CHAR_OPERATORS`). Adding new delimiters requires only table entries.
+9. **Decide on chained-comparison semantics** (score: 5): Either reject `a < b < c` at parse time (emit a diagnostic), or document that comparisons evaluate left-to-right and produce 0/1 intermediate results. Add tests for chained forms once the decision is made.
 
-10. ~~**Separate expression and statement types**~~ (resolved): `ExpressionNode` defined as the union of expression-producing nodes. `StatementNode` includes declarations, assignments, and expression nodes. Type hierarchy is acyclic.
-
-11. **Clarify and test reference semantics** (score: 6): Document whether references are pointers (aliasing the variable slot) or values (snapshot at creation). Add tests for: reference after reassignment, nested references (`&&x`), dereferencing non-references, references across block boundaries, chained dereferences (`**&x`), and `&` on undefined variables.
-
-12. **Implement full language features** (score: 5): Add support for functions, control flow (`if`/`while`/`for`), and other Tuff language constructs as defined in the language specification. Each new construct should follow the pattern established by blocks: new token types, parser productions, evaluator cases, and tests. Note: `if`/`else` is now implemented with block support.
-
-13. **Build CLI interface** (score: 4): Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
-
-14. **Add comprehensive test coverage for top-level programs** (score: 3): The current test suite covers block-scoped variables but lacks comprehensive tests for top-level programs. Add tests for: multiple top-level declarations, redeclaration behavior, undefined variable references at top level, interaction between top-level and block-scoped bindings, and empty programs.
-
-15. ~~**Enforce binding mutability end-to-end**~~ (resolved): Fully implemented. Binding mutability stored per-binding via `Binding` interface. All write sites check mutability. Tests cover all enforcement paths.
-
-16. **Remove backtracking from dereference-assignment parsing** (score: 7): Restructure `parseStatement` so the `*expr = value` decision is made without speculative parsing. Since reference targets are identifiers only, peek `* identifier =` to commit to `derefAssign`; otherwise fall through to expression parsing. Delete the save/restore-pos logic.
-
-17. **Decide and implement nested-reference semantics** (score: 6): Either restrict `&` to plain variable names (rejecting `&y` where `y` holds a reference) or make `resolveValue`/`variableRef` follow reference chains consistently so `&&x`, `**&y`, and mutation through nested references work. Document the chosen semantics and add tests for each form.
-
-18. ~~**Lex keywords individually**~~ (resolved): Keywords now lexed individually (`let`, `mut`, `&` as separate tokens). Parser combines them. Removed `mutable` flags from token interfaces.
-
-19. ~~**Fix lint error in dereference-assignment parsing**~~ (resolved): Fixed by saving token reference before advancing position. No `any` casts remain.
-
-20. **Decide on chained-comparison semantics** (score: 5): Either reject `a < b < c` at parse time (emit a diagnostic), or document that comparisons evaluate left-to-right and produce 0/1 intermediate results. Add tests for chained forms once the decision is made.
-
-21. **Improve binary-operator error messages** (score: 4): The evaluator's binary case emits "Arithmetic operations require numeric operands" for all non-numeric operand errors, including comparisons. Use context-appropriate messages or a generic phrasing like "Operands must be numeric values".
+10. **Improve binary-operator error messages** (score: 4): The evaluator's binary case emits "Arithmetic operations require numeric operands" for all non-numeric operand errors, including comparisons. Use context-appropriate messages or a generic phrasing like "Operands must be numeric values".
