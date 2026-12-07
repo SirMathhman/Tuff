@@ -40,7 +40,7 @@ const TWO_CHAR_PUNCTUATION: Record<string, "arrow"> = {
 /** Mapping from keyword words to their token kinds. */
 const KEYWORD_MAP: Record<
   string,
-  "let" | "mut" | "if" | "else" | "while" | "match" | "case" | "is"
+  "let" | "mut" | "if" | "else" | "while" | "match" | "case" | "is" | "fn"
 > = {
   let: "let",
   mut: "mut",
@@ -50,14 +50,16 @@ const KEYWORD_MAP: Record<
   match: "match",
   case: "case",
   is: "is",
+  fn: "fn",
 };
 
 /** Characters that map directly to single-character token kinds. */
-const PUNCTUATION_MAP: Record<string, "assign" | "semicolon" | "ampersand" | "colon"> = {
+const PUNCTUATION_MAP: Record<string, "assign" | "semicolon" | "ampersand" | "colon" | "comma"> = {
   "=": "assign",
   ";": "semicolon",
   "&": "ampersand",
   ":": "colon",
+  ",": "comma",
 };
 
 /** A token representing a numeric literal. */
@@ -302,6 +304,26 @@ export interface ColonToken {
   end: number;
 }
 
+/** A token representing the ',' argument separator. */
+export interface CommaToken {
+  /** The discriminant tag for this token type. */
+  kind: "comma";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the 'fn' keyword. */
+export interface FnKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "fn";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token produced by the lexer. */
 export type Token =
   | NumberToken
@@ -326,7 +348,9 @@ export type Token =
   | CompoundAssignToken
   | SemicolonToken
   | AmpersandToken
-  | ColonToken;
+  | ColonToken
+  | CommaToken
+  | FnKeywordToken;
 
 /**
  * Tokenizes a source string into an array of tokens or returns a diagnostic error.

@@ -8,12 +8,17 @@ import {
 } from "../diagnostic/diagnostic.ts";
 import type { Type } from "./types.ts";
 
+/** Where the storage a reference points into belongs. */
+export type RefOrigin = "caller" | "local";
+
 /** The outcome of checking a value. */
 export interface Value {
   /** The static type. */
   type: Type;
   /** The temporary holding the value, present only for references. */
   temp?: number;
+  /** Which frame a reference's target lives in, present only for references. */
+  origin?: RefOrigin;
 }
 
 /** A checked value or a diagnostic. */

@@ -50,5 +50,8 @@ export function executeTuff(
   if (!checked.ok) return tag("type", checked);
   const borrows = borrowCheck(checked.value.graph);
   if (!borrows.ok) return tag("borrow", borrows);
-  return tag("runtime", evaluateProgram(program.value, options, checked.value.folded));
+  return tag(
+    "runtime",
+    evaluateProgram(program.value, options, checked.value.folded, checked.value.functions),
+  );
 }

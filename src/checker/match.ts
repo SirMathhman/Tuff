@@ -79,12 +79,13 @@ export function checkMatch(
 
   const result = newLocal(context);
   let resultType: Type | undefined;
+  let escapes: boolean | undefined;
   for (const arm of node.arms) {
     const patternCheck = checkPatternType(arm, scrutineeType);
     if (!patternCheck.ok) return patternCheck;
     const body = checkNode(context, arm.body);
     if (!body.ok) return body;
-    const { temp, type } = body.value;
+    const { temp, type, origin } = body.value;
     if (temp !== undefined) {
       emit(context, {
         kind: "store",
@@ -93,6 +94,7 @@ export function checkMatch(
         span: arm.span,
       });
     }
+    if (origin !== undefined) escapes = (escapes ?? false) || origin === "local";
     if (resultType === undefined) {
       resultType = type;
     } else if (!sameType(resultType, type)) {
@@ -116,6 +118,6 @@ export function checkMatch(
     );
   }
   return resultType!.kind === "ref"
-    ? Ok({ type: resultType!, temp: result })
+    ? Ok({ type: resultType!, temp: result, origin: escapes === true ? "local" : "caller" })
     : Ok({ type: resultType! });
 }

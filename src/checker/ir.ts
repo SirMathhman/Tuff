@@ -1,5 +1,5 @@
 import type { SourceSpan } from "../diagnostic/diagnostic.ts";
-import type { IsTypeNode } from "../parser/ast.ts";
+import type { FunctionDeclNode, IsTypeNode } from "../parser/ast.ts";
 
 /**
  * A storage location: a local (variable or temporary), dereferenced zero or more
@@ -100,4 +100,6 @@ export interface CheckedProgram {
   graph: FlowGraph;
   /** The statically folded result of each 'is' test, keyed by its node. */
   folded: Map<IsTypeNode, boolean>;
+  /** Every declared function, keyed by its unique name. */
+  functions: ReadonlyMap<string, FunctionDeclNode>;
 }

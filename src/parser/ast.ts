@@ -213,6 +213,40 @@ export interface IsTypeNode extends NodeBase {
   name: BaseTypeName;
 }
 
+/** One parameter of a function declaration: a name with its demanded type. */
+export interface FunctionParameter {
+  /** The discriminant tag for this parameter shape. */
+  kind: "parameter";
+  /** The parameter's name, visible inside the body. */
+  name: string;
+  /** The annotated type written after ':'. */
+  annotation: DeclarationAnnotation;
+}
+
+/** An AST node declaring a named function with an expression body. */
+export interface FunctionDeclNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "functionDecl";
+  /** The function's name, callable as 'name(args)'. */
+  name: string;
+  /** The declared parameters, in order. */
+  params: FunctionParameter[];
+  /** The declared return type written after ')'. */
+  ret: DeclarationAnnotation;
+  /** The body expression after '=>'. */
+  body: AstNode;
+}
+
+/** An AST node calling a declared function by name. */
+export interface CallNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "call";
+  /** The called function's name. */
+  callee: string;
+  /** The argument expressions, in order. */
+  args: AstNode[];
+}
+
 /** A statement sequence that may end in a value. */
 export interface Sequence extends NodeBase {
   /** The statements in order, including the tail expression if there is one. */
@@ -244,11 +278,13 @@ export type ExpressionNode =
   | DerefNode
   | IfNode
   | MatchNode
-  | IsTypeNode;
+  | IsTypeNode
+  | CallNode;
 
 /** A statement in the AST. */
 export type StatementNode =
   | VariableDeclNode
+  | FunctionDeclNode
   | AssignNode
   | CompoundAssignNode
   | DerefAssignNode

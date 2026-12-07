@@ -1,8 +1,9 @@
 import { Err, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import type { DepthBudget } from "../depth.ts";
-import type { IsTypeNode } from "../parser/ast.ts";
+import type { FunctionDeclNode, IsTypeNode } from "../parser/ast.ts";
 import type { FlowGraph, Instruction } from "./ir.ts";
+import type { RefOrigin } from "./shared.ts";
 import type { Type } from "./types.ts";
 
 /** A declared variable. */
@@ -13,6 +14,28 @@ export interface VariableInfo {
   type: Type;
   /** Whether it was declared with 'mut'. */
   mutable: boolean;
+  /** Which frame a reference-typed variable's target belongs to. */
+  origin?: RefOrigin;
+}
+
+/** One declared function and its lowered region in the flow graph. */
+export interface FunctionSignature {
+  /** The declaration node being checked and lowered. */
+  node: FunctionDeclNode;
+  /** The parameter types, in order. */
+  paramTypes: Type[];
+  /** The declared return type. */
+  ret: Type;
+  /** The body-entry block, allocated when lowering begins. */
+  entry?: number;
+  /** The block control resumes in after a return. */
+  exit?: number;
+  /** One local per parameter, allocated when lowering begins. */
+  paramLocals?: number[];
+  /** The temporary carrying a reference result back to callers. */
+  resultLocal?: number;
+  /** Whether the body has been lowered (or is being lowered recursively). */
+  lowered?: boolean;
 }
 
 /** A lexical scope. */
@@ -35,6 +58,10 @@ export interface CheckContext {
   current: number;
   /** The innermost scope. */
   scope: Scope;
+  /** Declared functions by name, collected before checking. */
+  functions: Map<string, FunctionSignature>;
+  /** How many function regions enclose the position being checked. */
+  fnDepth: number;
   /** Depth budget for tracking recursion. */
   budget: DepthBudget;
 }
@@ -50,6 +77,8 @@ export function createContext(budget: DepthBudget): CheckContext {
     folded: new Map(),
     current: 0,
     scope: { names: new Map(), locals: [] },
+    functions: new Map(),
+    fnDepth: 0,
     budget,
   };
 }

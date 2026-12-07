@@ -4,6 +4,8 @@ import type {
   ArithmeticOperator,
   AstNode,
   BinaryNode,
+  CallNode,
+  FunctionDeclNode,
   IsTypeNode,
   MatchNode,
   PatternNode,
@@ -12,14 +14,19 @@ import type {
   StatementNode,
   WhileNode,
 } from "../parser/ast.ts";
-import { createEnvironment, lookupCell } from "./environment.ts";
+import { createCallFrame, createEnvironment, lookupCell, lookupFunction } from "./environment.ts";
 import type { Cell, Environment, Value } from "./environment.ts";
 
 /** Limits a host may impose on execution. */
 export interface ExecuteOptions {
   /** Maximum iterations of any single loop. Unlimited when omitted. */
   maxIterations?: number;
+  /** Maximum nested calls in flight. Defaults to {@link DEFAULT_MAX_CALL_DEPTH}. */
+  maxCallDepth?: number;
 }
+
+/** The call depth allowed when the host sets no limit of its own. */
+export const DEFAULT_MAX_CALL_DEPTH = 512;
 
 /** An evaluated value or a runtime diagnostic. */
 type Evaluated = Result<Value, Diagnostic>;
@@ -210,6 +217,58 @@ function evalWhile(
 }
 
 /**
+ * Evaluates a call: the arguments run in the caller's environment, then the
+ * body runs in a frame nested lexically inside the caller, one level deeper.
+ * The host's call-depth cap turns runaway recursion into a diagnostic instead
+ * of exhausting the JavaScript stack. A reference argument evaluates to the
+ * caller's cell, so the callee reads and writes the original storage.
+ * @param node - The call expression.
+ * @param options - Host limits.
+ * @param env - The caller's bindings.
+ * @param folded - The statically folded 'is' results.
+ * @returns The body's tail value, or a runtime diagnostic.
+ */
+function evalCall(
+  node: CallNode,
+  options: ExecuteOptions,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
+  const decl = lookupFunction(env, node.callee);
+  if (!decl)
+    return Err(
+      diagnostic(
+        `Undefined function '${node.callee}'`,
+        "the checker should have rejected a call to an undeclared function",
+        "report this as an internal fault",
+        node.span,
+      ),
+    );
+  const args: Value[] = [];
+  for (const arg of node.args) {
+    const value = evaluate(arg, options, env, folded);
+    if (!value.ok) return value;
+    args.push(value.value);
+  }
+  const limit = options.maxCallDepth ?? DEFAULT_MAX_CALL_DEPTH;
+  const frame = createCallFrame(env);
+  if (frame.depth > limit) {
+    return Err(
+      diagnostic(
+        `Call depth exceeded (${limit}) calling '${node.callee}'`,
+        "calls nest deeper than the host's maxCallDepth allows, which keeps runaway recursion from exhausting the host stack",
+        "make the recursion terminate sooner, or raise maxCallDepth",
+        node.span,
+      ),
+    );
+  }
+  decl.params.forEach((param, index) => {
+    frame.variables.set(param.name, { value: args[index] });
+  });
+  return evaluate(decl.body, options, frame, folded);
+}
+
+/**
  * Evaluates the statements of a program or block in a new scope.
  * @param node - The sequence.
  * @param options - Host limits.
@@ -349,6 +408,12 @@ function evaluate(
         cell.value.value = value;
         return Ok(undefined);
       });
+    case "call":
+      return evalCall(node, options, env, folded);
+    case "functionDecl":
+      // Declarations lower into flow-graph regions at check time and build
+      // their frames at call time; executing one binds nothing.
+      return Ok(undefined);
   }
 }
 
@@ -357,13 +422,17 @@ function evaluate(
  * @param program - The program.
  * @param options - Host limits.
  * @param folded - The checker's statically folded 'is' results.
+ * @param functions - The checker's declared functions, keyed by name.
  * @returns The exit code or a runtime diagnostic.
  */
 export function evaluateProgram(
   program: ProgramNode,
   options: ExecuteOptions,
   folded: ReadonlyMap<IsTypeNode, boolean>,
+  functions: ReadonlyMap<string, FunctionDeclNode>,
 ): Result<number, Diagnostic> {
-  const result = evalSequence(program, options, createEnvironment(), folded);
+  const root = createEnvironment();
+  root.functions = new Map(functions);
+  const result = evalSequence(program, options, root, folded);
   return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }

@@ -27,6 +27,8 @@ import {
   type ParserState,
 } from "./state.ts";
 import { parseMatch } from "./match.ts";
+import { parseCallArguments, parseFunction } from "./function.ts";
+import { parseExpressionOrAssignment } from "./assignment.ts";
 
 /** The comparison operators, which bind looser than arithmetic. */
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
@@ -77,7 +79,7 @@ function parseSequence(state: ParserState, inBlock: boolean): Result<ParsedSeque
       state.pos++;
       hasTail = false;
     } else if (atEnd()) {
-      if (inBlock && kind === "variableDecl") {
+      if (inBlock && (kind === "variableDecl" || kind === "functionDecl")) {
         return Err(
           errorAtCurrent(state, "Block ends with a declaration", "'let' needs ';'", "add ';'"),
         );
@@ -310,8 +312,14 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     return Ok({ kind: "booleanLiteral", value: token.value, span: spanFrom(state, state.pos - 1) });
   }
   if (token.kind === "identifier") {
+    const first = state.pos;
     state.pos++;
-    return Ok({ kind: "variableRef", name: token.name, span: spanFrom(state, state.pos - 1) });
+    if (peek(state)?.kind !== "leftParen") {
+      return Ok({ kind: "variableRef", name: token.name, span: spanFrom(state, state.pos - 1) });
+    }
+    const args = parseCallArguments(state);
+    if (!args.ok) return args;
+    return Ok({ kind: "call", callee: token.name, args: args.value, span: spanFrom(state, first) });
   }
   if (token.kind === "if") {
     const result = parseIf(state);
@@ -532,6 +540,16 @@ function parseBranch(state: ParserState): Result<StatementNode, Diagnostic> {
       ),
     );
   }
+  if (peek(state)?.kind === "fn") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Declaration used as a branch body",
+        "an 'fn' outside braces would leak its signature into one branch only",
+        "wrap the declaration in '{ ... }'",
+      ),
+    );
+  }
   return parseStatement(state);
 }
 
@@ -571,7 +589,8 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   if (token.kind === "while") return parseWhile(state);
   if (token.kind === "leftBrace") return parseBlock(state);
   if (token.kind === "let") return parseDeclaration(state);
-  return parseExpressionOrAssignment(state);
+  if (token.kind === "fn") return parseFunction(state);
+  return parseExpressionOrAssignment(state, parseExpression);
 }
 
 /**
@@ -636,33 +655,4 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
     init: init.value,
     span,
   });
-}
-
-/**
- * Parses an expression, then treats it as an assignment target if '=' or a
- * compound operator follows. No backtracking is needed.
- * @param state - The parser state.
- * @returns The parsed statement node or a diagnostic error.
- */
-function parseExpressionOrAssignment(state: ParserState): Result<StatementNode, Diagnostic> {
-  const first = state.pos;
-  const parsed = parseExpression(state);
-  if (!parsed.ok) return parsed;
-  const target = parsed.value;
-  const next = peek(state);
-  if (target.kind !== "variableRef" && target.kind !== "deref") return parsed;
-  if (next?.kind !== "assign" && next?.kind !== "compoundAssign") return parsed;
-
-  state.pos++;
-  const value = parseExpression(state);
-  if (!value.ok) return value;
-  const fields = { value: value.value, span: spanFrom(state, first) };
-  if (next.kind === "compoundAssign") {
-    return Ok({ kind: "compoundAssign", operator: next.operator, target, ...fields });
-  }
-  return Ok(
-    target.kind === "deref"
-      ? { kind: "derefAssign", target, ...fields }
-      : { kind: "assign", name: target.name, ...fields },
-  );
 }

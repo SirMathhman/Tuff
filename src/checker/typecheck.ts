@@ -9,7 +9,7 @@ import type {
   CompoundAssignNode,
   DerefAssignNode,
   DerefNode,
-  IfNode,
+  FunctionDeclNode,
   IsTypeNode,
   ProgramNode,
   RefNode,
@@ -34,7 +34,9 @@ import {
   type Type,
 } from "./types.ts";
 import { checkMatch } from "./match.ts";
-import { fail, failCoded, type Checked, type Value } from "./shared.ts";
+import { checkIf } from "./branches.ts";
+import { checkCall, collectFunctions, lowerFunction } from "./functions.ts";
+import { fail, failCoded, type Checked, type RefOrigin, type Value } from "./shared.ts";
 import {
   ARITHMETIC_OPERATORS,
   adoptable,
@@ -59,6 +61,8 @@ interface PlaceValue {
   type: Type;
   /** Whether the location may be written through this path. */
   writable: boolean;
+  /** Which frame a reference-typed path's target belongs to. */
+  origin?: RefOrigin;
 }
 
 /**
@@ -91,21 +95,31 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
   if (node.kind === "variableRef") {
     const found = lookup(context, node.name, node.span);
     if (!found.ok) return found;
-    const { local, type, mutable } = found.value;
-    return Ok({ place: { local, derefs: 0 }, type, writable: mutable });
+    const { local, type, mutable, origin } = found.value;
+    return Ok({
+      place: { local, derefs: 0 },
+      type,
+      writable: mutable,
+      ...(origin === undefined ? {} : { origin }),
+    });
   }
   if (node.kind !== "deref") {
     const value = checkNode(context, node);
     if (!value.ok) return value;
     const local = value.value.temp ?? newLocal(context);
-    return Ok({ place: { local, derefs: 0 }, type: value.value.type, writable: false });
+    return Ok({
+      place: { local, derefs: 0 },
+      type: value.value.type,
+      writable: false,
+      ...(value.value.origin === undefined ? {} : { origin: value.value.origin }),
+    });
   }
 
   if (!depthEnter(context.budget)) return tooDeep(node.span);
   const operand = checkPlace(context, node.operand);
   depthExit(context.budget);
   if (!operand.ok) return operand;
-  const { type, place, writable } = operand.value;
+  const { type, place, writable, origin } = operand.value;
   if (type.kind !== "ref") {
     return fail(
       "Cannot dereference a non-reference value",
@@ -118,6 +132,7 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
     place: { local: place.local, derefs: place.derefs + 1 },
     type: type.inner,
     writable: type.mutable && (node.operand.kind !== "deref" || writable),
+    ...(origin === undefined ? {} : { origin }),
   });
 }
 
@@ -130,7 +145,7 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
 function checkRead(context: CheckContext, node: AstNode): Checked {
   const found = checkPlace(context, node);
   if (!found.ok) return found;
-  const { place, type } = found.value;
+  const { place, type, origin } = found.value;
   const { span } = node;
   if (type.kind !== "ref") {
     emit(context, { kind: "access", place, write: false, span });
@@ -146,7 +161,7 @@ function checkRead(context: CheckContext, node: AstNode): Checked {
   }
   const temp = newLocal(context);
   emit(context, { kind: "load", dst: temp, src: place, move: type.mutable, span });
-  return Ok({ type, temp });
+  return Ok({ type, temp, ...(origin === undefined ? {} : { origin }) });
 }
 
 /**
@@ -303,74 +318,11 @@ function checkRef(context: CheckContext, node: RefNode): Checked {
   const temp = newLocal(context);
   const { span } = node;
   emit(context, { kind: "borrow", dst: temp, target: local, mutable: node.mutable, span });
-  return Ok({ type: { kind: "ref", mutable: node.mutable, inner: type }, temp });
-}
-
-/**
- * Checks one branch of an if and copies a reference result into a shared temporary.
- * @param context - The checking context.
- * @param node - The branch.
- * @param from - The block that jumps to the branch.
- * @param result - The temporary receiving a reference result.
- * @returns The branch value and the block it ends in.
- */
-function checkArm(
-  context: CheckContext,
-  node: StatementNode | undefined,
-  from: number,
-  result: number,
-): Result<ArmValue, Diagnostic> {
-  context.current = newBlock(context);
-  link(context, from, context.current);
-  const value = node ? checkNode(context, node) : Ok({ type: UNIT } as Value);
-  if (!value.ok) return value;
-  const { temp, type } = value.value;
-  if (node && temp !== undefined) {
-    const dest = { local: result, derefs: 0 };
-    emit(context, { kind: "store", dest, src: temp, span: node.span });
-  }
-  return Ok({ type, end: context.current });
-}
-
-/** The outcome of checking an if branch. */
-interface ArmValue {
-  /** The branch type. */
-  type: Type;
-  /** The block in which the branch finishes. */
-  end: number;
-}
-
-/**
- * Checks an if construct.
- * @param context - The checking context.
- * @param node - The if node.
- * @returns The value or a diagnostic.
- */
-function checkIf(context: CheckContext, node: IfNode): Checked {
-  const condition = expectType(context, node.condition, BOOL, "If condition");
-  if (!condition.ok) return condition;
-  const from = context.current;
-  const result = newLocal(context);
-  const then = checkArm(context, node.consequent, from, result);
-  if (!then.ok) return then;
-  const other = checkArm(context, node.alternate, from, result);
-  if (!other.ok) return other;
-
-  context.current = newBlock(context);
-  link(context, then.value.end, context.current);
-  link(context, other.value.end, context.current);
-
-  if (node.alternate === undefined) return Ok({ type: UNIT });
-  const { type } = then.value;
-  if (!sameType(type, other.value.type)) {
-    return fail(
-      `If branches have types ${typeName(type)} and ${typeName(other.value.type)}`,
-      "both branches of an if with 'else' must have the same type",
-      "make the branches end in values of one type, or end both with ';'",
-      node.span,
-    );
-  }
-  return Ok(type.kind === "ref" ? { type, temp: result } : { type });
+  return Ok({
+    type: { kind: "ref", mutable: node.mutable, inner: type },
+    temp,
+    origin: context.fnDepth > 0 ? "local" : "caller",
+  });
 }
 
 /**
@@ -448,7 +400,16 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
     );
   }
   const local = newLocal(context, node.name);
-  context.scope.names.set(node.name, { local, type, mutable: node.mutable });
+  const origin: RefOrigin | undefined =
+    type.kind === "ref"
+      ? (init.value.origin ?? (context.fnDepth > 0 ? "local" : "caller"))
+      : undefined;
+  context.scope.names.set(node.name, {
+    local,
+    type,
+    mutable: node.mutable,
+    ...(origin === undefined ? {} : { origin }),
+  });
   context.scope.locals.push(local);
   emit(context, { kind: "store", dest: { local, derefs: 0 }, src: temp, span: node.span });
   return Ok({ type: UNIT });
@@ -494,6 +455,8 @@ function checkAssign(context: CheckContext, node: AssignNode): Checked {
     `Value assigned to '${node.name}'`,
   );
   if (!value.ok) return value;
+  // A stored reference decides which frame the variable points into from now on.
+  if (type.kind === "ref") target.value.origin = value.value.origin ?? "local";
   const dest = { local, derefs: 0 };
   emit(context, { kind: "store", dest, src: value.value.temp, span: node.span });
   return Ok({ type: UNIT });
@@ -610,7 +573,7 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
     case "ref":
       return checkRef(context, node);
     case "if":
-      return checkIf(context, node);
+      return checkIf(context, node, literalCore);
     case "match":
       return checkMatch(context, node, checkNode);
     case "isType":
@@ -627,6 +590,11 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkCompoundAssign(context, node);
     case "derefAssign":
       return checkDerefAssign(context, node);
+    case "call":
+      return checkCall(context, node, literalCore);
+    case "functionDecl":
+      // Lowered into its own flow-graph region before checking begins.
+      return Ok({ type: UNIT });
   }
 }
 
@@ -648,7 +616,9 @@ function checkNode(context: CheckContext, node: StatementNode): Checked {
 
 /**
  * Type checks a program and lowers it to a flow graph for borrow checking,
- * together with the statically folded facts later stages consume.
+ * together with the statically folded facts later stages consume. Function
+ * bodies are collected and lowered into their own graph regions first, so
+ * calls resolve in any order and recursion reuses the existing region.
  * @param program - The parsed program.
  * @param budget - Depth budget for tracking recursion.
  * @returns The checked program or the first type error.
@@ -658,6 +628,12 @@ export function typecheck(
   budget: DepthBudget,
 ): Result<CheckedProgram, Diagnostic> {
   const context = createContext(budget);
+  const collected = collectFunctions(context, program);
+  if (!collected.ok) return collected;
+  for (const sig of context.functions.values()) {
+    const lowered = lowerFunction(context, sig, literalCore);
+    if (!lowered.ok) return lowered;
+  }
   const result = checkSequence(context, program);
   if (!result.ok) return result;
   if (result.value.type.kind === "ref") {
@@ -668,5 +644,7 @@ export function typecheck(
       program.body.at(-1)!.span,
     );
   }
-  return Ok({ graph: context.graph, folded: context.folded });
+  const functions = new Map<string, FunctionDeclNode>();
+  for (const sig of context.functions.values()) functions.set(sig.node.name, sig.node);
+  return Ok({ graph: context.graph, folded: context.folded, functions });
 }

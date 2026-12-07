@@ -20,7 +20,10 @@ export type DiagnosticDetail =
   | "match.patternTypeMismatch"
   | "match.armTypeMismatch"
   | "type.mismatch"
-  | "type.widthConflict";
+  | "type.widthConflict"
+  | "type.undefinedFunction"
+  | "type.arityMismatch"
+  | "type.referenceEscape";
 
 /** A diagnostic message produced during parsing, checking, or evaluation. */
 export interface Diagnostic {

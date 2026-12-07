@@ -431,7 +431,12 @@ export function borrowCheck(graph: FlowGraph): Result<undefined, Diagnostic> {
   const borrowed = borrowedLocals(graph.blocks);
   const states = entryStates(graph.blocks, changes, borrowed);
   for (const [b, block] of graph.blocks.entries()) {
-    const state = clone(states[b]!);
+    // A block may be unreachable when a call region never returns to its
+    // caller, such as recursion without a base case. Those instructions never
+    // run, so their borrow rules never apply.
+    const reached = states[b];
+    if (reached === undefined) continue;
+    const state = clone(reached);
     const live = new Set(entry[b]);
     for (const [i, instruction] of block.instructions.entries()) {
       const change = changes[b]![i]!;
