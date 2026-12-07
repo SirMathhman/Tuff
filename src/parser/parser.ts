@@ -108,7 +108,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a primary expression: number
+ * Parses a primary expression: number | "(" expression ")"
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
@@ -120,6 +120,17 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   if (token.kind === "number") {
     state.pos++;
     return Ok({ kind: "literal", value: token.value });
+  }
+  if (token.kind === "leftParen") {
+    state.pos++;
+    const expr = parseExpression(state);
+    if (!expr.ok) return expr;
+    const closing = peek(state);
+    if (!closing || closing.kind !== "rightParen") {
+      return Err({ message: `Expected closing parenthesis at position ${sourceEnd(state)}` });
+    }
+    state.pos++;
+    return expr;
   }
   return Err(unexpectedTokenError(state));
 }

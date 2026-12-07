@@ -57,4 +57,8 @@ describe("executeTuff", () => {
     expect(executeTuff("-".repeat(150) + "1")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("-".repeat(250) + "1").ok).toBe(false);
   });
+
+  test("evaluates parenthesized expressions", () => {
+    expect(executeTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
+  });
 });

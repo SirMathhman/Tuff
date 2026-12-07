@@ -28,8 +28,28 @@ export interface OperatorNode {
   end: number;
 }
 
-/** A token produced by the lexer: either a number or an operator. */
-export type Token = NumberToken | OperatorNode;
+/** A token representing a left parenthesis. */
+export interface LeftParenToken {
+  /** The discriminant tag for this token type. */
+  kind: "leftParen";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing a right parenthesis. */
+export interface RightParenToken {
+  /** The discriminant tag for this token type. */
+  kind: "rightParen";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token produced by the lexer: either a number, operator, or parenthesis. */
+export type Token = NumberToken | OperatorNode | LeftParenToken | RightParenToken;
 
 /**
  * Tokenizes a source string into an array of tokens or returns a diagnostic error.
@@ -54,6 +74,10 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
     }
     if (ch === "+" || ch === "-" || ch === "*" || ch === "/" || ch === "%") {
       tokens.push({ kind: "operator", operator: ch, start: i, end: i + 1 });
+    } else if (ch === "(") {
+      tokens.push({ kind: "leftParen", start: i, end: i + 1 });
+    } else if (ch === ")") {
+      tokens.push({ kind: "rightParen", start: i, end: i + 1 });
     } else {
       return Err({ message: `Unexpected character ${JSON.stringify(ch)} at position ${i}` });
     }
