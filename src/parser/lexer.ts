@@ -4,6 +4,33 @@ import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 /** The set of operator characters recognized by the lexer. */
 export type OperatorToken = "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=";
 
+/** Mapping from delimiter characters to their token kinds. */
+const DELIMITER_MAP: Record<string, "leftParen" | "rightParen" | "leftBrace" | "rightBrace"> = {
+  "(": "leftParen",
+  ")": "rightParen",
+  "{": "leftBrace",
+  "}": "rightBrace",
+};
+
+/** Mapping from single-character operators to their token values. */
+const SINGLE_CHAR_OPERATORS: Record<string, OperatorToken> = {
+  "+": "+",
+  "-": "-",
+  "*": "*",
+  "/": "/",
+  "%": "%",
+  "<": "<",
+  ">": ">",
+};
+
+/** Mapping from two-character operator sequences to their token values. */
+const TWO_CHAR_OPERATORS: Record<string, OperatorToken> = {
+  "==": "==",
+  "!=": "!=",
+  "<=": "<=",
+  ">=": ">=",
+};
+
 /** A token representing a numeric literal. */
 export interface NumberToken {
   /** The discriminant tag for this token type. */
@@ -205,31 +232,34 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       i = j;
       continue;
     }
-    if (ch === "+" || ch === "-" || ch === "*" || ch === "/" || ch === "%") {
-      tokens.push({ kind: "operator", operator: ch, start: i, end: i + 1 });
-    } else if (ch === "=" && source[i + 1] === "=") {
-      tokens.push({ kind: "operator", operator: "==", start: i, end: i + 2 });
-      i++; // Skip the second '='
-    } else if (ch === "!" && source[i + 1] === "=") {
-      tokens.push({ kind: "operator", operator: "!=", start: i, end: i + 2 });
-      i++; // Skip the second '='
-    } else if (ch === "<" && source[i + 1] === "=") {
-      tokens.push({ kind: "operator", operator: "<=", start: i, end: i + 2 });
-      i++; // Skip the second '='
-    } else if (ch === ">" && source[i + 1] === "=") {
-      tokens.push({ kind: "operator", operator: ">=", start: i, end: i + 2 });
-      i++; // Skip the second '='
-    } else if (ch === "<" || ch === ">") {
-      tokens.push({ kind: "operator", operator: ch, start: i, end: i + 1 });
-    } else if (ch === "(") {
-      tokens.push({ kind: "leftParen", start: i, end: i + 1 });
-    } else if (ch === ")") {
-      tokens.push({ kind: "rightParen", start: i, end: i + 1 });
-    } else if (ch === "{") {
-      tokens.push({ kind: "leftBrace", start: i, end: i + 1 });
-    } else if (ch === "}") {
-      tokens.push({ kind: "rightBrace", start: i, end: i + 1 });
-    } else if (ch === "=") {
+    // Check two-character operators first (e.g., ==, !=, <=, >=)
+    const twoCharOp = source.slice(i, i + 2);
+    if (twoCharOp in TWO_CHAR_OPERATORS) {
+      tokens.push({
+        kind: "operator",
+        operator: TWO_CHAR_OPERATORS[twoCharOp]!,
+        start: i,
+        end: i + 2,
+      });
+      i += 2;
+      continue;
+    }
+
+    // Check single-character operators
+    if (ch in SINGLE_CHAR_OPERATORS) {
+      tokens.push({ kind: "operator", operator: SINGLE_CHAR_OPERATORS[ch]!, start: i, end: i + 1 });
+      i++;
+      continue;
+    }
+
+    // Check delimiters via data-driven map
+    if (ch in DELIMITER_MAP) {
+      tokens.push({ kind: DELIMITER_MAP[ch]!, start: i, end: i + 1 });
+      i++;
+      continue;
+    }
+
+    if (ch === "=") {
       tokens.push({ kind: "assign", start: i, end: i + 1 });
     } else if (ch === ";") {
       tokens.push({ kind: "semicolon", start: i, end: i + 1 });
