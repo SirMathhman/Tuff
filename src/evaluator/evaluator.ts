@@ -5,12 +5,24 @@ import type { AstNode, StatementNode, ProgramNode } from "../parser/ast.ts";
 
 /** A boolean value wrapper to distinguish from numbers. */
 interface BooleanValue {
+  /** The discriminant tag for this value type. */
+  readonly kind: "boolean";
   /** The boolean value. */
   value: boolean;
 }
 
 /** An internal value that can be a number, boolean, or reference. */
 type InternalValue = number | BooleanValue | Reference;
+
+/** Type guard to check if a value is a Reference. */
+function isReference(value: InternalValue): value is Reference {
+  return typeof value === "object" && value !== null && "env" in value;
+}
+
+/** Type guard to check if a value is a BooleanValue. */
+function isBoolean(value: InternalValue): value is BooleanValue {
+  return typeof value === "object" && value !== null && "kind" in value && value.kind === "boolean";
+}
 
 /** A reference to a variable in an environment. */
 interface Reference {
@@ -69,6 +81,9 @@ function resolveValue(value: InternalValue): Result<number, Diagnostic> {
   if (typeof value === "number") {
     return Ok(value);
   }
+  if (isBoolean(value)) {
+    return Err({ message: "Cannot dereference a boolean value" });
+  }
   // It's a reference - look up the actual value
   const binding = lookupVariable(value.env, value.name);
   if (binding === undefined) {
@@ -97,9 +112,9 @@ export function evaluateProgram(
   if (typeof lastValue === "number") {
     return Ok(lastValue);
   }
-  if (typeof lastValue === "object" && lastValue !== null && "value" in lastValue) {
+  if (isBoolean(lastValue)) {
     // It's a boolean - convert to number
-    return Ok((lastValue as BooleanValue).value ? 1 : 0);
+    return Ok(lastValue.value ? 1 : 0);
   }
   return Err({ message: "Expected a numeric value, got a reference" });
 }
@@ -120,7 +135,7 @@ function evaluateInternal(
     case "literal":
       return Ok(node.value);
     case "booleanLiteral":
-      return Ok({ value: node.value });
+      return Ok({ kind: "boolean", value: node.value });
     case "variableRef": {
       const binding = lookupVariable(env, node.name);
       if (binding === undefined) {
@@ -204,8 +219,8 @@ function evaluateInternal(
       
       if (isComparison) {
         // For comparisons, check type compatibility
-        const leftIsBool = typeof left.value === "object" && left.value !== null && "value" in left.value;
-        const rightIsBool = typeof right.value === "object" && right.value !== null && "value" in right.value;
+        const leftIsBool = isBoolean(left.value);
+        const rightIsBool = isBoolean(right.value);
         const leftIsNum = typeof left.value === "number";
         const rightIsNum = typeof right.value === "number";
         
@@ -234,27 +249,36 @@ function evaluateInternal(
           case "<":
           case "<=":
           case ">":
-          case ">=":
+          case ">=": {
             // Ordering comparisons only work on numbers
             if (!leftIsNum || !rightIsNum) {
               depthExit(budget);
               return Err({ message: "Ordering comparisons require numeric operands" });
             }
+            const l = left.value as number;
+            const r = right.value as number;
             switch (node.operator) {
               case "<":
-                result = Ok((left.value as number) < (right.value as number) ? 1 : 0);
+                result = Ok(l < r ? 1 : 0);
                 break;
               case "<=":
-                result = Ok((left.value as number) <= (right.value as number) ? 1 : 0);
+                result = Ok(l <= r ? 1 : 0);
                 break;
               case ">":
-                result = Ok((left.value as number) > (right.value as number) ? 1 : 0);
+                result = Ok(l > r ? 1 : 0);
                 break;
               case ">=":
-                result = Ok((left.value as number) >= (right.value as number) ? 1 : 0);
+                result = Ok(l >= r ? 1 : 0);
                 break;
+              default:
+                depthExit(budget);
+                return Err({ message: `Unknown comparison operator: ${node.operator}` });
             }
             break;
+          }
+          default:
+            depthExit(budget);
+            return Err({ message: `Unknown comparison operator: ${node.operator}` });
         }
         depthExit(budget);
         return result;
@@ -289,6 +313,9 @@ function evaluateInternal(
               ? Err({ message: "Modulo by zero" })
               : Ok(Math.trunc(left.value) % Math.trunc(right.value));
           break;
+        default:
+          depthExit(budget);
+          return Err({ message: `Unknown arithmetic operator: ${node.operator}` });
       }
       depthExit(budget);
       return result;
@@ -313,9 +340,9 @@ export function evaluate(
   if (typeof result.value === "number") {
     return Ok(result.value);
   }
-  if (typeof result.value === "object" && result.value !== null && "value" in result.value) {
+  if (isBoolean(result.value)) {
     // It's a boolean - convert to number
-    return Ok((result.value as BooleanValue).value ? 1 : 0);
+    return Ok(result.value.value ? 1 : 0);
   }
   return Err({ message: "Expected a numeric value, got a reference" });
 }
@@ -359,7 +386,7 @@ function evaluateStatement(
     if (!targetResult.ok) return targetResult;
     
     const targetValue = targetResult.value;
-    if (typeof targetValue === "number") {
+    if (typeof targetValue === "number" || isBoolean(targetValue)) {
       return Err({ message: "Cannot assign through a non-reference value" });
     }
     
