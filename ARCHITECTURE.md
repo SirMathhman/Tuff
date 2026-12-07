@@ -5,15 +5,19 @@ This document describes the ideal architecture for Tuff — a language interpret
 ## Definitions
 
 - **Tuff source**: A string of text written in the Tuff language.
-- **Execution**: The process of parsing and evaluating Tuff source to produce a result.
+- **Execution**: The process of lexing, parsing, and evaluating Tuff source to produce a result.
+- **Token**: The lexical unit produced by the lexer (number literal, operator, delimiter). Tokens carry their source position.
+- **AST node**: The syntactic structure produced by the parser. Nodes are plain data; they never contain evaluation logic.
 - **Value**: The runtime representation of a Tuff value (currently integers; future types may include floats, strings, booleans, etc.).
-- **Diagnostic**: A structured error message that identifies what went wrong, where it happened, why it's an error, and how to fix it.
+- **Diagnostic**: A structured error that answers four questions: what went wrong, where it happened (source span), why it is an error, and how to fix it.
 
 ### Invariants
 
-- Execution never throws exceptions; all failures are returned as diagnostics.
-- The parser and evaluator are separate concerns with a clear boundary between them.
-- All public API functions return `Result` types, not raw values or thrown errors.
+- Execution never throws exceptions; all failures are returned as `Result` values containing diagnostics.
+- Lexing, parsing, and evaluation are separate concerns with a strict one-way boundary: each stage consumes the previous stage's output type only.
+- All public API functions return `Result` types, never raw values or thrown errors.
+- Diagnostics always carry a source location once locations exist; no diagnostic may be emitted without one.
+- The evaluator performs no syntax analysis and the parser performs no arithmetic; division/modulo semantics live exclusively in the evaluator.
 
 ## Structure
 
@@ -23,14 +27,14 @@ The codebase should follow a layered architecture with unidirectional dependenci
 src/
 ├── index.ts           # Public API entry point (re-exports)
 ├── parser/            # Lexing and parsing Tuff source into AST
-│   ├── lexer.ts       # Tokenization
+│   ├── lexer.ts       # Tokenization (source -> tokens, with positions)
 │   ├── parser.ts      # AST construction from tokens
 │   └── ast.ts         # AST node type definitions
 ├── evaluator/         # AST evaluation to produce values
 │   ├── evaluator.ts   # Tree-walking evaluator
 │   └── value.ts       # Runtime value types
 ├── diagnostic/        # Error reporting infrastructure
-│   └── diagnostic.ts  # Diagnostic types and formatting
+│   └── diagnostic.ts  # Diagnostic types, constructors, formatting
 └── result.ts          # Result monad implementation
 ```
 
@@ -43,46 +47,46 @@ src/
 
 ### Module responsibilities
 
-- **Lexer**: Converts source text into a stream of tokens. Pure function, no side effects.
-- **Parser**: Builds an AST from tokens. Produces parse diagnostics for syntax errors.
-- **Evaluator**: Walks the AST and computes values. Produces runtime diagnostics for semantic errors.
-- **Diagnostic**: Defines structured error types with location information.
+- **Lexer**: Converts source text into a stream of tokens, recording each token's start/end position. Pure function, no side effects.
+- **Parser**: Builds an AST from tokens. Produces parse diagnostics for syntax errors. Recursive-descent levels (expression, term, unary, primary) stay inside this module.
+- **Evaluator**: Walks the AST and computes values. Produces runtime diagnostics for semantic errors (e.g., division by zero).
+- **Diagnostic**: Defines structured error types with location information and a formatter.
 - **Result**: Provides `Ok`/`Err` types for error handling without exceptions.
+
+### Evaluation strategy
+
+Evaluation is direct tree-walking over the AST. This is acceptable at current scale. If performance ever matters, the AST is the stable seam: a compiler/bytecode backend can replace `evaluator/` without touching `parser/`.
+
+## Current State
+
+The layered structure above is in place: `src/result.ts`, `src/diagnostic/`, `src/parser/` (lexer, AST, recursive-descent parser), and `src/evaluator/`. `executeTuff` parses arithmetic expressions (`+ - * / %`, standard precedence, unary minus) into an AST and evaluates it; failures are returned as diagnostics, never thrown. Results are integers (division and modulo truncate toward zero). The parser enforces a recursion-depth limit so deeply nested input produces a diagnostic instead of a stack overflow. Tests live in `index.test.ts` and run via `bun test`; `package.json` has `test` and `typecheck` scripts.
 
 ## Potential Problems
 
-1. **Exception-based error handling**: Current code throws `Error` instances. This makes control flow harder to follow and prevents callers from handling errors programmatically. Must be converted to Result types before the pattern spreads.
+1. **Diagnostics lack structure**: Diagnostics are currently `{ message: string }` with no source span, error code, or fix suggestion. They do not yet answer "where" or "how to fix". Structured diagnostics should land before user-facing tooling exists.
 
-2. **No test coverage**: The project has zero tests. As the language grows, untested code paths will accumulate bugs. Tests should be added alongside every feature.
+2. **Integer-only limitation**: The implementation handles integer arithmetic only. Supporting floats, strings, and other types will require extending both the parser and evaluator, plus a decision on numeric overflow behavior (JS numbers silently lose precision beyond 2^53; BigInt may be preferable).
 
-3. **Monolithic structure**: All logic currently lives in `index.ts`. As features are added, this file will become unwieldy. Split into modules early, before the codebase grows too large to refactor safely.
-
-4. **No location tracking**: Diagnostics currently have no source position information. Adding spans/locations to the parser will require threading position data through the lexer.
-
-5. **Integer-only limitation**: The current implementation only handles integer literals. Supporting floats, strings, and other types will require extending both the parser and evaluator.
+3. **No lint enforcement**: There is a `typecheck` script but no linter configured. Adding one would catch style and complexity regressions automatically.
 
 ## Security
 
 - **Input validation**: All user-provided source must be validated before execution. Never execute untrusted code without sandboxing.
-- **Resource limits**: Future versions should impose limits on input size, recursion depth, and execution time to prevent denial-of-service attacks.
-- **No eval/Function**: Never use `eval()` or `new Function()` to execute Tuff code. Use a proper parser and evaluator instead.
+- **Resource limits**: Impose limits on input size, recursion depth, and execution time to prevent denial-of-service attacks. The recursion-depth limit is the most urgent because stack overflow crashes the process rather than producing a diagnostic.
+- **No eval/Function**: Never use `eval()` or `new Function()` to execute Tuff code. Use the proper parser and evaluator.
 
 ## Performance
 
 - **Parsing**: Tokenization and parsing are O(n) in source length. Large inputs may be slow; consider streaming or incremental parsing if needed.
-- **Evaluation**: Tree-walking evaluation is simple but not optimal. If performance becomes critical, consider bytecode compilation or optimization passes.
+- **Evaluation**: Tree-walking evaluation is simple but not optimal. If performance becomes critical, consider bytecode compilation or optimization passes behind the same AST seam.
 - **Memory**: AST nodes allocate heap memory. For very large programs, consider object pooling or arena allocation.
 
 ## Future Work
 
-1. **Convert to Result-based error handling**: Replace all `throw new Error()` with structured `Diagnostic` returns using a Result monad. This is the highest priority because it affects every function signature.
+1. **Structured diagnostics**: Give `Diagnostic` a source span (start/end offsets or line/column), an error code, and a human-readable message. Update all emission sites.
 
-2. **Add test infrastructure**: Set up `bun test` with a test script in `package.json`. Write tests for all public API functions, including edge cases and error conditions.
+2. **Add lint configuration**: Configure a linter with function-length and file-size rules and wire it into CI alongside `typecheck`.
 
-3. **Split into modules**: Extract parser, evaluator, and diagnostic logic into separate files as described in the Structure section. Do this before adding new language features.
+3. **Implement full language features**: Add support for variables, functions, control flow, and other Tuff language constructs as defined in the language specification.
 
-4. **Implement full language features**: Add support for variables, expressions, functions, control flow, and other Tuff language constructs as defined in the language specification.
-
-5. **Add source location tracking**: Thread position information through the lexer and parser so diagnostics can report exact error locations.
-
-6. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it.
+4. **Build CLI interface**: Create a command-line tool that reads Tuff source from files or stdin and executes it, printing results or formatted diagnostics.
