@@ -5,7 +5,7 @@ This document describes the architecture Tuff, a statically checked language int
 ## Definitions
 
 - **Source**: Tuff text, plus a name used to report locations.
-- **AST**: Plain syntax data. Every node carries a source span.
+- **AST**: Plain syntax data. Every node carries a source span. The AST is immutable after parsing; every fact a later stage decides belongs to that stage's output, never written back onto a node.
 - **Symbol**: The identity of one declaration. Shadowing makes a new symbol.
 - **Place**: A storage location: a symbol, dereferenced zero or more times.
 - **Flow graph**: Basic blocks of instructions over places, with explicit borrows, moves, writes and drops.
@@ -19,6 +19,7 @@ This document describes the architecture Tuff, a statically checked language int
 - Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain.
 - `==` on references asks whether they have the same target.
 - `is` tests an expression's static type against a name: `Bool`, `Int`, or a chain of `*` / `*mut` pointer levels over one. The result folds statically, so a mismatch evaluates to false rather than failing.
+- Type names are one shared definition consumed by every stage that mentions them: the parser accepts exactly the names the type system defines, and the checker folds `is` against the same table. A name known to one stage and unknown to another is a soundness hole.
 - A program's result is its exit code. A program ending without a value exits 0, and a reference cannot be a result.
 
 ### Statements and values
@@ -43,7 +44,7 @@ This document describes the architecture Tuff, a statically checked language int
 
 - No stage throws. Every failure is a `Result` carrying a diagnostic.
 - Every program that passes checking runs without type, name, or reference errors. Only arithmetic and host limits can fail at run time.
-- Each fact is decided once. Later stages consume it and never re-derive it.
+- Each fact is decided once. Later stages consume it and never re-derive it. A fact travels in the stage's own output — a checked-value record, a flow-graph instruction, a lowered node — not as a field written back onto the AST.
 - Work and memory for every stage are bounded by a stated function of source size.
 - The language has no loop cap. Limits belong to the host.
 
@@ -65,7 +66,7 @@ Shared leaves are `result`, `diagnostic`, and `budget`. They import nothing from
 
 ### Module responsibilities
 
-- **Syntax** decides grammar only. It does not judge whether a branch has a value; that is a type question.
+- **Syntax** decides grammar only. It does not judge whether a branch has a value; that is a type question. It may reject words that cannot begin a construct (an unknown type name after `is`), but it must not encode type knowledge: the set of legal type names comes from the shared type-name table, not from a list written into the grammar.
 - **Resolve** owns scoping and shadowing, so no later stage looks up a name by string.
 - **Types** owns type rules and mutability. Types are interned, so equality is constant time.
 - **Lowering** owns evaluation order and the meaning of places. It is the single definition shared by borrow checking and execution.
@@ -93,6 +94,8 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 - **Language growth**: Functions need lifetime rules for returned references. Decide them before adding calls.
 - **Value-construct uniformity**: Every construct usable as a value must lower identically wherever it appears. A construct that skips the shared result-temporary path lets borrows escape a branch undetected, so each new value construct needs a borrow test proving it behaves like `if`.
 - **Pattern semantics in two places**: Pattern typing lives in the checker and pattern matching in the runtime. A pattern kind added to one without the other becomes a soundness hole; the pattern set should be defined once and consumed by both stages.
+- **Type names in two places**: The grammar's list of legal type names and the checker's folding table are separate definitions of the same fact. They must come from one shared table, or a name will parse in one stage and fail in another.
+- **Checker output as a side channel**: Facts written onto AST nodes during checking make the checker's output invisible to its own signature and let the evaluator silently trust unchecked input. Checked facts belong in the checked-value record until lowering can carry them into the flow graph.
 
 ## Security Concerns
 
