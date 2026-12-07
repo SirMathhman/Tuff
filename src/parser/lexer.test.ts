@@ -1,0 +1,51 @@
+import { describe, expect, test } from "bun:test";
+import { tokenize } from "./lexer.ts";
+
+describe("tokenize", () => {
+  test("tokenizes numbers and operators", () => {
+    const result = tokenize("1 + 2");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toEqual(["number", "operator", "number"]);
+  });
+
+  test("recognizes keywords", () => {
+    const result = tokenize("let mut x = 1; if (x) {} else {} while (x) {}");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toContain("while");
+  });
+
+  test("recognizes boolean literals", () => {
+    const result = tokenize("true false");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([
+      { kind: "boolean", value: true, start: 0, end: 4 },
+      { kind: "boolean", value: false, start: 5, end: 10 },
+    ]);
+  });
+
+  test("records token positions", () => {
+    const result = tokenize("12 + 3");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0]).toEqual({ kind: "number", value: 12, start: 0, end: 2 });
+  });
+
+  test("returns a diagnostic for unexpected characters", () => {
+    const result = tokenize("@");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("Unexpected character");
+    expect(result.error.span).toBeDefined();
+  });
+
+  test("tokenizes two-character and compound assignment operators", () => {
+    const result = tokenize("== != <= >= += -= *= /= %=");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.filter((t) => t.kind === "operator")).toHaveLength(4);
+    expect(result.value.filter((t) => t.kind === "compoundAssign")).toHaveLength(5);
+  });
+});

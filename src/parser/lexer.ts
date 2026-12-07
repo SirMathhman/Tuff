@@ -31,6 +31,22 @@ const TWO_CHAR_OPERATORS: Record<string, OperatorToken> = {
   ">=": ">=",
 };
 
+/** Mapping from keyword words to their token kinds. */
+const KEYWORD_MAP: Record<string, "let" | "mut" | "if" | "else" | "while"> = {
+  let: "let",
+  mut: "mut",
+  if: "if",
+  else: "else",
+  while: "while",
+};
+
+/** Characters that map directly to single-character token kinds. */
+const PUNCTUATION_MAP: Record<string, "assign" | "semicolon" | "ampersand"> = {
+  "=": "assign",
+  ";": "semicolon",
+  "&": "ampersand",
+};
+
 /** A token representing a numeric literal. */
 export interface NumberToken {
   /** The discriminant tag for this token type. */
@@ -245,90 +261,151 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       i++;
       continue;
     }
-    if (ch >= "0" && ch <= "9") {
-      let j = i;
-      while (j < source.length && source[j]! >= "0" && source[j]! <= "9") j++;
-      tokens.push({ kind: "number", value: Number(source.slice(i, j)), start: i, end: j });
-      i = j;
-      continue;
-    }
-    // Check two-character operators first (e.g., ==, !=, <=, >=)
-    const twoCharOp = source.slice(i, i + 2);
-    if (twoCharOp in TWO_CHAR_OPERATORS) {
-      tokens.push({
-        kind: "operator",
-        operator: TWO_CHAR_OPERATORS[twoCharOp]!,
-        start: i,
-        end: i + 2,
-      });
-      i += 2;
+
+    const scanned = scanOperator(source, i) ?? scanDelimiter(source, i) ?? scanPunctuation(ch, i);
+    if (scanned) {
+      tokens.push(scanned.token);
+      i = scanned.end;
       continue;
     }
 
-    // Check for compound assignment operators before single-character operators
-    if (source[i + 1] === "=" && ["+", "-", "*", "/", "%"].includes(ch)) {
-      tokens.push({
+    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
+      const word = scanWord(source, i);
+      tokens.push(wordToToken(word, i));
+      i += word.length;
+      continue;
+    }
+
+    if (ch >= "0" && ch <= "9") {
+      const digits = scanDigits(source, i);
+      tokens.push({ kind: "number", value: Number(digits), start: i, end: i + digits.length });
+      i += digits.length;
+      continue;
+    }
+
+    return Err({
+      message: `Unexpected character ${JSON.stringify(ch)}`,
+      span: { start: i, end: i + 1 },
+    });
+  }
+  return Ok(tokens);
+}
+
+/** A scanned token and the source position immediately after it. */
+interface ScannedToken {
+  /** The token to emit. */
+  token: Token;
+  /** The source index just past the token. */
+  end: number;
+}
+
+/**
+ * Scans an operator at the given position: two-character operators first, then
+ * compound assignment operators, then single-character operators.
+ * @param source - The source text.
+ * @param i - The current position.
+ * @returns The scanned token or undefined if no operator matches.
+ */
+function scanOperator(source: string, i: number): ScannedToken | undefined {
+  const twoCharOp = source.slice(i, i + 2);
+  if (twoCharOp in TWO_CHAR_OPERATORS) {
+    return {
+      token: { kind: "operator", operator: TWO_CHAR_OPERATORS[twoCharOp]!, start: i, end: i + 2 },
+      end: i + 2,
+    };
+  }
+
+  const ch = source[i]!;
+  // Compound assignment operators must be checked before single-character operators
+  if (source[i + 1] === "=" && ["+", "-", "*", "/", "%"].includes(ch)) {
+    return {
+      token: {
         kind: "compoundAssign",
         operator: ch as "+" | "-" | "*" | "/" | "%",
         start: i,
         end: i + 2,
-      });
-      i += 2;
-      continue;
-    }
-
-    // Check single-character operators
-    if (ch in SINGLE_CHAR_OPERATORS) {
-      tokens.push({ kind: "operator", operator: SINGLE_CHAR_OPERATORS[ch]!, start: i, end: i + 1 });
-      i++;
-      continue;
-    }
-
-    // Check delimiters via data-driven map
-    if (ch in DELIMITER_MAP) {
-      tokens.push({ kind: DELIMITER_MAP[ch]!, start: i, end: i + 1 });
-      i++;
-      continue;
-    }
-
-    if (ch === "=") {
-      tokens.push({ kind: "assign", start: i, end: i + 1 });
-    } else if (ch === ";") {
-      tokens.push({ kind: "semicolon", start: i, end: i + 1 });
-    } else if (ch === "&") {
-      tokens.push({ kind: "ampersand", start: i, end: i + 1 });
-    } else if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z")) {
-      let j = i;
-      while (
-        j < source.length &&
-        ((source[j]! >= "a" && source[j]! <= "z") || (source[j]! >= "A" && source[j]! <= "Z"))
-      )
-        j++;
-      const word = source.slice(i, j);
-      if (word === "let") {
-        tokens.push({ kind: "let", start: i, end: j });
-      } else if (word === "mut") {
-        tokens.push({ kind: "mut", start: i, end: j });
-      } else if (word === "if") {
-        tokens.push({ kind: "if", start: i, end: j });
-      } else if (word === "else") {
-        tokens.push({ kind: "else", start: i, end: j });
-      } else if (word === "while") {
-        tokens.push({ kind: "while", start: i, end: j });
-      } else if (word === "true" || word === "false") {
-        tokens.push({ kind: "boolean", value: word === "true", start: i, end: j });
-      } else {
-        tokens.push({ kind: "identifier", name: word, start: i, end: j });
-      }
-      i = j;
-      continue;
-    } else {
-      return Err({
-        message: `Unexpected character ${JSON.stringify(ch)}`,
-        span: { start: i, end: i + 1 },
-      });
-    }
-    i++;
+      },
+      end: i + 2,
+    };
   }
-  return Ok(tokens);
+
+  if (ch in SINGLE_CHAR_OPERATORS) {
+    return {
+      token: { kind: "operator", operator: SINGLE_CHAR_OPERATORS[ch]!, start: i, end: i + 1 },
+      end: i + 1,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Scans a delimiter character via the data-driven map.
+ * @param source - The source text.
+ * @param i - The current position.
+ * @returns The scanned token or undefined if no delimiter matches.
+ */
+function scanDelimiter(source: string, i: number): ScannedToken | undefined {
+  const ch = source[i]!;
+  if (ch in DELIMITER_MAP) {
+    return { token: { kind: DELIMITER_MAP[ch]!, start: i, end: i + 1 }, end: i + 1 };
+  }
+  return undefined;
+}
+
+/**
+ * Scans a punctuation character (=, ;, &) via the data-driven map.
+ * @param ch - The current character.
+ * @param i - The current position.
+ * @returns The scanned token or undefined if no punctuation matches.
+ */
+function scanPunctuation(ch: string, i: number): ScannedToken | undefined {
+  if (ch in PUNCTUATION_MAP) {
+    return { token: { kind: PUNCTUATION_MAP[ch]!, start: i, end: i + 1 }, end: i + 1 };
+  }
+  return undefined;
+}
+
+/**
+ * Scans a run of alphabetic characters starting at the given position.
+ * @param source - The source text.
+ * @param i - The current position.
+ * @returns The scanned word.
+ */
+function scanWord(source: string, i: number): string {
+  let j = i;
+  while (
+    j < source.length &&
+    ((source[j]! >= "a" && source[j]! <= "z") || (source[j]! >= "A" && source[j]! <= "Z"))
+  )
+    j++;
+  return source.slice(i, j);
+}
+
+/**
+ * Scans a run of digit characters starting at the given position.
+ * @param source - The source text.
+ * @param i - The current position.
+ * @returns The scanned digits.
+ */
+function scanDigits(source: string, i: number): string {
+  let j = i;
+  while (j < source.length && source[j]! >= "0" && source[j]! <= "9") j++;
+  return source.slice(i, j);
+}
+
+/**
+ * Converts a scanned word into its token: keyword, boolean literal, or identifier.
+ * @param word - The scanned word.
+ * @param start - The word's start position in the source.
+ * @returns The corresponding token.
+ */
+function wordToToken(word: string, start: number): Token {
+  const end = start + word.length;
+  if (word in KEYWORD_MAP) {
+    return { kind: KEYWORD_MAP[word]!, start, end };
+  }
+  if (word === "true" || word === "false") {
+    return { kind: "boolean", value: word === "true", start, end };
+  }
+  return { kind: "identifier", name: word, start, end };
 }

@@ -1,0 +1,75 @@
+import { describe, expect, test } from "bun:test";
+import { executeTuff } from "../../index.ts";
+
+describe("evaluator", () => {
+  test("evaluates arithmetic expressions", () => {
+    expect(executeTuff("1 + 2 * 3")).toEqual({ ok: true, value: 7 });
+    expect(executeTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
+    expect(executeTuff("7 / 2")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff("7 % 3")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("returns a diagnostic for division by zero", () => {
+    expect(executeTuff("1 / 0")).toEqual({ ok: false, error: { message: "Division by zero" } });
+  });
+
+  test("enforces depth limits instead of crashing", () => {
+    expect(executeTuff("-".repeat(500) + "1").ok).toBe(false);
+    expect(executeTuff("-".repeat(150) + "1")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("evaluates variable declarations and assignments", () => {
+    expect(executeTuff("let y = 20; y")).toEqual({ ok: true, value: 20 });
+    expect(executeTuff("let mut x = 0; x = 1; x")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let x = 1; x = 2").ok).toBe(false);
+  });
+
+  test("evaluates compound assignment", () => {
+    expect(executeTuff("let mut x = 1; x += 2; x")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff("let x = 1; x += 2").ok).toBe(false);
+  });
+
+  test("evaluates references and dereferences", () => {
+    expect(executeTuff("let x = 1; let y = &x; *y")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let mut x = 0; let y = &mut x; *y = 1; x")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let x = 1; let y = &mut x").ok).toBe(false);
+  });
+
+  test("evaluates booleans and comparisons", () => {
+    expect(executeTuff("true")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1 < 2")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("(1 < 2) + 1").ok).toBe(false);
+    expect(executeTuff("true == 1").ok).toBe(false);
+  });
+
+  test("evaluates if constructs", () => {
+    expect(executeTuff("if (true) 1 else 2")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let x = if (false) 2 else 3; x")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff("let x = if (true) 5; x").ok).toBe(false);
+  });
+
+  test("evaluates blocks with lexical scoping", () => {
+    expect(executeTuff("{ let x = 2 + 3; x; }")).toEqual({ ok: true, value: 5 });
+    expect(executeTuff("let mut x = 0; { x = 1; } x")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("evaluates while loops", () => {
+    expect(executeTuff("let mut x = 0; while (x < 4) { x += 1; } x")).toEqual({
+      ok: true,
+      value: 4,
+    });
+    expect(executeTuff("let mut x = 0; while (false) { x += 1; } x")).toEqual({
+      ok: true,
+      value: 0,
+    });
+    expect(executeTuff("let mut x = 0; while (x) { x += 1; }").ok).toBe(false);
+  });
+
+  test("bounds runaway while loops with an iteration cap", () => {
+    const result = executeTuff("while (true) {}");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("maximum iteration count");
+    }
+  });
+});

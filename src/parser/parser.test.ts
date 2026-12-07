@@ -1,0 +1,70 @@
+import { describe, expect, test } from "bun:test";
+import { tokenize } from "./lexer.ts";
+import { parse } from "./parser.ts";
+import { createDepthBudget } from "../depth.ts";
+
+describe("parse", () => {
+  test("parses a program of statements", () => {
+    const tokens = tokenize("let x = 1; x + 2");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    expect(program.value.body).toHaveLength(2);
+    expect(program.value.body[0]!.kind).toBe("variableDecl");
+    expect(program.value.body[1]!.kind).toBe("binary");
+  });
+
+  test("parses while loops", () => {
+    const tokens = tokenize("while (x < 4) { x += 1; }");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    expect(program.value.body[0]!.kind).toBe("while");
+  });
+
+  test("requires separators after non-exempt statements", () => {
+    // If constructs require ';' — adjacency is a parse error, not a silent drop
+    const adjacent = tokenize("if (true) 1 2");
+    expect(adjacent.ok).toBe(true);
+    if (!adjacent.ok) return;
+    expect(parse(adjacent.value, createDepthBudget()).ok).toBe(false);
+
+    const swallowed = tokenize("if (true) 1 else 2 3");
+    expect(swallowed.ok).toBe(true);
+    if (!swallowed.ok) return;
+    expect(parse(swallowed.value, createDepthBudget()).ok).toBe(false);
+  });
+
+  test("exempts blocks and while loops from trailing separators", () => {
+    const blockThenStmt = tokenize("{ 1; } 2");
+    expect(blockThenStmt.ok).toBe(true);
+    if (!blockThenStmt.ok) return;
+    const blockProgram = parse(blockThenStmt.value, createDepthBudget());
+    expect(blockProgram.ok).toBe(true);
+
+    const whileThenStmt = tokenize("while (false) {} 2");
+    expect(whileThenStmt.ok).toBe(true);
+    if (!whileThenStmt.ok) return;
+    const whileProgram = parse(whileThenStmt.value, createDepthBudget());
+    expect(whileProgram.ok).toBe(true);
+  });
+
+  test("rejects missing separator before closing brace for non-exempt statements", () => {
+    const tokens = tokenize("{ 1 2 }");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    expect(parse(tokens.value, createDepthBudget()).ok).toBe(false);
+  });
+
+  test("returns a diagnostic for unexpected end of input", () => {
+    const tokens = tokenize("let");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(false);
+  });
+});

@@ -39,20 +39,16 @@ export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode,
     if (!stmt.ok) return stmt;
     body.push(stmt.value);
 
-    // Blocks and if statements are unique - they don't require a trailing semicolon.
-    // An if-else expression used as a statement also needs no separator: its branches are
-    // parsed greedily, so a following statement simply becomes the next iteration's input.
-    const noSemicolonNeeded =
-      stmt.value.kind === "block" ||
-      stmt.value.kind === "ifStatement" ||
-      stmt.value.kind === "ifElse" ||
-      stmt.value.kind === "while";
+    // While loops and blocks don't require a trailing semicolon: their bodies are
+    // parsed greedily, so a following statement simply becomes the next iteration's
+    // input. Every other statement requires ';'.
+    const noSemicolonNeeded = stmt.value.kind === "while" || stmt.value.kind === "block";
 
     const sep = peek(state);
     if (sep && sep.kind === "semicolon") {
       state.pos++;
     } else if (noSemicolonNeeded) {
-      // These statements don't need semicolons - continue to next statement
+      // This statement doesn't need a semicolon - continue to next statement
       // Do nothing, loop will continue
     } else if (state.pos < state.tokens.length) {
       return Err(unexpectedTokenError(state));
@@ -451,9 +447,12 @@ function parseBlock(state: ParserState): Result<AstNode, Diagnostic> {
     if (sep && sep.kind === "semicolon") {
       state.pos++;
     } else if (sep && sep.kind === "rightBrace") {
-      break;
+      // A trailing block or while loop needs no separator before the closing
+      // brace (its body is parsed greedily). Any other final statement requires ';'.
+      if (stmt.value.kind === "block" || stmt.value.kind === "while") break;
+      return Err(unexpectedTokenError(state));
     } else {
-      return Err(errorAtCurrent(state, "Expected semicolon or closing brace"));
+      return Err(unexpectedTokenError(state));
     }
   }
 
@@ -475,9 +474,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   // Without an 'else' branch this is an if statement; with one it is an if-else expression
   // whose value can be used (e.g., as the last expression of a program).
   if (token.kind === "if") {
-    const result = parseIfElse(state);
-    if (!result.ok) return result;
-    return Ok(result.value);
+    return parseIfElse(state);
   }
 
   // Check for while loop statement: while (condition) body
@@ -489,47 +486,82 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   // In statement position, '{' is unconditionally a block. Braced grouping expressions are
   // only available in expression position (e.g., inside parentheses or as an operand).
   if (token.kind === "leftBrace") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError());
-    state.pos++;
-    const block = parseBlock(state);
-    depthExit(state.budget);
-    if (!block.ok) return block;
-
-    const closing = peek(state);
-    if (!closing || closing.kind !== "rightBrace") {
-      return Err(errorAtCurrent(state, "Expected closing brace"));
-    }
-    state.pos++; // consume '}'
-
-    return block;
+    return parseBlockStatement(state);
   }
 
   if (token.kind === "let") {
-    state.pos++;
-    // Check if followed by 'mut' keyword
-    let mutable = false;
-    const maybeMut = peek(state);
-    if (maybeMut && maybeMut.kind === "mut") {
-      mutable = true;
-      state.pos++;
-    }
-    const nameToken = peek(state);
-    if (!nameToken || nameToken.kind !== "identifier") {
-      return Err(errorAtCurrent(state, "Expected identifier after 'let'"));
-    }
-    state.pos++;
-
-    const assignToken = peek(state);
-    if (!assignToken || assignToken.kind !== "assign") {
-      return Err(errorAtCurrent(state, "Expected '=' after variable name"));
-    }
-    state.pos++;
-
-    const init = parseExpression(state);
-    if (!init.ok) return init;
-
-    return Ok({ kind: "variableDecl", name: nameToken.name, mutable, init: init.value });
+    return parseDeclaration(state);
   }
+
+  const assignment = tryParseAssignment(state);
+  if (assignment) return assignment;
+
+  const expr = parseExpression(state);
+  if (!expr.ok) return expr;
+  return Ok(expr.value);
+}
+
+/**
+ * Parses a block statement: { statements }
+ * @param state - The parser state.
+ * @returns The parsed block node or a diagnostic error.
+ */
+function parseBlockStatement(state: ParserState): Result<StatementNode, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  state.pos++;
+  const block = parseBlock(state);
+  depthExit(state.budget);
+  if (!block.ok) return block;
+
+  const closing = peek(state);
+  if (!closing || closing.kind !== "rightBrace") {
+    return Err(errorAtCurrent(state, "Expected closing brace"));
+  }
+  state.pos++; // consume '}'
+
+  return block;
+}
+
+/**
+ * Parses a variable declaration: let [mut] identifier = expression
+ * @param state - The parser state.
+ * @returns The parsed declaration node or a diagnostic error.
+ */
+function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic> {
+  state.pos++; // consume 'let'
+  // Check if followed by 'mut' keyword
+  let mutable = false;
+  const maybeMut = peek(state);
+  if (maybeMut && maybeMut.kind === "mut") {
+    mutable = true;
+    state.pos++;
+  }
+  const nameToken = peek(state);
+  if (!nameToken || nameToken.kind !== "identifier") {
+    return Err(errorAtCurrent(state, "Expected identifier after 'let'"));
+  }
+  state.pos++;
+
+  const assignToken = peek(state);
+  if (!assignToken || assignToken.kind !== "assign") {
+    return Err(errorAtCurrent(state, "Expected '=' after variable name"));
+  }
+  state.pos++;
+
+  const init = parseExpression(state);
+  if (!init.ok) return init;
+
+  return Ok({ kind: "variableDecl", name: nameToken.name, mutable, init: init.value });
+}
+
+/**
+ * Attempts to parse an assignment statement at the current position:
+ * *identifier = expression | identifier = expression | identifier op= expression
+ * @param state - The parser state.
+ * @returns The parsed assignment node, or undefined if the position is not an assignment.
+ */
+function tryParseAssignment(state: ParserState): Result<StatementNode, Diagnostic> | undefined {
+  const token = peek(state)!;
 
   // Check for dereference assignment: *identifier = expression
   // Since & targets are identifiers only, we can structurally check for this pattern
@@ -553,6 +585,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
         value: value.value,
       });
     }
+    return undefined;
   }
 
   // Check for assignment: identifier = expression or identifier += expression
@@ -574,10 +607,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
       return Ok({ kind: "compoundAssign", name: token.name, operator, value: value.value });
     }
   }
-
-  const expr = parseExpression(state);
-  if (!expr.ok) return expr;
-  return Ok(expr.value);
+  return undefined;
 }
 
 /**

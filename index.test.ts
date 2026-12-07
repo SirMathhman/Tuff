@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "./index.ts";
 
-describe("executeTuff", () => {
+describe("executeTuff arithmetic", () => {
   test("evaluates a literal integer", () => {
     expect(executeTuff("1")).toEqual({ ok: true, value: 1 });
   });
@@ -61,12 +61,15 @@ describe("executeTuff", () => {
   test("evaluates parenthesized expressions", () => {
     expect(executeTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
   });
+});
 
+describe("executeTuff variables and references", () => {
   test("rejects braced grouping in expression position", () => {
-    // '{' in statement position is always a block; braced grouping requires parentheses
+    // '{' in statement position is always a block statement; braced grouping requires parentheses
     expect(executeTuff("{ 2 + 3 } * 4").ok).toBe(false);
     expect(executeTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
-    expect(executeTuff("{ 2 + 3 }")).toEqual({ ok: true, value: 5 });
+    // A block statement's last statement needs no ';' before the closing brace
+    expect(executeTuff("{ 2 + 3; }")).toEqual({ ok: true, value: 5 });
   });
 
   test("evaluates variable declarations in braced blocks", () => {
@@ -119,7 +122,9 @@ describe("executeTuff", () => {
     // Chained dereference through reference variable
     expect(executeTuff("let mut y = 5; let r = &y; *r")).toEqual({ ok: true, value: 5 });
   });
+});
 
+describe("executeTuff nested references", () => {
   test("nested references derive mutability from the underlying binding", () => {
     // Writing through a flattened nested reference works when the target is mutable
     expect(executeTuff("let mut x = 1; let y = &mut x; let z = &y; *z = 2; x")).toEqual({
@@ -145,7 +150,9 @@ describe("executeTuff", () => {
       false,
     );
   });
+});
 
+describe("executeTuff aliasing and mutability", () => {
   test("references use pointer semantics (aliasing)", () => {
     // Mutation through one reference is visible through another
     expect(executeTuff("let mut x = 1; let a = &mut x; let b = &mut x; *a = 10; *b")).toEqual({
@@ -179,7 +186,9 @@ describe("executeTuff", () => {
     const result = executeTuff("let x = 1; let y = &mut x; *y = 5");
     expect(result.ok).toBe(false);
   });
+});
 
+describe("executeTuff booleans and comparisons", () => {
   test("evaluates boolean literals as numeric values", () => {
     expect(executeTuff("true")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("false")).toEqual({ ok: true, value: 0 });
@@ -219,7 +228,9 @@ describe("executeTuff", () => {
       expect(result.error.message).toContain("Cannot compare");
     }
   });
+});
 
+describe("executeTuff control flow", () => {
   test("supports if-else expressions", () => {
     expect(executeTuff("let x = if (true) 2 else 3; x")).toEqual({ ok: true, value: 2 });
     expect(executeTuff("let x = if (false) 2 else 3; x")).toEqual({ ok: true, value: 3 });
@@ -242,8 +253,11 @@ describe("executeTuff", () => {
   });
 
   test("supports if statements without else that modify outer variables", () => {
-    expect(executeTuff("let mut x = 0; if (true) { x = 1; } x")).toEqual({ ok: true, value: 1 });
-    expect(executeTuff("let mut x = 0; if (false) { x = 1; } x")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("let mut x = 0; if (true) { x = 1; }; x")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let mut x = 0; if (false) { x = 1; }; x")).toEqual({ ok: true, value: 0 });
+    // Missing separator after an if construct is a parse error, not a silent drop
+    expect(executeTuff("if (true) 1 2").ok).toBe(false);
+    expect(executeTuff("if (true) 1 else 2 3").ok).toBe(false);
   });
 
   test("if statement is not an expression", () => {
@@ -253,7 +267,7 @@ describe("executeTuff", () => {
   });
 
   test("supports if-else with blocks modifying outer variables", () => {
-    expect(executeTuff("let mut x = 0; if (true) { x = 1; } else { x = 2; } x")).toEqual({
+    expect(executeTuff("let mut x = 0; if (true) { x = 1; } else { x = 2; }; x")).toEqual({
       ok: true,
       value: 1,
     });
@@ -268,12 +282,12 @@ describe("executeTuff", () => {
 
   test("if-else with mixed branch types (expression vs block)", () => {
     // Expression consequent, block alternate - condition true so else not executed
-    expect(executeTuff("let mut x = 0; if (true) 1 else { x = 2; } x")).toEqual({
+    expect(executeTuff("let mut x = 0; if (true) 1 else { x = 2; }; x")).toEqual({
       ok: true,
       value: 0,
     });
     // Block consequent, expression alternate - condition false so else executes
-    expect(executeTuff("let mut x = 0; if (false) { x = 1; } else 2 x")).toEqual({
+    expect(executeTuff("let mut x = 0; if (false) { x = 1; } else 2; x")).toEqual({
       ok: true,
       value: 0,
     });
@@ -310,17 +324,19 @@ describe("executeTuff", () => {
   test("if-else with side effects in sub-expression position", () => {
     // Side effect through mutable variable assignment in branch
     expect(
-      executeTuff("let mut x = 0; let r = if (true) { x = 5; x } else { x = 10; x }; x"),
+      executeTuff("let mut x = 0; let r = if (true) { x = 5; x; } else { x = 10; x; }; x"),
     ).toEqual({ ok: true, value: 5 });
   });
+});
 
+describe("executeTuff block scoping and loops", () => {
   test("if-else where both branches declare local variables with same name", () => {
     // Each block creates its own scope, so no conflict
-    expect(executeTuff("if (true) { let y = 1; y } else { let y = 2; y }")).toEqual({
+    expect(executeTuff("if (true) { let y = 1; y; } else { let y = 2; y; }")).toEqual({
       ok: true,
       value: 1,
     });
-    expect(executeTuff("if (false) { let y = 1; y } else { let y = 2; y }")).toEqual({
+    expect(executeTuff("if (false) { let y = 1; y; } else { let y = 2; y; }")).toEqual({
       ok: true,
       value: 2,
     });
