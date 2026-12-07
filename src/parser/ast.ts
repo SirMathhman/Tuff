@@ -122,11 +122,8 @@ export interface ProgramNode {
   body: StatementNode[];
 }
 
-/** A statement in the AST. */
-export type StatementNode = VariableDeclNode | AssignNode | DerefAssignNode | AstNode;
-
-/** A node in the abstract syntax tree produced by parsing. */
-export type AstNode =
+/** An expression node — the subset of AST nodes that parseExpression can return. */
+export type ExpressionNode =
   | LiteralNode
   | BooleanLiteralNode
   | UnaryNode
@@ -134,5 +131,11 @@ export type AstNode =
   | VariableRefNode
   | RefNode
   | DerefNode
-  | IfElseNode
-  | BlockNode;
+  | IfElseNode;
+
+/** A statement in the AST. */
+export type StatementNode =
+  VariableDeclNode | AssignNode | DerefAssignNode | ExpressionNode | BlockNode;
+
+/** A node in the abstract syntax tree produced by parsing. */
+export type AstNode = ExpressionNode | BlockNode;

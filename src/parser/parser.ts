@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { createDepthBudget, depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import type { OperatorToken, OperatorNode, Token } from "./lexer.ts";
+import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
 import type { AstNode, StatementNode, ProgramNode } from "./ast.ts";
 
 /** Internal parser state. */
@@ -536,7 +536,7 @@ function consumeOperator(state: ParserState): OperatorToken {
   const token = state.tokens[state.pos++]!;
   // This function is only called after isOperator() confirms the token is an operator.
   // The type system guarantees token.kind === "operator" at this point.
-  return (token as OperatorNode).operator;
+  return (token as OperatorTokenInterface).operator;
 }
 
 /**

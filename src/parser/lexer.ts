@@ -17,7 +17,7 @@ export interface NumberToken {
 }
 
 /** A token representing an operator. */
-export interface OperatorNode {
+export interface OperatorTokenInterface {
   /** The discriminant tag for this token type. */
   kind: "operator";
   /** The operator character. */
@@ -169,7 +169,7 @@ export interface AmpersandToken {
 /** A token produced by the lexer. */
 export type Token =
   | NumberToken
-  | OperatorNode
+  | OperatorTokenInterface
   | LeftParenToken
   | RightParenToken
   | LeftBraceToken
