@@ -90,6 +90,26 @@ export interface MutKeywordToken {
   end: number;
 }
 
+/** A token representing the 'if' keyword. */
+export interface IfKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "if";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the 'else' keyword. */
+export interface ElseKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "else";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing a boolean literal. */
 export interface BooleanToken {
   /** The discriminant tag for this token type. */
@@ -156,6 +176,8 @@ export type Token =
   | RightBraceToken
   | LetKeywordToken
   | MutKeywordToken
+  | IfKeywordToken
+  | ElseKeywordToken
   | BooleanToken
   | IdentifierToken
   | AssignToken
@@ -248,6 +270,10 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
         tokens.push({ kind: "let", mutable: isMutable, start: i, end: j });
       } else if (word === "mut") {
         tokens.push({ kind: "mut", start: i, end: j });
+      } else if (word === "if") {
+        tokens.push({ kind: "if", start: i, end: j });
+      } else if (word === "else") {
+        tokens.push({ kind: "else", start: i, end: j });
       } else if (word === "true" || word === "false") {
         tokens.push({ kind: "boolean", value: word === "true", start: i, end: j });
       } else {

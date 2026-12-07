@@ -98,7 +98,9 @@ describe("executeTuff", () => {
     const result = executeTuff("let x = 1; let y = &mut x");
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.message).toContain("Cannot create mutable reference to immutable variable");
+      expect(result.error.message).toContain(
+        "Cannot create mutable reference to immutable variable",
+      );
     }
   });
 
@@ -139,5 +141,10 @@ describe("executeTuff", () => {
     if (!result.ok) {
       expect(result.error.message).toContain("Cannot compare");
     }
+  });
+
+  test("supports if-else expressions", () => {
+    expect(executeTuff("let x = if (true) 2 else 3; x")).toEqual({ ok: true, value: 2 });
+    expect(executeTuff("let x = if (false) 2 else 3; x")).toEqual({ ok: true, value: 3 });
   });
 });

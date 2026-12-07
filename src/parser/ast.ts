@@ -94,6 +94,18 @@ export interface DerefNode {
   operand: AstNode;
 }
 
+/** An AST node representing an if-else expression. */
+export interface IfElseNode {
+  /** The discriminant tag for this node type. */
+  kind: "ifElse";
+  /** The condition expression. */
+  condition: AstNode;
+  /** The expression to evaluate if condition is true. */
+  consequent: AstNode;
+  /** The expression to evaluate if condition is false. */
+  alternate: AstNode;
+}
+
 /** An AST node representing a block of statements. */
 export interface BlockNode {
   /** The discriminant tag for this node type. */
@@ -122,4 +134,5 @@ export type AstNode =
   | VariableRefNode
   | RefNode
   | DerefNode
+  | IfElseNode
   | BlockNode;

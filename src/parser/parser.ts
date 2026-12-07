@@ -138,16 +138,16 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
 function isStartOfExpression(state: ParserState): boolean {
   // If this is the first token, we're at the start
   if (state.pos === 0) return true;
-  
+
   // Look backwards to see what came before
   const prevToken = state.tokens[state.pos - 1];
   if (!prevToken) return true;
-  
+
   // After certain tokens, we expect a new expression (start of expression)
   // Before certain tokens, we expect an infix operator (not start of expression)
   const startTokens = ["semicolon", "leftParen", "leftBrace", "assign"];
   const infixTokens = ["operator", "identifier", "number", "rightParen", "rightBrace"];
-  
+
   return startTokens.includes(prevToken.kind) || !infixTokens.includes(prevToken.kind);
 }
 
@@ -197,7 +197,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a primary expression: number | boolean | identifier | "(" expression ")" | "{" block "}"
+ * Parses a primary expression: number | boolean | identifier | if-else | "(" expression ")" | "{" block "}"
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
@@ -217,6 +217,9 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   if (token.kind === "identifier") {
     state.pos++;
     return Ok({ kind: "variableRef", name: token.name });
+  }
+  if (token.kind === "if") {
+    return parseIfElse(state);
   }
   if (token.kind === "leftParen") {
     if (!depthEnter(state.budget)) return Err(tooDeepError());
@@ -245,6 +248,71 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     return block;
   }
   return Err(unexpectedTokenError(state));
+}
+
+/**
+ * Parses an if-else expression: if (condition) consequent else alternate
+ * @param state - The parser state.
+ * @returns The parsed if-else node or a diagnostic error.
+ */
+function parseIfElse(state: ParserState): Result<AstNode, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError());
+
+  // Consume 'if' keyword
+  state.pos++;
+
+  // Expect '('
+  const openParen = peek(state);
+  if (!openParen || openParen.kind !== "leftParen") {
+    depthExit(state.budget);
+    return Err({ message: `Expected '(' after 'if' at position ${sourceEnd(state)}` });
+  }
+  state.pos++;
+
+  // Parse condition
+  const condition = parseExpression(state);
+  if (!condition.ok) {
+    depthExit(state.budget);
+    return condition;
+  }
+
+  // Expect ')'
+  const closeParen = peek(state);
+  if (!closeParen || closeParen.kind !== "rightParen") {
+    depthExit(state.budget);
+    return Err({ message: `Expected ')' after if condition at position ${sourceEnd(state)}` });
+  }
+  state.pos++;
+
+  // Parse consequent
+  const consequent = parseExpression(state);
+  if (!consequent.ok) {
+    depthExit(state.budget);
+    return consequent;
+  }
+
+  // Expect 'else'
+  const elseToken = peek(state);
+  if (!elseToken || elseToken.kind !== "else") {
+    depthExit(state.budget);
+    return Err({ message: `Expected 'else' after if consequent at position ${sourceEnd(state)}` });
+  }
+  state.pos++;
+
+  // Parse alternate
+  const alternate = parseExpression(state);
+  if (!alternate.ok) {
+    depthExit(state.budget);
+    return alternate;
+  }
+
+  depthExit(state.budget);
+  return Ok({
+    kind: "ifElse",
+    condition: condition.value,
+    consequent: consequent.value,
+    alternate: alternate.value,
+  });
 }
 
 /**
@@ -315,21 +383,21 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   if (token.kind === "operator" && token.operator === "*") {
     const nextToken = state.tokens[state.pos + 1];
     const afterNextToken = state.tokens[state.pos + 2];
-    
+
     // Check if we have: * identifier =
     if (nextToken?.kind === "identifier" && afterNextToken?.kind === "assign") {
       const nameToken = nextToken; // Save the identifier token before advancing
       state.pos++; // consume '*'
       state.pos++; // consume identifier
       state.pos++; // consume '='
-      
+
       const value = parseExpression(state);
       if (!value.ok) return value;
-      
-      return Ok({ 
-        kind: "derefAssign", 
-        target: { kind: "variableRef", name: nameToken.name }, 
-        value: value.value 
+
+      return Ok({
+        kind: "derefAssign",
+        target: { kind: "variableRef", name: nameToken.name },
+        value: value.value,
       });
     }
   }

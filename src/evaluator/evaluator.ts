@@ -14,12 +14,11 @@ interface BooleanValue {
 /** An internal value that can be a number, boolean, or reference. */
 type InternalValue = number | BooleanValue | Reference;
 
-/** Type guard to check if a value is a Reference. */
-function isReference(value: InternalValue): value is Reference {
-  return typeof value === "object" && value !== null && "env" in value;
-}
-
-/** Type guard to check if a value is a BooleanValue. */
+/**
+ * Type guard to check if a value is a BooleanValue.
+ * @param value - The value to check.
+ * @returns True if the value is a BooleanValue.
+ */
 function isBoolean(value: InternalValue): value is BooleanValue {
   return typeof value === "object" && value !== null && "kind" in value && value.kind === "boolean";
 }
@@ -153,7 +152,9 @@ function evaluateInternal(
         if (binding !== undefined) {
           // If trying to create a mutable reference, check that the binding is mutable
           if (node.mutable && !binding.mutable) {
-            return Err({ message: `Cannot create mutable reference to immutable variable '${node.name}'` });
+            return Err({
+              message: `Cannot create mutable reference to immutable variable '${node.name}'`,
+            });
           }
           return Ok({ env: currentEnv, name: node.name, mutable: node.mutable });
         }
@@ -170,6 +171,32 @@ function evaluateInternal(
         return Err({ message: "Cannot dereference a non-reference value" });
       }
       return resolveValue(value);
+    }
+    case "ifElse": {
+      if (!depthEnter(budget)) {
+        return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
+      }
+      const conditionResult = evaluateInternal(node.condition, budget, env);
+      if (!conditionResult.ok) {
+        depthExit(budget);
+        return conditionResult;
+      }
+
+      // Check if condition is truthy (non-zero number or true boolean)
+      let isTruthy: boolean;
+      if (typeof conditionResult.value === "number") {
+        isTruthy = conditionResult.value !== 0;
+      } else if (isBoolean(conditionResult.value)) {
+        isTruthy = conditionResult.value.value;
+      } else {
+        depthExit(budget);
+        return Err({ message: "If condition must be a boolean or number" });
+      }
+
+      const branchToEvaluate = isTruthy ? node.consequent : node.alternate;
+      const result = evaluateInternal(branchToEvaluate, budget, env);
+      depthExit(budget);
+      return result;
     }
     case "block": {
       if (!depthEnter(budget)) {
@@ -216,32 +243,36 @@ function evaluateInternal(
       }
       // Check if we're doing a comparison operation
       const isComparison = ["==", "!=", "<", "<=", ">", ">="].includes(node.operator);
-      
+
       if (isComparison) {
         // For comparisons, check type compatibility
         const leftIsBool = isBoolean(left.value);
         const rightIsBool = isBoolean(right.value);
         const leftIsNum = typeof left.value === "number";
         const rightIsNum = typeof right.value === "number";
-        
+
         // Prevent comparing booleans with numbers
         if ((leftIsBool && rightIsNum) || (leftIsNum && rightIsBool)) {
           depthExit(budget);
           return Err({ message: "Cannot compare boolean with number" });
         }
-        
+
         let result: Result<InternalValue, Diagnostic>;
         switch (node.operator) {
           case "==":
             if (leftIsBool && rightIsBool) {
-              result = Ok((left.value as BooleanValue).value === (right.value as BooleanValue).value ? 1 : 0);
+              result = Ok(
+                (left.value as BooleanValue).value === (right.value as BooleanValue).value ? 1 : 0,
+              );
             } else {
               result = Ok(left.value === right.value ? 1 : 0);
             }
             break;
           case "!=":
             if (leftIsBool && rightIsBool) {
-              result = Ok((left.value as BooleanValue).value !== (right.value as BooleanValue).value ? 1 : 0);
+              result = Ok(
+                (left.value as BooleanValue).value !== (right.value as BooleanValue).value ? 1 : 0,
+              );
             } else {
               result = Ok(left.value !== right.value ? 1 : 0);
             }
@@ -283,13 +314,13 @@ function evaluateInternal(
         depthExit(budget);
         return result;
       }
-      
+
       // Arithmetic operations require both operands to be numbers
       if (typeof left.value !== "number" || typeof right.value !== "number") {
         depthExit(budget);
         return Err({ message: "Arithmetic operations require numeric operands" });
       }
-      
+
       let result: Result<InternalValue, Diagnostic>;
       switch (node.operator) {
         case "+":
@@ -384,31 +415,33 @@ function evaluateStatement(
     // Evaluate the target expression which should give us a reference
     const targetResult = evaluateInternal(stmt.target, budget, env);
     if (!targetResult.ok) return targetResult;
-    
+
     const targetValue = targetResult.value;
     if (typeof targetValue === "number" || isBoolean(targetValue)) {
       return Err({ message: "Cannot assign through a non-reference value" });
     }
-    
+
     // Check if the reference is mutable
     if (!targetValue.mutable) {
       return Err({ message: "Cannot assign through an immutable reference" });
     }
-    
+
     // Evaluate the value to assign
     const value = evaluateInternal(stmt.value, budget, env);
     if (!value.ok) return value;
-    
+
     // Assign through the reference
     const refBinding = targetValue.env.variables.get(targetValue.name);
     if (refBinding === undefined) {
       return Err({ message: `Dangling reference to '${targetValue.name}'` });
     }
     if (!refBinding.mutable) {
-      return Err({ message: `Cannot assign through mutable reference to immutable variable '${targetValue.name}'` });
+      return Err({
+        message: `Cannot assign through mutable reference to immutable variable '${targetValue.name}'`,
+      });
     }
     refBinding.value = value.value;
-    
+
     return Ok(value.value);
   }
   return evaluateInternal(stmt, budget, env);
