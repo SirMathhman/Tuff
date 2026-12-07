@@ -5,7 +5,7 @@ import { INTEGER_RANGES, type IntegerTypeName } from "../type-names.ts";
 import type { AstNode, BinaryNode, LiteralNode, StatementNode, UnaryNode } from "../parser/ast.ts";
 import type { CheckContext, Scope } from "./context.ts";
 import { INTEGER_TYPES, isNarrowInteger, NUMBER, sameType, typeName, type Type } from "./types.ts";
-import { fail, type Checked, type Value } from "./shared.ts";
+import { fail, failCoded, type Checked, type Value } from "./shared.ts";
 
 /** The core checker callbacks the literal machinery needs, injected to keep imports acyclic. */
 export interface LiteralCore {
@@ -97,7 +97,8 @@ export function incompatibleWidths(
   second: Type,
   span: SourceSpan,
 ): Result<never, Diagnostic> {
-  return fail(
+  return failCoded(
+    "type.widthConflict",
     `Operands demand different integer widths (${typeName(first)} and ${typeName(second)})`,
     "one expression cannot mix two suffixed integer types",
     "suffix every literal with one width, or drop the suffixes to keep 'Int'",
@@ -157,7 +158,8 @@ export function checkAdopted(
   }
   const value = core.checkNode(context, node);
   if (!value.ok || sameType(value.value.type, target)) return value;
-  return fail(
+  return failCoded(
+    "type.mismatch",
     `${role} has type ${typeName(value.value.type)}`,
     `it must be ${typeName(target)}`,
     `use a ${typeName(target)} expression`,
@@ -213,7 +215,8 @@ export function checkAssigned(
   if (!isNarrowInteger(target)) return core.expectType(context, node, target, role);
   const demand = numericDemand(context, node);
   if (demand !== undefined && !sameType(demand, target)) {
-    return fail(
+    return failCoded(
+      "type.widthConflict",
       `${role} demands ${typeName(demand)}, but the target holds ${typeName(target)}`,
       "a variable's type never changes and widths do not convert implicitly",
       `suffix every literal with '${typeName(target)}', or assign a value already of ${typeName(target)}`,

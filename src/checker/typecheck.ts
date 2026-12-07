@@ -21,7 +21,7 @@ import type {
 } from "../parser/ast.ts";
 import { createContext, emit, link, lookup, newBlock, newLocal } from "./context.ts";
 import type { CheckContext, VariableInfo } from "./context.ts";
-import type { FlowGraph, Place } from "./ir.ts";
+import type { CheckedProgram, Place } from "./ir.ts";
 import {
   BOOL,
   NUMBER,
@@ -34,7 +34,7 @@ import {
   type Type,
 } from "./types.ts";
 import { checkMatch } from "./match.ts";
-import { fail, type Checked, type Value } from "./shared.ts";
+import { fail, failCoded, type Checked, type Value } from "./shared.ts";
 import {
   ARITHMETIC_OPERATORS,
   adoptable,
@@ -72,7 +72,8 @@ interface PlaceValue {
 function expectType(context: CheckContext, node: AstNode, expected: Type, role: string): Checked {
   const value = checkNode(context, node);
   if (!value.ok || sameType(value.value.type, expected)) return value;
-  return fail(
+  return failCoded(
+    "type.mismatch",
     `${role} has type ${typeName(value.value.type)}`,
     `it must be ${typeName(expected)}`,
     `use a ${typeName(expected)} expression`,
@@ -239,17 +240,17 @@ function matchesTypeName(type: Type, pointers: TypePointerLevel[], name: BaseTyp
 
 /**
  * Checks an 'is' type test. The result is folded statically: the checker decides
- * it once and the evaluator consumes it, because runtime values carry no type
- * information. The operand is inspected without being moved, like a comparison
- * operand.
+ * it once and records it in the checked program's fold map, because runtime
+ * values carry no type information. The operand is inspected without being
+ * moved, like a comparison operand.
  * @param context - The checking context.
  * @param node - The is-type node.
- * @returns A bool value carrying the folded result on the node.
+ * @returns A bool value.
  */
 function checkIsType(context: CheckContext, node: IsTypeNode): Checked {
   const operand = checkOperand(context, node.operand);
   if (!operand.ok) return operand;
-  node.result = matchesTypeName(operand.value.type, node.pointers, node.name);
+  context.folded.set(node, matchesTypeName(operand.value.type, node.pointers, node.name));
   const { temp } = operand.value;
   if (temp !== undefined) {
     emit(context, {
@@ -646,15 +647,16 @@ function checkNode(context: CheckContext, node: StatementNode): Checked {
 }
 
 /**
- * Type checks a program and lowers it to a flow graph for borrow checking.
+ * Type checks a program and lowers it to a flow graph for borrow checking,
+ * together with the statically folded facts later stages consume.
  * @param program - The parsed program.
  * @param budget - Depth budget for tracking recursion.
- * @returns The flow graph or the first type error.
+ * @returns The checked program or the first type error.
  */
 export function typecheck(
   program: ProgramNode,
   budget: DepthBudget,
-): Result<FlowGraph, Diagnostic> {
+): Result<CheckedProgram, Diagnostic> {
   const context = createContext(budget);
   const result = checkSequence(context, program);
   if (!result.ok) return result;
@@ -666,5 +668,5 @@ export function typecheck(
       program.body.at(-1)!.span,
     );
   }
-  return Ok(context.graph);
+  return Ok({ graph: context.graph, folded: context.folded });
 }

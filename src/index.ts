@@ -46,9 +46,9 @@ export function executeTuff(
   }
   const program = parse(tokens.value, budget);
   if (!program.ok) return tag("syntax", program);
-  const graph = typecheck(program.value, budget);
-  if (!graph.ok) return tag("type", graph);
-  const borrows = borrowCheck(graph.value);
+  const checked = typecheck(program.value, budget);
+  if (!checked.ok) return tag("type", checked);
+  const borrows = borrowCheck(checked.value.graph);
   if (!borrows.ok) return tag("borrow", borrows);
-  return tag("runtime", evaluateProgram(program.value, options));
+  return tag("runtime", evaluateProgram(program.value, options, checked.value.folded));
 }

@@ -15,11 +15,22 @@ export type DiagnosticCode = "syntax" | "type" | "borrow" | "runtime";
  * stays coarse; this refines it.
  */
 export type DiagnosticDetail =
-  "match.notExhaustive" | "match.patternTypeMismatch" | "match.armTypeMismatch";
+  | "syntax.typeNameExpected"
+  | "match.notExhaustive"
+  | "match.patternTypeMismatch"
+  | "match.armTypeMismatch"
+  | "type.mismatch"
+  | "type.widthConflict";
 
 /** A diagnostic message produced during parsing, checking, or evaluation. */
 export interface Diagnostic {
-  /** The human-readable error message. */
+  /** What is wrong. */
+  what: string;
+  /** Why it is an error. */
+  why: string;
+  /** How to fix it. */
+  fix: string;
+  /** The human-readable message composed from what, why, and fix. */
   message: string;
   /** Optional source span indicating where the error occurred. */
   span?: SourceSpan;
@@ -30,8 +41,20 @@ export interface Diagnostic {
 }
 
 /**
+ * Composes the human-readable message from a diagnostic's parts.
+ * @param what - What is wrong.
+ * @param why - Why it is an error.
+ * @param fix - How to fix it.
+ * @returns The rendered message.
+ */
+function composeMessage(what: string, why: string, fix: string): string {
+  return `${what}: ${why}. Fix: ${fix}.`;
+}
+
+/**
  * Builds a diagnostic stating what is wrong, why, and how to fix it; the span
- * locates the offending source.
+ * locates the offending source. The parts stay distinct fields so callers can
+ * read them programmatically, and {@link Diagnostic.message} composes them.
  * @param what - What is wrong.
  * @param why - Why it is an error.
  * @param fix - How to fix it.
@@ -39,7 +62,7 @@ export interface Diagnostic {
  * @returns The diagnostic.
  */
 export function diagnostic(what: string, why: string, fix: string, span: SourceSpan): Diagnostic {
-  return { message: `${what}: ${why}. Fix: ${fix}.`, span };
+  return { what, why, fix, message: composeMessage(what, why, fix), span };
 }
 
 /**

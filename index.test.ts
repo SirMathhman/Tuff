@@ -537,7 +537,7 @@ describe("executeTuff annotated declarations", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.code).toBe("syntax");
-      expect(result.error.message).toContain("Fix:");
+      expect(result.error.detail).toBe("syntax.typeNameExpected");
     }
   });
 });

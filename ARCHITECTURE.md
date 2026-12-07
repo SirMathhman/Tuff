@@ -19,7 +19,8 @@ This document describes the architecture Tuff, a statically checked language int
 - Numbers are safe integers. Division truncates. Overflow and division by zero are runtime diagnostics, and there is no negative zero.
 - Conditions are `bool` only. Ordering needs numbers. Comparisons do not chain.
 - `==` on references asks whether they have the same target.
-- `is` tests an expression's static type against a name: `Bool`, `Int`, or a chain of `*` / `*mut` pointer levels over one. The result folds statically, so a mismatch evaluates to false rather than failing.
+- A `let` annotation `name : TypeName = value` demands the annotated type: unsuffixed literals and arithmetic adopt its narrow width, and explicit conflicting widths are static errors.
+- `is` tests a static type against a name: `Bool`, `Int`, or a chain of `*` / `*mut` pointer levels over one. It folds statically, so a mismatch evaluates to false rather than failing. Annotations share this one grammar.
 - Type names are one shared definition consumed by every stage that mentions them: the parser accepts exactly the names the type system defines, and the checker folds `is` against the same table. A name known to one stage and unknown to another is a soundness hole.
 - A program's result is its exit code. A program ending without a value exits 0, and a reference cannot be a result.
 
@@ -96,7 +97,6 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 - **Value-construct uniformity**: Every construct usable as a value must lower identically wherever it appears. A construct skipping the shared result-temporary path lets borrows escape a branch undetected, so every value construct needs a borrow test mirroring `if`.
 - **Pattern semantics in two places**: Pattern typing lives in the checker and matching in the runtime. A pattern kind added to one without the other becomes a soundness hole; define the pattern set once and consume it in both stages.
 - **Narrow-width arithmetic**: Run-time arithmetic checks only safe-integer overflow, so a `U8` place can hold values past 255. Carry widths into the flow graph and range-check numeric instructions.
-- **Checker output as a side channel**: Writing facts onto AST nodes hides the checker's output from its own signature and lets the evaluator trust unchecked input; checked facts belong in the checked-value record until lowering carries them.
 
 ## Security Concerns
 

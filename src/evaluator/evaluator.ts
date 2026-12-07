@@ -75,12 +75,18 @@ function arithmetic(
  * @param node - The binary node.
  * @param options - Host limits.
  * @param env - Variable bindings.
+ * @param folded - The statically folded 'is' results.
  * @returns The result or a runtime diagnostic.
  */
-function evalBinary(node: BinaryNode, options: ExecuteOptions, env: Environment): Evaluated {
-  const left = evaluate(node.left, options, env);
+function evalBinary(
+  node: BinaryNode,
+  options: ExecuteOptions,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
+  const left = evaluate(node.left, options, env, folded);
   if (!left.ok) return left;
-  const right = evaluate(node.right, options, env);
+  const right = evaluate(node.right, options, env, folded);
   if (!right.ok) return right;
   const a = left.value;
   const b = right.value;
@@ -120,14 +126,20 @@ function patternMatches(pattern: PatternNode, value: Value): boolean {
  * @param node - The match node.
  * @param options - Host limits.
  * @param env - Variable bindings.
+ * @param folded - The statically folded 'is' results.
  * @returns The matched arm's value, or a runtime diagnostic.
  */
-function evalMatch(node: MatchNode, options: ExecuteOptions, env: Environment): Evaluated {
-  const scrutinee = evaluate(node.scrutinee, options, env);
+function evalMatch(
+  node: MatchNode,
+  options: ExecuteOptions,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
+  const scrutinee = evaluate(node.scrutinee, options, env, folded);
   if (!scrutinee.ok) return scrutinee;
   for (const arm of node.arms) {
     if (patternMatches(arm.pattern, scrutinee.value)) {
-      return evaluate(arm.body, options, env);
+      return evaluate(arm.body, options, env, folded);
     }
   }
   // Unreachable: the checker requires an exhaustive match.
@@ -149,12 +161,18 @@ function evalMatch(node: MatchNode, options: ExecuteOptions, env: Environment): 
  * @param node - The is-type node.
  * @param options - Host limits.
  * @param env - Variable bindings.
+ * @param folded - The statically folded 'is' results from the checker.
  * @returns The folded boolean result, or a runtime diagnostic from the operand.
  */
-function evalIsType(node: IsTypeNode, options: ExecuteOptions, env: Environment): Evaluated {
-  const operand = evaluate(node.operand, options, env);
+function evalIsType(
+  node: IsTypeNode,
+  options: ExecuteOptions,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
+  const operand = evaluate(node.operand, options, env, folded);
   if (!operand.ok) return operand;
-  return Ok(node.result === true);
+  return Ok(folded.get(node) === true);
 }
 
 /**
@@ -162,12 +180,18 @@ function evalIsType(node: IsTypeNode, options: ExecuteOptions, env: Environment)
  * @param node - The while node.
  * @param options - Host limits.
  * @param env - Variable bindings.
+ * @param folded - The statically folded 'is' results.
  * @returns No value, or a runtime diagnostic.
  */
-function evalWhile(node: WhileNode, options: ExecuteOptions, env: Environment): Evaluated {
+function evalWhile(
+  node: WhileNode,
+  options: ExecuteOptions,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
   const limit = options.maxIterations ?? Infinity;
   for (let iterations = 0; ; iterations++) {
-    const condition = evaluate(node.condition, options, env);
+    const condition = evaluate(node.condition, options, env, folded);
     if (!condition.ok) return condition;
     if (!condition.value) return Ok(undefined);
     if (iterations >= limit) {
@@ -180,7 +204,7 @@ function evalWhile(node: WhileNode, options: ExecuteOptions, env: Environment): 
         ),
       );
     }
-    const body = evaluate(node.body, options, env);
+    const body = evaluate(node.body, options, env, folded);
     if (!body.ok) return body;
   }
 }
@@ -190,13 +214,19 @@ function evalWhile(node: WhileNode, options: ExecuteOptions, env: Environment): 
  * @param node - The sequence.
  * @param options - Host limits.
  * @param env - The enclosing bindings.
+ * @param folded - The statically folded 'is' results.
  * @returns The tail value, or no value.
  */
-function evalSequence(node: Sequence, options: ExecuteOptions, env: Environment): Evaluated {
+function evalSequence(
+  node: Sequence,
+  options: ExecuteOptions,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
   const scope = createEnvironment(env);
   let last: Value;
   for (const statement of node.body) {
-    const result = evaluate(statement, options, scope);
+    const result = evaluate(statement, options, scope, folded);
     if (!result.ok) return result;
     last = result.value;
   }
@@ -208,16 +238,19 @@ function evalSequence(node: Sequence, options: ExecuteOptions, env: Environment)
  * @param node - The place expression.
  * @param options - Host limits.
  * @param env - Variable bindings.
+ * @param folded - The statically folded 'is' results.
  * @returns The cell or a runtime diagnostic.
  */
 function evalPlace(
   node: AstNode,
   options: ExecuteOptions,
   env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Result<Cell, Diagnostic> {
   if (node.kind === "variableRef") return Ok(lookupCell(env, node.name));
-  if (node.kind !== "deref") return evaluate(node, options, env) as Result<Cell, Diagnostic>;
-  const operand = evalPlace(node.operand, options, env);
+  if (node.kind !== "deref")
+    return evaluate(node, options, env, folded) as Result<Cell, Diagnostic>;
+  const operand = evalPlace(node.operand, options, env, folded);
   if (!operand.ok) return operand;
   // A variable or dereference names a cell holding the reference; other
   // expressions already evaluate to the referenced cell.
@@ -230,6 +263,7 @@ function evalPlace(
  * @param source - The value expression.
  * @param options - Host limits.
  * @param env - Variable bindings.
+ * @param folded - The statically folded 'is' results.
  * @param store - Receives the value.
  * @returns No value, or a runtime diagnostic.
  */
@@ -237,9 +271,10 @@ function evalStore(
   source: AstNode,
   options: ExecuteOptions,
   env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
   store: (value: Value) => Evaluated,
 ): Evaluated {
-  const value = evaluate(source, options, env);
+  const value = evaluate(source, options, env, folded);
   return value.ok ? store(value.value) : value;
 }
 
@@ -248,9 +283,15 @@ function evalStore(
  * @param node - The node.
  * @param options - Host limits.
  * @param env - Variable bindings.
+ * @param folded - The statically folded 'is' results.
  * @returns The value or a runtime diagnostic.
  */
-function evaluate(node: StatementNode, options: ExecuteOptions, env: Environment): Evaluated {
+function evaluate(
+  node: StatementNode,
+  options: ExecuteOptions,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
   switch (node.kind) {
     case "literal":
     case "booleanLiteral":
@@ -260,40 +301,40 @@ function evaluate(node: StatementNode, options: ExecuteOptions, env: Environment
     case "ref":
       return Ok(lookupCell(env, node.name));
     case "deref": {
-      const cell = evalPlace(node, options, env);
+      const cell = evalPlace(node, options, env, folded);
       return cell.ok ? Ok(cell.value.value) : cell;
     }
     case "unary":
-      return evalStore(node.operand, options, env, (value) => Ok(0 - (value as number)));
+      return evalStore(node.operand, options, env, folded, (value) => Ok(0 - (value as number)));
     case "binary":
-      return evalBinary(node, options, env);
+      return evalBinary(node, options, env, folded);
     case "if":
-      return evalStore(node.condition, options, env, (condition) => {
+      return evalStore(node.condition, options, env, folded, (condition) => {
         const branch = condition ? node.consequent : node.alternate;
-        const result = branch ? evaluate(branch, options, env) : Ok(undefined);
+        const result = branch ? evaluate(branch, options, env, folded) : Ok(undefined);
         return result.ok && !node.alternate ? Ok(undefined) : result;
       });
     case "match":
-      return evalMatch(node, options, env);
+      return evalMatch(node, options, env, folded);
     case "isType":
-      return evalIsType(node, options, env);
+      return evalIsType(node, options, env, folded);
     case "while":
-      return evalWhile(node, options, env);
+      return evalWhile(node, options, env, folded);
     case "block":
-      return evalSequence(node, options, env);
+      return evalSequence(node, options, env, folded);
     case "variableDecl":
-      return evalStore(node.init, options, env, (value) => {
+      return evalStore(node.init, options, env, folded, (value) => {
         env.variables.set(node.name, { value });
         return Ok(undefined);
       });
     case "assign":
-      return evalStore(node.value, options, env, (value) => {
+      return evalStore(node.value, options, env, folded, (value) => {
         lookupCell(env, node.name).value = value;
         return Ok(undefined);
       });
     case "compoundAssign":
-      return evalStore(node.value, options, env, (value) => {
-        const cell = evalPlace(node.target, options, env);
+      return evalStore(node.value, options, env, folded, (value) => {
+        const cell = evalPlace(node.target, options, env, folded);
         if (!cell.ok) return cell;
         const { operator, span } = node;
         const result = arithmetic(operator, cell.value.value as number, value as number, span);
@@ -302,8 +343,8 @@ function evaluate(node: StatementNode, options: ExecuteOptions, env: Environment
         return Ok(undefined);
       });
     case "derefAssign":
-      return evalStore(node.value, options, env, (value) => {
-        const cell = evalPlace(node.target, options, env);
+      return evalStore(node.value, options, env, folded, (value) => {
+        const cell = evalPlace(node.target, options, env, folded);
         if (!cell.ok) return cell;
         cell.value.value = value;
         return Ok(undefined);
@@ -315,12 +356,14 @@ function evaluate(node: StatementNode, options: ExecuteOptions, env: Environment
  * Evaluates a type- and borrow-checked program to its exit code.
  * @param program - The program.
  * @param options - Host limits.
+ * @param folded - The checker's statically folded 'is' results.
  * @returns The exit code or a runtime diagnostic.
  */
 export function evaluateProgram(
   program: ProgramNode,
   options: ExecuteOptions,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Result<number, Diagnostic> {
-  const result = evalSequence(program, options, createEnvironment());
+  const result = evalSequence(program, options, createEnvironment(), folded);
   return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }

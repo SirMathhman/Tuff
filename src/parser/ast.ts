@@ -211,8 +211,6 @@ export interface IsTypeNode extends NodeBase {
   pointers: TypePointerLevel[];
   /** The base type name. */
   name: BaseTypeName;
-  /** The statically folded result, set by the checker. Undefined until then. */
-  result?: boolean;
 }
 
 /** A statement sequence that may end in a value. */

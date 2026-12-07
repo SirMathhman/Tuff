@@ -1,4 +1,5 @@
 import type { SourceSpan } from "../diagnostic/diagnostic.ts";
+import type { IsTypeNode } from "../parser/ast.ts";
 
 /**
  * A storage location: a local (variable or temporary), dereferenced zero or more
@@ -87,4 +88,16 @@ export interface FlowGraph {
   blocks: FlowBlock[];
   /** Names of the locals, indexed by id. */
   names: string[];
+}
+
+/**
+ * A checker's complete output: the lowered graph plus the statically folded
+ * facts later stages consume. Facts live here, never written back onto parsed
+ * nodes, so each stage owns only its own output.
+ */
+export interface CheckedProgram {
+  /** The flow graph handed to borrow checking. */
+  graph: FlowGraph;
+  /** The statically folded result of each 'is' test, keyed by its node. */
+  folded: Map<IsTypeNode, boolean>;
 }

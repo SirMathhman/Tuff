@@ -1,6 +1,7 @@
 import { Err, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import type { DepthBudget } from "../depth.ts";
+import type { IsTypeNode } from "../parser/ast.ts";
 import type { FlowGraph, Instruction } from "./ir.ts";
 import type { Type } from "./types.ts";
 
@@ -28,6 +29,8 @@ export interface Scope {
 export interface CheckContext {
   /** The flow graph being built. */
   graph: FlowGraph;
+  /** The statically folded 'is' results collected for the checked program. */
+  folded: Map<IsTypeNode, boolean>;
   /** Index of the block receiving instructions. */
   current: number;
   /** The innermost scope. */
@@ -44,6 +47,7 @@ export interface CheckContext {
 export function createContext(budget: DepthBudget): CheckContext {
   return {
     graph: { blocks: [{ instructions: [], successors: [] }], names: [] },
+    folded: new Map(),
     current: 0,
     scope: { names: new Map(), locals: [] },
     budget,
