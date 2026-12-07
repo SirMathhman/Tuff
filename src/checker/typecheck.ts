@@ -35,6 +35,8 @@ import type { CheckedProgram } from "./core/ir.ts";
 import {
   BOOL,
   CHAR,
+  fnType,
+  INFERRED,
   STRING_HANDLE,
   hasInferred,
   isComparablePair,
@@ -122,6 +124,23 @@ function expectType(context: CheckContext, node: AstNode, expected: Type, role: 
 }
 
 /**
+ * Types a bare function name used as a value: the function's own signature,
+ * with an unpinned return still standing in as the placeholder. A variable of
+ * the same name shadows the function, and a name that is neither resolves to
+ * nothing here, so the caller reports the ordinary undefined-name error.
+ * @param context - The checking context holding the function namespace.
+ * @param name - The written name.
+ * @param span - Where the name is written, for the shadowing lookup.
+ * @returns The function value's checked record, or undefined when the name is
+ * not an unshadowed function.
+ */
+function functionValue(context: CheckContext, name: string, span: SourceSpan): Checked | undefined {
+  if (!context.functions.has(name) || lookup(context, name, span).ok) return undefined;
+  const sig = context.functions.get(name)!;
+  return Ok({ type: fnType(sig.paramTypes, sig.ret ?? INFERRED) });
+}
+
+/**
  * Checks a variable or dereference path without reading it.
  * @param context - The checking context.
  * @param node - The path expression.
@@ -189,6 +208,12 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
  * @returns The value or a diagnostic.
  */
 function checkRead(context: CheckContext, node: AstNode): Checked {
+  // A bare function name denotes the function itself as a value; it has no
+  // storage, so no place is built and nothing reaches the flow graph.
+  if (node.kind === "variableRef") {
+    const value = functionValue(context, node.name, node.span);
+    if (value !== undefined) return value;
+  }
   const found = checkPlace(context, node);
   if (!found.ok) return found;
   const { place, type, origin } = found.value;
@@ -217,6 +242,10 @@ function checkRead(context: CheckContext, node: AstNode): Checked {
  * @returns The value or a diagnostic.
  */
 function checkOperand(context: CheckContext, node: AstNode): Checked {
+  if (node.kind === "variableRef") {
+    const value = functionValue(context, node.name, node.span);
+    if (value !== undefined) return value;
+  }
   if (node.kind !== "variableRef" && node.kind !== "deref") return checkNode(context, node);
   const found = checkPlace(context, node);
   if (!found.ok) return found;
@@ -612,6 +641,14 @@ export function typecheck(
       "Expected a numeric value, got a tuple",
       "a program's result is its exit code",
       "end the program with a number, like an element read 't.0'",
+      program.body.at(-1)!.span,
+    );
+  }
+  if (result.value.type.kind === "fn") {
+    return fail(
+      "Expected a numeric value, got a function",
+      "a program's result is its exit code",
+      "end the program with a number, like a call result 'add(1, 2)'",
       program.body.at(-1)!.span,
     );
   }

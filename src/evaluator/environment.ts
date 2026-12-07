@@ -167,6 +167,20 @@ export function lookupCell(env: Environment, name: string): Cell {
 }
 
 /**
+ * Finds a variable cell without assuming the name is bound.
+ * @param env - The environment to search.
+ * @param name - The variable name to find.
+ * @returns The variable's cell, or undefined when no scope in the chain binds it.
+ */
+export function findCell(env: Environment, name: string): Cell | undefined {
+  for (let current: Environment | undefined = env; current; current = current.parent) {
+    const found = current.variables.get(name);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
  * Finds a declared function by walking toward the root environment, which
  * carries the function table. The type checker guarantees the name exists.
  * @param env - The environment to start from.

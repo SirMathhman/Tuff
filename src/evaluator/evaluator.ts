@@ -34,6 +34,7 @@ import {
   createEnvironment,
   isBreakSignal,
   isContinueSignal,
+  findCell,
   lookupCell,
   lookupFunction,
   rejectUnwindInValue,
@@ -280,12 +281,18 @@ function evalCall(
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const decl = lookupFunction(env, node.callee);
+  let decl = lookupFunction(env, node.callee);
+  if (!decl) {
+    // The callee names a variable holding a function value; the text it
+    // stores is the function's name in the flat namespace.
+    const stored = findCell(env, node.callee)?.value;
+    if (typeof stored === "string") decl = lookupFunction(env, stored);
+  }
   if (!decl)
     return Err(
       diagnostic(
         `Undefined function '${node.callee}'`,
-        "the checker should have rejected a call to an undeclared function",
+        "the checker should have rejected a call to an undeclared function, or through a variable that holds no function name",
         "report this as an internal fault",
         node.span,
       ),
@@ -543,8 +550,28 @@ function evaluateValueNode(
  * @param name - The variable to read.
  * @returns The variable's value, copied for composite values.
  */
-function evalVariableRef(env: Environment, name: string): Evaluated {
-  return Ok(copyValue(lookupCell(env, name).value));
+/**
+ * Reads a variable or a bare function name: a bound cell yields its copied
+ * value, and an unbound name that the flat function table declares denotes the
+ * function itself, whose value is its name.
+ * @param env - The environment to search.
+ * @param node - The variable reference.
+ * @returns The copied value or an internal-fault diagnostic.
+ */
+function evalVariableRef(env: Environment, node: VariableRefNode): Evaluated {
+  const cell = findCell(env, node.name);
+  if (cell !== undefined) return Ok(copyValue(cell.value));
+  // A bare function name denotes the function itself: the text it stores is
+  // the name, and the flat function table resolves it at every call.
+  if (lookupFunction(env, node.name) !== undefined) return Ok(node.name);
+  return Err(
+    diagnostic(
+      `Undefined name '${node.name}'`,
+      "the checker should have rejected a read of a name that is neither in scope nor a declared function",
+      "report this as an internal fault",
+      node.span,
+    ),
+  );
 }
 
 /**
@@ -581,7 +608,7 @@ function evaluate(
 ): Evaluated {
   switch (node.kind) {
     case "variableRef":
-      return evalVariableRef(env, node.name);
+      return evalVariableRef(env, node);
     case "ref":
       return Ok(lookupCell(env, node.name));
     case "deref":

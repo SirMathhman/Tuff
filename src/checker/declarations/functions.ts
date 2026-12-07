@@ -2,6 +2,7 @@ import { Err, Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type {
   CallNode,
+  DeclarationAnnotation,
   FunctionDeclNode,
   ProgramNode,
   StatementNode,
@@ -9,11 +10,19 @@ import type {
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
 import type { BaseTypeName } from "../../type-names.ts";
-import { emit, link, newBlock, newLocal } from "../core/context.ts";
+import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext, FunctionSignature } from "../core/context.ts";
 import { fail, failCoded, type Checked } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
-import { hasInferred, INFERRED, isStringHandle, typeForAnnotation } from "../core/types.ts";
+import {
+  fnType,
+  hasInferred,
+  INFERRED,
+  isStringHandle,
+  typeName,
+  typeForAnnotation,
+  type Type,
+} from "../core/types.ts";
 
 /** A collected declaration node: a function or a struct. */
 export type CollectedDecl = FunctionDeclNode | StructDeclNode;
@@ -34,8 +43,11 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
-  const arrayed = node.params.find((p) => p.annotation.array !== undefined)?.annotation ?? node.ret;
-  if (arrayed?.array !== undefined) {
+  const annotations = [
+    ...node.params.map((p) => p.annotation),
+    ...(node.ret ? [node.ret] : []),
+  ].flatMap(flattenAnnotation);
+  if (annotations.some((annotation) => annotation.array !== undefined)) {
     return failCoded(
       "type.arrayUnsupported",
       `Function '${node.name}' cannot mention an array in its signature`,
@@ -44,7 +56,6 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
-  const annotations = [...node.params.map((p) => p.annotation), ...(node.ret ? [node.ret] : [])];
   if (annotations.some((annotation) => annotation.tuple !== undefined)) {
     return fail(
       `Function '${node.name}' cannot mention a tuple in its signature`,
@@ -55,8 +66,10 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   }
   // A bare struct name parses now that signatures may mention them; a struct
   // value itself cannot cross the call boundary yet, so it is rejected here.
+  // A nested function type carries no name of its own, so it is skipped; its
+  // inner annotations were flattened in and validated by these same checks.
   for (const annotation of annotations) {
-    if (!isBaseTypeName(annotation.name)) {
+    if (annotation.fn === undefined && !isBaseTypeName(annotation.name)) {
       return fail(
         `Function '${node.name}' cannot mention struct '${annotation.name}' in its signature`,
         "parameters and results cross the call boundary as scalars or references, which structs are not yet",
@@ -65,22 +78,46 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       );
     }
   }
-  // The loop above validated every name, so the casts below see base names only.
+  // The checks above validated every non-function annotation, so the casts
+  // inside signatureType see base names only.
   context.functions.set(node.name, {
     node,
-    paramTypes: node.params.map((p) =>
-      typeForAnnotation(
-        p.annotation.pointers,
-        p.annotation.name as BaseTypeName,
-        p.annotation.array,
-      ),
-    ),
-    ret:
-      node.ret === undefined
-        ? undefined
-        : typeForAnnotation(node.ret.pointers, node.ret.name as BaseTypeName, node.ret.array),
+    paramTypes: node.params.map((p) => signatureType(p.annotation)),
+    ret: node.ret === undefined ? undefined : signatureType(node.ret),
   });
   return Ok(undefined);
+}
+
+/**
+ * Flattens one annotation and every annotation nested inside a function
+ * type's parameters or result into a single list, so a signature rule reads
+ * the same whether an annotation was written at the top level or inside a
+ * function type.
+ * @param annotation - The annotation to flatten.
+ * @returns The annotation followed by its nested annotations, depth first.
+ */
+function flattenAnnotation(annotation: DeclarationAnnotation): DeclarationAnnotation[] {
+  const nested =
+    annotation.fn === undefined
+      ? []
+      : annotation.fn.params
+          .flatMap(flattenAnnotation)
+          .concat(flattenAnnotation(annotation.fn.ret));
+  return [annotation, ...nested];
+}
+
+/**
+ * Builds the static type a signature annotation demands. A function type maps
+ * to its parameters and result built the same way; any other annotation was
+ * validated to carry a base name.
+ * @param annotation - The written annotation.
+ * @returns The type the annotation demands.
+ */
+function signatureType(annotation: DeclarationAnnotation): Type {
+  if (annotation.fn !== undefined) {
+    return fnType(annotation.fn.params.map(signatureType), signatureType(annotation.fn.ret));
+  }
+  return typeForAnnotation(annotation.pointers, annotation.name as BaseTypeName, annotation.array);
 }
 
 /**
@@ -351,7 +388,9 @@ export function lowerFunction(
 /**
  * Checks one call site: the callee must be declared, arity must match, every
  * argument adopts its parameter's demanded width like a 'let' initializer, and
- * control flows into the callee's lowered region and back out on return.
+ * control flows into the callee's lowered region and back out on return. When
+ * no function carries the callee's name, the call goes through a variable
+ * holding a function value instead.
  * @param context - The checking context.
  * @param node - The call expression.
  * @param core - The core checker callbacks.
@@ -359,15 +398,7 @@ export function lowerFunction(
  */
 export function checkCall(context: CheckContext, node: CallNode, core: LiteralCore): Checked {
   const sig = context.functions.get(node.callee);
-  if (sig === undefined) {
-    return failCoded(
-      "type.undefinedFunction",
-      `Undefined function '${node.callee}'`,
-      "no 'fn' declaration of that name exists anywhere in the program",
-      `declare it as 'fn ${node.callee}(...) : Type => expr'`,
-      node.span,
-    );
-  }
+  if (sig === undefined) return checkValueCall(context, node, core);
   const count = sig.paramTypes.length;
   if (node.args.length !== count) {
     return failCoded(
@@ -409,4 +440,60 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
   return ret.kind === "ref"
     ? Ok({ type: ret, temp: sig.resultLocal!, origin: "caller" })
     : Ok({ type: ret });
+}
+
+/**
+ * Checks a call whose callee names no declared function: the callee must name
+ * a variable in scope holding a function value, whose parameter and result
+ * types the arguments and result then follow. No IR region is stitched — the
+ * callee is only known at run time — so the call contributes nothing to the
+ * flow graph, and a reference result carries no caller origin the borrow
+ * check could verify.
+ * @param context - The checking context.
+ * @param node - The call expression.
+ * @param core - The core checker callbacks.
+ * @returns The call's result value or a diagnostic.
+ */
+function checkValueCall(context: CheckContext, node: CallNode, core: LiteralCore): Checked {
+  const variable = lookup(context, node.callee, node.span);
+  if (!variable.ok) {
+    return failCoded(
+      "type.undefinedFunction",
+      `Undefined function '${node.callee}'`,
+      "no 'fn' declaration of that name exists anywhere in the program, and no variable of that name is in scope",
+      `declare it as 'fn ${node.callee}(...) : Type => expr', or assign a function to '${node.callee}' first`,
+      node.span,
+    );
+  }
+  const type = variable.value.type;
+  if (type.kind !== "fn") {
+    return failCoded(
+      "type.mismatch",
+      `Cannot call a value of type ${typeName(type)}`,
+      "only a function value can be called: a declared function's name, or a variable holding one",
+      "call a declared function by name, or store a function in a variable of type '(T, ...) => R'",
+      node.span,
+    );
+  }
+  const count = type.params.length;
+  if (node.args.length !== count) {
+    return failCoded(
+      "type.arityMismatch",
+      `Call through '${node.callee}' expects ${count} argument${count === 1 ? "" : "s"}, got ${node.args.length}`,
+      "each parameter of the stored function needs exactly one argument",
+      `call '${node.callee}' with ${count} argument${count === 1 ? "" : "s"}`,
+      node.span,
+    );
+  }
+  for (const [index, arg] of node.args.entries()) {
+    const checked = checkAssigned(
+      core,
+      context,
+      arg,
+      type.params[index]!,
+      `Argument ${index + 1} of '${node.callee}'`,
+    );
+    if (!checked.ok) return checked;
+  }
+  return Ok({ type: type.ret });
 }

@@ -13,6 +13,7 @@ import { isBaseTypeName } from "../../type-names.ts";
 import { emit, type CheckContext, type StructFieldInfo } from "../core/context.ts";
 import { walkDeclarations } from "./functions.ts";
 import {
+  fnType,
   isNumeric,
   isStringHandle,
   NUMBER,
@@ -92,11 +93,12 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
     if (
       field.annotation.pointers.length > 0 ||
       field.annotation.array !== undefined ||
-      field.annotation.tuple !== undefined
+      field.annotation.tuple !== undefined ||
+      field.annotation.fn !== undefined
     ) {
       return fail(
         `Struct '${node.name}' cannot declare field '${field.name}' with this type`,
-        "struct fields hold plain scalar values; references, arrays, tuples, and other structs are not supported as fields yet",
+        "struct fields hold plain scalar values; references, arrays, tuples, function types, and other structs are not supported as fields yet",
         `declare it as '${field.name} : I32' or another scalar type`,
         field.span,
       );
@@ -186,7 +188,8 @@ function resolveTupleElements(
  * Resolves a declaration annotation to its static type. Base names build their
  * scalar, reference, or array shape as usual; a bare struct name denotes the
  * declared struct value; a parenthesized element list denotes a tuple whose
- * elements resolve the same way.
+ * elements resolve the same way; a group followed by '=>' denotes a function
+ * type whose parameters and result resolve the same way.
  * @param context - The checking context holding the struct registry.
  * @param annotation - The written annotation.
  * @param span - Where the annotation is used, for diagnostics.
@@ -200,6 +203,17 @@ export function resolveAnnotationType(
   if (annotation.tuple !== undefined) {
     const elements = resolveTupleElements(context, annotation.tuple, span);
     return elements.ok ? Ok({ kind: "tuple", elements: elements.value }) : elements;
+  }
+  if (annotation.fn !== undefined) {
+    const params: Type[] = [];
+    for (const param of annotation.fn.params) {
+      const resolved = resolveAnnotationType(context, param, span);
+      if (!resolved.ok) return resolved;
+      params.push(resolved.value);
+    }
+    const ret = resolveAnnotationType(context, annotation.fn.ret, span);
+    if (!ret.ok) return ret;
+    return Ok(fnType(params, ret.value));
   }
   if (isBaseTypeName(annotation.name)) {
     // A base name never resolves against the struct registry.
