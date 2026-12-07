@@ -1,12 +1,6 @@
 /** Maximum expression nesting depth allowed. */
 export const MAX_DEPTH = 200;
 
-/**
- * Maximum number of iterations a single loop may execute.
- * Distinct from MAX_DEPTH: this bounds total work, not nesting depth.
- */
-export const MAX_ITERATIONS = 1_000_000;
-
 /** A budget tracker for limiting recursion depth. */
 export interface DepthBudget {
   /** The current depth counter. */

@@ -1,8 +1,16 @@
 import { Err, Ok, type Result } from "../result.ts";
-import type { Diagnostic } from "../diagnostic/diagnostic.ts";
+import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
-import type { AstNode, StatementNode, ProgramNode, IfStatementNode, WhileNode } from "./ast.ts";
+import type {
+  AstNode,
+  BlockNode,
+  DerefNode,
+  IfNode,
+  ProgramNode,
+  StatementNode,
+  WhileNode,
+} from "./ast.ts";
 
 /** The comparison operators, which bind looser than arithmetic. */
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
@@ -35,49 +43,64 @@ function createParserState(tokens: Token[], budget: DepthBudget): ParserState {
  */
 export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode, Diagnostic> {
   const state = createParserState(tokens, budget);
-  const body: StatementNode[] = [];
+  const sequence = parseSequence(state, false);
+  if (!sequence.ok) return sequence;
+  return Ok({ kind: "program", ...sequence.value, span: spanFrom(state, 0) });
+}
 
-  while (state.pos < state.tokens.length) {
+/** The statements of a program or block. */
+interface ParsedSequence {
+  /** The statements in order. */
+  body: StatementNode[];
+  /** Whether the last statement is the sequence's result. */
+  hasTail: boolean;
+}
+
+/**
+ * Parses statements up to the end of input, or up to '}' inside a block.
+ * A ';' separates statements and discards a value. It may be omitted after the
+ * final statement, and after a block, if or while that ends in '}'.
+ * @param state - The parser state.
+ * @param inBlock - Whether a '}' ends the sequence.
+ * @returns The parsed statements or a diagnostic error.
+ */
+function parseSequence(state: ParserState, inBlock: boolean): Result<ParsedSequence, Diagnostic> {
+  const body: StatementNode[] = [];
+  const atEnd = () => !peek(state) || (inBlock && peek(state)!.kind === "rightBrace");
+  let hasTail = false;
+
+  while (!atEnd()) {
     const stmt = parseStatement(state);
     if (!stmt.ok) return stmt;
     body.push(stmt.value);
+    const { kind } = stmt.value;
+    const braced = state.tokens[state.pos - 1]?.kind === "rightBrace";
 
-    // While loops and blocks don't require a trailing semicolon: their bodies are
-    // parsed greedily, so a following statement simply becomes the next iteration's
-    // input. Every other statement requires ';'.
-    const noSemicolonNeeded = stmt.value.kind === "while" || stmt.value.kind === "block";
-
-    const sep = peek(state);
-    if (sep && sep.kind === "semicolon") {
+    if (peek(state)?.kind === "semicolon") {
       state.pos++;
-    } else if (noSemicolonNeeded) {
-      // This statement doesn't need a semicolon - continue to next statement
-      // Do nothing, loop will continue
-    } else if (state.pos < state.tokens.length) {
+      hasTail = false;
+    } else if (atEnd()) {
+      if (inBlock && kind === "variableDecl") return Err(unexpectedTokenError(state));
+      hasTail = true;
+    } else if (braced && (kind === "block" || kind === "if" || kind === "while")) {
+      hasTail = false;
+    } else {
       return Err(unexpectedTokenError(state));
     }
   }
 
-  return Ok({ kind: "program", body });
+  return Ok({ body, hasTail });
 }
 
 /**
  * Parses the tail of an if construct: an optional 'else' branch.
- * Returns undefined when there is no 'else' (making the construct an if statement).
  * @param state - The parser state.
  * @returns The parsed alternate branch, or undefined if no 'else' is present.
  */
 function parseIfTail(state: ParserState): Result<StatementNode | undefined, Diagnostic> {
-  const elseToken = peek(state);
-  if (!elseToken || elseToken.kind !== "else") {
-    return Ok(undefined);
-  }
+  if (peek(state)?.kind !== "else") return Ok(undefined);
   state.pos++;
-
-  // Parse alternate - can be any statement, expression, or block
-  const altResult = parseBranch(state);
-  if (!altResult.ok) return altResult;
-  return Ok(altResult.value);
+  return parseBranch(state);
 }
 
 /**
@@ -112,7 +135,7 @@ function parseComparison(state: ParserState): Result<AstNode, Diagnostic> {
       ),
     );
   }
-  return Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
+  return Ok(binaryNode(op, left.value, right.value));
 }
 
 /**
@@ -126,7 +149,7 @@ function parseAdditive(state: ParserState): Result<AstNode, Diagnostic> {
     const op = consumeOperator(state);
     const right = parseTerm(state);
     if (!right.ok) return right;
-    left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
+    left = Ok(binaryNode(op, left.value, right.value));
   }
   return left;
 }
@@ -153,10 +176,33 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
       depthExit(state.budget);
       return right;
     }
-    left = Ok({ kind: "binary", operator: op, left: left.value, right: right.value });
+    left = Ok(binaryNode(op, left.value, right.value));
   }
   depthExit(state.budget);
   return left;
+}
+
+/**
+ * Builds a binary node spanning both operands.
+ * @param operator - The binary operator.
+ * @param left - The left operand.
+ * @param right - The right operand.
+ * @returns The binary node.
+ */
+function binaryNode(operator: OperatorToken, left: AstNode, right: AstNode): AstNode {
+  const span = { start: left.span.start, end: right.span.end };
+  return { kind: "binary", operator, left, right, span };
+}
+
+/**
+ * Computes the span from a starting token to the last consumed token.
+ * @param state - The parser state.
+ * @param first - Index of the first token of the construct.
+ * @returns The source span.
+ */
+function spanFrom(state: ParserState, first: number): SourceSpan {
+  const start = state.tokens[first]?.start ?? 0;
+  return { start, end: state.tokens[state.pos - 1]?.end ?? start };
 }
 
 /**
@@ -165,13 +211,19 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
+  const first = state.pos;
   if (peekOperator(state) === "-") {
     if (!depthEnter(state.budget)) return Err(tooDeepError());
     state.pos++;
     const operand = parseUnary(state);
     depthExit(state.budget);
     if (!operand.ok) return operand;
-    return Ok({ kind: "unary", operator: "-", operand: operand.value });
+    return Ok({
+      kind: "unary",
+      operator: "-",
+      operand: operand.value,
+      span: spanFrom(state, first),
+    });
   }
 
   const token = peek(state);
@@ -183,7 +235,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
     const operand = parseUnary(state);
     depthExit(state.budget);
     if (!operand.ok) return operand;
-    return Ok({ kind: "deref", operand: operand.value });
+    return Ok({ kind: "deref", operand: operand.value, span: spanFrom(state, first) });
   }
 
   // Check for reference operator: & identifier or & mut identifier
@@ -204,7 +256,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
     }
     state.pos++;
     depthExit(state.budget);
-    return Ok({ kind: "ref", mutable, name: nameToken.name });
+    return Ok({ kind: "ref", mutable, name: nameToken.name, span: spanFrom(state, first) });
   }
 
   return parsePrimary(state);
@@ -222,26 +274,29 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   }
   if (token.kind === "number") {
     state.pos++;
-    return Ok({ kind: "literal", value: token.value });
+    return Ok({ kind: "literal", value: token.value, span: spanFrom(state, state.pos - 1) });
   }
   if (token.kind === "boolean") {
     state.pos++;
-    return Ok({ kind: "booleanLiteral", value: token.value });
+    return Ok({ kind: "booleanLiteral", value: token.value, span: spanFrom(state, state.pos - 1) });
   }
   if (token.kind === "identifier") {
     state.pos++;
-    return Ok({ kind: "variableRef", name: token.name });
+    return Ok({ kind: "variableRef", name: token.name, span: spanFrom(state, state.pos - 1) });
   }
   if (token.kind === "if") {
-    // In expression position, 'if' is always an if-else expression requiring an 'else' branch
-    const result = parseIfElse(state);
+    const result = parseIf(state);
     if (!result.ok) return result;
-    if (result.value.kind === "ifStatement") {
+    if (result.value.alternate === undefined) {
       return Err(
-        errorAtCurrent(state, "Expected 'else' after if consequent in expression position"),
+        errorAtCurrent(
+          state,
+          "Expected 'else' after if consequent. An if without 'else' has no value, " +
+            "but a value is needed here. Fix: add an 'else' branch.",
+        ),
       );
     }
-    return Ok(result.value);
+    return result;
   }
   if (token.kind === "leftParen") {
     if (!depthEnter(state.budget)) return Err(tooDeepError());
@@ -256,31 +311,19 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     state.pos++;
     return expr;
   }
-  if (token.kind === "leftBrace") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError());
-    state.pos++;
-    const block = parseBlock(state);
-    depthExit(state.budget);
-    if (!block.ok) return block;
-    const closing = peek(state);
-    if (!closing || closing.kind !== "rightBrace") {
-      return Err(errorAtCurrent(state, "Expected closing brace"));
-    }
-    state.pos++;
-    return block;
-  }
+  if (token.kind === "leftBrace") return parseBlock(state);
   return Err(unexpectedTokenError(state));
 }
 
 /**
  * Parses an if construct: if (condition) consequent [else alternate]
- * Returns an if-else expression when an 'else' branch is present, otherwise an if statement.
- * Expression branches are parsed as expressions; statement branches as statements.
+ * With an 'else' branch, neither branch may be a bare assignment or an if without 'else'.
  * @param state - The parser state.
  * @returns The parsed if node or a diagnostic error.
  */
-function parseIfElse(state: ParserState): Result<AstNode | IfStatementNode, Diagnostic> {
+function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
   if (!depthEnter(state.budget)) return Err(tooDeepError());
+  const first = state.pos;
 
   // Consume 'if' keyword
   state.pos++;
@@ -324,18 +367,24 @@ function parseIfElse(state: ParserState): Result<AstNode | IfStatementNode, Diag
   const alternate = tail.value;
 
   depthExit(state.budget);
-  if (alternate === undefined) {
-    return Ok({ kind: "ifStatement", condition: condition.value, consequent: consequent.value });
-  }
-  // An if-else expression requires expression branches; reject statement-only branches
-  if (!isExpressionNode(consequent.value) || !isExpressionNode(alternate)) {
-    return Err(errorAtCurrent(state, "If-else expression branches must be expressions or blocks"));
+  if (
+    alternate !== undefined &&
+    !(isExpressionNode(consequent.value) && isExpressionNode(alternate))
+  ) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "If-else branch is a statement. Branches of an if with 'else' must be expressions " +
+          "or blocks. Fix: wrap the statement in '{ ...; }'.",
+      ),
+    );
   }
   return Ok({
-    kind: "ifElse",
+    kind: "if",
     condition: condition.value,
-    consequent: consequent.value as AstNode,
-    alternate: alternate as AstNode,
+    consequent: consequent.value,
+    alternate,
+    span: spanFrom(state, first),
   });
 }
 
@@ -349,6 +398,7 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
   if (!depthEnter(state.budget)) return Err(tooDeepError());
 
   // Consume 'while' keyword
+  const first = state.pos;
   state.pos++;
 
   // Expect '('
@@ -379,14 +429,18 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
   depthExit(state.budget);
   if (!body.ok) return body;
 
-  return Ok({ kind: "while", condition: condition.value, body: body.value });
+  return Ok({
+    kind: "while",
+    condition: condition.value,
+    body: body.value,
+    span: spanFrom(state, first),
+  });
 }
 
 /**
- * Checks whether a parsed branch node is valid in an if-else expression branch.
- * Blocks are allowed; declaration and assignment statements are not.
+ * Checks whether a parsed branch node is valid in an if-else branch.
  * @param node - The parsed branch node.
- * @returns True if the node can appear in an if-else expression branch.
+ * @returns True if the node can appear in an if-else branch.
  */
 function isExpressionNode(node: StatementNode): boolean {
   switch (node.kind) {
@@ -394,77 +448,56 @@ function isExpressionNode(node: StatementNode): boolean {
     case "assign":
     case "compoundAssign":
     case "derefAssign":
-    case "ifStatement":
       return false;
+    case "if":
+      return node.alternate !== undefined;
     default:
       return true;
   }
 }
 
 /**
- * Parses a branch in an if construct: any statement (declaration, assignment, etc.),
- * an expression, or a block with statements
+ * Parses an if or while branch: any statement except a declaration, or a block.
  * @param state - The parser state.
- * @returns The parsed AST node or a diagnostic error.
+ * @returns The parsed statement or a diagnostic error.
  */
 function parseBranch(state: ParserState): Result<StatementNode, Diagnostic> {
-  const token = peek(state);
-
-  // If it's a block, parse it as a block statement
-  if (token?.kind === "leftBrace") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError());
-    state.pos++;
-    const block = parseBlock(state);
-    depthExit(state.budget);
-    if (!block.ok) return block;
-
-    const closing = peek(state);
-    if (!closing || closing.kind !== "rightBrace") {
-      return Err(errorAtCurrent(state, "Expected closing brace"));
-    }
-    state.pos++;
-
-    return block;
+  if (peek(state)?.kind === "let") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Declaration used as a branch body. A 'let' outside braces would have no scope. " +
+          "Fix: wrap the declaration in '{ ... }'.",
+      ),
+    );
   }
-
-  // Otherwise, parse as a statement (covers declarations, assignments, and expressions)
   return parseStatement(state);
 }
 
 /**
- * Parses a block: statement* where statements are separated by semicolons.
- * @param state - The parser state.
+ * Parses a block: '{' sequence '}'.
+ * @param state - The parser state, positioned at '{'.
  * @returns The parsed block node or a diagnostic error.
  */
-function parseBlock(state: ParserState): Result<AstNode, Diagnostic> {
-  const body: StatementNode[] = [];
+function parseBlock(state: ParserState): Result<BlockNode, Diagnostic> {
+  if (!depthEnter(state.budget)) return Err(tooDeepError());
+  const first = state.pos;
+  state.pos++;
+  const sequence = parseSequence(state, true);
+  depthExit(state.budget);
+  if (!sequence.ok) return sequence;
 
-  while (true) {
-    const token = peek(state);
-    if (!token || token.kind === "rightBrace") break;
-
-    const stmt = parseStatement(state);
-    if (!stmt.ok) return stmt;
-    body.push(stmt.value);
-
-    const sep = peek(state);
-    if (sep && sep.kind === "semicolon") {
-      state.pos++;
-    } else if (sep && sep.kind === "rightBrace") {
-      // A trailing block or while loop needs no separator before the closing
-      // brace (its body is parsed greedily). Any other final statement requires ';'.
-      if (stmt.value.kind === "block" || stmt.value.kind === "while") break;
-      return Err(unexpectedTokenError(state));
-    } else {
-      return Err(unexpectedTokenError(state));
-    }
+  if (peek(state)?.kind !== "rightBrace") {
+    return Err(errorAtCurrent(state, "Expected closing brace"));
   }
+  state.pos++;
 
-  return Ok({ kind: "block", body });
+  return Ok({ kind: "block", ...sequence.value, span: spanFrom(state, first) });
 }
 
 /**
- * Parses a statement: let [mut] identifier = expression | identifier = expression | *expr = expression | block | if statement | expression
+ * Parses a statement: declaration, assignment, if, while, block, or expression.
+ * In statement position '{' is always a block.
  * @param state - The parser state.
  * @returns The parsed statement node or a diagnostic error.
  */
@@ -473,57 +506,11 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   if (!token) {
     return Err({ message: "Unexpected end of input" });
   }
-
-  // Check for if statement: if (condition) consequent [else alternate]
-  // Without an 'else' branch this is an if statement; with one it is an if-else expression
-  // whose value can be used (e.g., as the last expression of a program).
-  if (token.kind === "if") {
-    return parseIfElse(state);
-  }
-
-  // Check for while loop statement: while (condition) body
-  if (token.kind === "while") {
-    return parseWhile(state);
-  }
-
-  // Check for block statement: { statements }
-  // In statement position, '{' is unconditionally a block. Braced grouping expressions are
-  // only available in expression position (e.g., inside parentheses or as an operand).
-  if (token.kind === "leftBrace") {
-    return parseBlockStatement(state);
-  }
-
-  if (token.kind === "let") {
-    return parseDeclaration(state);
-  }
-
-  const assignment = tryParseAssignment(state);
-  if (assignment) return assignment;
-
-  const expr = parseExpression(state);
-  if (!expr.ok) return expr;
-  return Ok(expr.value);
-}
-
-/**
- * Parses a block statement: { statements }
- * @param state - The parser state.
- * @returns The parsed block node or a diagnostic error.
- */
-function parseBlockStatement(state: ParserState): Result<StatementNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError());
-  state.pos++;
-  const block = parseBlock(state);
-  depthExit(state.budget);
-  if (!block.ok) return block;
-
-  const closing = peek(state);
-  if (!closing || closing.kind !== "rightBrace") {
-    return Err(errorAtCurrent(state, "Expected closing brace"));
-  }
-  state.pos++; // consume '}'
-
-  return block;
+  if (token.kind === "if") return parseIf(state);
+  if (token.kind === "while") return parseWhile(state);
+  if (token.kind === "leftBrace") return parseBlock(state);
+  if (token.kind === "let") return parseDeclaration(state);
+  return parseExpressionOrAssignment(state);
 }
 
 /**
@@ -532,6 +519,7 @@ function parseBlockStatement(state: ParserState): Result<StatementNode, Diagnost
  * @returns The parsed declaration node or a diagnostic error.
  */
 function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic> {
+  const first = state.pos;
   state.pos++; // consume 'let'
   // Check if followed by 'mut' keyword
   let mutable = false;
@@ -555,63 +543,55 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
   const init = parseExpression(state);
   if (!init.ok) return init;
 
-  return Ok({ kind: "variableDecl", name: nameToken.name, mutable, init: init.value });
+  const span = spanFrom(state, first);
+  return Ok({ kind: "variableDecl", name: nameToken.name, mutable, init: init.value, span });
 }
 
 /**
- * Attempts to parse an assignment statement at the current position:
- * *identifier = expression | identifier = expression | identifier op= expression
+ * Parses an expression, then treats it as an assignment target if '=' or a
+ * compound operator follows. No backtracking is needed.
  * @param state - The parser state.
- * @returns The parsed assignment node, or undefined if the position is not an assignment.
+ * @returns The parsed statement node or a diagnostic error.
  */
-function tryParseAssignment(state: ParserState): Result<StatementNode, Diagnostic> | undefined {
-  const token = peek(state)!;
-
-  // Check for dereference assignment: *identifier = expression
-  // Since & targets are identifiers only, we can structurally check for this pattern
-  if (token.kind === "operator" && token.operator === "*") {
-    const nextToken = state.tokens[state.pos + 1];
-    const afterNextToken = state.tokens[state.pos + 2];
-
-    // Check if we have: * identifier =
-    if (nextToken?.kind === "identifier" && afterNextToken?.kind === "assign") {
-      const nameToken = nextToken; // Save the identifier token before advancing
-      state.pos++; // consume '*'
-      state.pos++; // consume identifier
-      state.pos++; // consume '='
-
-      const value = parseExpression(state);
-      if (!value.ok) return value;
-
-      return Ok({
-        kind: "derefAssign",
-        target: { kind: "variableRef", name: nameToken.name },
-        value: value.value,
-      });
-    }
-    return undefined;
+function parseExpressionOrAssignment(state: ParserState): Result<StatementNode, Diagnostic> {
+  const first = state.pos;
+  const target = parseExpression(state);
+  if (!target.ok) return target;
+  const next = peek(state);
+  if (next?.kind === "assign" && target.value.kind === "deref") {
+    return parseDerefAssign(state, target.value, first);
   }
+  if (target.value.kind !== "variableRef") return target;
+  if (next?.kind !== "assign" && next?.kind !== "compoundAssign") return target;
 
-  // Check for assignment: identifier = expression or identifier += expression
-  if (token.kind === "identifier") {
-    const nextToken = state.tokens[state.pos + 1];
-    if (nextToken && nextToken.kind === "assign") {
-      state.pos++; // consume identifier
-      state.pos++; // consume '='
-      const value = parseExpression(state);
-      if (!value.ok) return value;
-      return Ok({ kind: "assign", name: token.name, value: value.value });
-    }
-    if (nextToken && nextToken.kind === "compoundAssign") {
-      const operator = nextToken.operator;
-      state.pos++; // consume identifier
-      state.pos++; // consume compound assignment operator
-      const value = parseExpression(state);
-      if (!value.ok) return value;
-      return Ok({ kind: "compoundAssign", name: token.name, operator, value: value.value });
-    }
-  }
-  return undefined;
+  state.pos++;
+  const value = parseExpression(state);
+  if (!value.ok) return value;
+  const fields = { name: target.value.name, value: value.value, span: spanFrom(state, first) };
+  return Ok(
+    next.kind === "assign"
+      ? { kind: "assign", ...fields }
+      : { kind: "compoundAssign", operator: next.operator, ...fields },
+  );
+}
+
+/**
+ * Parses the remainder of a dereference assignment: '=' expression
+ * @param state - The parser state, positioned at '='.
+ * @param target - The dereference being written to.
+ * @param first - Index of the first token of the statement.
+ * @returns The parsed assignment or a diagnostic error.
+ */
+function parseDerefAssign(
+  state: ParserState,
+  target: DerefNode,
+  first: number,
+): Result<StatementNode, Diagnostic> {
+  state.pos++;
+  const value = parseExpression(state);
+  if (!value.ok) return value;
+  const span = spanFrom(state, first);
+  return Ok({ kind: "derefAssign", target, value: value.value, span });
 }
 
 /**

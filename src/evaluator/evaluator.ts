@@ -1,648 +1,255 @@
 import { Err, Ok, type Result } from "../result.ts";
-import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit, MAX_DEPTH, MAX_ITERATIONS, type DepthBudget } from "../depth.ts";
-import type { AstNode, StatementNode, ProgramNode } from "../parser/ast.ts";
-import {
-  createEnvironment,
-  isBoolean,
-  lookupVariable,
-  resolveChain,
-  resolveValue,
-  type BooleanValue,
-  type Environment,
-  type InternalValue,
-  type Reference,
-} from "./environment.ts";
+import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
+import type {
+  ArithmeticOperator,
+  AstNode,
+  BinaryNode,
+  ProgramNode,
+  Sequence,
+  StatementNode,
+  WhileNode,
+} from "../parser/ast.ts";
+import { createEnvironment, lookupCell } from "./environment.ts";
+import type { Cell, Environment, Value } from "./environment.ts";
 
-/** A discriminated-union member selector: `{ kind: K }`. */
-interface KindSelector<K extends string> {
-  /** The discriminant tag to select. */
-  kind: K;
+/** Limits a host may impose on execution. */
+export interface ExecuteOptions {
+  /** Maximum iterations of any single loop. Unlimited when omitted. */
+  maxIterations?: number;
 }
 
-/** A statement node narrowed to a specific kind. */
-type NodeOf<K extends StatementNode["kind"]> = Extract<StatementNode, KindSelector<K>>;
+/** An evaluated value or a runtime diagnostic. */
+type Evaluated = Result<Value, Diagnostic>;
 
 /**
- * Evaluates a variable declaration statement.
- * @param node - The declaration node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
+ * Applies an arithmetic operator.
+ * @param operator - The operator.
+ * @param left - The left operand.
+ * @param right - The right operand.
+ * @param span - The source of the operation.
+ * @returns The result or a runtime diagnostic.
  */
-function evalVariableDecl(
-  node: NodeOf<"variableDecl">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  const value = evaluateNode(node.init, budget, env);
-  if (!value.ok) return value;
-  env.variables.set(node.name, { value: value.value, mutable: node.mutable });
-  return Ok(value.value);
-}
-
-/**
- * Evaluates a simple assignment statement.
- * @param node - The assignment node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalAssign(
-  node: NodeOf<"assign">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  const binding = lookupVariable(env, node.name);
-  if (binding === undefined) {
-    return Err({ message: `Undefined variable '${node.name}'` });
-  }
-  if (!binding.mutable) {
-    return Err({ message: `Cannot assign to immutable variable '${node.name}'` });
-  }
-  const value = evaluateNode(node.value, budget, env);
-  if (!value.ok) return value;
-  binding.value = value.value;
-  return Ok(value.value);
-}
-
-/**
- * Applies a compound assignment operator to the current and new values.
- * @param operator - The compound assignment operator.
- * @param left - The current value of the variable.
- * @param right - The value being combined.
- * @returns The combined value or a diagnostic error.
- */
-function applyCompoundOperator(
-  operator: "+" | "-" | "*" | "/" | "%",
+function arithmetic(
+  operator: ArithmeticOperator,
   left: number,
   right: number,
+  span: SourceSpan,
 ): Result<number, Diagnostic> {
-  switch (operator) {
-    case "+":
-      return Ok(left + right);
-    case "-":
-      return Ok(left - right);
-    case "*":
-      return Ok(left * right);
-    case "/":
-      return right === 0 ? Err({ message: "Division by zero" }) : Ok(Math.trunc(left / right));
-    case "%":
-      return right === 0
-        ? Err({ message: "Modulo by zero" })
-        : Ok(Math.trunc(left) % Math.trunc(right));
+  if (right === 0 && operator === "/") return Err({ message: "Division by zero" });
+  if (right === 0 && operator === "%") return Err({ message: "Modulo by zero" });
+  const operations = {
+    "+": () => left + right,
+    "-": () => left - right,
+    "*": () => left * right,
+    "/": () => Math.trunc(left / right),
+    "%": () => left % right,
+  };
+  const result = operations[operator]();
+  if (!Number.isSafeInteger(result)) {
+    return Err(
+      diagnostic(
+        `Integer overflow in ${left} ${operator} ${right}`,
+        `the result's magnitude exceeds ${Number.MAX_SAFE_INTEGER}`,
+        "keep intermediate values within that range",
+        span,
+      ),
+    );
   }
+  // Adding zero turns -0 into 0.
+  return Ok(result + 0);
 }
 
 /**
- * Evaluates a compound assignment statement.
- * @param node - The compound assignment node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalCompoundAssign(
-  node: NodeOf<"compoundAssign">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  const binding = lookupVariable(env, node.name);
-  if (binding === undefined) {
-    return Err({ message: `Undefined variable '${node.name}'` });
-  }
-  if (!binding.mutable) {
-    return Err({ message: `Cannot assign to immutable variable '${node.name}'` });
-  }
-  const value = evaluateNode(node.value, budget, env);
-  if (!value.ok) return value;
-
-  // Compound assignment requires numeric operands
-  if (typeof binding.value !== "number" || typeof value.value !== "number") {
-    return Err({ message: "Compound assignment requires numeric operands" });
-  }
-
-  const combined = applyCompoundOperator(node.operator, binding.value, value.value);
-  if (!combined.ok) return combined;
-  binding.value = combined.value;
-  return Ok(binding.value);
-}
-
-/**
- * Evaluates a dereference assignment statement (*target = value).
- * @param node - The dereference assignment node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalDerefAssign(
-  node: NodeOf<"derefAssign">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  const targetResult = evaluateNode(node.target, budget, env);
-  if (!targetResult.ok) return targetResult;
-
-  const targetValue = targetResult.value;
-  if (typeof targetValue === "number" || isBoolean(targetValue)) {
-    return Err({ message: "Cannot assign through a non-reference value" });
-  }
-
-  if (!targetValue.mutable) {
-    return Err({ message: "Cannot assign through an immutable reference" });
-  }
-
-  const value = evaluateNode(node.value, budget, env);
-  if (!value.ok) return value;
-
-  // Collapse the full reference chain so writes land on the underlying slot.
-  const resolved = resolveChain(targetValue);
-  if (!resolved.ok) return resolved;
-  const refBinding = lookupVariable(resolved.value.env, resolved.value.name);
-  if (refBinding === undefined) {
-    return Err({ message: `Dangling reference to '${resolved.value.name}'` });
-  }
-  if (!refBinding.mutable) {
-    return Err({
-      message: `Cannot assign through mutable reference to immutable variable '${resolved.value.name}'`,
-    });
-  }
-  refBinding.value = value.value;
-
-  return Ok(value.value);
-}
-
-/**
- * Evaluates a variable reference statement.
- * @param node - The variable reference node.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalVariableRef(
-  node: NodeOf<"variableRef">,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  const binding = lookupVariable(env, node.name);
-  if (binding === undefined) {
-    return Err({ message: `Undefined variable '${node.name}'` });
-  }
-  return Ok(binding.value);
-}
-
-/**
- * Evaluates a reference-taking expression (&x or &mut x).
- * @param node - The reference node.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalRef(node: NodeOf<"ref">, env: Environment): Result<InternalValue, Diagnostic> {
-  let currentEnv: Environment | undefined = env;
-  while (currentEnv) {
-    const binding = currentEnv.variables.get(node.name);
-    if (binding !== undefined) {
-      // If the binding holds a reference, collapse the whole chain to the
-      // underlying variable via the shared resolver.
-      if (typeof binding.value === "object" && binding.value !== null && "env" in binding.value) {
-        const resolved = resolveChain(binding.value as Reference);
-        if (!resolved.ok) return resolved;
-        if (node.mutable && !resolved.value.mutable) {
-          return Err({
-            message: `Cannot create mutable reference to immutable variable '${node.name}'`,
-          });
-        }
-        return Ok({
-          env: resolved.value.env,
-          name: resolved.value.name,
-          mutable: resolved.value.mutable,
-        });
-      }
-
-      if (node.mutable && !binding.mutable) {
-        return Err({
-          message: `Cannot create mutable reference to immutable variable '${node.name}'`,
-        });
-      }
-      return Ok({ env: currentEnv, name: node.name, mutable: binding.mutable });
-    }
-    currentEnv = currentEnv.parent;
-  }
-  return Err({ message: `Undefined variable '${node.name}'` });
-}
-
-/**
- * Evaluates a dereference expression (*operand).
- * @param node - The dereference node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalDeref(
-  node: NodeOf<"deref">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  const operandResult = evaluateNode(node.operand, budget, env);
-  if (!operandResult.ok) return operandResult;
-  const value = operandResult.value;
-  if (typeof value === "number") {
-    return Err({ message: "Cannot dereference a non-reference value" });
-  }
-  return resolveValue(value);
-}
-
-/**
- * Evaluates an if-else expression.
- * @param node - The if-else node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalIfElse(
-  node: NodeOf<"ifElse">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  if (!depthEnter(budget)) {
-    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
-  }
-  const conditionResult = evaluateNode(node.condition, budget, env);
-  if (!conditionResult.ok) {
-    depthExit(budget);
-    return conditionResult;
-  }
-
-  let isTruthy: boolean;
-  if (typeof conditionResult.value === "number") {
-    isTruthy = conditionResult.value !== 0;
-  } else if (isBoolean(conditionResult.value)) {
-    isTruthy = conditionResult.value.value;
-  } else {
-    depthExit(budget);
-    return Err({ message: "If condition must be a boolean or number" });
-  }
-
-  if (!isTruthy && node.alternate === undefined) {
-    // No 'else' branch and condition is false: the if-else evaluates to 0
-    depthExit(budget);
-    return Ok(0);
-  }
-  const branchToEvaluate = isTruthy ? node.consequent : node.alternate!;
-  const result = evaluateNode(branchToEvaluate, budget, env);
-  depthExit(budget);
-  return result;
-}
-
-/**
- * Evaluates an if statement. Statements produce no value, so the result is 0.
- * @param node - The if statement node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalIfStatement(
-  node: NodeOf<"ifStatement">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  if (!depthEnter(budget)) {
-    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
-  }
-  const conditionResult = evaluateNode(node.condition, budget, env);
-  if (!conditionResult.ok) {
-    depthExit(budget);
-    return conditionResult;
-  }
-
-  let isTruthy: boolean;
-  if (typeof conditionResult.value === "number") {
-    isTruthy = conditionResult.value !== 0;
-  } else if (isBoolean(conditionResult.value)) {
-    isTruthy = conditionResult.value.value;
-  } else {
-    depthExit(budget);
-    return Err({ message: "If condition must be a boolean or number" });
-  }
-
-  if (isTruthy || node.alternate !== undefined) {
-    const branchToEvaluate = isTruthy ? node.consequent : node.alternate!;
-    const result = evaluateNode(branchToEvaluate, budget, env);
-    depthExit(budget);
-    if (!result.ok) return result;
-  } else {
-    depthExit(budget);
-  }
-  // Statements produce no value
-  return Ok(0);
-}
-
-/**
- * Evaluates a while loop statement. The condition must evaluate to a boolean.
- * Loops produce no value, so the result is 0.
- * @param node - The while node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalWhile(
-  node: NodeOf<"while">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  if (!depthEnter(budget)) {
-    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
-  }
-  let iterations = 0;
-  while (true) {
-    const conditionResult = evaluateNode(node.condition, budget, env);
-    if (!conditionResult.ok) {
-      depthExit(budget);
-      return conditionResult;
-    }
-    if (!isBoolean(conditionResult.value)) {
-      depthExit(budget);
-      return Err({ message: "While condition must be a boolean" });
-    }
-    if (!conditionResult.value.value) break;
-
-    const bodyResult = evaluateNode(node.body, budget, env);
-    if (!bodyResult.ok) {
-      depthExit(budget);
-      return bodyResult;
-    }
-    iterations++;
-    if (iterations > MAX_ITERATIONS) {
-      depthExit(budget);
-      return Err({ message: `While loop exceeded maximum iteration count (${MAX_ITERATIONS})` });
-    }
-  }
-  depthExit(budget);
-  // Statements produce no value
-  return Ok(0);
-}
-
-/**
- * Evaluates a block statement.
- * @param node - The block node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalBlock(
-  node: NodeOf<"block">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  if (!depthEnter(budget)) {
-    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
-  }
-  const blockEnv = createEnvironment(env);
-  let lastValue: InternalValue = 0;
-  for (const stmt of node.body) {
-    const result = evaluateNode(stmt, budget, blockEnv);
-    if (!result.ok) {
-      depthExit(budget);
-      return result;
-    }
-    lastValue = result.value;
-  }
-  depthExit(budget);
-  return Ok(lastValue);
-}
-
-/**
- * Evaluates a unary negation expression.
- * @param node - The unary node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalUnary(
-  node: NodeOf<"unary">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  if (!depthEnter(budget)) {
-    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
-  }
-  const operand = evaluateNode(node.operand, budget, env);
-  depthExit(budget);
-  if (!operand.ok) return operand;
-  if (typeof operand.value !== "number") {
-    return Err({ message: "Cannot negate a non-numeric value" });
-  }
-  return Ok(-operand.value);
-}
-
-/**
- * Evaluates a comparison binary expression.
- * @param operator - The comparison operator.
- * @param left - The left operand value.
- * @param right - The right operand value.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalComparison(
-  operator: "==" | "!=" | "<" | "<=" | ">" | ">=",
-  left: InternalValue,
-  right: InternalValue,
-): Result<InternalValue, Diagnostic> {
-  const leftIsBool = isBoolean(left);
-  const rightIsBool = isBoolean(right);
-  const leftIsNum = typeof left === "number";
-  const rightIsNum = typeof right === "number";
-
-  if ((leftIsBool && rightIsNum) || (leftIsNum && rightIsBool)) {
-    return Err({ message: "Cannot compare boolean with number" });
-  }
-
-  switch (operator) {
-    case "==":
-      if (leftIsBool && rightIsBool) {
-        return Ok({
-          kind: "boolean",
-          value: (left as BooleanValue).value === (right as BooleanValue).value,
-        });
-      }
-      return Ok({ kind: "boolean", value: left === right });
-    case "!=":
-      if (leftIsBool && rightIsBool) {
-        return Ok({
-          kind: "boolean",
-          value: (left as BooleanValue).value !== (right as BooleanValue).value,
-        });
-      }
-      return Ok({ kind: "boolean", value: left !== right });
-    default: {
-      if (!leftIsNum || !rightIsNum) {
-        return Err({ message: "Ordering comparisons require numeric operands" });
-      }
-      const l = left as number;
-      const r = right as number;
-      switch (operator) {
-        case "<":
-          return Ok({ kind: "boolean", value: l < r });
-        case "<=":
-          return Ok({ kind: "boolean", value: l <= r });
-        case ">":
-          return Ok({ kind: "boolean", value: l > r });
-        case ">=":
-          return Ok({ kind: "boolean", value: l >= r });
-        default:
-          return Err({ message: `Unknown comparison operator: ${operator}` });
-      }
-    }
-  }
-}
-
-/**
- * Evaluates an arithmetic binary expression.
- * @param operator - The arithmetic operator.
- * @param left - The left operand value.
- * @param right - The right operand value.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
- */
-function evalArithmetic(
-  operator: "+" | "-" | "*" | "/" | "%",
-  left: InternalValue,
-  right: InternalValue,
-): Result<InternalValue, Diagnostic> {
-  if (typeof left !== "number" || typeof right !== "number") {
-    return Err({ message: "Arithmetic operations require numeric operands" });
-  }
-  return applyCompoundOperator(operator, left, right);
-}
-
-/**
- * Evaluates a binary expression.
+ * Evaluates a binary expression. References compare by target.
  * @param node - The binary node.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
+ * @param options - Host limits.
+ * @param env - Variable bindings.
+ * @returns The result or a runtime diagnostic.
  */
-function evalBinary(
-  node: NodeOf<"binary">,
-  budget: DepthBudget,
-  env: Environment,
-): Result<InternalValue, Diagnostic> {
-  if (!depthEnter(budget)) {
-    return Err({ message: `Expression nesting too deep (max ${MAX_DEPTH})` });
+function evalBinary(node: BinaryNode, options: ExecuteOptions, env: Environment): Evaluated {
+  const left = evaluate(node.left, options, env);
+  if (!left.ok) return left;
+  const right = evaluate(node.right, options, env);
+  if (!right.ok) return right;
+  const a = left.value;
+  const b = right.value;
+  switch (node.operator) {
+    case "==":
+      return Ok(a === b);
+    case "!=":
+      return Ok(a !== b);
+    case "<":
+      return Ok((a as number) < (b as number));
+    case "<=":
+      return Ok((a as number) <= (b as number));
+    case ">":
+      return Ok((a as number) > (b as number));
+    case ">=":
+      return Ok((a as number) >= (b as number));
+    default:
+      return arithmetic(node.operator, a as number, b as number, node.span);
   }
-  const left = evaluateNode(node.left, budget, env);
-  if (!left.ok) {
-    depthExit(budget);
-    return left;
-  }
-  const right = evaluateNode(node.right, budget, env);
-  if (!right.ok) {
-    depthExit(budget);
-    return right;
-  }
-
-  const comparisonOperators: readonly string[] = ["==", "!=", "<", "<=", ">", ">="];
-  const result = comparisonOperators.includes(node.operator)
-    ? evalComparison(
-        node.operator as "==" | "!=" | "<" | "<=" | ">" | ">=",
-        left.value,
-        right.value,
-      )
-    : evalArithmetic(node.operator as "+" | "-" | "*" | "/" | "%", left.value, right.value);
-
-  depthExit(budget);
-  return result;
 }
 
 /**
- * Evaluates a statement node and returns the internal value or a diagnostic error.
- * This is the single dispatch point handling both AstNode and StatementNode variants
- * without mutual recursion.
- * @param node - The AST node or statement to evaluate.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Environment for variable bindings.
- * @returns The evaluation result containing either an internal value or a diagnostic error.
+ * Evaluates a while loop.
+ * @param node - The while node.
+ * @param options - Host limits.
+ * @param env - Variable bindings.
+ * @returns No value, or a runtime diagnostic.
  */
-function evaluateNode(
-  node: StatementNode,
-  budget: DepthBudget,
+function evalWhile(node: WhileNode, options: ExecuteOptions, env: Environment): Evaluated {
+  const limit = options.maxIterations ?? Infinity;
+  for (let iterations = 0; ; iterations++) {
+    const condition = evaluate(node.condition, options, env);
+    if (!condition.ok) return condition;
+    if (!condition.value) return Ok(undefined);
+    if (iterations >= limit) {
+      return Err(
+        diagnostic(
+          `While loop exceeded maximum iteration count (${limit})`,
+          "the host limits loop iterations",
+          "make the loop terminate sooner or raise maxIterations",
+          node.span,
+        ),
+      );
+    }
+    const body = evaluate(node.body, options, env);
+    if (!body.ok) return body;
+  }
+}
+
+/**
+ * Evaluates the statements of a program or block in a new scope.
+ * @param node - The sequence.
+ * @param options - Host limits.
+ * @param env - The enclosing bindings.
+ * @returns The tail value, or no value.
+ */
+function evalSequence(node: Sequence, options: ExecuteOptions, env: Environment): Evaluated {
+  const scope = createEnvironment(env);
+  let last: Value;
+  for (const statement of node.body) {
+    const result = evaluate(statement, options, scope);
+    if (!result.ok) return result;
+    last = result.value;
+  }
+  return Ok(node.hasTail ? last : undefined);
+}
+
+/**
+ * Finds the cell named by a variable or by a dereference of a reference value.
+ * @param node - The place expression.
+ * @param options - Host limits.
+ * @param env - Variable bindings.
+ * @returns The cell or a runtime diagnostic.
+ */
+function evalPlace(
+  node: AstNode,
+  options: ExecuteOptions,
   env: Environment,
-): Result<InternalValue, Diagnostic> {
+): Result<Cell, Diagnostic> {
+  if (node.kind === "variableRef") return Ok(lookupCell(env, node.name));
+  if (node.kind !== "deref") return evaluate(node, options, env) as Result<Cell, Diagnostic>;
+  const operand = evalPlace(node.operand, options, env);
+  if (!operand.ok) return operand;
+  // A variable or dereference names a cell holding the reference; other
+  // expressions already evaluate to the referenced cell.
+  const isPlace = node.operand.kind === "variableRef" || node.operand.kind === "deref";
+  return Ok(isPlace ? (operand.value.value as Cell) : operand.value);
+}
+
+/**
+ * Evaluates the value of an expression, then stores it.
+ * @param source - The value expression.
+ * @param options - Host limits.
+ * @param env - Variable bindings.
+ * @param store - Receives the value.
+ * @returns No value, or a runtime diagnostic.
+ */
+function evalStore(
+  source: AstNode,
+  options: ExecuteOptions,
+  env: Environment,
+  store: (value: Value) => Evaluated,
+): Evaluated {
+  const value = evaluate(source, options, env);
+  return value.ok ? store(value.value) : value;
+}
+
+/**
+ * Evaluates a checked statement or expression.
+ * @param node - The node.
+ * @param options - Host limits.
+ * @param env - Variable bindings.
+ * @returns The value or a runtime diagnostic.
+ */
+function evaluate(node: StatementNode, options: ExecuteOptions, env: Environment): Evaluated {
   switch (node.kind) {
-    case "variableDecl":
-      return evalVariableDecl(node, budget, env);
-    case "assign":
-      return evalAssign(node, budget, env);
-    case "compoundAssign":
-      return evalCompoundAssign(node, budget, env);
-    case "derefAssign":
-      return evalDerefAssign(node, budget, env);
     case "literal":
-      return Ok(node.value);
     case "booleanLiteral":
-      return Ok({ kind: "boolean", value: node.value });
+      return Ok(node.value);
     case "variableRef":
-      return evalVariableRef(node, env);
+      return Ok(lookupCell(env, node.name).value);
     case "ref":
-      return evalRef(node, env);
-    case "deref":
-      return evalDeref(node, budget, env);
-    case "ifElse":
-      return evalIfElse(node, budget, env);
-    case "ifStatement":
-      return evalIfStatement(node, budget, env);
-    case "while":
-      return evalWhile(node, budget, env);
-    case "block":
-      return evalBlock(node, budget, env);
+      return Ok(lookupCell(env, node.name));
+    case "deref": {
+      const cell = evalPlace(node, options, env);
+      return cell.ok ? Ok(cell.value.value) : cell;
+    }
     case "unary":
-      return evalUnary(node, budget, env);
+      return evalStore(node.operand, options, env, (value) => Ok(0 - (value as number)));
     case "binary":
-      return evalBinary(node, budget, env);
+      return evalBinary(node, options, env);
+    case "if":
+      return evalStore(node.condition, options, env, (condition) => {
+        const branch = condition ? node.consequent : node.alternate;
+        const result = branch ? evaluate(branch, options, env) : Ok(undefined);
+        return result.ok && !node.alternate ? Ok(undefined) : result;
+      });
+    case "while":
+      return evalWhile(node, options, env);
+    case "block":
+      return evalSequence(node, options, env);
+    case "variableDecl":
+      return evalStore(node.init, options, env, (value) => {
+        env.variables.set(node.name, { value });
+        return Ok(undefined);
+      });
+    case "assign":
+      return evalStore(node.value, options, env, (value) => {
+        lookupCell(env, node.name).value = value;
+        return Ok(undefined);
+      });
+    case "compoundAssign":
+      return evalStore(node.value, options, env, (value) => {
+        const cell = lookupCell(env, node.name);
+        const { operator, span } = node;
+        const result = arithmetic(operator, cell.value as number, value as number, span);
+        if (!result.ok) return result;
+        cell.value = result.value;
+        return Ok(undefined);
+      });
+    case "derefAssign":
+      return evalStore(node.value, options, env, (value) => {
+        const cell = evalPlace(node.target, options, env);
+        if (!cell.ok) return cell;
+        cell.value.value = value;
+        return Ok(undefined);
+      });
   }
 }
 
 /**
- * Evaluates a program and returns the numeric result or a diagnostic error.
- * @param program - The program to evaluate.
- * @param budget - Depth budget for tracking recursion.
- * @returns The evaluation result containing either a numeric value or a diagnostic error.
+ * Evaluates a type- and borrow-checked program to its exit code.
+ * @param program - The program.
+ * @param options - Host limits.
+ * @returns The exit code or a runtime diagnostic.
  */
 export function evaluateProgram(
   program: ProgramNode,
-  budget: DepthBudget,
+  options: ExecuteOptions,
 ): Result<number, Diagnostic> {
-  const env = createEnvironment();
-  let lastValue: InternalValue = 0;
-  for (const stmt of program.body) {
-    const result = evaluateNode(stmt, budget, env);
-    if (!result.ok) return result;
-    lastValue = result.value;
-  }
-  if (typeof lastValue === "number") {
-    return Ok(lastValue);
-  }
-  if (isBoolean(lastValue)) {
-    return Ok(lastValue.value ? 1 : 0);
-  }
-  return Err({ message: "Expected a numeric value, got a reference" });
-}
-
-/**
- * Evaluates an AST node and returns the numeric result or a diagnostic error.
- * @param node - The AST node to evaluate.
- * @param budget - Depth budget for tracking recursion.
- * @param env - Optional environment for variable bindings.
- * @returns The evaluation result containing either a numeric value or a diagnostic error.
- */
-export function evaluate(
-  node: AstNode,
-  budget: DepthBudget,
-  env?: Environment,
-): Result<number, Diagnostic> {
-  const evalEnv = env ?? createEnvironment();
-  const result = evaluateNode(node, budget, evalEnv);
-  if (!result.ok) return result;
-  if (typeof result.value === "number") {
-    return Ok(result.value);
-  }
-  if (isBoolean(result.value)) {
-    return Ok(result.value.value ? 1 : 0);
-  }
-  return Err({ message: "Expected a numeric value, got a reference" });
+  const result = evalSequence(program, options, createEnvironment());
+  return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }

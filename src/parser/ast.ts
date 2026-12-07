@@ -1,5 +1,13 @@
+import type { SourceSpan } from "../diagnostic/diagnostic.ts";
+
+/** Fields shared by every AST node. */
+export interface NodeBase {
+  /** The source range the node was parsed from. */
+  span: SourceSpan;
+}
+
 /** An AST node representing a numeric literal. */
-export interface LiteralNode {
+export interface LiteralNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "literal";
   /** The numeric value. */
@@ -7,7 +15,7 @@ export interface LiteralNode {
 }
 
 /** An AST node representing a boolean literal. */
-export interface BooleanLiteralNode {
+export interface BooleanLiteralNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "booleanLiteral";
   /** The boolean value. */
@@ -15,7 +23,7 @@ export interface BooleanLiteralNode {
 }
 
 /** An AST node representing a unary negation operation. */
-export interface UnaryNode {
+export interface UnaryNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "unary";
   /** The unary operator (always negation). */
@@ -24,12 +32,18 @@ export interface UnaryNode {
   operand: AstNode;
 }
 
+/** The arithmetic operators. */
+export type ArithmeticOperator = "+" | "-" | "*" | "/" | "%";
+
+/** The comparison operators. */
+export type ComparisonOperator = "==" | "!=" | "<" | "<=" | ">" | ">=";
+
 /** An AST node representing a binary operation. */
-export interface BinaryNode {
+export interface BinaryNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "binary";
   /** The binary operator. */
-  operator: "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=";
+  operator: ArithmeticOperator | ComparisonOperator;
   /** The left operand. */
   left: AstNode;
   /** The right operand. */
@@ -37,7 +51,7 @@ export interface BinaryNode {
 }
 
 /** An AST node representing a variable declaration. */
-export interface VariableDeclNode {
+export interface VariableDeclNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "variableDecl";
   /** The variable name. */
@@ -49,7 +63,7 @@ export interface VariableDeclNode {
 }
 
 /** An AST node representing a variable assignment. */
-export interface AssignNode {
+export interface AssignNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "assign";
   /** The variable name to assign to. */
@@ -59,29 +73,29 @@ export interface AssignNode {
 }
 
 /** An AST node representing compound assignment (x += value, x -= value, etc.). */
-export interface CompoundAssignNode {
+export interface CompoundAssignNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "compoundAssign";
   /** The variable name to assign to. */
   name: string;
   /** The compound assignment operator. */
-  operator: "+" | "-" | "*" | "/" | "%";
+  operator: ArithmeticOperator;
   /** The value to combine and assign. */
   value: AstNode;
 }
 
-/** An AST node representing dereference assignment (*x = value). */
-export interface DerefAssignNode {
+/** An AST node representing dereference assignment (*x = value, **x = value). */
+export interface DerefAssignNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "derefAssign";
-  /** The expression that evaluates to a reference. */
-  target: AstNode;
+  /** The dereference expression naming the slot to write. */
+  target: DerefNode;
   /** The value to assign. */
   value: AstNode;
 }
 
 /** An AST node representing a variable reference. */
-export interface VariableRefNode {
+export interface VariableRefNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "variableRef";
   /** The variable name. */
@@ -89,7 +103,7 @@ export interface VariableRefNode {
 }
 
 /** An AST node representing taking a reference to a variable. */
-export interface RefNode {
+export interface RefNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "ref";
   /** Whether this is a mutable reference. */
@@ -99,61 +113,56 @@ export interface RefNode {
 }
 
 /** An AST node representing dereferencing a reference. */
-export interface DerefNode {
+export interface DerefNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "deref";
   /** The expression that evaluates to a reference. */
   operand: AstNode;
 }
 
-/** An AST node representing an if-else expression. Branches are expressions only. */
-export interface IfElseNode {
+/**
+ * An AST node representing an if construct. With an 'else' branch it takes the
+ * type of its branches; without one it has no value.
+ */
+export interface IfNode extends NodeBase {
   /** The discriminant tag for this node type. */
-  kind: "ifElse";
+  kind: "if";
   /** The condition expression. */
   condition: AstNode;
-  /** The expression to evaluate if condition is true. */
-  consequent: AstNode;
-  /** The expression to evaluate if condition is false. Undefined when there is no 'else' branch. */
-  alternate?: AstNode;
-}
-
-/** An AST node representing an if-else statement. Branches are statements and produce no value. */
-export interface IfStatementNode {
-  /** The discriminant tag for this node type. */
-  kind: "ifStatement";
-  /** The condition expression. */
-  condition: AstNode;
-  /** The statement to execute if condition is true. */
+  /** The branch to run if the condition is true. */
   consequent: StatementNode;
-  /** The statement to execute if condition is false. Undefined when there is no 'else' branch. */
+  /** The branch to run if the condition is false. Undefined when there is no 'else'. */
   alternate?: StatementNode;
 }
 
 /** An AST node representing a while loop statement. Produces no value. */
-export interface WhileNode {
+export interface WhileNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "while";
-  /** The condition expression. Must evaluate to a boolean. */
+  /** The condition expression. Must be a boolean. */
   condition: AstNode;
   /** The body statement executed on each iteration. */
   body: StatementNode;
 }
 
-/** An AST node representing a block of statements. */
-export interface BlockNode {
-  /** The discriminant tag for this node type. */
-  kind: "block";
-  /** The statements in the block. */
+/** A statement sequence that may end in a value. */
+export interface Sequence extends NodeBase {
+  /** The statements in order, including the tail expression if there is one. */
   body: StatementNode[];
+  /** Whether the last statement is not followed by ';' and so is the result. */
+  hasTail: boolean;
 }
 
-/** An AST node representing a sequence of statements. */
-export interface ProgramNode {
+/** An AST node representing a block of statements. */
+export interface BlockNode extends Sequence {
+  /** The discriminant tag for this node type. */
+  kind: "block";
+}
+
+/** An AST node representing a whole program. */
+export interface ProgramNode extends Sequence {
   /** The discriminant tag for this node type. */
   kind: "program";
-  /** The statements in the program. */
-  body: StatementNode[];
 }
 
 /** An expression node — the subset of AST nodes that parseExpression can return. */
@@ -165,7 +174,7 @@ export type ExpressionNode =
   | VariableRefNode
   | RefNode
   | DerefNode
-  | IfElseNode;
+  | IfNode;
 
 /** A statement in the AST. */
 export type StatementNode =
@@ -175,8 +184,7 @@ export type StatementNode =
   | DerefAssignNode
   | ExpressionNode
   | BlockNode
-  | IfStatementNode
   | WhileNode;
 
-/** A node in the abstract syntax tree produced by parsing. */
+/** A node that can appear in expression position. */
 export type AstNode = ExpressionNode | BlockNode;

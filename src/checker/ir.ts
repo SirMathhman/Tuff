@@ -1,0 +1,90 @@
+import type { SourceSpan } from "../diagnostic/diagnostic.ts";
+
+/**
+ * A storage location: a local (variable or temporary), dereferenced zero or more
+ * times.
+ */
+export interface Place {
+  /** The id of the local the path starts at. */
+  local: number;
+  /** How many references are followed from that local. */
+  derefs: number;
+}
+
+/** Fields shared by every instruction. */
+export interface InstructionBase {
+  /** The source range that produced the instruction. */
+  span: SourceSpan;
+}
+
+/** Reads or modifies a place without moving a reference. */
+export interface AccessInstruction extends InstructionBase {
+  /** The discriminant tag. */
+  kind: "access";
+  /** The place accessed. */
+  place: Place;
+  /** Whether the place is modified. */
+  write: boolean;
+}
+
+/** Creates a reference to a local. */
+export interface BorrowInstruction extends InstructionBase {
+  /** The discriminant tag. */
+  kind: "borrow";
+  /** The temporary receiving the reference. */
+  dst: number;
+  /** The local being borrowed. */
+  target: number;
+  /** Whether the reference is '&mut'. */
+  mutable: boolean;
+}
+
+/** Copies or moves a reference out of a place into a temporary. */
+export interface LoadInstruction extends InstructionBase {
+  /** The discriminant tag. */
+  kind: "load";
+  /** The temporary receiving the reference. */
+  dst: number;
+  /** The place holding the reference. */
+  src: Place;
+  /** Whether the source local becomes unusable. */
+  move: boolean;
+}
+
+/** Writes a value into a place. */
+export interface StoreInstruction extends InstructionBase {
+  /** The discriminant tag. */
+  kind: "store";
+  /** The place written. */
+  dest: Place;
+  /** The temporary holding the stored reference, if the value is a reference. */
+  src?: number;
+}
+
+/** Ends the lifetime of a local at the end of its scope. */
+export interface DropInstruction extends InstructionBase {
+  /** The discriminant tag. */
+  kind: "drop";
+  /** The local going out of scope. */
+  local: number;
+}
+
+/** An operation relevant to borrow checking. */
+export type Instruction =
+  AccessInstruction | BorrowInstruction | LoadInstruction | StoreInstruction | DropInstruction;
+
+/** A straight-line run of instructions in the control-flow graph. */
+export interface FlowBlock {
+  /** The instructions in execution order. */
+  instructions: Instruction[];
+  /** Indices of the blocks that can run next. */
+  successors: number[];
+}
+
+/** A program lowered for borrow checking. Block 0 is the entry. */
+export interface FlowGraph {
+  /** The basic blocks. */
+  blocks: FlowBlock[];
+  /** Names of the locals, indexed by id. */
+  names: string[];
+}

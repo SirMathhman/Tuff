@@ -49,7 +49,7 @@ describe("evaluator", () => {
   });
 
   test("evaluates blocks with lexical scoping", () => {
-    expect(executeTuff("{ let x = 2 + 3; x; }")).toEqual({ ok: true, value: 5 });
+    expect(executeTuff("{ let x = 2 + 3; x }")).toEqual({ ok: true, value: 5 });
     expect(executeTuff("let mut x = 0; { x = 1; } x")).toEqual({ ok: true, value: 1 });
   });
 
@@ -66,7 +66,7 @@ describe("evaluator", () => {
   });
 
   test("bounds runaway while loops with an iteration cap", () => {
-    const result = executeTuff("while (true) {}");
+    const result = executeTuff("while (true) {}", { maxIterations: 1000 });
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toContain("maximum iteration count");
