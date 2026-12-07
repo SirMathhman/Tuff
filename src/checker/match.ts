@@ -1,0 +1,120 @@
+import { Ok } from "../result.ts";
+import type { MatchArmNode, MatchNode, PatternNode, StatementNode } from "../parser/ast.ts";
+import type { CheckContext } from "./context.ts";
+import { emit, newLocal } from "./context.ts";
+import { sameType, typeName, type Type } from "./types.ts";
+import { fail, failCoded, type Checked } from "./shared.ts";
+
+/** Checks one node, enforcing the nesting limit. Provided by the core checker. */
+export type CheckNodeFn = (context: CheckContext, node: StatementNode) => Checked;
+
+/**
+ * The static type a pattern matches against, or null for the wildcard.
+ * @param pattern - The pattern.
+ * @returns 'number', 'bool', or null when the pattern is '_'.
+ */
+function patternType(pattern: PatternNode): "number" | "bool" | null {
+  if (pattern.kind === "wildcardPattern") return null;
+  return typeof pattern.value === "boolean" ? "bool" : "number";
+}
+
+/**
+ * Checks that a pattern's literal type agrees with the scrutinee type.
+ * @param arm - The arm whose pattern is checked.
+ * @param scrutinee - The scrutinee's type.
+ * @returns A diagnostic when the pattern cannot match the scrutinee.
+ */
+function checkPatternType(arm: MatchArmNode, scrutinee: Type): Checked {
+  const expected = patternType(arm.pattern);
+  if (expected === null) return Ok({ type: scrutinee });
+  if (scrutinee.kind === "ref") {
+    return fail(
+      "Match pattern does not apply to a reference",
+      `the scrutinee has type ${typeName(scrutinee)}, but patterns match numbers and booleans`,
+      "match on a number or boolean expression",
+      arm.span,
+    );
+  }
+  if (scrutinee.kind !== expected) {
+    return failCoded(
+      "match.patternTypeMismatch",
+      `Match pattern has type ${expected}`,
+      `the scrutinee has type ${typeName(scrutinee)}`,
+      `use a ${typeName({ kind: expected })} pattern or '_'`,
+      arm.span,
+    );
+  }
+  return Ok({ type: scrutinee });
+}
+
+/**
+ * Checks whether a set of patterns covers every value of the scrutinee type.
+ * Only a '_' wildcard makes a match exhaustive; literal patterns never do.
+ * @param arms - The match arms.
+ * @returns True when some arm is the wildcard.
+ */
+function isExhaustive(arms: MatchArmNode[]): boolean {
+  return arms.some((arm) => arm.pattern.kind === "wildcardPattern");
+}
+
+/**
+ * Checks a match expression: the scrutinee, each arm's pattern and body, the
+ * shared result type, and exhaustiveness. A reference result is copied into a
+ * shared temporary so borrow checking sees it live past the match, exactly as
+ * an if-else does.
+ * @param context - The checking context.
+ * @param node - The match node.
+ * @param checkNode - The core checker's recursive entry point.
+ * @returns The value or a diagnostic.
+ */
+export function checkMatch(
+  context: CheckContext,
+  node: MatchNode,
+  checkNode: CheckNodeFn,
+): Checked {
+  const scrutinee = checkNode(context, node.scrutinee);
+  if (!scrutinee.ok) return scrutinee;
+  const scrutineeType = scrutinee.value.type;
+
+  const result = newLocal(context);
+  let resultType: Type | undefined;
+  for (const arm of node.arms) {
+    const patternCheck = checkPatternType(arm, scrutineeType);
+    if (!patternCheck.ok) return patternCheck;
+    const body = checkNode(context, arm.body);
+    if (!body.ok) return body;
+    const { temp, type } = body.value;
+    if (temp !== undefined) {
+      emit(context, {
+        kind: "store",
+        dest: { local: result, derefs: 0 },
+        src: temp,
+        span: arm.span,
+      });
+    }
+    if (resultType === undefined) {
+      resultType = type;
+    } else if (!sameType(resultType, type)) {
+      return failCoded(
+        "match.armTypeMismatch",
+        `Match arms have types ${typeName(resultType)} and ${typeName(type)}`,
+        "every arm of a match must produce the same type",
+        "make each arm end in a value of one type",
+        arm.span,
+      );
+    }
+  }
+
+  if (!isExhaustive(node.arms)) {
+    return failCoded(
+      "match.notExhaustive",
+      "Match is not exhaustive",
+      "no arm is guaranteed to match, so add a '_' wildcard arm",
+      "add 'case _ => ...;' as the final arm",
+      node.span,
+    );
+  }
+  return resultType!.kind === "ref"
+    ? Ok({ type: resultType!, temp: result })
+    : Ok({ type: resultType! });
+}

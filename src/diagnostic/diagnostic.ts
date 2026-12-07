@@ -9,6 +9,14 @@ export interface SourceSpan {
 /** The stage that rejected a program. */
 export type DiagnosticCode = "syntax" | "type" | "borrow" | "runtime";
 
+/**
+ * A fine-grained code naming one specific diagnostic condition, so callers can
+ * branch on it instead of matching message text. The stage {@link DiagnosticCode}
+ * stays coarse; this refines it.
+ */
+export type DiagnosticDetail =
+  "match.notExhaustive" | "match.patternTypeMismatch" | "match.armTypeMismatch";
+
 /** A diagnostic message produced during parsing, checking, or evaluation. */
 export interface Diagnostic {
   /** The human-readable error message. */
@@ -17,6 +25,8 @@ export interface Diagnostic {
   span?: SourceSpan;
   /** Optional error code for programmatic handling. */
   code?: DiagnosticCode;
+  /** Optional fine-grained condition code for programmatic handling. */
+  detail?: DiagnosticDetail;
 }
 
 /**
@@ -30,4 +40,24 @@ export interface Diagnostic {
  */
 export function diagnostic(what: string, why: string, fix: string, span: SourceSpan): Diagnostic {
   return { message: `${what}: ${why}. Fix: ${fix}.`, span };
+}
+
+/**
+ * Builds a diagnostic carrying a fine-grained condition code in addition to its
+ * message, so callers can branch on {@link Diagnostic.detail} rather than text.
+ * @param detail - The specific condition.
+ * @param what - What is wrong.
+ * @param why - Why it is an error.
+ * @param fix - How to fix it.
+ * @param span - Where it is.
+ * @returns The diagnostic.
+ */
+export function codedDiagnostic(
+  detail: DiagnosticDetail,
+  what: string,
+  why: string,
+  fix: string,
+  span: SourceSpan,
+): Diagnostic {
+  return { ...diagnostic(what, why, fix, span), detail };
 }

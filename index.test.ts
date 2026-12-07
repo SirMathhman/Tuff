@@ -376,15 +376,22 @@ describe("executeTuff match expressions", () => {
   test("requires an exhaustive match", () => {
     const result = executeTuff("match (true) { case true => 1; }");
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.message).toContain("not exhaustive");
+    if (!result.ok) {
+      expect(result.error.message).toContain("not exhaustive");
+      expect(result.error.detail).toBe("match.notExhaustive");
+    }
   });
 
   test("rejects patterns that disagree with the scrutinee type", () => {
-    expect(executeTuff("match (1) { case true => 1; case _ => 2; }").ok).toBe(false);
+    const result = executeTuff("match (1) { case true => 1; case _ => 2; }");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.detail).toBe("match.patternTypeMismatch");
   });
 
   test("requires every arm to have the same type", () => {
-    expect(executeTuff("match (1) { case 1 => true; case _ => 2; }").ok).toBe(false);
+    const result = executeTuff("match (1) { case 1 => true; case _ => 2; }");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.detail).toBe("match.armTypeMismatch");
   });
 
   test("requires at least one arm", () => {
