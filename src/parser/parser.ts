@@ -108,7 +108,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a primary expression: number | "(" expression ")"
+ * Parses a primary expression: number | "(" expression ")" | "{" expression "}"
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
@@ -121,15 +121,17 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
     state.pos++;
     return Ok({ kind: "literal", value: token.value });
   }
-  if (token.kind === "leftParen") {
+  if (token.kind === "leftParen" || token.kind === "leftBrace") {
     if (!depthEnter(state.budget)) return Err(tooDeepError());
     state.pos++;
     const expr = parseExpression(state);
     depthExit(state.budget);
     if (!expr.ok) return expr;
     const closing = peek(state);
-    if (!closing || closing.kind !== "rightParen") {
-      return Err({ message: `Expected closing parenthesis at position ${sourceEnd(state)}` });
+    const expectedKind = token.kind === "leftParen" ? "rightParen" : "rightBrace";
+    if (!closing || closing.kind !== expectedKind) {
+      const closerName = token.kind === "leftParen" ? "parenthesis" : "brace";
+      return Err({ message: `Expected closing ${closerName} at position ${sourceEnd(state)}` });
     }
     state.pos++;
     return expr;

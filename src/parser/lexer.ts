@@ -48,8 +48,29 @@ export interface RightParenToken {
   end: number;
 }
 
-/** A token produced by the lexer: either a number, operator, or parenthesis. */
-export type Token = NumberToken | OperatorNode | LeftParenToken | RightParenToken;
+/** A token representing a left brace. */
+export interface LeftBraceToken {
+  /** The discriminant tag for this token type. */
+  kind: "leftBrace";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing a right brace. */
+export interface RightBraceToken {
+  /** The discriminant tag for this token type. */
+  kind: "rightBrace";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token produced by the lexer: either a number, operator, parenthesis, or brace. */
+export type Token =
+  NumberToken | OperatorNode | LeftParenToken | RightParenToken | LeftBraceToken | RightBraceToken;
 
 /**
  * Tokenizes a source string into an array of tokens or returns a diagnostic error.
@@ -78,6 +99,10 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       tokens.push({ kind: "leftParen", start: i, end: i + 1 });
     } else if (ch === ")") {
       tokens.push({ kind: "rightParen", start: i, end: i + 1 });
+    } else if (ch === "{") {
+      tokens.push({ kind: "leftBrace", start: i, end: i + 1 });
+    } else if (ch === "}") {
+      tokens.push({ kind: "rightBrace", start: i, end: i + 1 });
     } else {
       return Err({ message: `Unexpected character ${JSON.stringify(ch)} at position ${i}` });
     }

@@ -61,4 +61,8 @@ describe("executeTuff", () => {
   test("evaluates parenthesized expressions", () => {
     expect(executeTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
   });
+
+  test("evaluates braced expressions", () => {
+    expect(executeTuff("{ 2 + 3 } * 4")).toEqual({ ok: true, value: 20 });
+  });
 });
