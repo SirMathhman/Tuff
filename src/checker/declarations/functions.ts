@@ -247,9 +247,9 @@ export function lowerFunction(
   const outerCurrent = context.current;
   const outerScope = context.scope;
   const outerBudget = context.budget;
-  // A body's 'break' statements target only loops inside that body, so the
-  // caller's enclosing loops are hidden while the body lowers, and a value
-  // position from an enclosing construct does not leak into the body.
+  // A body's 'break' and 'continue' statements target only loops inside that
+  // body, so the caller's enclosing loops are hidden while the body lowers,
+  // and a value position from an enclosing construct does not leak into the body.
   const outerLoops = context.loops;
   const outerValuePosition = context.valuePosition;
   const restore = (): void => {

@@ -9,6 +9,7 @@ import type {
   BlockNode,
   BreakNode,
   CompoundAssignNode,
+  ContinueNode,
   DerefAssignNode,
   DerefNode,
   FieldAccessNode,
@@ -315,10 +316,10 @@ function checkWhile(context: CheckContext, node: WhileNode): Checked {
 
   context.current = newBlock(context);
   link(context, test, context.current);
-  // The exit block exists before the body is checked, so a 'break' inside the
-  // body can link directly to where control resumes after the loop.
+  // The loop's jump targets exist before the body is checked, so a 'break' or
+  // 'continue' inside the body can link directly to where control resumes.
   const exit = newBlock(context);
-  context.loops.push(exit);
+  context.loops.push({ exit, next: head });
   const body = checkNode(context, node.body);
   context.loops.pop();
   if (!body.ok) return body;
@@ -339,8 +340,8 @@ function checkWhile(context: CheckContext, node: WhileNode): Checked {
  * @returns No value, or a diagnostic.
  */
 function checkBreak(context: CheckContext, node: BreakNode): Checked {
-  const exit = context.loops.at(-1);
-  if (exit === undefined) {
+  const targets = context.loops.at(-1);
+  if (targets === undefined) {
     return fail(
       "'break' used outside a loop",
       "break exits the innermost enclosing 'while', no while encloses this point, and a call boundary never carries a break outward",
@@ -357,8 +358,44 @@ function checkBreak(context: CheckContext, node: BreakNode): Checked {
       node.span,
     );
   }
-  link(context, context.current, exit);
+  link(context, context.current, targets.exit);
   // Code after the break never runs, so lowering continues in a fresh block
+  // that no edge reaches.
+  context.current = newBlock(context);
+  return Ok({ type: UNIT });
+}
+
+/**
+ * Checks a 'continue' statement. It skips to the next iteration of the
+ * innermost 'while' enclosing it in the same body, so it links the current
+ * block to that loop's condition re-test; outside any loop, including across
+ * a function boundary, it is rejected, and a value position rejects it
+ * because it produces no value.
+ * @param context - The checking context.
+ * @param node - The continue node.
+ * @returns No value, or a diagnostic.
+ */
+function checkContinue(context: CheckContext, node: ContinueNode): Checked {
+  const targets = context.loops.at(-1);
+  if (targets === undefined) {
+    return fail(
+      "'continue' used outside a loop",
+      "continue skips to the next iteration of the innermost enclosing 'while', no while encloses this point, and a call boundary never carries a continue outward",
+      "move the 'continue' inside a 'while' body, or remove it",
+      node.span,
+    );
+  }
+  if (context.valuePosition) {
+    return failCoded(
+      "type.valuePosition",
+      "'continue' used where a value is required",
+      "continue produces no value, and a position that must produce one cannot contain it",
+      "produce a value in that position, or move the 'continue' into statement position",
+      node.span,
+    );
+  }
+  link(context, context.current, targets.next);
+  // Code after the continue never runs, so lowering continues in a fresh block
   // that no edge reaches.
   context.current = newBlock(context);
   return Ok({ type: UNIT });
@@ -473,6 +510,7 @@ type ValueExpression = Exclude<
   | BlockNode
   | WhileNode
   | BreakNode
+  | ContinueNode
 >;
 
 /**
@@ -520,6 +558,8 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
       return checkWhile(context, node);
     case "break":
       return checkBreak(context, node);
+    case "continue":
+      return checkContinue(context, node);
     case "block":
       return checkSequence(context, node);
     case "variableDecl":

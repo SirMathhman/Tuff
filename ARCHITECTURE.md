@@ -39,6 +39,7 @@ This document describes the architecture Tuff, a statically checked language int
 - `else if` chains are ordinary nesting, with or without a final `else`. A dangling `else` binds to the nearest `if`.
 - An unbraced `let` as a branch or loop body is a syntax error.
 - `break` exits the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a break outward, and no value construct may contain it — every arm of a `match` must produce a value.
+- `continue` skips to the next iteration of the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, and a call boundary never carries a continue outward.
 - Every place that accepts `=` also accepts the compound operators.
 - `match` is a value construct: `match (scrutinee) { case pattern => value; ... }`. The first arm whose pattern matches produces the value, every arm ends with `;`, and all arms share one type.
 - Patterns are literals and `_` today. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
@@ -149,7 +150,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 4. Host fuel and size budgets.
 5. A command-line runner for files and standard input.
 6. First-class function values, if wanted: one signature table shared by every stage that mentions functions.
-7. `for` and `continue`, expressed as flow-graph edges.
+7. `for`, expressed as flow-graph edges.
 8. Composites crossing boundaries — arrays and structs: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph.
 9. A language reference stating the rules under Definitions with examples.
 10. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.

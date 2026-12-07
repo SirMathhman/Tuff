@@ -40,7 +40,18 @@ const TWO_CHAR_PUNCTUATION: Record<string, "arrow"> = {
 /** Mapping from keyword words to their token kinds. */
 const KEYWORD_MAP: Record<
   string,
-  "let" | "mut" | "if" | "else" | "while" | "break" | "match" | "case" | "is" | "fn" | "struct"
+  | "let"
+  | "mut"
+  | "if"
+  | "else"
+  | "while"
+  | "break"
+  | "continue"
+  | "match"
+  | "case"
+  | "is"
+  | "fn"
+  | "struct"
 > = {
   let: "let",
   mut: "mut",
@@ -48,6 +59,7 @@ const KEYWORD_MAP: Record<
   else: "else",
   while: "while",
   break: "break",
+  continue: "continue",
   match: "match",
   case: "case",
   is: "is",
@@ -190,6 +202,16 @@ export interface WhileKeywordToken {
 export interface BreakKeywordToken {
   /** The discriminant tag for this token type. */
   kind: "break";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the 'continue' keyword. */
+export interface ContinueKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "continue";
   /** The starting position in the source. */
   start: number;
   /** The ending position in the source. */
@@ -396,6 +418,7 @@ export type Token =
   | ElseKeywordToken
   | WhileKeywordToken
   | BreakKeywordToken
+  | ContinueKeywordToken
   | MatchKeywordToken
   | CaseKeywordToken
   | IsKeywordToken

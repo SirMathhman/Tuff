@@ -262,6 +262,12 @@ export interface BreakNode extends NodeBase {
   kind: "break";
 }
 
+/** An AST node representing a 'continue' statement. Produces no value. */
+export interface ContinueNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "continue";
+}
+
 /** A pattern in a match arm that matches a literal value. */
 export interface LiteralPatternNode {
   /** The discriminant tag for this pattern type. */
@@ -404,7 +410,8 @@ export type StatementNode =
   | ExpressionNode
   | BlockNode
   | WhileNode
-  | BreakNode;
+  | BreakNode
+  | ContinueNode;
 
 /** A node that can appear in expression position. */
 export type AstNode = ExpressionNode | BlockNode;

@@ -25,9 +25,19 @@ export interface StructValue {
 /** The marker a 'break' statement evaluates to while unwinding to its loop. */
 export const breakSignal: unique symbol = Symbol("tuff.break");
 
+/** The marker a 'continue' statement evaluates to while unwinding to its loop. */
+export const continueSignal: unique symbol = Symbol("tuff.continue");
+
 /** A runtime value; undefined stands for "no value". */
 export type Value =
-  number | boolean | Cell | ArrayValue | StructValue | typeof breakSignal | undefined;
+  | number
+  | boolean
+  | Cell
+  | ArrayValue
+  | StructValue
+  | typeof breakSignal
+  | typeof continueSignal
+  | undefined;
 
 /**
  * Tests whether a runtime value is the 'break' unwinding marker.
@@ -39,22 +49,32 @@ export function isBreakSignal(value: Value): value is typeof breakSignal {
 }
 
 /**
- * Guards a value position against a 'break' unwinding signal: the checker
- * rejects every break in a value position, so a signal arriving here means
- * the two stages disagree. Any other result passes through unchanged.
+ * Tests whether a runtime value is the 'continue' unwinding marker.
+ * @param value - The runtime value to test.
+ * @returns True when the value signals the next iteration.
+ */
+export function isContinueSignal(value: Value): value is typeof continueSignal {
+  return value === continueSignal;
+}
+
+/**
+ * Guards a value position against unwinding signals: the checker rejects
+ * every 'break' and 'continue' in a value position, so a signal arriving here
+ * means the two stages disagree. Any other result passes through unchanged.
  * @param result - The child evaluation feeding the value position.
  * @param span - The source of the construct receiving the value.
  * @returns The result unchanged, or an internal-fault diagnostic.
  */
-export function rejectBreakInValue(
+export function rejectUnwindInValue(
   result: Result<Value, Diagnostic>,
   span: SourceSpan,
 ): Result<Value, Diagnostic> {
-  if (result.ok && isBreakSignal(result.value)) {
+  if (result.ok && (isBreakSignal(result.value) || isContinueSignal(result.value))) {
+    const keyword = isBreakSignal(result.value) ? "break" : "continue";
     return Err(
       diagnostic(
-        "A 'break' reached a value position",
-        "the checker should have rejected a break in a value position",
+        `A '${keyword}' reached a value position`,
+        `the checker should have rejected a ${keyword} in a value position`,
         "report this as an internal fault",
         span,
       ),

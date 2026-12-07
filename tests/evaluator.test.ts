@@ -117,3 +117,40 @@ describe("break in value positions", () => {
     expect(executeTuff("let x = { 1; break };").ok).toBe(false);
   });
 });
+
+describe("continue statements", () => {
+  test("evaluates continue statements", () => {
+    expect(
+      executeTuff(
+        "let mut i = 0; let mut n = 0; while (i < 5) { i += 1; if (i == 2) continue; n += i; } n",
+      ),
+    ).toEqual({ ok: true, value: 13 });
+  });
+
+  test("scopes continue to the innermost loop", () => {
+    expect(
+      executeTuff(
+        "let mut s = 0; let mut i = 0; while (i < 3) { i += 1; let mut j = 0; while (j < 3) { j += 1; if (j == 1) continue; s += 1; } } s",
+      ),
+    ).toEqual({ ok: true, value: 6 });
+  });
+
+  test("scopes continue to loops inside its own function body", () => {
+    expect(
+      executeTuff(
+        "fn f(x : Int) => { let mut i = 0; let mut n = 0; while (true) { i += 1; if (i >= x) break; if (i == 2) continue; n += i; } n }; f(5)",
+      ),
+    ).toEqual({ ok: true, value: 8 });
+  });
+
+  test("rejects continue outside a loop", () => {
+    expect(executeTuff("continue;").ok).toBe(false);
+    expect(executeTuff("fn f() => continue;").ok).toBe(false);
+  });
+
+  test("rejects continue in a value position", () => {
+    expect(
+      executeTuff("while (true) { match (1) { case 1 => { continue }; case _ => 1; }; break; }").ok,
+    ).toBe(false);
+  });
+});

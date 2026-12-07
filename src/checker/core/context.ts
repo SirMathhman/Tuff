@@ -66,6 +66,14 @@ export interface Scope {
   parent?: Scope;
 }
 
+/** The blocks a 'while' body's transfer statements jump to. */
+export interface LoopTargets {
+  /** The block control resumes in after the loop ends, targeted by 'break'. */
+  exit: number;
+  /** The block the next iteration re-tests the condition in, targeted by 'continue'. */
+  next: number;
+}
+
 /** Mutable state threaded through type checking and lowering. */
 export interface CheckContext {
   /** The flow graph being built. */
@@ -82,9 +90,9 @@ export interface CheckContext {
   structs: Map<string, StructSignature>;
   /** How many function regions enclose the position being checked. */
   fnDepth: number;
-  /** The exit block of each enclosing 'while' in this body, innermost last. */
-  loops: number[];
-  /** Whether the position being checked must produce a value, where 'break' is rejected. */
+  /** The transfer targets of each enclosing 'while' in this body, innermost last. */
+  loops: LoopTargets[];
+  /** Whether the position being checked must produce a value, where 'break' and 'continue' are rejected. */
   valuePosition: boolean;
   /** Depth budget for tracking recursion. */
   budget: DepthBudget;

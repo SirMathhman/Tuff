@@ -10,6 +10,7 @@ import type {
   BreakNode,
   CallNode,
   CompoundAssignNode,
+  ContinueNode,
   DerefAssignNode,
   DerefNode,
   FieldAssignNode,
@@ -29,13 +30,15 @@ import type {
 } from "../parser/ast.ts";
 import {
   breakSignal,
+  continueSignal,
   createCallFrame,
   createEnvironment,
   isBreakSignal,
+  isContinueSignal,
   isStructValue,
   lookupCell,
   lookupFunction,
-  rejectBreakInValue,
+  rejectUnwindInValue,
 } from "./environment.ts";
 import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
 import {
@@ -177,8 +180,9 @@ function evalMatch(
   if (!scrutinee.ok) return scrutinee;
   for (const arm of node.arms) {
     if (patternMatches(arm.pattern, scrutinee.value)) {
-      // An arm body is a value position: the checker rejects a break there.
-      return rejectBreakInValue(evaluate(arm.body, options, env, folded), node.span);
+      // An arm body is a value position: the checker rejects a break or
+      // continue there.
+      return rejectUnwindInValue(evaluate(arm.body, options, env, folded), node.span);
     }
   }
   // Unreachable: the checker requires an exhaustive match.
@@ -247,6 +251,8 @@ function evalWhile(
     if (!body.ok) return body;
     // A 'break' in the body unwinds to here, ending the loop.
     if (isBreakSignal(body.value)) return Ok(undefined);
+    // A 'continue' in the body unwinds to here, starting the next iteration.
+    if (isContinueSignal(body.value)) continue;
   }
 }
 
@@ -280,7 +286,7 @@ function evalCall(
     );
   const args: Value[] = [];
   for (const arg of node.args) {
-    const value = rejectBreakInValue(evaluate(arg, options, env, folded), node.span);
+    const value = rejectUnwindInValue(evaluate(arg, options, env, folded), node.span);
     if (!value.ok) return value;
     args.push(value.value);
   }
@@ -299,9 +305,9 @@ function evalCall(
   decl.params.forEach((param, index) => {
     frame.variables.set(param.name, { value: args[index] });
   });
-  // A call's result is a value: a break unwinding past this point is an
-  // internal fault, because a call boundary never carries a break outward.
-  return rejectBreakInValue(evaluate(decl.body, options, frame, folded), node.span);
+  // A call's result is a value: an unwinding signal past this point is an
+  // internal fault, because a call boundary never carries one outward.
+  return rejectUnwindInValue(evaluate(decl.body, options, frame, folded), node.span);
 }
 
 /**
@@ -323,8 +329,8 @@ function evalSequence(
   for (const statement of node.body) {
     const result = evaluate(statement, options, scope, folded);
     if (!result.ok) return result;
-    // A 'break' unwinds through enclosing sequences toward its loop.
-    if (isBreakSignal(result.value)) return result;
+    // A 'break' or 'continue' unwinds through enclosing sequences toward its loop.
+    if (isBreakSignal(result.value) || isContinueSignal(result.value)) return result;
     last = result.value;
   }
   return Ok(node.hasTail ? last : undefined);
@@ -429,7 +435,7 @@ function evalArrayLiteral(
 ): Evaluated {
   const elements: ArrayValue = [];
   for (const element of node.elements) {
-    const value = rejectBreakInValue(evaluate(element, options, env, folded), node.span);
+    const value = rejectUnwindInValue(evaluate(element, options, env, folded), node.span);
     if (!value.ok) return value;
     // The checker guarantees every element is a scalar, never a reference.
     elements.push(value.value as number | boolean);
@@ -539,6 +545,7 @@ type ValueNode = Exclude<
   | BlockNode
   | WhileNode
   | BreakNode
+  | ContinueNode
   | MatchNode
   | IsTypeNode
   | CallNode
@@ -572,8 +579,8 @@ function evaluateValueNode(
         const branch = condition ? node.consequent : node.alternate;
         const result = branch ? evaluate(branch, options, env, folded) : Ok(undefined);
         if (!result.ok) return result;
-        // A 'break' in the taken branch unwinds even without an 'else'.
-        if (isBreakSignal(result.value)) return result;
+        // A 'break' or 'continue' in the taken branch unwinds even without an 'else'.
+        if (isBreakSignal(result.value) || isContinueSignal(result.value)) return result;
         return node.alternate === undefined ? Ok(undefined) : result;
       });
     case "arrayLiteral":
@@ -627,6 +634,8 @@ function evaluate(
       return evalWhile(node, options, env, folded);
     case "break":
       return Ok(breakSignal);
+    case "continue":
+      return Ok(continueSignal);
     case "match":
       return evalMatch(node, options, env, folded);
     case "isType":
