@@ -25,9 +25,9 @@ import type {
   VariableRefNode,
   WhileNode,
 } from "../parser/ast.ts";
-import { createContext, emit, link, lookup, newBlock, newLocal } from "./context.ts";
-import type { CheckContext } from "./context.ts";
-import type { CheckedProgram } from "./ir.ts";
+import { createContext, emit, link, lookup, newBlock, newLocal } from "./core/context.ts";
+import type { CheckContext } from "./core/context.ts";
+import type { CheckedProgram } from "./core/ir.ts";
 import {
   BOOL,
   hasInferred,
@@ -37,27 +37,27 @@ import {
   typeName,
   UNIT,
   type Type,
-} from "./types.ts";
-import { checkMatch } from "./match.ts";
-import { checkIf } from "./branches.ts";
-import { checkAssign, checkCompoundAssign, checkDerefAssign } from "./assignments.ts";
-import { checkRef } from "./references.ts";
-import { checkIsType } from "./is-types.ts";
-import { checkCall, collectFunctions, lowerFunction } from "./functions.ts";
-import { inferReturnTypes } from "./infer.ts";
+} from "./core/types.ts";
+import { checkMatch } from "./expressions/match.ts";
+import { checkIf } from "./expressions/branches.ts";
+import { checkAssign, checkCompoundAssign, checkDerefAssign } from "./expressions/assignments.ts";
+import { checkRef } from "./expressions/references.ts";
+import { checkIsType } from "./expressions/is-types.ts";
+import { checkCall, collectFunctions, lowerFunction } from "./declarations/functions.ts";
+import { inferReturnTypes } from "./declarations/infer.ts";
 import {
   checkArrayInitializer,
   checkArrayLiteral,
   checkIndexAssign,
   checkIndexRead,
-} from "./arrays.ts";
+} from "./expressions/arrays.ts";
 import {
   checkFieldAssign,
   checkFieldRead,
   checkStructLiteral,
   collectStructs,
   resolveAnnotationType,
-} from "./structs.ts";
+} from "./declarations/structs.ts";
 import {
   deferInference,
   fail,
@@ -66,7 +66,7 @@ import {
   type PlaceValue,
   type RefOrigin,
   type Value,
-} from "./shared.ts";
+} from "./core/shared.ts";
 import {
   ARITHMETIC_OPERATORS,
   adoptable,
@@ -78,7 +78,7 @@ import {
   collectDemands,
   incompatibleWidths,
   type LiteralCore,
-} from "./literals.ts";
+} from "./expressions/literals.ts";
 
 /** The core checker callbacks handed to the literal and array machinery. */
 const literalCore: LiteralCore = { checkNode, expectType, checkPlace, tooDeep };

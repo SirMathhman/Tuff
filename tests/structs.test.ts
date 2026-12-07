@@ -36,6 +36,22 @@ describe("struct declarations end to end", () => {
       expect(immutableField.error.message).toContain("Field 'a' of 'S' is not mutable");
     }
   });
+});
+
+describe("struct mutability, copying, and rejected surfaces", () => {
+  test("compound field writes obey the same dual mutability gate", () => {
+    const immutableVar = executeTuff("struct S { mut a : I32 } let s = S { a : 1 }; s.a += 1");
+    expect(immutableVar.ok).toBe(false);
+    if (!immutableVar.ok) {
+      expect(immutableVar.error.message).toContain(
+        "Cannot assign to a field of immutable variable 's'",
+      );
+    }
+    const immutableField = executeTuff("struct S { a : I32 } let mut s = S { a : 1 }; s.a += 1");
+    expect(immutableField.ok).toBe(false);
+    if (!immutableField.ok)
+      expect(immutableField.error.message).toContain("Field 'a' of 'S' is not mutable");
+  });
 
   test("copies structs on read so mutations do not leak", () => {
     const source =

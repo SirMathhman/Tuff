@@ -1,8 +1,8 @@
-import { Ok, type Result } from "../result.ts";
-import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
-import type { ArithmeticOperator, ArrayLiteralNode, AstNode, IndexNode } from "../parser/ast.ts";
-import { emit, type CheckContext } from "./context.ts";
-import type { Place } from "./ir.ts";
+import { Ok, type Result } from "../../result.ts";
+import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
+import type { ArithmeticOperator, ArrayLiteralNode, AstNode, IndexNode } from "../../parser/ast.ts";
+import { emit, type CheckContext } from "../core/context.ts";
+import type { Place } from "../core/ir.ts";
 import {
   NUMBER,
   isNumeric,
@@ -11,8 +11,8 @@ import {
   type ArrayType,
   type ScalarType,
   type Type,
-} from "./types.ts";
-import { fail, failCoded, type Checked, type PlaceValue } from "./shared.ts";
+} from "../core/types.ts";
+import { fail, failCoded, type Checked, type PlaceValue } from "../core/shared.ts";
 import { checkAssigned, collectDemands, incompatibleWidths, type LiteralCore } from "./literals.ts";
 
 /** A write target resolved to the array it touches and the place it writes through. */

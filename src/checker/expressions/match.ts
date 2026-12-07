@@ -1,9 +1,9 @@
-import { Ok } from "../result.ts";
-import type { MatchArmNode, MatchNode, PatternNode, StatementNode } from "../parser/ast.ts";
-import type { CheckContext } from "./context.ts";
-import { emit, newLocal } from "./context.ts";
-import { hasInferred, isNumeric, sameType, typeName, type Type } from "./types.ts";
-import { deferInference, fail, failCoded, type Checked } from "./shared.ts";
+import { Ok } from "../../result.ts";
+import type { MatchArmNode, MatchNode, PatternNode, StatementNode } from "../../parser/ast.ts";
+import type { CheckContext } from "../core/context.ts";
+import { emit, newLocal } from "../core/context.ts";
+import { hasInferred, isNumeric, sameType, typeName, type Type } from "../core/types.ts";
+import { deferInference, fail, failCoded, type Checked } from "../core/shared.ts";
 
 /** Checks one node, enforcing the nesting limit. Provided by the core checker. */
 export type CheckNodeFn = (context: CheckContext, node: StatementNode) => Checked;

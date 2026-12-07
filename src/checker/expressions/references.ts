@@ -1,10 +1,10 @@
-import { Ok } from "../result.ts";
-import { MAX_DEPTH } from "../depth.ts";
-import type { RefNode } from "../parser/ast.ts";
-import { emit, lookup, newLocal } from "./context.ts";
-import type { CheckContext } from "./context.ts";
-import { fail, failCoded, type Checked, type RefOrigin } from "./shared.ts";
-import type { Type } from "./types.ts";
+import { Ok } from "../../result.ts";
+import { MAX_DEPTH } from "../../depth.ts";
+import type { RefNode } from "../../parser/ast.ts";
+import { emit, lookup, newLocal } from "../core/context.ts";
+import type { CheckContext } from "../core/context.ts";
+import { fail, failCoded, type Checked, type RefOrigin } from "../core/shared.ts";
+import type { Type } from "../core/types.ts";
 
 /**
  * Counts the reference levels of a type.

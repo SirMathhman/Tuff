@@ -1,13 +1,18 @@
-import { Ok, type Result } from "../result.ts";
-import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
-import type { AssignNode, CompoundAssignNode, DerefAssignNode, DerefNode } from "../parser/ast.ts";
-import { emit, lookup } from "./context.ts";
-import type { CheckContext, VariableInfo } from "./context.ts";
-import { fail, type Checked, type PlaceValue } from "./shared.ts";
-import { UNIT, isNumeric, typeName } from "./types.ts";
+import { Ok, type Result } from "../../result.ts";
+import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
+import type {
+  AssignNode,
+  CompoundAssignNode,
+  DerefAssignNode,
+  DerefNode,
+} from "../../parser/ast.ts";
+import { emit, lookup } from "../core/context.ts";
+import type { CheckContext, VariableInfo } from "../core/context.ts";
+import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
+import { UNIT, isNumeric, typeName } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
 import { checkIndexCompoundAssign } from "./arrays.ts";
-import { checkFieldCompoundAssign } from "./structs.ts";
+import { checkFieldCompoundAssign } from "../declarations/structs.ts";
 
 /**
  * Finds a directly assigned variable and checks that it is mutable.

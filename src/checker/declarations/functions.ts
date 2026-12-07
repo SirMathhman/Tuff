@@ -1,19 +1,19 @@
-import { Err, Ok, type Result } from "../result.ts";
-import type { Diagnostic } from "../diagnostic/diagnostic.ts";
+import { Err, Ok, type Result } from "../../result.ts";
+import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type {
   CallNode,
   FunctionDeclNode,
   ProgramNode,
   StatementNode,
   StructDeclNode,
-} from "../parser/ast.ts";
-import { isBaseTypeName } from "../type-names.ts";
-import type { BaseTypeName } from "../type-names.ts";
-import { emit, link, newBlock, newLocal } from "./context.ts";
-import type { CheckContext, FunctionSignature } from "./context.ts";
-import { fail, failCoded, type Checked } from "./shared.ts";
-import { checkAssigned, type LiteralCore } from "./literals.ts";
-import { hasInferred, INFERRED, typeForAnnotation } from "./types.ts";
+} from "../../parser/ast.ts";
+import { isBaseTypeName } from "../../type-names.ts";
+import type { BaseTypeName } from "../../type-names.ts";
+import { emit, link, newBlock, newLocal } from "../core/context.ts";
+import type { CheckContext, FunctionSignature } from "../core/context.ts";
+import { fail, failCoded, type Checked } from "../core/shared.ts";
+import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
+import { hasInferred, INFERRED, typeForAnnotation } from "../core/types.ts";
 
 /** A collected declaration node: a function or a struct. */
 export type CollectedDecl = FunctionDeclNode | StructDeclNode;

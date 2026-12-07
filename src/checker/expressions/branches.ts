@@ -1,11 +1,11 @@
-import { Ok, type Result } from "../result.ts";
-import type { IfNode, StatementNode } from "../parser/ast.ts";
-import { emit, link, newBlock, newLocal } from "./context.ts";
-import type { CheckContext } from "./context.ts";
+import { Ok, type Result } from "../../result.ts";
+import type { IfNode, StatementNode } from "../../parser/ast.ts";
+import { emit, link, newBlock, newLocal } from "../core/context.ts";
+import type { CheckContext } from "../core/context.ts";
 import type { CheckNodeFn } from "./match.ts";
-import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { BOOL, hasInferred, sameType, typeName, UNIT, type Type } from "./types.ts";
-import { deferInference, fail, type Checked, type RefOrigin, type Value } from "./shared.ts";
+import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
+import { BOOL, hasInferred, sameType, typeName, UNIT, type Type } from "../core/types.ts";
+import { deferInference, fail, type Checked, type RefOrigin, type Value } from "../core/shared.ts";
 import type { LiteralCore } from "./literals.ts";
 
 /** The outcome of checking an if branch. */

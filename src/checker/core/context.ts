@@ -1,7 +1,7 @@
-import { Err, type Result } from "../result.ts";
-import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
-import { createDepthBudget, MAX_CALL_CHAIN_DEPTH, type DepthBudget } from "../depth.ts";
-import type { FunctionDeclNode, IsTypeNode, StructDeclNode } from "../parser/ast.ts";
+import { Err, type Result } from "../../result.ts";
+import { diagnostic, type Diagnostic, type SourceSpan } from "../../diagnostic/diagnostic.ts";
+import { createDepthBudget, MAX_CALL_CHAIN_DEPTH, type DepthBudget } from "../../depth.ts";
+import type { FunctionDeclNode, IsTypeNode, StructDeclNode } from "../../parser/ast.ts";
 import type { FlowGraph, Instruction } from "./ir.ts";
 import type { RefOrigin } from "./shared.ts";
 import type { Type } from "./types.ts";

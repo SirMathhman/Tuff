@@ -1,6 +1,6 @@
 import { Err, Ok, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
-import type { FlowBlock, FlowGraph, Instruction, Place } from "./ir.ts";
+import type { FlowBlock, FlowGraph, Instruction, Place } from "./core/ir.ts";
 
 /** What each local holds at a program point. */
 interface State {

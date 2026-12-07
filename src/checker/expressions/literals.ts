@@ -1,9 +1,15 @@
-import { Ok, type Result } from "../result.ts";
-import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit } from "../depth.ts";
-import { INTEGER_RANGES, type IntegerTypeName } from "../type-names.ts";
-import type { AstNode, BinaryNode, LiteralNode, StatementNode, UnaryNode } from "../parser/ast.ts";
-import type { CheckContext, Scope } from "./context.ts";
+import { Ok, type Result } from "../../result.ts";
+import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
+import { depthEnter, depthExit } from "../../depth.ts";
+import { INTEGER_RANGES, type IntegerTypeName } from "../../type-names.ts";
+import type {
+  AstNode,
+  BinaryNode,
+  LiteralNode,
+  StatementNode,
+  UnaryNode,
+} from "../../parser/ast.ts";
+import type { CheckContext, Scope } from "../core/context.ts";
 import {
   hasInferred,
   INTEGER_TYPES,
@@ -12,8 +18,8 @@ import {
   sameType,
   typeName,
   type Type,
-} from "./types.ts";
-import { fail, failCoded, type Checked, type PlaceValue, type Value } from "./shared.ts";
+} from "../core/types.ts";
+import { fail, failCoded, type Checked, type PlaceValue, type Value } from "../core/shared.ts";
 
 /** The core checker callbacks the literal machinery needs, injected to keep imports acyclic. */
 export interface LiteralCore {

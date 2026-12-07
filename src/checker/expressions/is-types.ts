@@ -1,10 +1,10 @@
-import { Ok } from "../result.ts";
-import type { ArrayShape, AstNode, IsTypeNode, TypePointerLevel } from "../parser/ast.ts";
-import type { BaseTypeName } from "../type-names.ts";
-import { emit } from "./context.ts";
-import type { CheckContext } from "./context.ts";
-import type { Checked } from "./shared.ts";
-import { BOOL, scalarForName, type Type } from "./types.ts";
+import { Ok } from "../../result.ts";
+import type { ArrayShape, AstNode, IsTypeNode, TypePointerLevel } from "../../parser/ast.ts";
+import type { BaseTypeName } from "../../type-names.ts";
+import { emit } from "../core/context.ts";
+import type { CheckContext } from "../core/context.ts";
+import type { Checked } from "../core/shared.ts";
+import { BOOL, scalarForName, type Type } from "../core/types.ts";
 
 /**
  * Tests whether a static type matches an 'is' type name exactly: each pointer

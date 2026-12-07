@@ -1,10 +1,10 @@
-import { Ok, type Result } from "../result.ts";
-import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { createDepthBudget } from "../depth.ts";
-import { createContext, type FunctionSignature, type StructSignature } from "./context.ts";
+import { Ok, type Result } from "../../result.ts";
+import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
+import { createDepthBudget } from "../../depth.ts";
+import { createContext, type FunctionSignature, type StructSignature } from "../core/context.ts";
 import { lowerFunction } from "./functions.ts";
-import type { LiteralCore } from "./literals.ts";
-import { failCoded, isDeferring } from "./shared.ts";
+import type { LiteralCore } from "../expressions/literals.ts";
+import { failCoded, isDeferring } from "../core/shared.ts";
 
 /**
  * Discards the region one inference attempt lowered into a probe graph, so a

@@ -1,11 +1,11 @@
-import { Err, type Result } from "../result.ts";
+import { Err, type Result } from "../../result.ts";
 import {
   codedDiagnostic,
   diagnostic,
   type Diagnostic,
   type DiagnosticDetail,
   type SourceSpan,
-} from "../diagnostic/diagnostic.ts";
+} from "../../diagnostic/diagnostic.ts";
 import type { Place } from "./ir.ts";
 import type { Type } from "./types.ts";
 

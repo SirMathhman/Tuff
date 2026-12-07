@@ -1,5 +1,5 @@
-import { Ok, type Result } from "../result.ts";
-import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
+import { Ok, type Result } from "../../result.ts";
+import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
 import type {
   ArithmeticOperator,
   AstNode,
@@ -8,9 +8,9 @@ import type {
   ProgramNode,
   StructDeclNode,
   StructLiteralNode,
-} from "../parser/ast.ts";
-import { isBaseTypeName } from "../type-names.ts";
-import { emit, type CheckContext, type StructFieldInfo } from "./context.ts";
+} from "../../parser/ast.ts";
+import { isBaseTypeName } from "../../type-names.ts";
+import { emit, type CheckContext, type StructFieldInfo } from "../core/context.ts";
 import { walkDeclarations } from "./functions.ts";
 import {
   isNumeric,
@@ -20,9 +20,9 @@ import {
   UNIT,
   type StructType,
   type Type,
-} from "./types.ts";
-import { fail, type Checked, type PlaceValue } from "./shared.ts";
-import { checkAssigned, type LiteralCore } from "./literals.ts";
+} from "../core/types.ts";
+import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
+import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 
 /** A field access resolved to its struct's field and the place written through. */
 interface FieldTarget {

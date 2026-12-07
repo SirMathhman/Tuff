@@ -1,5 +1,5 @@
-import type { SourceSpan } from "../diagnostic/diagnostic.ts";
-import type { FunctionDeclNode, IsTypeNode } from "../parser/ast.ts";
+import type { SourceSpan } from "../../diagnostic/diagnostic.ts";
+import type { FunctionDeclNode, IsTypeNode } from "../../parser/ast.ts";
 
 /**
  * A storage location: a local (variable or temporary), dereferenced zero or more

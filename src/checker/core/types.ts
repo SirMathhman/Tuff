@@ -3,8 +3,8 @@ import {
   WIDTH_NAMES,
   type BaseTypeName,
   type IntegerTypeName,
-} from "../type-names.ts";
-import type { ArrayShape, TypePointerLevel } from "../parser/ast.ts";
+} from "../../type-names.ts";
+import type { ArrayShape, TypePointerLevel } from "../../parser/ast.ts";
 
 /** A narrow integer scalar kind, derived from the shared width names. */
 export type NarrowKind = Lowercase<IntegerTypeName>;
