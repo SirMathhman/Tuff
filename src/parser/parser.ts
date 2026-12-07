@@ -39,9 +39,9 @@ export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode,
     if (!stmt.ok) return stmt;
     body.push(stmt.value);
 
-    // Blocks and if statements are unique - they don't require a trailing semicolon
-    // After them, the next statement can follow immediately. An if-else expression used as a
-    // statement also needs no separator when it is the last statement of its context.
+    // Blocks and if statements are unique - they don't require a trailing semicolon.
+    // An if-else expression used as a statement also needs no separator: its branches are
+    // parsed greedily, so a following statement simply becomes the next iteration's input.
     const noSemicolonNeeded =
       stmt.value.kind === "block" ||
       stmt.value.kind === "ifStatement" ||
@@ -59,6 +59,25 @@ export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode,
   }
 
   return Ok({ kind: "program", body });
+}
+
+/**
+ * Parses the tail of an if construct: an optional 'else' branch.
+ * Returns undefined when there is no 'else' (making the construct an if statement).
+ * @param state - The parser state.
+ * @returns The parsed alternate branch, or undefined if no 'else' is present.
+ */
+function parseIfTail(state: ParserState): Result<StatementNode | undefined, Diagnostic> {
+  const elseToken = peek(state);
+  if (!elseToken || elseToken.kind !== "else") {
+    return Ok(undefined);
+  }
+  state.pos++;
+
+  // Parse alternate - can be any statement, expression, or block
+  const altResult = parseBranch(state);
+  if (!altResult.ok) return altResult;
+  return Ok(altResult.value);
 }
 
 /**
@@ -296,19 +315,12 @@ function parseIfElse(state: ParserState): Result<AstNode | IfStatementNode, Diag
   }
 
   // 'else' is optional: without it, this is an if statement (no value)
-  const elseToken = peek(state);
-  let alternate: StatementNode | undefined;
-  if (elseToken && elseToken.kind === "else") {
-    state.pos++;
-
-    // Parse alternate - can be any statement, expression, or block
-    const altResult = parseBranch(state);
-    if (!altResult.ok) {
-      depthExit(state.budget);
-      return altResult;
-    }
-    alternate = altResult.value;
+  const tail = parseIfTail(state);
+  if (!tail.ok) {
+    depthExit(state.budget);
+    return tail;
   }
+  const alternate = tail.value;
 
   depthExit(state.budget);
   if (alternate === undefined) {
