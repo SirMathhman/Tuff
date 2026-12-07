@@ -32,6 +32,13 @@ describe("tokenize", () => {
     expect(result.value.map((t) => t.kind)).toEqual(["case", "wildcard", "arrow", "number"]);
   });
 
+  test("keeps leading-underscore words as identifiers", () => {
+    const result = tokenize("_foo");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([{ kind: "identifier", name: "_foo", start: 0, end: 4 }]);
+  });
+
   test("recognizes boolean literals", () => {
     const result = tokenize("true false");
     expect(result.ok).toBe(true);

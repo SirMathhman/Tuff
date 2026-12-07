@@ -324,13 +324,14 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       continue;
     }
 
-    if (ch === "_") {
+    // '_' is the match wildcard unless it starts a longer identifier like '_foo'.
+    if (ch === "_" && !/[A-Za-z0-9_]/.test(source[i + 1] ?? "")) {
       tokens.push({ kind: "wildcard", start: i, end: i + 1 });
       i++;
       continue;
     }
 
-    if (/[A-Za-z]/.test(ch)) {
+    if (/[A-Za-z_]/.test(ch)) {
       const word = scanWord(source, i);
       tokens.push(wordToToken(word, i));
       i += word.length;

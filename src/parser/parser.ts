@@ -1,41 +1,26 @@
 import { Err, Ok, type Result } from "../result.ts";
-import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit, MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
-import type {
-  AstNode,
-  BlockNode,
-  IfNode,
-  MatchArmNode,
-  MatchNode,
-  PatternNode,
-  ProgramNode,
-  StatementNode,
-  WhileNode,
-} from "./ast.ts";
+import type { Diagnostic } from "../diagnostic/diagnostic.ts";
+import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
+import type { OperatorToken, Token } from "./lexer.ts";
+import type { AstNode, BlockNode, IfNode, ProgramNode, StatementNode, WhileNode } from "./ast.ts";
+import {
+  consumeOperator,
+  createParserState,
+  endOfInputError,
+  errorAtCurrent,
+  isOperator,
+  peek,
+  peekOperator,
+  spanFrom,
+  tooDeepError,
+  unexpectedTokenError,
+  type ParseDispatch,
+  type ParserState,
+} from "./state.ts";
+import { parseMatch } from "./match.ts";
 
 /** The comparison operators, which bind looser than arithmetic. */
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
-
-/** Internal parser state. */
-interface ParserState {
-  /** The current token position. */
-  pos: number;
-  /** The tokens to parse. */
-  tokens: Token[];
-  /** The depth budget for tracking recursion. */
-  budget: DepthBudget;
-}
-
-/**
- * Creates a new parser state.
- * @param tokens - The tokens to parse.
- * @param budget - Depth budget for tracking recursion.
- * @returns A fresh parser state.
- */
-function createParserState(tokens: Token[], budget: DepthBudget): ParserState {
-  return { pos: 0, tokens, budget };
-}
 
 /**
  * Parses a token stream into a program AST.
@@ -44,7 +29,8 @@ function createParserState(tokens: Token[], budget: DepthBudget): ParserState {
  * @returns The parsed program or a diagnostic error.
  */
 export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode, Diagnostic> {
-  const state = createParserState(tokens, budget);
+  const dispatch: ParseDispatch = { expression: parseExpression };
+  const state = createParserState(tokens, budget, dispatch);
   const sequence = parseSequence(state, false);
   if (!sequence.ok) return sequence;
   return Ok({ kind: "program", ...sequence.value, span: spanFrom(state, 0) });
@@ -202,17 +188,6 @@ function binaryNode(operator: OperatorToken, left: AstNode, right: AstNode): Ast
 }
 
 /**
- * Computes the span from a starting token to the last consumed token.
- * @param state - The parser state.
- * @param first - Index of the first token of the construct.
- * @returns The source span.
- */
-function spanFrom(state: ParserState, first: number): SourceSpan {
-  const start = state.tokens[first]?.start ?? 0;
-  return { start, end: state.tokens[state.pos - 1]?.end ?? start };
-}
-
-/**
  * Parses a unary expression: "-" unary | "&" primary | "*" unary | primary
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
@@ -277,7 +252,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 }
 
 /**
- * Parses a primary expression: number | boolean | identifier | if-else | "(" expression ")" | "{" block "}"
+ * Parses a primary expression: number | boolean | identifier | if-else | match | "(" expression ")" | "{" block "}"
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
@@ -331,189 +306,6 @@ function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   if (token.kind === "match") return parseMatch(state);
   if (token.kind === "leftBrace") return parseBlock(state);
   return Err(unexpectedTokenError(state));
-}
-
-/**
- * Parses a match pattern: a number or boolean literal, or the '_' wildcard.
- * @param state - The parser state.
- * @returns The parsed pattern or a diagnostic error.
- */
-function parsePattern(state: ParserState): Result<PatternNode, Diagnostic> {
-  const token = peek(state);
-  if (!token) return Err(endOfInputError(state));
-  if (token.kind === "number") {
-    state.pos++;
-    return Ok({ kind: "literalPattern", value: token.value });
-  }
-  if (token.kind === "boolean") {
-    state.pos++;
-    return Ok({ kind: "literalPattern", value: token.value });
-  }
-  if (token.kind === "wildcard") {
-    state.pos++;
-    return Ok({ kind: "wildcardPattern" });
-  }
-  return Err(
-    errorAtCurrent(
-      state,
-      "Invalid match pattern",
-      "patterns are number literals, boolean literals, or '_'",
-      "write a literal value or '_'",
-    ),
-  );
-}
-
-/**
- * Parses one match arm: 'case' pattern '=>' body ';'.
- * @param state - The parser state.
- * @returns The parsed arm or a diagnostic error.
- */
-function parseMatchArm(state: ParserState): Result<MatchArmNode, Diagnostic> {
-  const first = state.pos;
-  const caseToken = peek(state);
-  if (!caseToken || caseToken.kind !== "case") {
-    return Err(
-      errorAtCurrent(
-        state,
-        "Expected 'case' in match arm",
-        "each arm starts with 'case'",
-        "write 'case pattern => value;'",
-      ),
-    );
-  }
-  state.pos++;
-
-  const pattern = parsePattern(state);
-  if (!pattern.ok) return pattern;
-
-  const arrow = peek(state);
-  if (!arrow || arrow.kind !== "arrow") {
-    return Err(
-      errorAtCurrent(
-        state,
-        "Expected '=>' after match pattern",
-        "an arm's pattern is followed by its value",
-        "write '=> value'",
-      ),
-    );
-  }
-  state.pos++;
-
-  const body = parseExpression(state);
-  if (!body.ok) return body;
-
-  const separator = peek(state);
-  if (!separator || separator.kind !== "semicolon") {
-    return Err(
-      errorAtCurrent(
-        state,
-        "Expected ';' after match arm",
-        "every match arm ends with ';'",
-        "add ';' after the arm's value",
-      ),
-    );
-  }
-  state.pos++;
-
-  return Ok({
-    kind: "matchArm",
-    pattern: pattern.value,
-    body: body.value,
-    span: spanFrom(state, first),
-  });
-}
-
-/**
- * Parses a match expression: match (scrutinee) { arms }.
- * Each arm is 'case pattern => value;' and at least one arm is required.
- * @param state - The parser state.
- * @returns The parsed match node or a diagnostic error.
- */
-function parseMatch(state: ParserState): Result<MatchNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
-  const first = state.pos;
-  state.pos++; // consume 'match'
-
-  const openParen = peek(state);
-  if (!openParen || openParen.kind !== "leftParen") {
-    depthExit(state.budget);
-    return Err(
-      errorAtCurrent(
-        state,
-        "Expected '(' after 'match'",
-        "the scrutinee is parenthesized",
-        "write 'match (expression)'",
-      ),
-    );
-  }
-  state.pos++;
-
-  const scrutinee = parseExpression(state);
-  if (!scrutinee.ok) {
-    depthExit(state.budget);
-    return scrutinee;
-  }
-
-  const closeParen = peek(state);
-  if (!closeParen || closeParen.kind !== "rightParen") {
-    depthExit(state.budget);
-    return Err(
-      errorAtCurrent(
-        state,
-        "Expected ')' after match scrutinee",
-        "the scrutinee's '(' is still open",
-        "add ')'",
-      ),
-    );
-  }
-  state.pos++;
-
-  const openBrace = peek(state);
-  if (!openBrace || openBrace.kind !== "leftBrace") {
-    depthExit(state.budget);
-    return Err(
-      errorAtCurrent(
-        state,
-        "Expected '{' after match scrutinee",
-        "match arms are written in braces",
-        "write '{ case ... => ...; }'",
-      ),
-    );
-  }
-  state.pos++;
-
-  const arms: MatchArmNode[] = [];
-  while (peek(state)?.kind === "case") {
-    const arm = parseMatchArm(state);
-    if (!arm.ok) {
-      depthExit(state.budget);
-      return arm;
-    }
-    arms.push(arm.value);
-  }
-
-  const closeBrace = peek(state);
-  if (!closeBrace || closeBrace.kind !== "rightBrace") {
-    depthExit(state.budget);
-    return Err(
-      errorAtCurrent(state, "Expected '}' to close the match", "a '{' is still open", "add '}'"),
-    );
-  }
-  state.pos++;
-  depthExit(state.budget);
-
-  if (arms.length === 0) {
-    return Err(
-      errorAtCurrent(
-        state,
-        "Match has no arms",
-        "a match needs at least one 'case'",
-        "add a 'case' arm, often ending in '_ => ...'",
-      ),
-    );
-  }
-
-  return Ok({ kind: "match", scrutinee: scrutinee.value, arms, span: spanFrom(state, first) });
 }
 
 /**
@@ -817,113 +609,4 @@ function parseExpressionOrAssignment(state: ParserState): Result<StatementNode, 
       ? { kind: "derefAssign", target, ...fields }
       : { kind: "assign", name: target.name, ...fields },
   );
-}
-
-/**
- * Peeks at the current token without consuming it.
- * @param state - The parser state.
- * @returns The current token or undefined if at end.
- */
-function peek(state: ParserState): Token | undefined {
-  return state.tokens[state.pos];
-}
-
-/**
- * Peeks at the current operator token if present.
- * @param state - The parser state.
- * @returns The operator token or undefined.
- */
-function peekOperator(state: ParserState): OperatorToken | undefined {
-  const token = peek(state);
-  return token?.kind === "operator" ? token.operator : undefined;
-}
-
-/**
- * Checks if the current token is one of the specified operators.
- * @param state - The parser state.
- * @param operators - The operators to check for.
- * @returns True if the current token matches one of the operators.
- */
-function isOperator(state: ParserState, ...operators: OperatorToken[]): boolean {
-  const op = peekOperator(state);
-  return op !== undefined && operators.includes(op);
-}
-
-/**
- * Consumes the current operator token and advances the position.
- * Callers must ensure the current token is an operator before calling this function.
- * @param state - The parser state.
- * @returns The consumed operator.
- */
-function consumeOperator(state: ParserState): OperatorToken {
-  const token = state.tokens[state.pos++]!;
-  // This function is only called after isOperator() confirms the token is an operator.
-  // The type system guarantees token.kind === "operator" at this point.
-  return (token as OperatorTokenInterface).operator;
-}
-
-/**
- * Finds the source range of the current token, or the end of input.
- * @param state - The parser state.
- * @returns The span.
- */
-function currentSpan(state: ParserState): SourceSpan {
-  const token = peek(state);
-  if (token) return { start: token.start, end: token.end };
-  const end = state.tokens.at(-1)?.end ?? 0;
-  return { start: end, end };
-}
-
-/**
- * Creates a diagnostic error for an unexpected token.
- * @param state - The parser state.
- * @returns A diagnostic error.
- */
-function unexpectedTokenError(state: ParserState): Diagnostic {
-  return errorAtCurrent(
-    state,
-    "Unexpected token",
-    `a '${peek(state)?.kind ?? "end of input"}' token cannot appear here`,
-    "check for a missing ';' or operator before it",
-  );
-}
-
-/**
- * Creates a diagnostic error for source that stops mid-construct.
- * @param state - The parser state.
- * @returns A diagnostic error.
- */
-function endOfInputError(state: ParserState): Diagnostic {
-  return errorAtCurrent(
-    state,
-    "Unexpected end of input",
-    "the last construct is incomplete",
-    "finish the expression or statement",
-  );
-}
-
-/**
- * Creates a diagnostic error for exceeding the depth limit.
- * @param state - The parser state.
- * @returns A diagnostic error.
- */
-function tooDeepError(state: ParserState): Diagnostic {
-  return errorAtCurrent(
-    state,
-    `Expression nesting too deep (max ${MAX_DEPTH})`,
-    "deeper trees could overflow the interpreter's stack",
-    "split the expression using 'let' bindings",
-  );
-}
-
-/**
- * Creates a diagnostic error at the current position.
- * @param state - The parser state.
- * @param what - What is wrong.
- * @param why - Why it is an error.
- * @param fix - How to fix it.
- * @returns A diagnostic error.
- */
-function errorAtCurrent(state: ParserState, what: string, why: string, fix: string): Diagnostic {
-  return diagnostic(what, why, fix, currentSpan(state));
 }
