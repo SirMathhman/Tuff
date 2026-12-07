@@ -36,6 +36,7 @@ import {
 import { checkMatch } from "./match.ts";
 import { checkIf } from "./branches.ts";
 import { checkCall, collectFunctions, lowerFunction } from "./functions.ts";
+import { inferReturnTypes } from "./infer.ts";
 import { fail, failCoded, type Checked, type RefOrigin, type Value } from "./shared.ts";
 import {
   ARITHMETIC_OPERATORS,
@@ -631,6 +632,8 @@ export function typecheck(
   const context = createContext(budget);
   const collected = collectFunctions(context, program);
   if (!collected.ok) return collected;
+  const inferred = inferReturnTypes([...context.functions.values()], literalCore);
+  if (!inferred.ok) return inferred;
   for (const sig of context.functions.values()) {
     const lowered = lowerFunction(context, sig, literalCore);
     if (!lowered.ok) return lowered;

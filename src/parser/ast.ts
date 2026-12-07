@@ -231,8 +231,8 @@ export interface FunctionDeclNode extends NodeBase {
   name: string;
   /** The declared parameters, in order. */
   params: FunctionParameter[];
-  /** The declared return type written after ')'. */
-  ret: DeclarationAnnotation;
+  /** The declared return type written after ')', or undefined when omitted. */
+  ret: DeclarationAnnotation | undefined;
   /** The body expression after '=>'. */
   body: AstNode;
 }

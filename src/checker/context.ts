@@ -24,8 +24,8 @@ export interface FunctionSignature {
   node: FunctionDeclNode;
   /** The parameter types, in order. */
   paramTypes: Type[];
-  /** The declared return type. */
-  ret: Type;
+  /** The declared or inferred return type, undefined until inference resolves an omitted one. */
+  ret?: Type;
   /** The body-entry block, allocated when lowering begins. */
   entry?: number;
   /** The block control resumes in after a return. */

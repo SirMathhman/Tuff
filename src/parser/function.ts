@@ -1,6 +1,6 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import type { AstNode, FunctionDeclNode, FunctionParameter } from "./ast.ts";
+import type { AstNode, DeclarationAnnotation, FunctionDeclNode, FunctionParameter } from "./ast.ts";
 import { parseTypeName } from "./typename.ts";
 import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 
@@ -101,7 +101,8 @@ export function parseCallArguments(state: ParserState): Result<AstNode[], Diagno
 }
 
 /**
- * Parses a function declaration: fn name '(' params ')' ':' typeName '=>' expression
+ * Parses a function declaration: fn name '(' params ')' [':' typeName] '=>' expression.
+ * The return annotation is optional; omitting it infers the type from the body.
  * @param state - The parser state, positioned at 'fn'.
  * @returns The parsed declaration node or a diagnostic error.
  */
@@ -133,26 +134,20 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
   state.pos++;
   const params = parseParameters(state);
   if (!params.ok) return params;
-  if (peek(state)?.kind !== "colon") {
-    return Err(
-      errorAtCurrent(
-        state,
-        "Expected ':' before the return type",
-        "every function declares what it produces",
-        "add ': Type' after the parameter list",
-      ),
-    );
+  let ret: DeclarationAnnotation | undefined;
+  if (peek(state)?.kind === "colon") {
+    state.pos++;
+    const annotation = parseTypeName(state);
+    if (!annotation.ok) return annotation;
+    ret = annotation.value;
   }
-  state.pos++;
-  const ret = parseTypeName(state);
-  if (!ret.ok) return ret;
   if (peek(state)?.kind !== "arrow") {
     return Err(
       errorAtCurrent(
         state,
         "Expected '=>' before the function body",
-        "an expression-body function separates its return type from the body with '=>'",
-        "add '=>' after the return type",
+        "an expression-body function separates its signature from the body with '=>'",
+        "add '=>' after the parameter list or return type",
       ),
     );
   }
@@ -163,7 +158,7 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
     kind: "functionDecl",
     name: nameToken.name,
     params: params.value,
-    ret: ret.value,
+    ret,
     body: body.value,
     span: spanFrom(state, first),
   });

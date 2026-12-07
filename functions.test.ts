@@ -115,3 +115,29 @@ bump(&mut x)`;
     expect(executeTuff(source).ok).toBe(false);
   });
 });
+
+describe("inferred return types", () => {
+  test("infers the return type when the annotation is omitted", () => {
+    expect(executeTuff("fn add(first : I32, second : I32) => first + second; add(3, 4)")).toEqual({
+      ok: true,
+      value: 7,
+    });
+  });
+
+  test("infers through a chain of inferred functions", () => {
+    const source = "fn one(x : Int) => x; fn two(x : Int) => one(x); two(4)";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 4 });
+  });
+
+  test("infers a recursive function from its base case", () => {
+    const source = "fn fact(n : I32) => if (n <= 1) { 1I32 } else { n * fact(n - 1) }; fact(5)";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 120 });
+  });
+
+  test("requires an annotation when no path pins the return type", () => {
+    const source = "fn spin(x : Int) => spin(x); spin(1)";
+    const result = executeTuff(source);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.detail).toBe("type.returnTypeUnknown");
+  });
+});

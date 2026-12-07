@@ -10,7 +10,7 @@ import type { TypePointerLevel } from "../parser/ast.ts";
 export type NarrowKind = Lowercase<IntegerTypeName>;
 
 /** Every scalar kind tag the type system uses. */
-export type ScalarKind = "number" | "bool" | "unit" | NarrowKind;
+export type ScalarKind = "number" | "bool" | "unit" | "infer" | NarrowKind;
 
 /** A type with no reference component. */
 export interface ScalarType {
@@ -39,6 +39,25 @@ export const BOOL: ScalarType = { kind: "bool" };
 
 /** The type of constructs with no value. */
 export const UNIT: ScalarType = { kind: "unit" };
+
+/**
+ * The placeholder standing for a return type still being inferred. It exists
+ * only inside an inference pass and must never reach a checked program.
+ */
+export const INFERRED: ScalarType = { kind: "infer" };
+
+/** Whether return-type inference is currently running. */
+let inferring = false;
+
+/**
+ * Opens or closes the inference window. While open, the placeholder compares
+ * equal to every type so inference can proceed past unresolved calls; a real
+ * check runs only after every placeholder has been replaced or rejected.
+ * @param on - True to open the window, false to close it.
+ */
+export function setInferring(on: boolean): void {
+  inferring = on;
+}
 
 /** The scalar type of each suffixed integer width, derived from the shared table. */
 export const INTEGER_TYPES: Record<IntegerTypeName, ScalarType> = Object.fromEntries(
@@ -106,16 +125,29 @@ export function isNarrowInteger(type: Type): boolean {
 export function typeName(type: Type): string {
   if (type.kind === "ref") return `&${type.mutable ? "mut " : ""}${typeName(type.inner)}`;
   if (type.kind === "unit") return "no value";
+  if (type.kind === "infer") return "an inferred type";
   const narrow = NAME_FOR_KIND[type.kind as NarrowKind];
   return narrow ?? type.kind;
 }
 
 /**
- * Compares two types structurally.
+ * Tests whether a type is the inference placeholder, at any reference depth.
+ * @param type - The type to test.
+ * @returns True when the placeholder occurs anywhere inside it.
+ */
+export function hasInferred(type: Type): boolean {
+  return type.kind === "infer" || (type.kind === "ref" && hasInferred(type.inner));
+}
+
+/**
+ * Compares two types structurally. Inside an inference window the placeholder
+ * compares equal to everything so unresolved calls do not block inference;
+ * outside one it is never equal, since real checks must see concrete types.
  * @param a - The first type.
  * @param b - The second type.
  * @returns True if the types are identical.
  */
 export function sameType(a: Type, b: Type): boolean {
+  if (a.kind === "infer" || b.kind === "infer") return inferring;
   return typeName(a) === typeName(b);
 }

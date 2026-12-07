@@ -26,7 +26,7 @@ describe("parse functions", () => {
     expect(decl.name).toBe("add");
     expect(decl.params).toHaveLength(2);
     expect(decl.params[0]!.name).toBe("first");
-    expect(decl.ret.name).toBe("I32");
+    expect(decl.ret?.name).toBe("I32");
   });
 
   test("parses a braced block body", () => {
@@ -64,13 +64,20 @@ describe("parse functions", () => {
   });
 
   test("rejects missing parts of a declaration", () => {
-    // name, parameter list, parameter annotation, ':', return type, and '=>' each matter.
+    // name, parameter list, parameter annotation, and '=>' each matter.
     expect(parseSource("fn f : Int => 1").ok).toBe(false);
     expect(parseSource("fn f(x Int) : Int => x").ok).toBe(false);
     expect(parseSource("fn f(x) : Int => x").ok).toBe(false);
     expect(parseSource("fn f(x : Int) Int => x").ok).toBe(false);
-    expect(parseSource("fn f(x : Int) => x").ok).toBe(false);
     expect(parseSource("fn f(x : Int) : => x").ok).toBe(false);
+  });
+
+  test("accepts a declaration whose return type is omitted", () => {
+    const program = parseSource("fn id(x : Int) => x");
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    const decl = program.value.body[0];
+    expect(decl?.kind === "functionDecl" && decl.ret).toBeUndefined();
   });
 
   test("rejects malformed argument lists", () => {

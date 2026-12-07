@@ -23,7 +23,8 @@ export type DiagnosticDetail =
   | "type.widthConflict"
   | "type.undefinedFunction"
   | "type.arityMismatch"
-  | "type.referenceEscape";
+  | "type.referenceEscape"
+  | "type.returnTypeUnknown";
 
 /** A diagnostic message produced during parsing, checking, or evaluation. */
 export interface Diagnostic {

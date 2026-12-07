@@ -5,7 +5,7 @@ import { emit, link, newBlock, newLocal } from "./context.ts";
 import type { CheckContext, FunctionSignature } from "./context.ts";
 import { fail, failCoded, type Checked } from "./shared.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
-import { typeForAnnotation } from "./types.ts";
+import { hasInferred, INFERRED, typeForAnnotation } from "./types.ts";
 
 /**
  * Declares one function in the flat namespace, rejecting a duplicate name.
@@ -26,7 +26,7 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   context.functions.set(node.name, {
     node,
     paramTypes: node.params.map((p) => typeForAnnotation(p.annotation.pointers, p.annotation.name)),
-    ret: typeForAnnotation(node.ret.pointers, node.ret.name),
+    ret: node.ret === undefined ? undefined : typeForAnnotation(node.ret.pointers, node.ret.name),
   });
   return Ok(undefined);
 }
@@ -166,12 +166,18 @@ export function lowerFunction(
     });
   });
 
-  const body = checkAssigned(core, context, sig.node.body, sig.ret, `Body of '${sig.node.name}'`);
+  // An omitted return annotation defers the decision: the body runs against no
+  // demanded type, and a concrete result becomes the function's return type.
+  const body =
+    sig.ret === undefined
+      ? core.checkNode(context, sig.node.body)
+      : checkAssigned(core, context, sig.node.body, sig.ret, `Body of '${sig.node.name}'`);
   if (!body.ok) {
     restore();
     return body;
   }
   const { type, temp, origin } = body.value;
+  if (sig.ret === undefined && !hasInferred(type)) sig.ret = type;
   if (type.kind === "ref" && origin !== "caller") {
     restore();
     return failCoded(
@@ -254,6 +260,8 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
   context.current = newBlock(context);
   link(context, sig.exit!, context.current);
   const ret = sig.ret;
+  // Only reachable inside an inference pass: the callee's own type is not pinned.
+  if (ret === undefined) return Ok({ type: INFERRED });
   return ret.kind === "ref"
     ? Ok({ type: ret, temp: sig.resultLocal!, origin: "caller" })
     : Ok({ type: ret });
