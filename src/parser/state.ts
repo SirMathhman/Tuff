@@ -1,7 +1,7 @@
 import type { Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import { MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import type { OperatorToken, OperatorTokenInterface, Token } from "./lexer.ts";
+import type { OperatorToken, OperatorTokenInterface, Token } from "./tokens.ts";
 import type { AstNode } from "./ast.ts";
 
 /** The recursive parse entry points owned by the core parser. */

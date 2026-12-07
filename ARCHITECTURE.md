@@ -6,8 +6,9 @@ This document describes the architecture Tuff, a statically checked language int
 
 - **Source**: Tuff text, plus a name used to report locations.
 - **AST**: Plain syntax data. Every node carries a source span. The AST is immutable after parsing; every fact a later stage decides belongs to that stage's output, never written back onto a node.
+- **Member read**: `base.name` selects a struct field or a string's length. It yields a value; the read expression is not itself a place.
 - **Symbol**: The identity of one declaration. Shadowing makes a new symbol.
-- **Place**: A storage location: a symbol, dereferenced or indexed zero or more times.
+- **Place**: A storage location: a symbol, dereferenced zero or more times, or indexed once. Writes only through `=` reach a place.
 - **Flow graph**: Basic blocks of instructions over places, with explicit borrows, moves, writes and drops.
 - **Diagnostic**: A structured error with a code, what happened, context (source name and span), why, and how to fix it.
 - **Host**: The program embedding Tuff. It owns resource limits.
@@ -18,7 +19,7 @@ This document describes the architecture Tuff, a statically checked language int
 - Eight integer widths (`I8`–`U64`) are first-class scalars: a suffixed literal declares its width; an unsuffixed one adopts its operation's demand. Mixing widths and out-of-range values are static errors.
 - Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero exists.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
-- A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; explicit conflicting widths are static errors.
+- A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are static errors.
 - **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies, never aliasing. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically; a mismatch is false. Annotations share this grammar.
 - Type names come from one shared table every stage consumes: the grammar accepts exactly the names the table defines, plus declared struct names. A name known to one stage but not another is a soundness hole.
@@ -30,6 +31,15 @@ This document describes the architecture Tuff, a statically checked language int
 - `Char` is a standalone scalar: two chars compare with equality and the ordering operators, while arithmetic on them and mixing them with integer widths are static errors.
 - The runtime stores a char as its code point, which fits the U32 range; that representation is an implementation detail, never an interop path with `U32`.
 - Chars cross composite boundaries like other scalars: annotations, array elements, tuple elements, struct fields, and `is Char` tests all accept them.
+
+### Strings
+
+- A double-quoted literal decodes at lex time (the character escapes plus `\"`; the empty string is legal) and holds a sequence of Unicode code points.
+- `Str` is a pointee, not a writable scalar: no value ever has type `Str`, so a bare `Str` annotation is a static error and no value of it can fill an array element, tuple element, or struct field.
+- A string literal denotes an immutable string handle, statically `&Str`, obtained without writing `&`. This deliberately bends the reference model: a handle's storage is the literal's own, and `&s` on a handle refers to the handle, not to the string.
+- `.length` is the only member: it yields the code-point count as `Int`, computed in `number` width. Any other member is a static error; indexing and ordering stay errors; `==` and `!=` compare content.
+- Handles cross the call boundary like references: parameters and caller-derived returns work, and a literal returned from a function is a value, not an escaping reference, since a handle carries no storage that could dangle.
+- Surfaces a handle cannot cross yet — tuple elements, annotations, array elements, struct fields, and program results — report ordinary rejections. Indexing and slicing wait on member reads becoming typed places.
 
 ### Structs
 
@@ -98,16 +108,20 @@ Source passes through one-way stages. Each consumes only the previous stage's ou
 | Borrow  | `borrow/`  | Acceptance or a diagnostic        |
 | Execute | `runtime/` | Exit code or a runtime diagnostic |
 
+Lexing precedes parsing and splits into separate files: one turns characters into tokens with spans, and one turns tokens into the AST. No file holds every token kind or every expression form, so the token set and the grammar can each grow without a file outgrowing the size limits.
+
 Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one, and until a real compiler exists the compiled path runs only interpreter-derived values under a boundary catch.
 
 ### Module responsibilities
 
-- **Syntax** decides grammar only. It does not judge whether a branch has a value; that is a type question. It may reject words that cannot begin a construct (an unknown type name after `is`), but it must not encode type knowledge: the set of legal type names comes from the shared type-name table, not from a list written into the grammar.
+- **Syntax** decides grammar only, never whether a branch has a value (a type question). It may reject words that cannot begin a construct (an unknown type name after `is`), but the legal type names come from the shared type-name table, not a list written into the grammar. The lexer scans and decodes a literal's text and records its span; only the checker decides what type a literal denotes.
 - **Resolve** owns scoping and shadowing, so no later stage looks up a name by string.
 - **Types** owns type rules and mutability, and resolves omitted return annotations before any lowering begins. Types are interned, so equality is constant time.
-- **Lowering** owns evaluation order and the meaning of places. It is the single definition shared by borrow checking and execution. Each function body lowers once into its own entry/exit region that call sites stitch into the same graph, so borrow rules apply across calls without a second analysis.
+- **Lowering** owns evaluation order and the meaning of places, the single definition shared by borrow checking and execution. Each function body lowers once into its own entry/exit region that call sites stitch into the same graph, so borrow rules apply across calls without a second analysis.
 - **Borrow** works only on the flow graph: liveness, then loan and move dataflow. It knows no syntax.
 - **Runtime** executes the flow graph with indexed local slots. It trusts the checker and contains no type casts that the IR could express.
+
+A member read is checked from the base's static type through one place resolver, never by guessing from the base's syntax. Every stage that dispatches on a read — checker, lowering, execution — consults that resolver, so a base shape (a handle, a deref, a call result) can never split them.
 
 ### Dependency direction
 
@@ -124,11 +138,11 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 ## Potential Problems
 
 - **Superlinear checking**: Live `&mut` borrows or references spanning many blocks cost quadratic time or memory even with capped nesting; bit sets would reduce this.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; pattern typing lives in the checker, matching in the runtime. Each duplicated definition is a soundness hole: define each fact once, consumed by both.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; pattern typing lives in the checker, matching in the runtime. Each duplicated definition is a soundness hole: define each fact once, consumed by both. String equality is the newest: `==` on handles compares contents, not addresses.
 - **Stack depth**: Recursive walks need bounded budgets. Expression nesting and function lowering have separate limits; each future recursive pass must pick one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught later by borrow dataflow. Merge per-call-site origins.
-- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected; each needs a borrow test mirroring `if`. Unwinding transfers (`break`, `continue`) must reach every value construct the same way: one unwinding path per construct, consumed wherever it is built, so a signal leaking into a result becomes a fault, not data.
+- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected; each needs a borrow test mirroring `if`. Unwinding transfers (`break`, `continue`) must reach every value construct the same way, so a leaked signal becomes a fault.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; yet a placeholder adopting a demanded shape can mismatch far from the declaration at final lowering. Report conflicts at their source.
 - **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255; carry widths into the flow graph and range-check.
 
@@ -158,16 +172,17 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 - Name lookup through scope chains disappears once symbols map to slots.
 - Dispatch over the flow graph is enough until profiling shows otherwise.
 - Reading an array, struct, or tuple copies its storage — tuples copy recursively at every nesting depth: loops should index elements, which touch storage, while whole-record assignment copies all of it.
+- `.length` walks the string's code points on every read: hoist it out of loop conditions.
 
 ## Future Work
 
 1. Separate name resolution, typing and lowering.
-2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution.
+2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution, with a pooled string table giving handles real storage.
 3. A formatter rendering spans into line and column with a source excerpt.
 4. Host fuel and size budgets.
 5. A command-line runner for files and standard input.
 6. First-class function values, if wanted: one signature table shared by every stage that mentions functions.
 7. `for`, expressed as flow-graph edges.
-8. Composites crossing boundaries — arrays, structs, and tuples: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph.
+8. Composites crossing boundaries — arrays, structs, and tuples: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
 9. A language reference stating the rules under Definitions with examples.
 10. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.

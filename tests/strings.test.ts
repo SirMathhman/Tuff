@@ -43,6 +43,32 @@ describe("string literals end to end", () => {
     if (!numeric.ok) expect(numeric.error.message).toContain("Only structs have fields");
   });
 
+  test("rejects dereferencing a string handle", () => {
+    const direct = executeTuff('let s = "hi"; *s');
+    expect(direct.ok).toBe(false);
+    if (!direct.ok) expect(direct.error.message).toContain("Cannot dereference a string handle");
+    const intoStr = executeTuff('let s = "hi"; let t : Str = *s; t');
+    expect(intoStr.ok).toBe(false);
+    if (!intoStr.ok) expect(intoStr.error.message).toContain("Cannot dereference a string handle");
+  });
+
+  test("reads '.length' through a reference, a call, and a parenthesized literal", () => {
+    expect(executeTuff('let s = "hi"; let p = &s; (*p).length')).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(executeTuff('fn hi() : *Str => "hi"; hi().length')).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(executeTuff('("hi").length')).toEqual({ ok: true, value: 2 });
+  });
+
+  test("compares strings by content", () => {
+    expect(executeTuff('let a = "hi"; let b = "hi"; a == b')).toEqual({ ok: true, value: 1 });
+    expect(executeTuff('let a = "hi"; a != "yo"')).toEqual({ ok: true, value: 1 });
+  });
+
   test("keeps strings out of ordering, results, and tuple elements", () => {
     const ordering = executeTuff('let s = "hi"; s < "yo"');
     expect(ordering.ok).toBe(false);

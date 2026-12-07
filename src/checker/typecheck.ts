@@ -38,6 +38,7 @@ import {
   STRING_HANDLE,
   hasInferred,
   isComparablePair,
+  isStringHandle,
   NUMBER,
   sameType,
   typeName,
@@ -162,6 +163,14 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
       "Cannot dereference a non-reference value",
       `the operand of '*' has type ${typeName(type)}`,
       "remove the '*' or take a reference with '&' first",
+      node.span,
+    );
+  }
+  if (isStringHandle(type)) {
+    return fail(
+      "Cannot dereference a string handle",
+      "a string value has no storage of its own, so '*' would have nothing to read through",
+      "use the handle directly, or read '.length' from it",
       node.span,
     );
   }

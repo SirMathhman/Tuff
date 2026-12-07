@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
-import type { Token } from "./lexer.ts";
+import type { Token } from "./tokens.ts";
 import type {
   AstNode,
   BlockNode,

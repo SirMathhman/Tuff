@@ -3,7 +3,7 @@ import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit } from "../depth.ts";
 import type { AstNode } from "./ast.ts";
 import { isBaseTypeName } from "../type-names.ts";
-import type { OperatorToken } from "./lexer.ts";
+import type { OperatorToken } from "./tokens.ts";
 import {
   consumeOperator,
   errorAtCurrent,

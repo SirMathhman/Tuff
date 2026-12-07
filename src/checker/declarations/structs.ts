@@ -10,7 +10,7 @@ import type {
   StructLiteralNode,
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
-import { emit, lookup, type CheckContext, type StructFieldInfo } from "../core/context.ts";
+import { emit, type CheckContext, type StructFieldInfo } from "../core/context.ts";
 import { walkDeclarations } from "./functions.ts";
 import {
   isNumeric,
@@ -283,32 +283,31 @@ export function checkStructLiteral(
 }
 
 /**
- * Resolves the struct a field access reads through, then its named field.
- * @param core - The core checker callbacks.
+ * Resolves the struct a field access reads through, then its named field,
+ * from a base place the caller already resolved through the shared place path.
+ * @param base - The resolved base place.
  * @param context - The checking context holding the struct registry.
  * @param node - The field access expression.
  * @returns The base place, struct type, and field info, or a diagnostic.
  */
 function resolveField(
-  core: LiteralCore,
+  base: PlaceValue,
   context: CheckContext,
   node: FieldAccessNode,
 ): Result<FieldTarget, Diagnostic> {
-  const base = core.checkPlace(context, node.target);
-  if (!base.ok) return base;
-  if (base.value.type.kind !== "struct") {
+  if (base.type.kind !== "struct") {
     const described =
       node.target.kind === "variableRef"
         ? `variable '${node.target.name}'`
         : "the field-accessed expression";
     return fail(
       "Only structs have fields",
-      `${described} has type ${typeName(base.value.type)}, not a struct`,
+      `${described} has type ${typeName(base.type)}, not a struct`,
       "read a field from a struct value, e.g. 'pt.x' where 'let pt = Point { x: 1, y: 2 }'",
       node.span,
     );
   }
-  const sig = context.structs.get(base.value.type.name)!;
+  const sig = context.structs.get(base.type.name)!;
   const field = sig.fields.get(node.field);
   if (field === undefined) {
     return fail(
@@ -318,28 +317,15 @@ function resolveField(
       node.span,
     );
   }
-  return Ok({ place: base.value, struct: base.value.type, field });
+  return Ok({ place: base, struct: base.type, field });
 }
 
 /**
- * Tests whether a field-access target holds a string value: a string literal
- * or a variable declared as a string handle. An unknown name is not a string;
- * the struct path reports it.
- * @param context - The checking context holding the declared variables.
- * @param target - The expression before the dot.
- * @returns True when the target's static type is a string handle.
- */
-function isStringTarget(context: CheckContext, target: AstNode): boolean {
-  if (target.kind === "stringLiteral") return true;
-  if (target.kind !== "variableRef") return false;
-  const found = lookup(context, target.name, target.span);
-  return found.ok && isStringHandle(found.value.type);
-}
-
-/**
- * Checks a field read 'pt.x': a string handle supports only '.length', the
- * count of its Unicode code points; otherwise the base must hold a struct
- * value with the named field, and reading copies nothing beyond the scalar.
+ * Checks a field read 'pt.x': the base resolves through the shared place path,
+ * so every base shape decides its meaning once. A string handle supports only
+ * '.length', the count of its Unicode code points; otherwise the base must
+ * hold a struct value with the named field, and reading copies nothing beyond
+ * the scalar itself.
  * @param core - The core checker callbacks.
  * @param context - The checking context holding the struct registry.
  * @param node - The field access expression.
@@ -350,7 +336,9 @@ export function checkFieldRead(
   context: CheckContext,
   node: FieldAccessNode,
 ): Checked {
-  if (isStringTarget(context, node.target)) {
+  const base = core.checkPlace(context, node.target);
+  if (!base.ok) return base;
+  if (isStringHandle(base.value.type)) {
     if (node.field === "length") return Ok({ type: NUMBER });
     return fail(
       `String has no member '${node.field}'`,
@@ -359,7 +347,7 @@ export function checkFieldRead(
       node.span,
     );
   }
-  const resolved = resolveField(core, context, node);
+  const resolved = resolveField(base.value, context, node);
   if (!resolved.ok) return resolved;
   emit(context, {
     kind: "access",
@@ -371,8 +359,8 @@ export function checkFieldRead(
 }
 
 /**
- * Prepares a field write: the base must be a struct in writable storage whose
- * named field is declared 'mut'.
+ * Prepares a field write: the base resolves through the shared place path and
+ * must be a struct in writable storage whose named field is declared 'mut'.
  * @param core - The core checker callbacks.
  * @param context - The checking context holding the struct registry.
  * @param target - The field place being written.
@@ -383,7 +371,17 @@ function prepareWrite(
   context: CheckContext,
   target: FieldAccessNode,
 ): Result<FieldTarget, Diagnostic> {
-  const resolved = resolveField(core, context, target);
+  const base = core.checkPlace(context, target.target);
+  if (!base.ok) return base;
+  if (isStringHandle(base.value.type)) {
+    return fail(
+      "Cannot write through a string handle",
+      "a string value has no writable members; only '.length' can be read from one",
+      "assign a new string to the variable instead, e.g. 's = \"hi\"'",
+      target.span,
+    );
+  }
+  const resolved = resolveField(base.value, context, target);
   if (!resolved.ok) return resolved;
   if (!resolved.value.place.writable) {
     const named = target.target.kind === "variableRef" ? target.target.name : undefined;

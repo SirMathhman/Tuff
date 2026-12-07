@@ -13,7 +13,7 @@ import { emit, link, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext, FunctionSignature } from "../core/context.ts";
 import { fail, failCoded, type Checked } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
-import { hasInferred, INFERRED, typeForAnnotation } from "../core/types.ts";
+import { hasInferred, INFERRED, isStringHandle, typeForAnnotation } from "../core/types.ts";
 
 /** A collected declaration node: a function or a struct. */
 export type CollectedDecl = FunctionDeclNode | StructDeclNode;
@@ -320,7 +320,9 @@ export function lowerFunction(
     );
   }
   if (sig.ret === undefined && !hasInferred(type)) sig.ret = type;
-  if (type.kind === "ref" && origin !== "caller") {
+  // A string handle points at no storage, so it cannot dangle; only true
+  // references into the call's own scope are escapes.
+  if (type.kind === "ref" && origin !== "caller" && !isStringHandle(type)) {
     restore();
     return failCoded(
       "type.referenceEscape",
