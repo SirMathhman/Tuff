@@ -108,3 +108,40 @@ describe("type aliases", () => {
     expect(unsound.error.message).toContain("only integer widths can be compared with a constant");
   });
 });
+
+describe("alias conditions", () => {
+  test("a condition written at a binding through an alias holds", () => {
+    const rejected = executeTuff("type D = I32; let mut x : D > 0 = 5; let y : I32 = 0; x = y");
+    expect(rejected.ok).toBe(false);
+    if (rejected.ok) return;
+    expect(rejected.error.message).toContain("not proven");
+    expect(executeTuff("type D = I32; let mut x : D > 0 = 5; x")).toEqual({ ok: true, value: 5 });
+  });
+
+  test("a condition at an alias definition hop holds", () => {
+    const rejected = executeTuff(
+      "type E = I32; type D = E > 0; let mut x : D = 5; let y : I32 = 0; x = y",
+    );
+    expect(rejected.ok).toBe(false);
+    if (rejected.ok) return;
+    expect(rejected.error.message).toContain("not proven");
+    expect(executeTuff("type E = I32; type D = E > 0; let x : D = 5; x")).toEqual({
+      ok: true,
+      value: 5,
+    });
+  });
+
+  test("a condition on a nested alias element holds", () => {
+    expect(executeTuff("type D = I32; let t : (D > 0, I32) = (5, 1); t.0")).toEqual({
+      ok: true,
+      value: 5,
+    });
+  });
+
+  test("conditions on alias names hold at every annotation position", () => {
+    expect(executeTuff("type D = I32; fn f(x : D > 0) => x; f(5)")).toEqual({ ok: true, value: 5 });
+    expect(
+      executeTuff("type D = I32; struct P { mut x : D > 0 } let mut p = P { x : 5 }; p.x"),
+    ).toEqual({ ok: true, value: 5 });
+  });
+});

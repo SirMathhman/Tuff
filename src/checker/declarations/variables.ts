@@ -3,7 +3,7 @@ import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type { VariableDeclNode } from "../../parser/ast.ts";
 import { emit, newLocal, type CheckContext } from "../core/context.ts";
 import { fail, type Checked } from "../core/shared.ts";
-import { UNIT, conditionsOf, type Type } from "../core/types.ts";
+import { UNIT, conditionsOf, expandAliasAnnotation, type Type } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import { constantValue } from "../proofs/constants.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
@@ -11,7 +11,9 @@ import { resolveAnnotationType } from "./structs.ts";
 import type { RefOrigin } from "../core/ir.ts";
 
 /**
- * Resolves the type a declaration demands of its initializer, if any.
+ * Resolves the type a declaration demands of its initializer, if any. The
+ * written annotation is expanded through the alias registry first, so a
+ * condition at any hop holds on the demanded type.
  * @param context - The checking context.
  * @param node - The declaration node.
  * @returns The demanded type, carrying any written condition, or a diagnostic.
@@ -21,9 +23,13 @@ function demandedType(
   node: VariableDeclNode,
 ): Result<Type | undefined, Diagnostic> {
   if (node.annotation !== undefined) {
-    const resolved = resolveAnnotationType(context, node.annotation, node.span);
+    // Expanding first keeps the condition checks and the resolution reading
+    // the same annotation: one that names an alias lands on its target with
+    // every hop's conditions merged, never on the alias name itself.
+    const expanded = expandAliasAnnotation(context.declarations.aliases, node.annotation);
+    const resolved = resolveAnnotationType(context, expanded, node.span);
     if (!resolved.ok) return resolved;
-    return rejectAnnotationConditions(node.annotation) ?? resolved;
+    return rejectAnnotationConditions(expanded) ?? resolved;
   }
   if (node.init.kind !== "arrayLiteral") return Ok(undefined);
   // The pre-pass recorded a later annotated declaration reading through this

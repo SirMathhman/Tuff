@@ -4,6 +4,7 @@ import type { DeclarationAnnotation, ProgramNode, TypeAliasDeclNode } from "../.
 import { isBaseTypeName } from "../../type-names.ts";
 import type { CheckContext } from "../core/context.ts";
 import { fail } from "../core/shared.ts";
+import { expandAliasAnnotation } from "../core/types.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { walkDeclarations } from "./functions.ts";
 import { resolveAnnotationType } from "./structs.ts";
@@ -125,15 +126,18 @@ export function collectTypeAliases(
  * Validates every alias definition against the complete registries: its
  * conditions must be sound, and its annotation must resolve — a struct-name
  * target resolves because structs are collected first. An unsound condition
- * or an unknown name is reported at the alias, not at each later use.
+ * or an unknown name is reported at the alias, not at each later use. The
+ * written annotation is expanded first, so a condition at any hop is judged
+ * on the type the alias actually names.
  * @param context - The checking context holding the alias registry.
  * @returns Success or the first diagnostic.
  */
 export function validateTypeAliases(context: CheckContext): Result<void, Diagnostic> {
   for (const decl of context.declarations.aliases.values()) {
-    const unsound = rejectAnnotationConditions(decl.annotation);
+    const expanded = expandAliasAnnotation(context.declarations.aliases, decl.annotation);
+    const unsound = rejectAnnotationConditions(expanded);
     if (unsound) return unsound;
-    const resolved = resolveAnnotationType(context, decl.annotation, decl.span);
+    const resolved = resolveAnnotationType(context, expanded, decl.span);
     if (!resolved.ok) return resolved;
   }
   return Ok(undefined);

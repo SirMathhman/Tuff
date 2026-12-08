@@ -20,7 +20,7 @@ This document describes the architecture Tuff, a statically checked language int
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
-- Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus struct names. A name known to one stage but not another is a soundness hole.
+- Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus struct and type-alias names declared in the program. A name known to one stage but not another is a soundness hole.
 - A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, slices, structs, tuples, and functions cannot be results.
 
 ### Integers
@@ -96,6 +96,14 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - Structs have value semantics like arrays: reading copies the record, never aliasing. Writing a field requires `mut` on both the variable (`let mut`) and the field definition.
 - A struct name is disjoint from the base type names: declaring a struct named `Char`, `Int`, or any width is a static error, because a base name never resolves against the struct registry.
 - Surfaces a struct cannot cross yet — references, function signatures, nesting, whole-record comparison, and program results — get ordinary diagnostics; whole-record comparison reports `type.structUnsupported`.
+
+### Type aliases
+
+- `type Name = Annotation;` declares a pure alias: the name is the annotation it names. It carries no run-time shape and has no value as a statement. Aliases collect before anything reads an annotation, so order never matters, and the registry must be acyclic — a recursive alias is a static error.
+- One expansion decision serves every reader: signatures and struct fields expand aliases before their boundary rules run, so a signature sees the type each name names, and an alias naming a struct or array is rejected by the existing rules under its expanded name. A resolved alias is its target: adoption, comparisons, and diagnostics see through it.
+- A condition written at any hop of a chain, or at the use site, holds on the expanded type.
+- An alias name rides the struct-name gates: it is usable wherever a struct name parses, and is rejected in `is` tests, array-element positions, and width limits.
+- Collisions are errors in both directions: an alias against a base name, another alias, or a struct. Alias names and function names coexist, one namespace each.
 
 ### Tuples
 
