@@ -6,6 +6,8 @@ import type {
   AstNode,
   BinaryNode,
   CallNode,
+  FieldAccessNode,
+  IndexNode,
   LiteralNode,
   StatementNode,
   TupleAccessNode,
@@ -126,6 +128,45 @@ function callDemand(context: CheckContext, node: CallNode): Type | undefined {
 }
 
 /**
+ * Finds the narrow integer type an index read demands: the element type of
+ * the array or slice being indexed, when it is narrow.
+ * @param context - The checking context.
+ * @param node - The index expression.
+ * @returns The demanded narrow integer type, or undefined.
+ */
+function indexDemand(context: CheckContext, node: IndexNode): Type | undefined {
+  const found = peekPlaceType(context, node.target);
+  const element = found?.kind === "array" || found?.kind === "slice" ? found.element : undefined;
+  return element !== undefined && isNarrowInteger(element) ? element : undefined;
+}
+
+/**
+ * Finds the narrow integer type a tuple element read demands: the element's
+ * own type through the whole access chain, when it is narrow.
+ * @param context - The checking context.
+ * @param node - The tuple access expression.
+ * @returns The demanded narrow integer type, or undefined.
+ */
+function tupleDemand(context: CheckContext, node: TupleAccessNode): Type | undefined {
+  const element = tupleElementType(context, node);
+  return element !== undefined && isNarrowInteger(element) ? element : undefined;
+}
+
+/**
+ * Finds the narrow integer type a struct field read demands: the field's
+ * declared type, when it is narrow.
+ * @param context - The checking context.
+ * @param node - The field access expression.
+ * @returns The demanded narrow integer type, or undefined.
+ */
+function fieldDemand(context: CheckContext, node: FieldAccessNode): Type | undefined {
+  const found = peekPlaceType(context, node.target);
+  if (found?.kind !== "struct") return undefined;
+  const field = context.structs.get(found.name)?.fields.get(node.field);
+  return field !== undefined && isNarrowInteger(field.type) ? field.type : undefined;
+}
+
+/**
  * Finds the narrow integer type a read of storage demands: the place's own
  * type when it is narrow, the element or field type when it is a read through
  * an array, slice, tuple, or struct, and nothing otherwise.
@@ -140,22 +181,12 @@ function placeDemand(context: CheckContext, node: AstNode): Type | undefined {
       const found = peekPlaceType(context, node);
       return found !== undefined && isNarrowInteger(found) ? found : undefined;
     }
-    case "index": {
-      const found = peekPlaceType(context, node.target);
-      const element =
-        found?.kind === "array" || found?.kind === "slice" ? found.element : undefined;
-      return element !== undefined && isNarrowInteger(element) ? element : undefined;
-    }
-    case "tupleAccess": {
-      const element = tupleElementType(context, node);
-      return element !== undefined && isNarrowInteger(element) ? element : undefined;
-    }
-    case "fieldAccess": {
-      const found = peekPlaceType(context, node.target);
-      if (found?.kind !== "struct") return undefined;
-      const field = context.structs.get(found.name)?.fields.get(node.field);
-      return field !== undefined && isNarrowInteger(field.type) ? field.type : undefined;
-    }
+    case "index":
+      return indexDemand(context, node);
+    case "tupleAccess":
+      return tupleDemand(context, node);
+    case "fieldAccess":
+      return fieldDemand(context, node);
     default:
       return undefined;
   }

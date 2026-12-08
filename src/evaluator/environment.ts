@@ -2,8 +2,13 @@ import type { FunctionDeclNode } from "../parser/ast.ts";
 import { Err, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 
+/** The marker distinguishing a storage cell from every other object value. */
+const cellTag: unique symbol = Symbol("tuff.cell");
+
 /** A variable's storage. A reference value is the cell it points to. */
 export interface Cell {
+  /** The marker distinguishing a storage cell from every other object value. */
+  [cellTag]: true;
   /** The value currently stored. */
   value: Value;
 }
@@ -107,20 +112,26 @@ export function isStructValue(value: Value): value is StructValue {
 }
 
 /**
+ * Creates a fresh storage cell holding one value. Every cell in a running
+ * program is created here, so the brand is the single definition of what a
+ * cell is and no other object shape passes for one.
+ * @param value - The value the cell starts out holding.
+ * @returns The new cell.
+ */
+export function makeCell(value: Value): Cell {
+  return { [cellTag]: true, value };
+}
+
+/**
  * Tests whether a runtime value is a storage cell. Reference and slice values
  * are the cells they point to, so a cell nested inside stored values marks a
- * view into another variable's storage rather than a value of its own.
+ * view into another variable's storage rather than a value of its own. Only
+ * the brand every cell is created with marks it, never the object's shape.
  * @param value - The runtime value.
  * @returns True when the value is a storage cell.
  */
 export function isCell(value: Value): value is Cell {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    !isStructValue(value) &&
-    "value" in value
-  );
+  return typeof value === "object" && value !== null && cellTag in value;
 }
 
 /**

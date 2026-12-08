@@ -12,7 +12,7 @@ import { isBaseTypeName } from "../../type-names.ts";
 import type { BaseTypeName } from "../../type-names.ts";
 import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext, FunctionSignature } from "../core/context.ts";
-import { fail, failCoded, type Checked } from "../core/shared.ts";
+import { fail, failCoded, type Checked, type RefOrigin } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import {
   fnType,
@@ -302,6 +302,59 @@ export function walkDeclarations(
 }
 
 /**
+ * Rejects a body result that cannot cross the call boundary: arrays and tuples
+ * are not yet, and a reference or slice whose storage lives in the call's own
+ * scope would dangle after the return. A string handle is exempt, since a
+ * handle points at no storage and cannot dangle.
+ * @param sig - The signature whose body produced the result.
+ * @param type - The body's result type.
+ * @param origin - Which frame the result's storage came from, when it has one.
+ * @returns Success when the result may cross, or the rejection diagnostic.
+ */
+function rejectBoundaryResult(
+  sig: FunctionSignature,
+  type: Type,
+  origin: RefOrigin | undefined,
+): Result<void, Diagnostic> {
+  if (type.kind === "array") {
+    return failCoded(
+      "type.arrayUnsupported",
+      `Function '${sig.node.name}' cannot return an array`,
+      "a function's result crosses the call boundary as a scalar or reference, which arrays are not yet",
+      "return one element of the array instead, like 'xs[0]'",
+      sig.node.body.span,
+    );
+  }
+  if (type.kind === "tuple") {
+    return fail(
+      `Function '${sig.node.name}' cannot return a tuple`,
+      "a function's result crosses the call boundary as a scalar or reference, which tuples are not yet",
+      "return one element of the tuple instead, like 't.0'",
+      sig.node.body.span,
+    );
+  }
+  if (type.kind === "ref" && origin !== "caller" && !isStringHandle(type)) {
+    return failCoded(
+      "type.referenceEscape",
+      `Function '${sig.node.name}' cannot return a reference into its own scope`,
+      "a reference created inside the call points at storage that ends when the call returns",
+      "return a reference received from a caller, or a scalar value",
+      sig.node.body.span,
+    );
+  }
+  if (type.kind === "slice" && origin !== "caller") {
+    return failCoded(
+      "type.referenceEscape",
+      `Function '${sig.node.name}' cannot return a slice into its own scope`,
+      "a slice created inside the call points at storage that ends when the call returns",
+      "return a slice received from a caller, or a scalar value",
+      sig.node.body.span,
+    );
+  }
+  return Ok(undefined);
+}
+
+/**
  * Lowers one function body into its own region of the flow graph: parameters
  * become locals fed by call sites, the tail becomes the result, and scope ends
  * drop the frame. Recursion is safe because the region exists before the body
@@ -374,48 +427,12 @@ export function lowerFunction(
     return body;
   }
   const { type, temp, origin } = body.value;
-  if (type.kind === "array") {
+  const rejected = rejectBoundaryResult(sig, type, origin);
+  if (!rejected.ok) {
     restore();
-    return failCoded(
-      "type.arrayUnsupported",
-      `Function '${sig.node.name}' cannot return an array`,
-      "a function's result crosses the call boundary as a scalar or reference, which arrays are not yet",
-      "return one element of the array instead, like 'xs[0]'",
-      sig.node.body.span,
-    );
-  }
-  if (type.kind === "tuple") {
-    restore();
-    return fail(
-      `Function '${sig.node.name}' cannot return a tuple`,
-      "a function's result crosses the call boundary as a scalar or reference, which tuples are not yet",
-      "return one element of the tuple instead, like 't.0'",
-      sig.node.body.span,
-    );
+    return Err(rejected.error);
   }
   if (sig.ret === undefined && !hasInferred(type)) sig.ret = type;
-  // A string handle points at no storage, so it cannot dangle; only true
-  // references into the call's own scope are escapes.
-  if (type.kind === "ref" && origin !== "caller" && !isStringHandle(type)) {
-    restore();
-    return failCoded(
-      "type.referenceEscape",
-      `Function '${sig.node.name}' cannot return a reference into its own scope`,
-      "a reference created inside the call points at storage that ends when the call returns",
-      "return a reference received from a caller, or a scalar value",
-      sig.node.body.span,
-    );
-  }
-  if (type.kind === "slice" && origin !== "caller") {
-    restore();
-    return failCoded(
-      "type.referenceEscape",
-      `Function '${sig.node.name}' cannot return a slice into its own scope`,
-      "a slice created inside the call points at storage that ends when the call returns",
-      "return a slice received from a caller, or a scalar value",
-      sig.node.body.span,
-    );
-  }
   if (temp !== undefined) {
     emit(context, {
       kind: "store",

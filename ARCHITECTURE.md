@@ -61,6 +61,7 @@ This document describes the architecture Tuff, a statically checked language int
 - **Arrays**: `[T; N]`: one shared element type, a scalar or `*Str` handle, positive length, value semantics: reading copies. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
 - **Slices**: `&array` borrows the array's storage as `*[T]` for reading; `&mut array` yields `*mut [T]`, which also writes through. Slices index at run time and compare by identity.
 - **Width inference**: an unannotated array literal adopts the narrow element width a later slice binding (`let s: *[I32] = &array`) or annotated index read (`let y: I32 = array[0]`) demands; the first demand wins, and a conflicting width or an unmodeled demand site stays an ordinary error.
+- **Surfaces**: `&` on a slice yields a reference to the slice (`&*[T]`), so nested slice shapes have no construction path yet; slice elements are scalars or `*Str` handles, and other element shapes get ordinary rejections.
 
 ### Statements and values
 

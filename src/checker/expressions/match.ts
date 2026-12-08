@@ -1,4 +1,5 @@
-import { Ok } from "../../result.ts";
+import { Err, Ok, type Result } from "../../result.ts";
+import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type { MatchArmNode, MatchNode, PatternNode, StatementNode } from "../../parser/ast.ts";
 import type { CheckContext } from "../core/context.ts";
 import { emit, newLocal } from "../core/context.ts";
@@ -75,6 +76,39 @@ function checkArmPattern(context: CheckContext, arm: MatchArmNode, scrutineeType
 }
 
 /**
+ * Unifies one arm's result type with the match's running result type: arms
+ * must share a type, and inside an inference window a pinned arm absorbs a
+ * placeholder while two differing placeholders defer instead of failing.
+ * @param context - The checking context.
+ * @param resultType - The running result type from the earlier arms.
+ * @param type - The arm's result type.
+ * @param arm - The arm whose body produced the type.
+ * @returns The unified result type, or a diagnostic.
+ */
+function unifyArmType(
+  context: CheckContext,
+  resultType: Type,
+  type: Type,
+  arm: MatchArmNode,
+): Result<Type, Diagnostic> {
+  if (sameType(resultType, type)) return Ok(resultType);
+  // Inside an inference window a pinned arm absorbs the placeholder; two
+  // differing placeholders defer instead of failing.
+  if (context.inferring && (hasInferred(resultType) || hasInferred(type))) {
+    if (hasInferred(resultType) && hasInferred(type)) return deferInference();
+    if (hasInferred(resultType)) return Ok(type);
+    return Ok(resultType);
+  }
+  return failCoded(
+    "match.armTypeMismatch",
+    `Match arms have types ${typeName(resultType)} and ${typeName(type)}`,
+    "every arm of a match must produce the same type",
+    "make each arm end in a value of one type",
+    arm.span,
+  );
+}
+
+/**
  * Checks a match expression: the scrutinee, each arm's pattern and body, the
  * shared result type, and exhaustiveness. A reference result is copied into a
  * shared temporary so borrow checking sees it live past the match, exactly as
@@ -118,21 +152,10 @@ export function checkMatch(
     if (origin !== undefined) escapes = (escapes ?? false) || origin === "local";
     if (resultType === undefined) {
       resultType = type;
-    } else if (!sameType(resultType, type)) {
-      // Inside an inference window a pinned arm absorbs the placeholder; two
-      // differing placeholders defer instead of failing.
-      if (context.inferring && (hasInferred(resultType) || hasInferred(type))) {
-        if (hasInferred(resultType) && hasInferred(type)) return deferInference();
-        if (hasInferred(resultType)) resultType = type;
-        continue;
-      }
-      return failCoded(
-        "match.armTypeMismatch",
-        `Match arms have types ${typeName(resultType)} and ${typeName(type)}`,
-        "every arm of a match must produce the same type",
-        "make each arm end in a value of one type",
-        arm.span,
-      );
+    } else {
+      const unified = unifyArmType(context, resultType, type, arm);
+      if (!unified.ok) return Err(unified.error);
+      resultType = unified.value;
     }
   }
 

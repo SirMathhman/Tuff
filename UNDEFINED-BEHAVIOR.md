@@ -26,6 +26,6 @@ Tuff aims to fail statically: no stage throws, and every invariant violation bec
 
 ## Implementation details, not promises
 
-- **Slice storage**: A slice local holds the borrowed array's run-time cell, and indexing steps through it structurally via `isCell`. The cell model is an internal detail, never an interop path with another host.
+- **Slice storage**: A slice local holds the borrowed array's run-time cell, and indexing steps through it via `isCell`, which checks the brand every cell is created with rather than the object's shape. The cell model is an internal detail, never an interop path with another host.
 - **Character representation**: The runtime stores a char as its code point, which fits the U32 range; that representation is an implementation detail, never an interop path with `U32`.
 - **String-handle storage**: A handle's storage is the literal's own, and `&s` on a handle refers to the handle, not to the string; this deliberately bends the reference model.

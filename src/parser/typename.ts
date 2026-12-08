@@ -52,15 +52,49 @@ export function parseTypeName(
   // paren and a tuple otherwise; each element parses like this whole
   // annotation, so both nest and hold any element type.
   if (peek(state)?.kind === "leftParen") return parseParenName(state, allowStructNames);
-  const pointers: TypePointerLevel[] = [];
+  const chain = parsePointerChain(state);
+  if (!chain.ok) return chain;
+  const { pointers, opened } = chain.value;
   // Budget units held open, one per parsed level, released on every exit path.
-  let opened = 0;
   const releaseBudget = (): void => {
     for (let i = 0; i < opened; i++) depthExit(state.budget);
   };
+  if (peek(state)?.kind === "leftBracket") {
+    // Pointer levels followed by '[element]' name a slice: the innermost
+    // level sets the slice's mutability and outer levels wrap it in refs.
+    const slice = parseSliceElement(state, allowStructNames);
+    releaseBudget();
+    if (!slice.ok) return slice;
+    return Ok({ pointers, name: "", slice: slice.value });
+  }
+  const base = parseBaseName(state, allowStructNames, pointers);
+  releaseBudget();
+  return base;
+}
+
+/** The pointer levels parsed before a base name or bracket shape, and the budget units they hold. */
+interface PointerChain {
+  /** The pointer levels written, outermost first. */
+  pointers: TypePointerLevel[];
+  /** Budget units the chain holds open; the caller releases them on every exit path. */
+  opened: number;
+}
+
+/**
+ * Parses the run of '*' / '*mut' levels written before a base name or bracket
+ * shape. Each level holds one unit of the shared nesting budget for as long as
+ * the run is open, so an unbounded run of '*' is rejected instead of overflowing
+ * the stack in later stages. A rejected run releases the units it already
+ * opened; an accepted one leaves them to the caller.
+ * @param state - The parser state.
+ * @returns The parsed levels and the budget units they hold, or a diagnostic.
+ */
+function parsePointerChain(state: ParserState): Result<PointerChain, Diagnostic> {
+  const pointers: TypePointerLevel[] = [];
+  let opened = 0;
   while (isOperator(state, "*")) {
     if (!depthEnter(state.budget)) {
-      releaseBudget();
+      for (let i = 0; i < opened; i++) depthExit(state.budget);
       return Err(tooDeepError(state));
     }
     opened++;
@@ -72,21 +106,29 @@ export function parseTypeName(
     }
     pointers.push({ mutable });
   }
-  if (peek(state)?.kind === "leftBracket") {
-    // Pointer levels followed by '[element]' name a slice: the innermost
-    // level sets the slice's mutability and outer levels wrap it in refs.
-    const slice = parseSliceElement(state, allowStructNames);
-    releaseBudget();
-    if (!slice.ok) return slice;
-    return Ok({ pointers, name: "", slice: slice.value });
-  }
+  return Ok({ pointers, opened });
+}
+
+/**
+ * Parses the base name written after the pointer chain: a base type name, or
+ * with allowStructNames and no pointer levels, a struct declared anywhere in
+ * the program.
+ * @param state - The parser state, positioned at the name.
+ * @param allowStructNames - Whether a bare name may be a declared struct name.
+ * @param pointers - The pointer levels already parsed; a struct name requires none.
+ * @returns The parsed name, or a diagnostic error.
+ */
+function parseBaseName(
+  state: ParserState,
+  allowStructNames: boolean,
+  pointers: TypePointerLevel[],
+): Result<ParsedTypeName, Diagnostic> {
   const token = peek(state);
   const known =
     token?.kind === "identifier" &&
     (isTypeName(token.name) ||
       (allowStructNames && pointers.length === 0 && state.structNames.has(token.name)));
   if (!token || token.kind !== "identifier" || !known) {
-    releaseBudget();
     return Err(
       codedDiagnostic(
         "syntax.typeNameExpected",
@@ -98,7 +140,6 @@ export function parseTypeName(
     );
   }
   state.pos++;
-  releaseBudget();
   return Ok({ pointers, name: token.name });
 }
 

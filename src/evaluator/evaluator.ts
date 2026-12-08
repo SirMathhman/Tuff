@@ -37,6 +37,7 @@ import {
   findCell,
   lookupCell,
   lookupFunction,
+  makeCell,
   rejectUnwindInValue,
 } from "./environment.ts";
 import type { Cell, Environment, Value } from "./environment.ts";
@@ -319,7 +320,7 @@ function evalCall(
     );
   }
   decl.params.forEach((param, index) => {
-    frame.variables.set(param.name, { value: args[index] });
+    frame.variables.set(param.name, makeCell(args[index]));
   });
   // A call's result is a value: an unwinding signal past this point is an
   // internal fault, because a call boundary never carries one outward.
@@ -371,7 +372,7 @@ function evalPlace(
     // A non-place expression already evaluated to its value, so wrap it as the
     // temporary storage the place protocol expects.
     const value = evaluate(node, options, env, folded);
-    return value.ok ? Ok({ value: value.value }) : value;
+    return value.ok ? Ok(makeCell(value.value)) : value;
   }
   const operand = evalPlace(node.operand, options, env, folded);
   if (!operand.ok) return operand;
@@ -632,7 +633,7 @@ function evaluate(
       return evalSequence(node, options, env, folded);
     case "variableDecl":
       return evalStore(node.init, options, env, folded, (value) => {
-        env.variables.set(node.name, { value });
+        env.variables.set(node.name, makeCell(value));
         return Ok(undefined);
       });
     case "assign":
@@ -695,7 +696,7 @@ export function evaluateProgram(
   // resolution ends at the root environment or a call frame and consults this
   // map, so a declaration shadows a builtin only within its own scope, and no
   // body ever reaches a caller's bindings.
-  root.builtins = new Map([["args", { value: [...argv] }]]);
+  root.builtins = new Map([["args", makeCell([...argv])]]);
   const result = evalSequence(program, options, root, folded);
   return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }

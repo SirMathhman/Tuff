@@ -61,4 +61,52 @@ describe("borrow checking", () => {
     expect(executeTuff("let x = 1; &x == &x")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let x = 1; let y = 1; &x == &y")).toEqual({ ok: true, value: 0 });
   });
+
+  test("tracks a mutable slice around a loop", () => {
+    const source =
+      "let mut a: [I32; 3] = [1, 2, 3]; let s: *mut [I32] = &mut a; while (a[0] < 3) { s[0] += 1; } s[0]";
+    expect(rejection(source)).toContain("Borrow conflict");
+  });
+
+  test("accepts a slice-only loop over a mutable slice", () => {
+    const source =
+      "let mut a: [I32; 3] = [1, 2, 3]; let s: *mut [I32] = &mut a; while (s[0] < 3) { s[0] += 1; } s[0]";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 3 });
+  });
+
+  test("rejects a slice that outlives its array", () => {
+    expect(rejection("let s = { let a: [I32; 3] = [1, 2, 3]; &a }; s[0]")).toContain(
+      "does not live long enough",
+    );
+  });
+
+  test("moves mutable slices", () => {
+    const source =
+      "let mut a: [I32; 3] = [1, 2, 3]; let s: *mut [I32] = &mut a; let t = s; s[0] = 1;";
+    expect(rejection(source)).toContain("Use of moved reference");
+  });
+
+  test("rejects two mutable slices of one array", () => {
+    const source =
+      "let mut a: [I32; 3] = [1, 2, 3]; let s: *mut [I32] = &mut a; let t: *mut [I32] = &mut a; s[0] = 1; t[0]";
+    expect(rejection(source)).toContain("Borrow conflict");
+  });
+
+  test("accepts two immutable slices of one array", () => {
+    const source =
+      "let a: [I32; 3] = [1, 2, 3]; let s: *[I32] = &a; let t: *[I32] = &a; s[0] + t[0]";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 2 });
+  });
+
+  test("keeps a mutable slice produced by a match live", () => {
+    const source =
+      "let mut a: [I32; 2] = [1, 2]; let s = match (1) { case 1 => &mut a; case _ => &mut a; }; a[0] = 6; s[0]";
+    expect(rejection(source)).toContain("Borrow conflict");
+  });
+
+  test("accepts an immutable slice produced by a match", () => {
+    const source =
+      "let a: [I32; 2] = [1, 2]; let s = match (1) { case 1 => &a; case _ => &a; }; s[0]";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 1 });
+  });
 });

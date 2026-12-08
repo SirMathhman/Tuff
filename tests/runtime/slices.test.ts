@@ -97,3 +97,37 @@ describe("slices borrow array storage end to end", () => {
     }
   });
 });
+
+describe("slices reject unsupported surface shapes", () => {
+  test("rejects a slice whose element is not a scalar or handle in a signature", () => {
+    const failed = executeTuff("fn f(s: *mut [*I32]) => 0; 1");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok)
+      expect(failed.error.message).toContain(
+        "cannot mention a slice whose element is not a scalar or '*Str'",
+      );
+  });
+
+  test("rejects a mutable slice crossing into an immutable slice parameter", () => {
+    const failed = executeTuff(
+      "fn f(s: *[I32]) => s[0]; let mut a: [I32; 3] = [1, 2, 3]; f(&mut a)",
+    );
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error.message).toContain("it must be *[I32]");
+  });
+
+  test("yields a reference to the slice, not a nested slice, on '&slice'", () => {
+    const failed = executeTuff("let a: [I32; 2] = [1, 2]; let s = &a; let r = &s; r[0]");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.message).toContain("Only arrays and slices can be indexed");
+      expect(failed.error.message).toContain("&*[I32]");
+    }
+  });
+
+  test("rejects a slice as a struct field", () => {
+    const failed = executeTuff("struct P { x : *mut [I32] } 1");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error.message).toContain("cannot declare field 'x'");
+  });
+});
