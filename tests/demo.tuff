@@ -1,0 +1,20 @@
+let product = 6 * 7;
+
+fn share(total : I32, parts : I32) : I32 =>
+  if (parts > 0) total / parts else 0;
+
+let per = share(100, 4);
+
+let numbers = [10, 20, 30];
+let view = &numbers;
+let head = if (0USize < view.length) view[0] else 0;
+
+let mut steps : USize = 0;
+while (steps < numbers.length) {
+  steps = steps + 1;
+}
+
+let greeting = "hello";
+let len = greeting.length;
+
+per
