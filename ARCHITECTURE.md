@@ -39,13 +39,13 @@ No checked program divides by zero or leaves a width. `/`, `%`, `+`, `-`, `*`, n
 - `a <= max<T>() / b` for `a * b`, with `a` not negative and `b` positive.
 - `a != min<T>()` for `-a`.
 
-Not negative means a constant, an unsigned type, or a `b >= 0` guard. A guard names variables and constants only; it holds until a named variable is assigned or mutably borrowed, and a loop drops it for every variable the loop writes. Signed `min / -1` leaves the width, so signed `a / b` also needs `b` not negative or a constant other than -1, or `a != min<T>()`. The type stage alone decides proofs; runtime checks are defensive assertions.
+Not negative means a constant, an unsigned type, or a `b >= 0` guard. A guard names variables and constants only; it holds until a named variable is assigned or mutably borrowed, and a loop drops it for every variable the loop writes. Signed `min / -1` leaves the width, so signed `a / b` also needs `b` not negative or a constant other than -1, or `a != min<T>()`. The type stage alone decides proofs; the run-time re-checks none of them, because it is total.
 
 A guard comparing a variable with any constant also narrows that variable's range, and a `while` condition's guards hold inside its body. Ranges, from guards and declared conditions, prove any of these operations whose every possible result is safe; an initializer's value never narrows a variable.
 
 #### Proven indices
 
-Every index must be proven below its array's length, from a literal, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable. A guard holds only until its variable or slice is assigned, directly or through a reference, so the run-time bounds check is a backstop the proof should make unreachable. Reading a slice's length is an access, so a live reference to the slice conflicts with it. A USize known below a slice's length may be incremented by one, since every length fits in USize.
+Every index must be proven below its array's length, from a literal, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable. A guard holds only until its variable or slice is assigned, directly or through a reference. Because the checker proves every index before compilation, no run-time bounds check remains and the generated code indexes directly. Reading a slice's length is an access, so a live reference to the slice conflicts with it. A USize known below a slice's length may be incremented by one, since every length fits in USize.
 
 ### Conditions on types
 
@@ -160,19 +160,19 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 
 Source passes through one-way stages. Each consumes only the previous stage's output.
 
-| Stage   | Module     | Produces                          |
-| ------- | ---------- | --------------------------------- |
-| Lex     | `syntax/`  | Tokens with spans                 |
-| Parse   | `syntax/`  | AST                               |
-| Resolve | `resolve/` | AST with names bound to symbols   |
-| Type    | `types/`   | Types for every expression        |
-| Lower   | `ir/`      | Flow graph with explicit places   |
-| Borrow  | `borrow/`  | Acceptance or a diagnostic        |
-| Execute | `runtime/` | Exit code or a runtime diagnostic |
+| Stage   | Module     | Produces                        |
+| ------- | ---------- | ------------------------------- |
+| Lex     | `syntax/`  | Tokens with spans               |
+| Parse   | `syntax/`  | AST                             |
+| Resolve | `resolve/` | AST with names bound to symbols |
+| Type    | `types/`   | Types for every expression      |
+| Lower   | `ir/`      | Flow graph with explicit places |
+| Borrow  | `borrow/`  | Acceptance or a diagnostic      |
+| Execute | `runtime/` | Exit code                       |
 
 Lexing precedes parsing and splits into separate files: one turns characters into tokens with spans, and one turns tokens into the AST. No file holds every token kind or every expression form, so the token set and the grammar can each grow without a file outgrowing the size limits.
 
-Shared leaves are `result`, `diagnostic`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST; argv reaches the generated code through a runtime namespace the boundary builds per execution, the boundary catch classifies the namespace's diagnostic-carrier throws as runtime diagnostics, and the interpreter, the generated code, and the checker's constant fold share one arithmetic definition, along with the index-bounds and copy helpers.
+Shared leaves are `result`, `diagnostic`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST; argv reaches the generated code through a runtime namespace the boundary builds per execution. The boundary catch reports a host stack exhaustion or an internal fault as a diagnostic; the interpreter, the generated code, and the checker's constant fold share one arithmetic definition and the copy helper.
 
 ### Module responsibilities
 
