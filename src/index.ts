@@ -12,6 +12,9 @@ import { typecheck } from "./checker/typecheck.ts";
 import { borrowCheck } from "./checker/borrow.ts";
 import { evaluateProgram, type ExecuteOptions } from "./evaluator/evaluator.ts";
 
+/** The placeholder program name that leads the builtin 'args' list. */
+const PROGRAM_NAME = "program.exe";
+
 /**
  * Marks a failure with the stage that produced it.
  * @param code - The stage.
@@ -35,7 +38,7 @@ export function executeTuff(
   options: ExecuteOptions = {},
   args: string[] = [],
 ): Result<number, Diagnostic> {
-  const interpretResult = interpretTuff(tuffSource, options);
+  const interpretResult = interpretTuff(tuffSource, options, args);
   if (!interpretResult.ok) return interpretResult;
 
   const compiledResult = compileAndExecute(tuffSource, args, options);
@@ -61,12 +64,17 @@ export function executeTuff(
  * interpreter, without compiling it.
  * @param tuffSource - The Tuff source code to execute.
  * @param options - Optional host limits.
+ * @param args - Optional arguments passed to the program.
  * @returns The evaluation result containing either a numeric value or a diagnostic error.
  */
 function interpretTuff(
   tuffSource: string,
   options: ExecuteOptions = {},
+  args: readonly string[] = [],
 ): Result<number, Diagnostic> {
+  // The builtin list leads with the placeholder program name; the checker and
+  // the runtime must see the same list, so both are built from one argv.
+  const argv = [PROGRAM_NAME, ...args];
   const budget = createDepthBudget();
   const tokens = tokenize(tuffSource);
   if (!tokens.ok) return tag("syntax", tokens);
@@ -86,15 +94,14 @@ function interpretTuff(
   }
   const program = parse(tokens.value, budget);
   if (!program.ok) return tag("syntax", program);
-  const checked = typecheck(program.value, budget);
+  const checked = typecheck(program.value, budget, argv.length);
   if (!checked.ok) return tag("type", checked);
   const borrows = borrowCheck(checked.value.graph);
   if (!borrows.ok) return tag("borrow", borrows);
 
-  // TODO: Use "args" here, probably
   return tag(
     "runtime",
-    evaluateProgram(program.value, options, checked.value.folded, checked.value.functions),
+    evaluateProgram(program.value, options, checked.value.folded, checked.value.functions, argv),
   );
 }
 
@@ -112,7 +119,7 @@ function compileAndExecute(
   args: string[] = [],
   options: ExecuteOptions = {},
 ): Result<number, Diagnostic> {
-  const compiledJS = compileTuffToJS(tuffSource, options);
+  const compiledJS = compileTuffToJS(tuffSource, options, args);
   if (!compiledJS.ok) {
     return compiledJS;
   }
@@ -140,14 +147,16 @@ function compileAndExecute(
  * Only the interpreter's finite numeric result may reach the generated code.
  * @param tuffSource - The Tuff source code to compile.
  * @param options - Optional host limits applied to the stub's interpretation.
+ * @param args - Optional arguments passed to the program, forwarded to the
+ * stub's interpretation so both strategies see the same builtin 'args'.
  * @returns The JavaScript source of a function body, or a diagnostic error.
  */
 function compileTuffToJS(
   tuffSource: string,
   options: ExecuteOptions = {},
+  args: readonly string[] = [],
 ): Result<string, Diagnostic> {
-  // No args, obviously.
-  const interpretResult = interpretTuff(tuffSource, options);
+  const interpretResult = interpretTuff(tuffSource, options, args);
   if (!interpretResult.ok) return interpretResult;
   if (!Number.isFinite(interpretResult.value)) {
     return Err(

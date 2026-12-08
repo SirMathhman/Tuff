@@ -103,29 +103,19 @@ export function parseTypeName(
 }
 
 /**
- * Parses an array type name: '[' element-name ';' length ']', where the name
- * is the element's base type and the length counts its elements. The shape is
- * flat — a scalar element and a positive literal length — so it parses in one
- * pass with no recursion and no budget unit.
+ * Parses an array type name: '[' element ';' length ']', where the element is
+ * a scalar base name or an immutable string handle '*Str', and the length
+ * counts the elements. The shape is flat — one element and a positive literal
+ * length — so it parses in one pass with no recursion and no budget unit.
  * @param state - The parser state, positioned at '['.
  * @returns The array annotation, or a diagnostic error.
  */
 function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> {
   state.pos++; // consume '['
-  const token = peek(state);
-  if (!token || token.kind !== "identifier" || !isTypeName(token.name)) {
-    return Err(
-      codedDiagnostic(
-        "syntax.typeNameExpected",
-        "Expected an element type inside '['",
-        "array elements must be scalar type names; arrays cannot nest inside one another",
-        "write a scalar element type, e.g. '[I32; 3]'",
-        currentSpan(state),
-      ),
-    );
-  }
-  state.pos++;
-  const name = token.name as BaseTypeName;
+  const element = parseArrayElement(state);
+  if (!element.ok) return element;
+  const name = element.value.name;
+  const handle = element.value.handle;
   const separator = peek(state);
   if (!separator || separator.kind !== "semicolon") {
     return Err(
@@ -167,7 +157,74 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
     );
   }
   state.pos++;
-  return Ok({ pointers: [], name, array: { length: lengthToken.value } });
+  return Ok({
+    pointers: [],
+    name,
+    array: { length: lengthToken.value, ...(handle ? { handle: true } : {}) },
+  });
+}
+
+/** An array annotation's parsed element. */
+interface ArrayElement {
+  /** The element's base type name. */
+  name: string;
+  /** Whether the element is an immutable string handle '*Str'. */
+  handle: boolean;
+}
+
+/**
+ * Parses the element written just inside an array annotation's '[': a scalar
+ * base name, or an immutable string handle '*Str'. A mutable handle has no
+ * value an array can hold, so '*mut Str' is rejected here.
+ * @param state - The parser state, positioned just after '['.
+ * @returns The element's type name and whether it is a handle, or an error.
+ */
+function parseArrayElement(state: ParserState): Result<ArrayElement, Diagnostic> {
+  const element = peek(state);
+  if (element && element.kind === "operator" && element.operator === "*") {
+    state.pos++;
+    let mutable = false;
+    if (peek(state)?.kind === "mut") {
+      mutable = true;
+      state.pos++;
+    }
+    const elementName = peek(state);
+    if (!elementName || elementName.kind !== "identifier" || elementName.name !== "Str") {
+      return Err(
+        errorAtCurrent(
+          state,
+          `Expected 'Str' after '${mutable ? "*mut" : "*"}' in an array element`,
+          "the only reference an array element may hold is an immutable string handle",
+          "write '*Str' as the element, or a scalar element type like 'I32'",
+        ),
+      );
+    }
+    if (mutable) {
+      return Err(
+        errorAtCurrent(
+          state,
+          "Array elements cannot be mutable references",
+          "a '*mut Str' element could never hold a value, because a string literal denotes an immutable handle",
+          "write '*Str' instead of '*mut Str'",
+        ),
+      );
+    }
+    state.pos++;
+    return Ok({ name: elementName.name, handle: true });
+  }
+  if (!element || element.kind !== "identifier" || !isTypeName(element.name)) {
+    return Err(
+      codedDiagnostic(
+        "syntax.typeNameExpected",
+        "Expected an element type inside '['",
+        "array elements must be scalar type names or an immutable string handle '*Str'; arrays cannot nest inside one another",
+        "write a scalar element type, e.g. '[I32; 3]', or a handle element, e.g. '[*Str; 3]'",
+        currentSpan(state),
+      ),
+    );
+  }
+  state.pos++;
+  return Ok({ name: element.name, handle: false });
 }
 
 /**

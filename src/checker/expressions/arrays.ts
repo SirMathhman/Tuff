@@ -6,10 +6,10 @@ import type { Place } from "../core/ir.ts";
 import {
   NUMBER,
   isNumeric,
+  STRING_HANDLE,
   typeName,
   UNIT,
   type ArrayType,
-  type ScalarType,
   type Type,
 } from "../core/types.ts";
 import { fail, failCoded, type Checked, type PlaceValue } from "../core/shared.ts";
@@ -115,8 +115,9 @@ function checkElements(
 
 /**
  * Checks an array literal written without an annotation. The element type comes
- * from the widths its elements demand — defaulting to 'Int' when nothing is
- * suffixed — and the length is the element count.
+ * from the widths its elements demand — defaulting to the string handle when
+ * every element is a string literal, and to 'Int' otherwise — and the length is
+ * the element count.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The array literal.
@@ -132,8 +133,14 @@ export function checkArrayLiteral(
   if (first !== undefined && second !== undefined) {
     return incompatibleWidths(first, second, node.span);
   }
-  // A demand is always a suffixed-width scalar or absent, never a reference.
-  const element = (first ?? NUMBER) as ScalarType;
+  // A demand is always a suffixed-width scalar or absent, never a reference;
+  // with no demand, literal strings fix the element type to the string handle.
+  const element: Type =
+    first !== undefined
+      ? first
+      : node.elements.every((item) => item.kind === "stringLiteral")
+        ? STRING_HANDLE
+        : NUMBER;
   const checked = checkElements(
     core,
     context,

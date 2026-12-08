@@ -3,17 +3,29 @@ import type { Diagnostic } from "./diagnostic/diagnostic.ts";
 import { executeTuff } from "./index.ts";
 
 /** The help text the CLI prints for --help and for usage errors. */
-const USAGE = `Usage: bun run tuff [--eval <source>] [file]
+const USAGE = `Usage: bun run tuff [--eval <source>] [file] [args...]
 
 Runs a Tuff program and prints its numeric result.
 
 Inputs:
   --eval <source>  run the given Tuff source snippet
   file             run the Tuff program in the given file
+  args             forwarded to the program's builtin 'args' array
   (piped stdin)    run the program read from standard input
+
+The program reads its arguments through 'args', whose first element is the
+placeholder program name; an argument may not start with '--'.
 
 On success the result prints to stdout and the exit code is 0; on failure
 the diagnostic prints to stderr and the exit code is 1.`;
+
+/** A resolved program: its source text and the arguments forwarded to it. */
+interface ProgramInput {
+  /** The program's source text. */
+  source: string;
+  /** The arguments forwarded to the program's builtin 'args' array, in order. */
+  args: string[];
+}
 
 /**
  * Builds a CLI-shaped diagnostic: the CLI has no source span, so the
@@ -33,12 +45,13 @@ function cliError(what: string, why: string, fix: string): Diagnostic {
 }
 
 /**
- * Resolves the program source from the CLI arguments: --eval wins, then a
- * file path, then piped standard input.
+ * Resolves the program source and its forwarded arguments from the CLI
+ * arguments: --eval wins, then a file path, then piped standard input. Every
+ * argument after the resolved program is forwarded to it, in order.
  * @param argv - The arguments after the script name.
- * @returns The source text or a diagnostic about the invocation.
+ * @returns The resolved program, or a diagnostic about the invocation.
  */
-async function readSource(argv: readonly string[]): Promise<Result<string, Diagnostic>> {
+async function readSource(argv: readonly string[]): Promise<Result<ProgramInput, Diagnostic>> {
   // --help and -h are answered before the program resolves, so --eval is the
   // only flag that reaches here; anything else dash-prefixed is a typo.
   for (const arg of argv) {
@@ -64,32 +77,15 @@ async function readSource(argv: readonly string[]): Promise<Result<string, Diagn
         ),
       );
     }
-    const stray = argv.filter((_, index) => index !== evalIndex && index !== evalIndex + 1);
-    if (stray.length > 0) {
-      return Err(
-        cliError(
-          `Unexpected argument '${stray[0]}'`,
-          "the runner takes one program per invocation",
-          "pass the snippet alone after --eval, or a single file path",
-        ),
-      );
-    }
-    return Ok(snippet);
+    // Every other argument is forwarded to the program, in order.
+    const args = argv.filter((_, index) => index !== evalIndex && index !== evalIndex + 1);
+    return Ok({ source: snippet, args });
   }
-  const positionals = argv.filter((arg) => !arg.startsWith("-"));
-  if (positionals.length > 1) {
-    return Err(
-      cliError(
-        `Unexpected argument '${positionals[1]}'`,
-        "the runner takes one program per invocation",
-        "pass a single file path, or use --eval <source> for a snippet",
-      ),
-    );
-  }
-  const file = positionals[0];
+  const fileIndex = argv.findIndex((arg) => !arg.startsWith("-"));
+  const file = fileIndex === -1 ? undefined : argv[fileIndex];
   if (file !== undefined) {
     try {
-      return Ok(await Bun.file(file).text());
+      return Ok({ source: await Bun.file(file).text(), args: argv.slice(fileIndex + 1) });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return Err(
@@ -120,7 +116,7 @@ async function readSource(argv: readonly string[]): Promise<Result<string, Diagn
       ),
     );
   }
-  return Ok(source);
+  return Ok({ source, args: [] });
 }
 
 /**
@@ -138,8 +134,8 @@ function printDiagnostic(diagnostic: Diagnostic): void {
 }
 
 /**
- * Runs the CLI: resolve the program, execute it, and report the result or
- * the diagnostic.
+ * Runs the CLI: resolve the program, execute it with the forwarded arguments,
+ * and report the result or the diagnostic.
  * @param argv - The arguments after the script name.
  * @returns The process exit code: 0 on success, 1 on failure.
  */
@@ -148,12 +144,12 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.log(USAGE);
     return 0;
   }
-  const source = await readSource(argv);
-  if (!source.ok) {
-    printDiagnostic(source.error);
+  const input = await readSource(argv);
+  if (!input.ok) {
+    printDiagnostic(input.error);
     return 1;
   }
-  const result = executeTuff(source.value);
+  const result = executeTuff(input.value.source, {}, input.value.args);
   if (!result.ok) {
     printDiagnostic(result.error);
     return 1;

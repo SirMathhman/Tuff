@@ -4,13 +4,14 @@ import type { BaseTypeName } from "../../type-names.ts";
 import { emit } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
 import type { Checked } from "../core/shared.ts";
-import { BOOL, scalarForName, type Type } from "../core/types.ts";
+import { BOOL, scalarForName, sameType, STRING_HANDLE, type Type } from "../core/types.ts";
 
 /**
  * Tests whether a static type matches an 'is' type name exactly: each pointer
  * level must agree with one reference layer, mutability included, and the base
  * name must name the innermost scalar. An array test additionally requires the
- * element name and length to agree.
+ * element type and length to agree; a '*Str' shape tests for string-handle
+ * elements.
  * @param type - The operand's static type.
  * @param pointers - The pointer levels written before the base name.
  * @param name - The base type name.
@@ -27,7 +28,9 @@ function matchesTypeName(
     return (
       pointers.length === 0 &&
       type.kind === "array" &&
-      type.element.kind === scalarForName(name) &&
+      (array.handle === true
+        ? sameType(type.element, STRING_HANDLE)
+        : type.element.kind === scalarForName(name)) &&
       type.length === array.length
     );
   }

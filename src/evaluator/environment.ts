@@ -8,8 +8,8 @@ export interface Cell {
   value: Value;
 }
 
-/** A fixed-size array value: contiguous scalar element values. */
-export type ArrayValue = (number | boolean)[];
+/** A fixed-size array value: contiguous element values; a string is a handle. */
+export type ArrayValue = (number | boolean | string)[];
 
 /** The marker separating struct records from cells and other object values. */
 const structTag: unique symbol = Symbol("tuff.struct");

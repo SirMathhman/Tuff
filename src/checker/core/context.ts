@@ -100,6 +100,9 @@ export interface CheckContext {
   callBudget: DepthBudget;
   /** Whether this context runs inside a return-type inference probe. */
   inferring: boolean;
+  /** The builtin 'args' variable, seeded by the type checker; name lookup falls
+   * back to it after the scope walk, so any declaration shadows it. */
+  builtinArgs?: VariableInfo;
 }
 
 /**
@@ -163,7 +166,8 @@ export function newLocal(context: CheckContext, name = "<temporary>"): number {
 }
 
 /**
- * Finds a variable by name, innermost scope first.
+ * Finds a variable by name, innermost scope first, falling back to the builtin
+ * 'args' variable when the context carries one.
  * @param context - The checking context.
  * @param name - The variable name.
  * @param span - Where the name is used.
@@ -177,6 +181,11 @@ export function lookup(
   for (let scope: Scope | undefined = context.scope; scope; scope = scope.parent) {
     const found = scope.names.get(name);
     if (found) return { ok: true, value: found };
+  }
+  // The builtin 'args' is visible everywhere no declaration shadows it,
+  // including inside function bodies, whose scopes start fresh.
+  if (name === "args" && context.builtinArgs !== undefined) {
+    return { ok: true, value: context.builtinArgs };
   }
   return Err(
     diagnostic(

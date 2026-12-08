@@ -527,7 +527,7 @@ function evaluateValueNode(
         const slot = evalIndexedSlot(arrayCore, node.target, options, env, folded);
         if (!slot.ok) return slot;
         // The checker guarantees the stored value matches the element type.
-        slot.value.array[slot.value.position] = written as number | boolean;
+        slot.value.array[slot.value.position] = written as number | boolean | string;
         return Ok(undefined);
       });
     case "tupleLiteral":
@@ -678,6 +678,8 @@ function evaluate(
  * @param options - Host limits.
  * @param folded - The checker's statically folded 'is' results.
  * @param functions - The checker's declared functions, keyed by name.
+ * @param argv - The program's argument list, led by the placeholder program
+ * name; seeded as the builtin 'args' variable.
  * @returns The exit code or a runtime diagnostic.
  */
 export function evaluateProgram(
@@ -685,9 +687,13 @@ export function evaluateProgram(
   options: ExecuteOptions,
   folded: ReadonlyMap<IsTypeNode, boolean>,
   functions: ReadonlyMap<string, FunctionDeclNode>,
+  argv: readonly string[],
 ): Result<number, Diagnostic> {
   const root = createEnvironment();
   root.functions = new Map(functions);
+  // The builtin 'args' lives in the root environment, so every call frame sees
+  // it through the lexical parent chain.
+  root.variables.set("args", { value: [...argv] });
   const result = evalSequence(program, options, root, folded);
   return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }

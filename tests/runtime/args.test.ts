@@ -1,0 +1,64 @@
+import { describe, expect, test } from "bun:test";
+import { executeTuff } from "../../index.ts";
+
+describe("the builtin args array", () => {
+  test("runs the motivating spec example", () => {
+    expect(executeTuff("args is [*Str; 1]")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("counts the placeholder program name plus the passed arguments", () => {
+    expect(executeTuff("args is [*Str; 1]", {}, ["a"])).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("args is [*Str; 2]", {}, ["a"])).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("args is [*Str; 3]", {}, ["a", "b"])).toEqual({ ok: true, value: 1 });
+  });
+
+  test("leads with the placeholder program name", () => {
+    expect(executeTuff("args[0].length")).toEqual({ ok: true, value: 11 });
+    expect(executeTuff("args[1].length", {}, ["hi"])).toEqual({ ok: true, value: 2 });
+  });
+
+  test("reads arguments inside a function, annotated and inferred", () => {
+    expect(executeTuff("fn first() : *Str => args[0]; first().length", {}, ["x"])).toEqual({
+      ok: true,
+      value: 11,
+    });
+    expect(executeTuff("fn n() => args[1].length; n()", {}, ["hi"])).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("is shadowed by a declaration", () => {
+    expect(executeTuff("let args = [1, 2]; args[0] + args[1]")).toEqual({ ok: true, value: 3 });
+  });
+});
+
+describe("string-handle arrays", () => {
+  test("accepts a '*Str' element annotation", () => {
+    expect(executeTuff('let xs : [*Str; 2] = ["a", "bb"]; xs[1].length')).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("infers handle elements without an annotation", () => {
+    expect(executeTuff('let xs = ["a", "b"]; xs[0].length')).toEqual({ ok: true, value: 1 });
+  });
+
+  test("flows through 'is' tests", () => {
+    expect(executeTuff('let xs = ["a", "b"]; xs is [*Str; 2]')).toEqual({ ok: true, value: 1 });
+    expect(executeTuff('let xs = ["a", "b"]; xs is [*Str; 3]')).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("let xs = [1, 2]; xs is [*Str; 2]")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("rejects elements that are not scalars or '*Str' handles", () => {
+    const mut = executeTuff('let xs : [*mut Str; 2] = ["a", "b"]; xs[0]');
+    expect(mut.ok).toBe(false);
+    if (!mut.ok) expect(mut.error.message).toContain("Array elements cannot be mutable references");
+    const other = executeTuff("let xs : [*Int; 2] = [1, 2]; xs[0]");
+    expect(other.ok).toBe(false);
+    if (!other.ok) expect(other.error.message).toContain("Expected 'Str' after '*'");
+    const mixed = executeTuff('let xs = ["a", 5]; xs[0]');
+    expect(mixed.ok).toBe(false);
+  });
+});

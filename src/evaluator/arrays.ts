@@ -108,8 +108,8 @@ export function evalArrayLiteral(
   for (const element of node.elements) {
     const value = rejectUnwindInValue(core.evaluate(element, options, env, folded), node.span);
     if (!value.ok) return value;
-    // The checker guarantees every element is a scalar, never a reference.
-    elements.push(value.value as number | boolean);
+    // The checker guarantees every element is a scalar or a string handle.
+    elements.push(value.value as number | boolean | string);
   }
   return Ok(elements);
 }

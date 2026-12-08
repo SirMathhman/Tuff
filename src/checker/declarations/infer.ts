@@ -1,7 +1,12 @@
 import { Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import { createDepthBudget } from "../../depth.ts";
-import { createContext, type FunctionSignature, type StructSignature } from "../core/context.ts";
+import {
+  createContext,
+  type FunctionSignature,
+  type StructSignature,
+  type VariableInfo,
+} from "../core/context.ts";
 import { lowerFunction } from "./functions.ts";
 import type { LiteralCore } from "../expressions/literals.ts";
 import { failCoded, isDeferring } from "../core/shared.ts";
@@ -29,17 +34,23 @@ function resetRegion(sig: FunctionSignature): void {
  * @param signatures - Every declared function's signature.
  * @param core - The core checker callbacks for body checking.
  * @param structs - The program's declared struct registry, copied into the probe.
+ * @param builtinArgs - The builtin 'args' variable, shared into the probe so a
+ * body that reads it infers like any other.
  * @returns Success or the first diagnostic from an inferred or deferred body.
  */
 export function inferReturnTypes(
   signatures: readonly FunctionSignature[],
   core: LiteralCore,
   structs: ReadonlyMap<string, StructSignature>,
+  builtinArgs?: VariableInfo,
 ): Result<void, Diagnostic> {
   const pending = signatures.filter((sig) => sig.ret === undefined);
   if (pending.length === 0) return Ok(undefined);
   const probe = createContext(createDepthBudget());
   probe.inferring = true;
+  // The probe graph is discarded, so the builtin's local id may name the real
+  // graph's local; instructions built against it never reach a checked program.
+  probe.builtinArgs = builtinArgs;
   for (const sig of signatures) probe.functions.set(sig.node.name, sig);
   // Bodies may name structs in annotations, so the probe sees the same registry.
   for (const [name, decl] of structs) probe.structs.set(name, decl);

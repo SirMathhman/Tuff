@@ -2,13 +2,14 @@ import { Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { type DepthBudget } from "../depth.ts";
 import type { FunctionDeclNode, ProgramNode } from "../parser/ast.ts";
-import { createContext } from "./core/context.ts";
+import { createContext, newLocal } from "./core/context.ts";
 import type { CheckedProgram } from "./core/ir.ts";
 import { checkSequence } from "./statements/flow.ts";
 import { collectFunctions, lowerFunction } from "./declarations/functions.ts";
 import { inferReturnTypes } from "./declarations/infer.ts";
 import { collectStructs } from "./declarations/structs.ts";
 import { fail, failCoded } from "./core/shared.ts";
+import { STRING_HANDLE } from "./core/types.ts";
 import { checkNode, literalCore } from "./dispatch.ts";
 
 /**
@@ -18,18 +19,33 @@ import { checkNode, literalCore } from "./dispatch.ts";
  * calls resolve in any order and recursion reuses the existing region.
  * @param program - The parsed program.
  * @param budget - Depth budget for tracking recursion.
+ * @param argLength - The length of the builtin 'args' handle array, which the
+ * host leads with the placeholder program name before the passed arguments.
  * @returns The checked program or the first type error.
  */
 export function typecheck(
   program: ProgramNode,
   budget: DepthBudget,
+  argLength: number,
 ): Result<CheckedProgram, Diagnostic> {
   const context = createContext(budget);
   const collected = collectFunctions(context, program);
   if (!collected.ok) return collected;
   const structs = collectStructs(context, program);
   if (!structs.ok) return structs;
-  const inferred = inferReturnTypes([...context.functions.values()], literalCore, context.structs);
+  // The builtin 'args' is a string-handle array whose length counts the
+  // placeholder program name plus the arguments actually passed.
+  context.builtinArgs = {
+    local: newLocal(context, "args"),
+    type: { kind: "array", element: STRING_HANDLE, length: argLength },
+    mutable: false,
+  };
+  const inferred = inferReturnTypes(
+    [...context.functions.values()],
+    literalCore,
+    context.structs,
+    context.builtinArgs,
+  );
   if (!inferred.ok) return inferred;
   for (const sig of context.functions.values()) {
     const lowered = lowerFunction(context, sig, literalCore);

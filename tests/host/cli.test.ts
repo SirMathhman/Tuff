@@ -78,15 +78,21 @@ describe("the tuff command-line interface", () => {
     expect(help.out).toContain("Usage:");
   });
 
-  test("rejects unknown flags and a second program argument", async () => {
+  test("rejects unknown flags but forwards arguments after the program", async () => {
     const typo = await runCli(["--evl", "1 + 1"]);
     expect(typo.code).toBe(1);
     expect(typo.err).toContain("Unknown option '--evl'");
-    const stray = await runCli(["1 + 1", "extra"]);
-    expect(stray.code).toBe(1);
-    expect(stray.err).toContain("Unexpected argument 'extra'");
-    const snippet = await runCli(["--eval", "1 + 1", "extra"]);
-    expect(snippet.code).toBe(1);
-    expect(snippet.err).toContain("Unexpected argument 'extra'");
+    const ignored = await runCli(["--eval", "1 + 1", "extra"]);
+    expect(ignored.code).toBe(0);
+    expect(ignored.out.trim()).toBe("2");
+    const file = join(tmpdir(), `tuff-cli-args-${Date.now()}.tuff`);
+    await Bun.write(file, "args[1].length");
+    try {
+      const run = await runCli([file, "hello"]);
+      expect(run.code).toBe(0);
+      expect(run.out.trim()).toBe("5");
+    } finally {
+      await Bun.file(file).delete();
+    }
   });
 });

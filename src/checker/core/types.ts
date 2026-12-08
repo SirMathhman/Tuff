@@ -28,12 +28,12 @@ export interface RefType {
   inner: Type;
 }
 
-/** The type of a fixed-size array of scalar elements. */
+/** The type of a fixed-size array: scalar elements, or string handles. */
 export interface ArrayType {
   /** The discriminant tag. */
   kind: "array";
-  /** The shared element type; always a scalar. */
-  element: ScalarType;
+  /** The shared element type: a scalar, or a string handle for '*Str' elements. */
+  element: Type;
   /** The number of elements; always positive. */
   length: number;
 }
@@ -137,7 +137,8 @@ export function scalarForName(name: BaseTypeName): ScalarKind {
 /**
  * Builds the static type an annotation names: the base name's scalar (or an
  * array of it when a length is written), wrapped in one reference layer per
- * pointer level, outermost first as written.
+ * pointer level, outermost first as written. A '*Str' array element denotes
+ * the string handle type, not the bare scalar.
  * @param pointers - The pointer levels written before the base name.
  * @param name - The base type name.
  * @param array - The declared array shape when the annotation writes '[name; length]'.
@@ -151,7 +152,11 @@ export function typeForAnnotation(
   let type: Type =
     array === undefined
       ? { kind: scalarForName(name) }
-      : { kind: "array", element: { kind: scalarForName(name) }, length: array.length };
+      : {
+          kind: "array",
+          element: array.handle === true ? STRING_HANDLE : { kind: scalarForName(name) },
+          length: array.length,
+        };
   for (let i = pointers.length - 1; i >= 0; i--) {
     type = { kind: "ref", mutable: pointers[i]!.mutable, inner: type };
   }

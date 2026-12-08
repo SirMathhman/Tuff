@@ -73,6 +73,8 @@ export interface BinaryNode extends NodeBase {
 export interface ArrayShape {
   /** The element count the annotation declares; always positive. */
   length: number;
+  /** The element is an immutable string handle written '*Str'; a scalar base name otherwise. */
+  handle?: boolean;
 }
 
 /** The parameter and result annotations of a function type '(T, U) => R'. */
