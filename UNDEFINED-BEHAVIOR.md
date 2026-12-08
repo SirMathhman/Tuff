@@ -1,0 +1,31 @@
+# Undefined Behavior
+
+Tuff aims to fail statically: no stage throws, and every invariant violation becomes a diagnostic rather than a misbehavior. This register lists the behavior that is not yet fully pinned down — places where a result depends on an implementation detail, a soundness gap, or a missing enforcement. It is a living document: update it as the implementation moves. Each entry states what happens today and the path to pinning it down.
+
+## Soundness gaps
+
+- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so aliasing is invisible to borrow analysis: two `&mut` references to one variable are rejected through a name and accepted through a variable. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
+- **Value-construct uniformity**: Every value construct must lower identically; a construct that skips the shared result-temporary path lets borrows escape undetected. Each construct needs a borrow test mirroring `if`, and unwinding transfers must reach every construct the same way.
+- **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived, so a body-local one laundered through a call slips past it; borrow dataflow currently catches the result. The fix is merging per-call-site origins.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes the lowered flow graph, so a fact both decide is defined twice, and a divergence between the definitions is a soundness hole. Known duplicates: the builtin `args` visibility and function values' name fallback and name-string representation.
+
+## Under-enforced semantics
+
+- **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255 and reads return the untruncated value. The fix carries widths into the flow graph and range-checks there.
+- **Slice bounds**: A slice carries no length, so slice indices and computed indices bounds-check only at run time; only a literal index into a statically known array fails statically.
+- **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests before they land.
+- **Width-inference coverage**: An unannotated array literal adopts a later narrow-width demand only where the pre-pass models it — an annotated slice binding or a direct annotated index read. A demand arriving through a call argument, or a copy that breaks the chain, leaves the default width, so the conflict surfaces as an ordinary mismatch elsewhere.
+- **Inference anchoring**: Return-type absorption anchors from any path, so order cannot decide acceptance, and a placeholder adopting a demanded shape can still mismatch far from its declaration. Conflicts should be reported at their source.
+
+## Host and resources
+
+- No source-size limit applies before lexing, so a large program consumes the host's memory during parsing.
+- No single fuel budget covers checking and execution, so nested loops can run forever; the language deliberately has no loop cap, so only a host limit can bound one.
+- No memory bound exists for analysis, and no catch at the public boundary reports an internal fault as a diagnostic.
+- Until these exist, run untrusted programs in a separate process with time and memory limits. The call-depth cap (default 512) already turns runaway recursion into a runtime diagnostic.
+
+## Implementation details, not promises
+
+- **Slice storage**: A slice local holds the borrowed array's run-time cell, and indexing steps through it structurally via `isCell`. The cell model is an internal detail, never an interop path with another host.
+- **Character representation**: The runtime stores a char as its code point, which fits the U32 range; that representation is an implementation detail, never an interop path with `U32`.
+- **String-handle storage**: A handle's storage is the literal's own, and `&s` on a handle refers to the handle, not to the string; this deliberately bends the reference model.
