@@ -134,6 +134,11 @@ export interface StructDeclNode extends NodeBase {
   kind: "structDecl";
   /** The struct's name, usable as an annotation and literal prefix. */
   name: string;
+  /** The type parameters written between the struct's name and '{', as in
+   * 'struct Pair<T> { mut x : T }', or undefined when the struct declares
+   * none. Field annotations name them; every instantiation writes one type
+   * argument per parameter. */
+  typeParams?: string[];
   /** The declared fields, in written order. */
   fields: StructFieldNode[];
 }
@@ -171,6 +176,11 @@ export interface StructLiteralNode extends NodeBase {
   kind: "structLiteral";
   /** The struct name being constructed. */
   name: string;
+  /** The type arguments written between the name and '{', as in
+   * 'Pair<I32> { ... }', or undefined when none were written. Every
+   * instantiation of a generic struct names them; the checker rejects a bare
+   * use of a generic struct. */
+  typeArgs?: string[];
   /** The written entries, in written order. */
   entries: StructLiteralEntry[];
 }

@@ -376,6 +376,96 @@ describe("parse generic type aliases", () => {
   });
 });
 
+describe("parse generic structs", () => {
+  test("parses type parameters on a struct and type arguments on a literal", () => {
+    const tokens = tokenize(
+      "struct Pair<T> { mut first : T, mut second : T } let p = Pair<I32> { first : 1, second : 2 }; p.first",
+    );
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    expect(program.value.body.map((stmt) => stmt.kind)).toEqual([
+      "structDecl",
+      "variableDecl",
+      "fieldAccess",
+    ]);
+    const decl = program.value.body[0]!;
+    if (decl.kind !== "structDecl") return;
+    expect(decl.typeParams).toEqual(["T"]);
+    const use = program.value.body[1]!;
+    if (use.kind !== "variableDecl") return;
+    if (use.init.kind !== "structLiteral") return;
+    expect(use.init.typeArgs).toEqual(["I32"]);
+  });
+
+  test("parses several type parameters and type arguments", () => {
+    const tokens = tokenize(
+      "struct Both<T, U> { mut x : T, mut y : U } let b = Both<I32, F64> { x : 1, y : 2.5 }; b.x",
+    );
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    const decl = program.value.body[0]!;
+    if (decl.kind !== "structDecl") return;
+    expect(decl.typeParams).toEqual(["T", "U"]);
+    const use = program.value.body[1]!;
+    if (use.kind !== "variableDecl") return;
+    if (use.init.kind !== "structLiteral") return;
+    expect(use.init.typeArgs).toEqual(["I32", "F64"]);
+  });
+
+  test("leaves '<' a comparison unless a literal shape follows", () => {
+    const compared = tokenize("let a = 1; let b = 2; a < b");
+    expect(compared.ok).toBe(true);
+    if (!compared.ok) return;
+    const parsed = parse(compared.value);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.body[2]!.kind).toBe("binary");
+    // 'Pair < I32 > { ... }' is a chained comparison today — a parse error —
+    // so the lookahead reclaims it as an instantiation and changes no valid
+    // program.
+    const reclaimed = tokenize("struct Pair<T> { mut x : T } let p = Pair < I32 > { x : 1 }; p.x");
+    expect(reclaimed.ok).toBe(true);
+    if (!reclaimed.ok) return;
+    const parsedReclaimed = parse(reclaimed.value);
+    expect(parsedReclaimed.ok).toBe(true);
+    if (!parsedReclaimed.ok) return;
+    const use = parsedReclaimed.value.body[1]!;
+    if (use.kind !== "variableDecl") return;
+    if (use.init.kind !== "structLiteral") return;
+    expect(use.init.typeArgs).toEqual(["I32"]);
+  });
+
+  test("rejects malformed type-parameter lists on structs", () => {
+    const empty = tokenize("struct Pair<> { mut x : I32 }");
+    expect(empty.ok).toBe(true);
+    if (!empty.ok) return;
+    const first = parse(empty.value);
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.error.message).toContain("Expected a type-parameter name");
+    const duplicate = tokenize("struct Pair<T, T> { mut x : T }");
+    expect(duplicate.ok).toBe(true);
+    if (!duplicate.ok) return;
+    const second = parse(duplicate.value);
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.error.message).toContain("declared twice");
+    const namesBase = tokenize("struct Pair<I32> { mut x : I32 }");
+    expect(namesBase.ok).toBe(true);
+    if (!namesBase.ok) return;
+    const third = parse(namesBase.value);
+    expect(third.ok).toBe(false);
+    if (third.ok) return;
+    expect(third.error.message).toContain("cannot use a base type, struct, or alias name");
+  });
+});
+
 describe("reject generic malformations", () => {
   test("rejects malformed type-parameter lists", () => {
     const empty = tokenize("fn f<>(x : I32) => x");

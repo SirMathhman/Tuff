@@ -257,13 +257,19 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
 }
 
 /**
- * Scans the type-argument list of a generic call: '<' name (',' name)* '>'
- * followed by '('. Nothing is consumed unless the whole shape matches, so a
- * '<' that opens a comparison or any other construct falls through untouched.
- * @param state - The parser state, positioned after the callee name.
- * @returns The type-argument names, or undefined when no generic call starts here.
+ * Scans a type-argument list: '<' name (',' name)* '>' followed by the closing
+ * token — '(' for a generic call, '{' for a generic struct literal. Nothing is
+ * consumed unless the whole shape matches, so a '<' that opens a comparison or
+ * any other construct falls through untouched.
+ * @param state - The parser state, positioned after the name.
+ * @param closer - The token that must follow '>': a call's '(' or a struct
+ * literal's '{'.
+ * @returns The type-argument names, or undefined when no instantiation starts here.
  */
-export function scanTypeArgs(state: ParserState): string[] | undefined {
+export function scanTypeArgs(
+  state: ParserState,
+  closer: "leftParen" | "leftBrace" = "leftParen",
+): string[] | undefined {
   const open = peek(state);
   if (!open || open.kind !== "operator" || open.operator !== "<") return undefined;
   const names: string[] = [];
@@ -281,8 +287,8 @@ export function scanTypeArgs(state: ParserState): string[] | undefined {
   }
   const close = state.tokens[p];
   if (!close || close.kind !== "operator" || close.operator !== ">") return undefined;
-  if (state.tokens[p + 1]?.kind !== "leftParen") return undefined;
-  state.pos = p + 1; // sit on '(' so parseCallArguments consumes it
+  if (state.tokens[p + 1]?.kind !== closer) return undefined;
+  state.pos = p + 1; // sit on the closing token so its consumer reads it
   return names;
 }
 

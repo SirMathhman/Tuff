@@ -157,6 +157,13 @@ function parseIdentifierPrimary(
   if (peek(state)?.kind === "leftBrace") {
     return parseStructLiteral(state, name, first);
   }
+  // 'Pair<I32> { ... }' opens a generic struct literal. The lookahead consumes
+  // nothing unless the whole shape matches, and that shape is a parse error
+  // today (a chained comparison), so no valid program changes meaning.
+  const braceArgs = scanTypeArgs(state, "leftBrace");
+  if (braceArgs !== undefined) {
+    return parseStructLiteral(state, name, first, braceArgs);
+  }
   // 'name<Ident, ...>(' opens a generic call. The lookahead consumes nothing
   // unless the whole shape matches, and that shape is a parse error today (a
   // chained comparison), so no valid program changes meaning.

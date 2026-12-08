@@ -4,11 +4,14 @@ import type { AstNode, StructDeclNode, StructFieldNode, StructLiteralEntry } fro
 import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 import { parseTypeName } from "./typename.ts";
 import { parseIndexTail } from "./arrays.ts";
+import { parseTypeParams } from "./function.ts";
 
 /**
- * Parses a struct declaration: 'struct' name '{' ['mut'] field (',' ...)* '}'.
- * Each field reads '[mut] name : typeName'; the type may name any struct in
- * the program, though the checker rejects nested struct fields.
+ * Parses a struct declaration: 'struct' name ['<' type parameters '>'] '{'
+ * ['mut'] field (',' ...)* '}'. Each field reads '[mut] name : typeName'; the
+ * type may name any struct in the program, though the checker rejects nested
+ * struct fields. Type parameters scope the field annotations: they name them,
+ * and every instantiation writes one type argument per parameter.
  * @param state - The parser state, positioned at 'struct'.
  * @returns The parsed declaration or a diagnostic error.
  */
@@ -27,6 +30,14 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
     );
   }
   state.pos++;
+  let typeParams: string[] | undefined;
+  const afterName = peek(state);
+  if (afterName?.kind === "operator" && afterName.operator === "<") {
+    const parsed = parseTypeParams(state);
+    if (!parsed.ok) return parsed;
+    typeParams = parsed.value;
+    state.typeParams.push(...typeParams);
+  }
   if (peek(state)?.kind !== "leftBrace") {
     return Err(
       errorAtCurrent(
@@ -61,7 +72,14 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
     );
   }
   state.pos++;
-  return Ok({ kind: "structDecl", name: nameToken.name, fields, span: spanFrom(state, first) });
+  for (let i = 0; i < (typeParams?.length ?? 0); i++) state.typeParams.pop();
+  return Ok({
+    kind: "structDecl",
+    name: nameToken.name,
+    ...(typeParams === undefined ? {} : { typeParams }),
+    fields,
+    span: spanFrom(state, first),
+  });
 }
 
 /**
@@ -112,19 +130,26 @@ function parseStructField(state: ParserState): Result<StructFieldNode, Diagnosti
 }
 
 /**
- * Parses a struct literal: 'Name { [name : value, ...] }'. The '{' must
- * already be positioned at. Every declared field must appear exactly once;
- * that completeness check belongs to the checker, which knows the fields.
+ * Parses a struct literal: 'Name' ['<' type arguments '>'] '{' [name : value,
+ * ...] '}'. The '{' must already be positioned at. Every declared field must
+ * appear exactly once; that completeness check belongs to the checker, which
+ * knows the fields.
  * @param state - The parser state, positioned at '{'.
  * @param name - The struct name written before the braces.
  * @param first - Index of the struct name token, for the node's span.
+ * @param typeArgs - The type arguments written between the name and the
+ * braces, when the literal instantiates a generic struct.
  * @returns The parsed literal or a diagnostic error.
  */
 export function parseStructLiteral(
   state: ParserState,
   name: string,
   first: number,
+  typeArgs?: string[],
 ): Result<AstNode, Diagnostic> {
+  // Diagnostics quote the literal as written: 'Pair<I32> { ... }' when the
+  // name carries type arguments.
+  const shape = typeArgs === undefined ? name : `${name}<${typeArgs.join(", ")}>`;
   state.pos++; // consume '{'
   const entries: StructLiteralEntry[] = [];
   if (peek(state)?.kind !== "rightBrace") {
@@ -135,7 +160,7 @@ export function parseStructLiteral(
         return Err(
           errorAtCurrent(
             state,
-            `Expected a field name inside '${name} { ... }'`,
+            `Expected a field name inside '${shape} { ... }'`,
             "each entry is written 'name : value'",
             "use an identifier as the field name",
           ),
@@ -146,7 +171,7 @@ export function parseStructLiteral(
         return Err(
           errorAtCurrent(
             state,
-            `Expected ':' after '${nameToken.name}' in '${name} { ... }'`,
+            `Expected ':' after '${nameToken.name}' in '${shape} { ... }'`,
             "each entry writes its value after ':'",
             `write '${nameToken.name} : value'`,
           ),
@@ -171,14 +196,20 @@ export function parseStructLiteral(
     return Err(
       errorAtCurrent(
         state,
-        `Expected ',' or '}' in '${name} { ... }'`,
+        `Expected ',' or '}' in '${shape} { ... }'`,
         "entries are separated by commas and a '{' is still open",
         "separate entries with ',', then close with '}'",
       ),
     );
   }
   state.pos++;
-  return Ok({ kind: "structLiteral", name, entries, span: spanFrom(state, first) });
+  return Ok({
+    kind: "structLiteral",
+    name,
+    ...(typeArgs === undefined ? {} : { typeArgs }),
+    entries,
+    span: spanFrom(state, first),
+  });
 }
 
 /**
