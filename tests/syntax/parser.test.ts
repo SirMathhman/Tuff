@@ -121,13 +121,31 @@ describe("parse separators and diagnostics", () => {
   });
 
   test("names the unexpected token the source spells", () => {
-    const tokens = tokenize("fn get() => {\n  100\n}\n\nget()");
+    const tokens = tokenize("fn get() => 100\nget()");
     expect(tokens.ok).toBe(true);
     if (!tokens.ok) return;
     const program = parse(tokens.value, createDepthBudget());
     expect(program.ok).toBe(false);
     if (program.ok) return;
     expect(program.error.why).toBe("identifier 'get' cannot appear here");
-    expect(program.error.span).toEqual({ start: 23, end: 26 });
+    expect(program.error.span).toEqual({ start: 16, end: 19 });
+  });
+
+  test("lets a function ending in '}' omit ';' before the next statement", () => {
+    const tokens = tokenize("fn get() => {\n  100\n}\n\nget()");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    expect(program.value.body.map((stmt) => stmt.kind)).toEqual(["functionDecl", "call"]);
+  });
+
+  test("still requires ';' after a function whose body is an expression", () => {
+    const tokens = tokenize("fn get() => 100\nget()");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(false);
   });
 });

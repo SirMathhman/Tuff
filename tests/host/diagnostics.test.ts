@@ -25,12 +25,12 @@ async function runCli(args: string[]): Promise<CliRun> {
 describe("diagnostic locations in the CLI", () => {
   test("points a multi-line file's error at its line and column with an excerpt", async () => {
     const file = join(tmpdir(), `tuff-diag-${Date.now()}.tuff`);
-    await Bun.write(file, "fn get() => {\r\n  100\r\n}\r\n\r\nget()");
+    await Bun.write(file, "fn get() => 100\r\nget()");
     try {
       const run = await runCli([file]);
       expect(run.code).toBe(1);
-      expect(run.err).toContain(`--> ${file}:5:1`);
-      expect(run.err).toContain("5 | get()");
+      expect(run.err).toContain(`--> ${file}:2:1`);
+      expect(run.err).toContain("2 | get()");
       expect(run.err).toContain("  | ^^^");
       expect(run.err).toContain("identifier 'get' cannot appear here");
       expect(run.err).not.toContain(" at ");

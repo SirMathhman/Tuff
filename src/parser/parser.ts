@@ -56,7 +56,7 @@ interface ParsedSequence {
 /**
  * Parses statements up to the end of input, or up to '}' inside a block.
  * A ';' separates statements and discards a value. It may be omitted after the
- * final statement, and after a block, if or while that ends in '}'.
+ * final statement, and after a block, if, while, struct or function that ends in '}'.
  * @param state - The parser state.
  * @param inBlock - Whether a '}' ends the sequence.
  * @returns The parsed statements or a diagnostic error.
@@ -88,7 +88,11 @@ function parseSequence(state: ParserState, inBlock: boolean): Result<ParsedSeque
       hasTail = true;
     } else if (
       braced &&
-      (kind === "block" || kind === "if" || kind === "while" || kind === "structDecl")
+      (kind === "block" ||
+        kind === "if" ||
+        kind === "while" ||
+        kind === "structDecl" ||
+        kind === "functionDecl")
     ) {
       hasTail = false;
     } else {
