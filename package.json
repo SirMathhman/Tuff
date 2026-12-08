@@ -17,7 +17,7 @@
   },
   "lint-staged": {
     "*.{ts,mts,cts}": [
-      "eslint --fix",s
+      "eslint --fix",
       "prettier --write"
     ],
     "*.{json,md,yml,yaml}": [
