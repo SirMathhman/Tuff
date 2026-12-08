@@ -20,14 +20,11 @@ import { checkNode, literalCore } from "./dispatch.ts";
  * calls resolve in any order and recursion reuses the existing region.
  * @param program - The parsed program.
  * @param budget - Depth budget for tracking recursion.
- * @param argLength - The length of the builtin 'args' handle array, which the
- * host leads with the placeholder program name before the passed arguments.
  * @returns The checked program or the first type error.
  */
 export function typecheck(
   program: ProgramNode,
   budget: DepthBudget,
-  argLength: number,
 ): Result<CheckedProgram, Diagnostic> {
   const context = createContext(budget);
   const collected = collectFunctions(context, program);
@@ -37,11 +34,13 @@ export function typecheck(
   // Unannotated array literals adopt widths demanded by later annotated
   // declarations, so the demands are collected before anything is checked.
   collectElementDemands(context, program);
-  // The builtin 'args' is a string-handle array whose length counts the
-  // placeholder program name plus the arguments actually passed.
+  // The builtin 'args' is an immutable slice of string handles. Its length is
+  // a run-time fact — the host leads with the placeholder program name before
+  // the passed arguments — so it carries no static length and its indices
+  // bounds-check at run time like any other slice.
   context.builtinArgs = {
     local: newLocal(context, "args"),
-    type: { kind: "array", element: STRING_HANDLE, length: argLength },
+    type: { kind: "slice", mutable: false, element: STRING_HANDLE },
     mutable: false,
   };
   const inferred = inferReturnTypes(

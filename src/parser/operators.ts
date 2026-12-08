@@ -14,7 +14,7 @@ import {
   tooDeepError,
   type ParserState,
 } from "./state.ts";
-import { parseTypeName } from "./typename.ts";
+import { parseTypeName, type ParsedTypeName } from "./typename.ts";
 
 const COMPARISON_OPERATORS: OperatorToken[] = ["==", "!=", "<", "<=", ">", ">="];
 
@@ -99,6 +99,84 @@ function binaryNode(operator: OperatorToken, left: AstNode, right: AstNode): Ast
 }
 
 /**
+ * Parses an 'is' test written as a slice shape '*[element]'. The element must be
+ * a plain scalar name or, the one exception, an immutable string handle '*Str';
+ * any other nested shape inside the slice's brackets has no static test form.
+ * @param state - The parser state.
+ * @param operand - The already-parsed operand the test applies to.
+ * @param typeName - The parsed type name whose 'slice' field holds the element.
+ * @param first - The token index where the 'is' expression began.
+ * @returns The is-type node or a diagnostic error.
+ */
+function parseSliceIsTest(
+  state: ParserState,
+  operand: AstNode,
+  typeName: ParsedTypeName,
+  first: number,
+): Result<AstNode, Diagnostic> {
+  const element = typeName.slice!;
+  // A slice element is a plain scalar name, or an immutable string handle
+  // '*Str' — the one reference an element may be. Anything else nested
+  // inside the slice's brackets has no static test form.
+  const isHandleElement =
+    element.pointers.length === 1 &&
+    element.pointers[0]!.mutable === false &&
+    element.name === "Str" &&
+    element.array === undefined &&
+    element.tuple === undefined &&
+    element.fn === undefined;
+  if (element.array !== undefined || element.tuple !== undefined || element.fn !== undefined) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "'is' slice tests accept a plain element name only",
+        "'is' tests a slice shape against one scalar element name; a nested shape inside the slice's brackets has no static test form",
+        "write 'is *[name]', like 'is *[I32]'",
+      ),
+    );
+  }
+  if (!isHandleElement && element.pointers.length > 0) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "'is' slice tests accept a plain element name only",
+        "'is' tests a slice shape against one scalar element name or the string handle '*Str'; a nested shape inside the slice's brackets has no static test form",
+        "write 'is *[name]', like 'is *[I32]', or 'is *[*Str]' for a string-handle slice",
+      ),
+    );
+  }
+  if (isHandleElement) {
+    return Ok({
+      kind: "isType",
+      operand,
+      pointers: typeName.pointers,
+      name: "Str",
+      slice: true,
+      handle: true,
+      span: spanFrom(state, first),
+    });
+  }
+  if (!isBaseTypeName(element.name)) {
+    return Err(
+      errorAtCurrent(
+        state,
+        `'${element.name}' is not a type 'is' can test`,
+        "'is' tests base scalar names, pointer levels, array shapes, and slice shapes over a scalar element only",
+        "test against 'Bool', 'Int', a width like 'U8', '*' / '*mut', an array shape '[name; length]', or a slice shape '*[name]'",
+      ),
+    );
+  }
+  return Ok({
+    kind: "isType",
+    operand,
+    pointers: typeName.pointers,
+    name: element.name,
+    slice: true,
+    span: spanFrom(state, first),
+  });
+}
+
+/**
  * Parses a unary expression, then an optional postfix 'is' type test. The 'is'
  * binds tightest, so it applies to the whole unary operand, including '&', '*'
  * and '-' prefixes.
@@ -133,40 +211,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
     );
   }
   if (typeName.value.slice !== undefined) {
-    const element = typeName.value.slice;
-    if (
-      element.pointers.length > 0 ||
-      element.array !== undefined ||
-      element.tuple !== undefined ||
-      element.fn !== undefined
-    ) {
-      return Err(
-        errorAtCurrent(
-          state,
-          "'is' slice tests accept a plain element name only",
-          "'is' tests a slice shape against one scalar element name; a nested shape inside the slice's brackets has no static test form",
-          "write 'is *[name]', like 'is *[I32]'",
-        ),
-      );
-    }
-    if (!isBaseTypeName(element.name)) {
-      return Err(
-        errorAtCurrent(
-          state,
-          `'${element.name}' is not a type 'is' can test`,
-          "'is' tests base scalar names, pointer levels, array shapes, and slice shapes over a scalar element only",
-          "test against 'Bool', 'Int', a width like 'U8', '*' / '*mut', an array shape '[name; length]', or a slice shape '*[name]'",
-        ),
-      );
-    }
-    return Ok({
-      kind: "isType",
-      operand: operand.value,
-      pointers: typeName.value.pointers,
-      name: element.name,
-      slice: true,
-      span: spanFrom(state, first),
-    });
+    return parseSliceIsTest(state, operand.value, typeName.value, first);
   }
   if (!isBaseTypeName(typeName.value.name)) {
     return Err(

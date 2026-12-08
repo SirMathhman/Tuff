@@ -2,6 +2,7 @@ import { Err, Ok, type Result } from "./result.ts";
 import {
   codedDiagnostic,
   diagnostic,
+  isRuntimeCarrier,
   type Diagnostic,
   type DiagnosticCode,
 } from "./diagnostic/diagnostic.ts";
@@ -11,9 +12,21 @@ import { parse } from "./parser/parser.ts";
 import { typecheck } from "./checker/typecheck.ts";
 import { borrowCheck } from "./checker/borrow.ts";
 import { evaluateProgram, type ExecuteOptions } from "./evaluator/evaluator.ts";
+import { createRuntime } from "./runtime/runtime.ts";
+import { emitProgram } from "./emitter/emitter.ts";
+import type { ProgramNode } from "./parser/ast.ts";
+import type { CheckedProgram } from "./checker/core/ir.ts";
 
 /** The placeholder program name that leads the builtin 'args' list. */
 const PROGRAM_NAME = "program.exe";
+
+/** The parsed program and its checked facts, the shared front end's output. */
+interface FrontEnd {
+  /** The parsed program, carrying the tail fact the emitter needs. */
+  program: ProgramNode;
+  /** The checked program, carrying the static facts the emitter folds. */
+  checked: CheckedProgram;
+}
 
 /**
  * Marks a failure with the stage that produced it.
@@ -23,6 +36,39 @@ const PROGRAM_NAME = "program.exe";
  */
 function tag<T>(code: DiagnosticCode, result: Result<T, Diagnostic>): Result<T, Diagnostic> {
   return result.ok ? result : Err({ ...result.error, code });
+}
+
+/**
+ * Tokenizes, parses, type-checks, and borrow-checks a Tuff source string: the
+ * front end both execution strategies share, carrying no execution inputs.
+ * @param tuffSource - The Tuff source code to run through the front end.
+ * @returns The parsed program and checked facts, or a diagnostic error.
+ */
+function runFrontEnd(tuffSource: string): Result<FrontEnd, Diagnostic> {
+  const budget = createDepthBudget();
+  const tokens = tokenize(tuffSource);
+  if (!tokens.ok) return tag("syntax", tokens);
+  if (tokens.value.length === 0) {
+    const span = { start: 0, end: tuffSource.length };
+    return tag(
+      "syntax",
+      Err(
+        diagnostic(
+          `Invalid Tuff source: ${JSON.stringify(tuffSource)}`,
+          "it contains no statements",
+          "provide at least one statement or expression",
+          span,
+        ),
+      ),
+    );
+  }
+  const program = parse(tokens.value, budget);
+  if (!program.ok) return tag("syntax", program);
+  const checked = typecheck(program.value, budget);
+  if (!checked.ok) return tag("type", checked);
+  const borrows = borrowCheck(checked.value.graph);
+  if (!borrows.ok) return tag("borrow", borrows);
+  return Ok({ program: program.value, checked: checked.value });
 }
 
 /**
@@ -72,43 +118,43 @@ function interpretTuff(
   options: ExecuteOptions = {},
   args: readonly string[] = [],
 ): Result<number, Diagnostic> {
-  // The builtin list leads with the placeholder program name; the checker and
-  // the runtime must see the same list, so both are built from one argv.
+  const front = runFrontEnd(tuffSource);
+  if (!front.ok) return front;
+  // The builtin list leads with the placeholder program name before the
+  // passed arguments; the runtime seeds the builtin 'args' from this argv.
   const argv = [PROGRAM_NAME, ...args];
-  const budget = createDepthBudget();
-  const tokens = tokenize(tuffSource);
-  if (!tokens.ok) return tag("syntax", tokens);
-  if (tokens.value.length === 0) {
-    const span = { start: 0, end: tuffSource.length };
-    return tag(
-      "syntax",
-      Err(
-        diagnostic(
-          `Invalid Tuff source: ${JSON.stringify(tuffSource)}`,
-          "it contains no statements",
-          "provide at least one statement or expression",
-          span,
-        ),
-      ),
-    );
-  }
-  const program = parse(tokens.value, budget);
-  if (!program.ok) return tag("syntax", program);
-  const checked = typecheck(program.value, budget, argv.length);
-  if (!checked.ok) return tag("type", checked);
-  const borrows = borrowCheck(checked.value.graph);
-  if (!borrows.ok) return tag("borrow", borrows);
-
   return tag(
     "runtime",
-    evaluateProgram(program.value, options, checked.value.folded, checked.value.functions, argv),
+    evaluateProgram(
+      front.value.program,
+      options,
+      front.value.checked.folded,
+      front.value.checked.functions,
+      argv,
+    ),
   );
 }
 
 /**
- * Compiles a Tuff source string to JavaScript and runs it, passing the
- * arguments to the generated function. The public boundary never throws: a
- * throw from the generated code becomes an internal-fault diagnostic.
+ * Compiles a Tuff source string to the body of a JavaScript function taking
+ * the runtime namespace '$rt'. The compiler is pure: it knows nothing about
+ * execution inputs — limits, arguments, and argv all reach the generated code
+ * through the namespace the execution boundary builds.
+ * @param tuffSource - The Tuff source code to compile.
+ * @returns The JavaScript function body, or a diagnostic error.
+ */
+function compileTuffToJS(tuffSource: string): Result<string, Diagnostic> {
+  const front = runFrontEnd(tuffSource);
+  if (!front.ok) return front;
+  return Ok(emitProgram(front.value.program, front.value.checked));
+}
+
+/**
+ * Compiles a Tuff source string, builds the run-time namespace from the
+ * execution inputs, and runs the generated function. The public boundary
+ * never throws: a branded carrier throw from the generated code becomes a
+ * runtime diagnostic with the interpreter's own message, and any other throw
+ * becomes an internal-fault diagnostic.
  * @param tuffSource - The Tuff source code to compile and execute.
  * @param args - Optional arguments passed to the program.
  * @param options - Optional host limits applied to the compiled run.
@@ -119,15 +165,19 @@ function compileAndExecute(
   args: string[] = [],
   options: ExecuteOptions = {},
 ): Result<number, Diagnostic> {
-  const compiledJS = compileTuffToJS(tuffSource, options, args);
+  const compiledJS = compileTuffToJS(tuffSource);
   if (!compiledJS.ok) {
     return compiledJS;
   }
 
+  const runtime = createRuntime(options, [PROGRAM_NAME, ...args]);
   let value: unknown;
   try {
-    value = new Function("args", compiledJS.value)(args);
+    value = new Function("$rt", compiledJS.value)(runtime);
   } catch (error) {
+    if (isRuntimeCarrier(error)) {
+      return tag("runtime", Err(error.diagnostic));
+    }
     return Err(
       codedDiagnostic(
         "runtime.internalFault",
@@ -139,37 +189,4 @@ function compileAndExecute(
     );
   }
   return Ok(value as number);
-}
-
-/**
- * Compiles a Tuff source string to a JavaScript function body. Stubbed for
- * now: it interprets the source and returns a body that yields its value.
- * Only the interpreter's finite numeric result may reach the generated code.
- * @param tuffSource - The Tuff source code to compile.
- * @param options - Optional host limits applied to the stub's interpretation.
- * @param args - Optional arguments passed to the program, forwarded to the
- * stub's interpretation so both strategies see the same builtin 'args'.
- * @returns The JavaScript source of a function body, or a diagnostic error.
- */
-function compileTuffToJS(
-  tuffSource: string,
-  options: ExecuteOptions = {},
-  args: readonly string[] = [],
-): Result<string, Diagnostic> {
-  const interpretResult = interpretTuff(tuffSource, options, args);
-  if (!interpretResult.ok) return interpretResult;
-  if (!Number.isFinite(interpretResult.value)) {
-    return Err(
-      codedDiagnostic(
-        "runtime.internalFault",
-        `Interpreter produced a non-finite result (${interpretResult.value})`,
-        "only finite interpreter-derived values may reach the generated code",
-        "report this as a bug in the interpreter",
-        { start: 0, end: tuffSource.length },
-      ),
-    );
-  }
-
-  // Stubbed to keep things working
-  return Ok("return " + interpretResult.value + ";");
 }

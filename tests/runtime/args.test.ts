@@ -1,15 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
 
-describe("the builtin args array", () => {
+describe("the builtin args slice", () => {
   test("runs the motivating spec example", () => {
-    expect(executeTuff("args is [*Str; 1]")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("args is *[*Str]")).toEqual({ ok: true, value: 1 });
   });
 
-  test("counts the placeholder program name plus the passed arguments", () => {
-    expect(executeTuff("args is [*Str; 1]", {}, ["a"])).toEqual({ ok: true, value: 0 });
-    expect(executeTuff("args is [*Str; 2]", {}, ["a"])).toEqual({ ok: true, value: 1 });
-    expect(executeTuff("args is [*Str; 3]", {}, ["a", "b"])).toEqual({ ok: true, value: 1 });
+  test("the slice shape does not depend on how many arguments were passed", () => {
+    expect(executeTuff("args is *[*Str]", {}, ["a"])).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("args is *[*Str]", {}, ["a", "b"])).toEqual({ ok: true, value: 1 });
+  });
+
+  test("bounds-checks a literal index that is out of range at run time", () => {
+    const missing = executeTuff("args[1].length");
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error.message).toContain("Array index 1 is out of range");
   });
 
   test("leads with the placeholder program name", () => {

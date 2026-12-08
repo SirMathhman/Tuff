@@ -96,7 +96,7 @@ This document describes the architecture Tuff, a statically checked language int
 ### Builtins
 
 - A builtin is a name the language provides without a declaration. Today exactly one exists: `args`.
-- `args` is host-provided: statically `[*Str; N]`, where N is one plus the number of arguments the host passed. Its first element is a placeholder program name; its elements are immutable string handles.
+- `args` is host-provided: statically an immutable slice of string handles, `*[*Str]`. Its length is a run-time fact — one plus the number of arguments the host passed — so its indices bounds-check at run time like any other slice. Its first element is a placeholder program name.
 - A builtin is visible everywhere a declaration does not shadow it, including inside function bodies. Every stage applies one visibility rule; a builtin one stage resolves differently from another is a soundness hole, not a corner case.
 - A host owns a builtin's contents: the program reads them, and nothing else crosses that boundary.
 
@@ -132,7 +132,7 @@ Source passes through one-way stages. Each consumes only the previous stage's ou
 
 Lexing precedes parsing and splits into separate files: one turns characters into tokens with spans, and one turns tokens into the AST. No file holds every token kind or every expression form, so the token set and the grammar can each grow without a file outgrowing the size limits.
 
-Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one, and until a real compiler exists the compiled path runs only interpreter-derived values under a boundary catch.
+Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST; limits and argv reach the generated code as parameters of a runtime namespace the boundary builds per execution, the boundary catch classifies the namespace's diagnostic-carrier throws as runtime diagnostics, and the interpreter and the generated code already share the arithmetic, index-bounds, and copy helpers.
 
 ### Module responsibilities
 
@@ -188,7 +188,7 @@ Controls the host should have:
 
 Missing today are the size limit, the total budget, the memory bound and the boundary catch. Until they exist, run untrusted programs in a separate process with time and memory limits.
 
-The compiled path runs generated code through the host's function constructor: only interpreter-derived values may reach it, never source text, and its execution must sit behind the boundary catch.
+The compiled path runs generated code through the host's function constructor: the generated code accesses only the runtime namespace and the compiled body, never source text, and its execution must sit behind the boundary catch.
 
 Diagnostics may quote source text. A host that forwards them to a log or a model must treat them as untrusted data.
 

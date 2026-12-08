@@ -385,6 +385,8 @@ export interface IsTypeNode extends NodeBase {
   array?: ArrayShape;
   /** Whether the test is written 'is *[name]', testing a slice of the named element type. */
   slice?: boolean;
+  /** Whether the element is an immutable string handle written '*Str'; a slice test only. */
+  handle?: boolean;
 }
 
 /** One parameter of a function declaration: a name with its demanded type. */

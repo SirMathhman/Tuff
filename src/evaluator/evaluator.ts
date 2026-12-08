@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
-import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
+import { diagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
+import { applyArithmetic as arithmetic } from "../runtime/arithmetic.ts";
 import type {
-  ArithmeticOperator,
   AssignNode,
   AstNode,
   BinaryNode,
@@ -72,52 +72,6 @@ const arrayCore: ArrayEvalCore = { evalPlace, evaluate };
 
 /** The evaluator callbacks tuple evaluation needs; its functions hoist. */
 const tupleCore: TupleEvalCore = { evalPlace, evaluate };
-
-/**
- * Applies an arithmetic operator.
- * @param operator - The operator.
- * @param left - The left operand.
- * @param right - The right operand.
- * @param span - The source of the operation.
- * @returns The result or a runtime diagnostic.
- */
-function arithmetic(
-  operator: ArithmeticOperator,
-  left: number,
-  right: number,
-  span: SourceSpan,
-): Result<number, Diagnostic> {
-  if (right === 0 && (operator === "/" || operator === "%")) {
-    return Err(
-      diagnostic(
-        operator === "/" ? "Division by zero" : "Modulo by zero",
-        `the right side of '${left} ${operator} 0' evaluated to zero`,
-        "guard the operation with 'if (divisor != 0)'",
-        span,
-      ),
-    );
-  }
-  const operations = {
-    "+": () => left + right,
-    "-": () => left - right,
-    "*": () => left * right,
-    "/": () => Math.trunc(left / right),
-    "%": () => left % right,
-  };
-  const result = operations[operator]();
-  if (!Number.isSafeInteger(result)) {
-    return Err(
-      diagnostic(
-        `Integer overflow in ${left} ${operator} ${right}`,
-        `the result's magnitude exceeds ${Number.MAX_SAFE_INTEGER}`,
-        "keep intermediate values within that range",
-        span,
-      ),
-    );
-  }
-  // Adding zero turns -0 into 0.
-  return Ok(result + 0);
-}
 
 /**
  * Evaluates a binary expression. References compare by target.

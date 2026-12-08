@@ -9,6 +9,7 @@ import type {
 } from "../parser/ast.ts";
 import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
 import { isCell, rejectUnwindInValue } from "./environment.ts";
+import { checkArrayIndex } from "../runtime/indexing.ts";
 import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
 
 /**
@@ -79,17 +80,9 @@ export function evalIndexedSlot(
   const index = core.evaluate(node.index, options, env, folded);
   if (!index.ok) return index;
   const position = index.value as number;
-  if (!Number.isSafeInteger(position) || position < 0 || position >= array.length) {
-    return Err(
-      diagnostic(
-        `Array index ${position} is out of range`,
-        `the array holds ${array.length} element${array.length === 1 ? "" : "s"}, so valid indices run from 0 to ${array.length - 1}`,
-        "use an index within that range",
-        node.span,
-      ),
-    );
-  }
-  return Ok({ array, position });
+  const checked = checkArrayIndex(array.length, position, node.span);
+  if (!checked.ok) return checked;
+  return Ok({ array, position: checked.value });
 }
 
 /**
