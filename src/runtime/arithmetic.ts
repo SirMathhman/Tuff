@@ -13,13 +13,24 @@ import type { ArithmeticOperator } from "../parser/ast.ts";
  * @returns The computed result.
  */
 export function applyArithmetic(operator: ArithmeticOperator, left: number, right: number): number {
-  const operations = {
-    "+": () => left + right,
-    "-": () => left - right,
-    "*": () => left * right,
-    "/": () => Math.trunc(left / right),
-    "%": () => left % right,
-  };
+  let result: number;
+  switch (operator) {
+    case "+":
+      result = left + right;
+      break;
+    case "-":
+      result = left - right;
+      break;
+    case "*":
+      result = left * right;
+      break;
+    case "/":
+      result = Math.trunc(left / right);
+      break;
+    case "%":
+      result = left % right;
+      break;
+  }
   // Adding zero turns -0 into 0.
-  return operations[operator]() + 0;
+  return result + 0;
 }
