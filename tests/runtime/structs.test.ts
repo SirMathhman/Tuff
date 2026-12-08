@@ -115,17 +115,17 @@ describe("struct mutability, copying, and rejected surfaces", () => {
     }
   });
 
-  test("keeps nesting and call-boundary uses out of scope", () => {
+  test("keeps nesting out of scope but lets structs cross the boundary", () => {
     const nested = executeTuff("struct A { v : I32 } struct B { a : A } 0");
     expect(nested.ok).toBe(false);
     if (!nested.ok) {
       expect(nested.error.message).toContain("cannot declare field 'a' with struct type 'A'");
     }
-    const signature = executeTuff("struct P { x : I32 } fn f(p : P) => p.x; 0");
-    expect(signature.ok).toBe(false);
-    if (!signature.ok) {
-      expect(signature.error.message).toContain("cannot mention struct 'P' in its signature");
-    }
+    // A struct parameter crosses by value: the body reads its copy.
+    expect(executeTuff("struct P { x : I32 } fn f(p : P) : I32 => p.x; f(P { x : 4 })")).toEqual({
+      ok: true,
+      value: 4,
+    });
     const result = executeTuff("struct P { x : I32 } P { x : 1 }");
     expect(result.ok).toBe(false);
     if (!result.ok)
@@ -155,5 +155,70 @@ describe("struct names are disjoint from base type names", () => {
   test("Char-typed parameters reject struct values of a colliding name", () => {
     const result = executeTuff("fn f(c : Char) => c; struct Char { x : I32 }; f(Char { x : 1 })");
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("structs crossing the call boundary", () => {
+  test("passes a struct to a parameter and reads its fields", () => {
+    expect(
+      executeTuff(
+        "struct Point { mut x : I32, y : I32 } fn f(p : Point) : I32 => p.y; f(Point { x : 5, y : 6 })",
+      ),
+    ).toEqual({ ok: true, value: 6 });
+  });
+
+  test("passes a copy, so the callee never reaches the caller's storage", () => {
+    const head =
+      "struct Point { mut x : I32 } fn f(p : Point) : I32 => { let mut c = p; c.x = 99; c.x }; let pt = Point { x : 1 }";
+    // The body writes its own mutable copy and returns it.
+    expect(executeTuff(`${head}; f(pt)`)).toEqual({ ok: true, value: 99 });
+    // The caller's struct is untouched by the call.
+    expect(executeTuff(`${head}; f(pt); pt.x`)).toEqual({ ok: true, value: 1 });
+  });
+
+  test("rejects writing through a struct parameter's fields", () => {
+    const failed = executeTuff(
+      "struct Point { mut x : I32 } fn f(p : Point) : I32 => { p.x = 1; p.x }",
+    );
+    expect(failed.ok).toBe(false);
+    if (!failed.ok)
+      expect(failed.error.message).toContain("Cannot assign to a field of immutable variable 'p'");
+  });
+
+  test("returns structs from functions, annotated and inferred", () => {
+    expect(
+      executeTuff("struct Point { mut x : I32 } fn f() : Point => Point { x : 5 }; f().x"),
+    ).toEqual({ ok: true, value: 5 });
+    expect(executeTuff("struct Point { mut x : I32 } fn f() => Point { x : 5 }; f().x")).toEqual({
+      ok: true,
+      value: 5,
+    });
+    // A result crosses into another call like any value.
+    expect(
+      executeTuff(
+        "struct Point { mut x : I32 } fn g(p : Point) : I32 => p.x; fn f() : Point => Point { x : 3 }; g(f())",
+      ),
+    ).toEqual({ ok: true, value: 3 });
+  });
+
+  test("passes generic struct instantiations, including type parameters", () => {
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut x : T } fn f(p : Pair<I32>) : I32 => p.x; f(Pair<I32> { x : 7 })",
+      ),
+    ).toEqual({ ok: true, value: 7 });
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut x : T } fn g<T>(p : Pair<T>) : T => p.x; g<I32>(Pair<I32> { x : 8 })",
+      ),
+    ).toEqual({ ok: true, value: 8 });
+  });
+
+  test("passes structs through function values and function-type annotations", () => {
+    expect(
+      executeTuff(
+        "struct Point { mut x : I32 } fn id(p : Point) : I32 => p.x; let g : (Point) => I32 = id; g(Point { x : 4 })",
+      ),
+    ).toEqual({ ok: true, value: 4 });
   });
 });

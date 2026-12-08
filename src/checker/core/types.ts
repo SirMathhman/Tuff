@@ -733,6 +733,8 @@ export function substituteType(type: Type, substitutions: ReadonlyMap<string, Ty
     return { ...type, element: substituteType(type.element, substitutions) };
   if (type.kind === "slice")
     return { ...type, element: substituteType(type.element, substitutions) };
+  if (type.kind === "struct" && type.typeArgs !== undefined)
+    return { ...type, typeArgs: type.typeArgs.map((arg) => substituteType(arg, substitutions)) };
   if (type.kind === "tuple")
     return { ...type, elements: type.elements.map((e) => substituteType(e, substitutions)) };
   if (type.kind === "fn")

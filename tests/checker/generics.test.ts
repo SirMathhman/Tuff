@@ -414,11 +414,16 @@ describe("generic struct errors", () => {
     expect(literal.error.message).toContain("'Plain' takes no type arguments");
   });
 
-  test("a generic struct cannot cross the call boundary directly", () => {
-    const result = executeTuff("struct Pair<T> { mut x : T } fn f(p : Pair<I32>) => 1");
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.message).toContain("cannot mention struct 'Pair'");
+  test("a generic struct crosses the call boundary as an instantiation", () => {
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut x : T } fn f(p : Pair<I32>) : I32 => p.x; f(Pair<I32> { x : 7 })",
+      ),
+    ).toEqual({ ok: true, value: 7 });
+    // A bare generic name still demands its type arguments.
+    const bare = executeTuff("struct Pair<T> { mut x : T } fn f(p : Pair) => 1");
+    expect(bare.ok).toBe(false);
+    if (!bare.ok) expect(bare.error.message).toContain("supply 1 type argument");
   });
 
   test("instantiations of different arguments are different types", () => {

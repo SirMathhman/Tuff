@@ -29,10 +29,13 @@ export function typecheck(program: ProgramNode): Result<CheckedProgram, Diagnost
   // once structs are collected.
   const aliases = collectTypeAliases(context, program);
   if (!aliases.ok) return aliases;
-  const collected = collectFunctions(context, program);
-  if (!collected.ok) return collected;
+  // Structs register before function signatures are declared: a signature may
+  // name a struct, and its gate reads the registry to tell a crossing plain
+  // struct from a generic one. Struct collection itself reads no function.
   const structs = collectStructs(context, program);
   if (!structs.ok) return structs;
+  const collected = collectFunctions(context, program);
+  if (!collected.ok) return collected;
   const validated = validateTypeAliases(context);
   if (!validated.ok) return validated;
   // Unannotated array literals adopt widths demanded by later annotated

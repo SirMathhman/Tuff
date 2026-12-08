@@ -48,13 +48,13 @@ describe("type aliases", () => {
     });
   });
 
-  test("signatures reject aliases naming structs but accept ones naming arrays", () => {
-    const viaStruct = executeTuff(
-      "struct Point { mut x : I32 } type P2 = Point; fn f(p : P2) => 1",
-    );
-    expect(viaStruct.ok).toBe(false);
-    if (viaStruct.ok) return;
-    expect(viaStruct.error.message).toContain("cannot mention struct 'Point'");
+  test("signatures accept aliases naming structs and arrays", () => {
+    // A struct-naming alias expands to a struct parameter, which crosses now.
+    expect(
+      executeTuff(
+        "struct Point { mut x : I32 } type P2 = Point; fn f(p : P2) : I32 => p.x; f(Point { x : 5 })",
+      ),
+    ).toEqual({ ok: true, value: 5 });
     // An array-naming alias expands to an array parameter, which crosses now.
     expect(executeTuff("type Row = [I32; 2]; fn f(r : Row) : I32 => r[0]; f([5, 6])")).toEqual({
       ok: true,
