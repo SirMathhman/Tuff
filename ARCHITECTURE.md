@@ -51,6 +51,10 @@ An integer type may carry one comparison with a constant, such as `I32 != 0`. Th
 - Every write is checked. A mutable reference must not allow a write that breaks the condition.
 - A function type keeps its parameters' and result's conditions, so using a function as a value loses nothing.
 - A condition no value of the width can meet is an error.
+- Conditions belong to places. A value read from one has the bare width, with the condition kept as its range; a demanded width never carries a condition into an operation's result.
+- A value that cannot be written back through, such as an immutable reference or slice or a copied array or tuple, may forget a condition. Anywhere else nested conditions match exactly, and no condition implies another.
+
+One compatibility function decides whether a type may stand where another is expected. Every site uses it, including branch and arm joins.
 
 ### Expected widths
 

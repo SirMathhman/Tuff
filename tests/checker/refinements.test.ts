@@ -31,7 +31,9 @@ describe("types with conditions", () => {
       expect(executeTuff(source)).toEqual({ ok: true, value: 6 });
     }
   });
+});
 
+describe("conditions inside other types", () => {
   test("keeps conditions on fields, elements, references and function types", () => {
     const sources = [
       "struct P { x : I32 > 0 } let p = P { x : 2 }; 12 / p.x",
@@ -71,6 +73,37 @@ describe("types with conditions", () => {
     for (const source of mismatched) {
       expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.mismatch" } });
     }
+  });
+
+  test("keeps a place's condition off arithmetic results", () => {
+    const sources = [
+      "let mut m : I32 > 0 = 1; 10 / (m / 10)",
+      "let mut m : I32 > 0 = 1; 10 % (m % m)",
+      "fn one() : I32 > 0 => 1; 10 / (one() / 10)",
+      "struct P { x : I32 > 0 } let p = P { x : 1 }; 10 / (p.x / 10)",
+      "let a : [I32 > 0; 1] = [1]; 10 / (a[0] / 10)",
+      "let t : (I32 > 0, I32) = (1, 0); 10 / (t.0 / 10)",
+      "let x : I32 > 0 = 1; let r : *I32 > 0 = &x; 10 / (*r / 10)",
+    ];
+    for (const source of sources) {
+      expect(executeTuff(source)).toMatchObject({
+        ok: false,
+        error: { detail: "type.divisionByZero" },
+      });
+    }
+    const array = "let m : I32 > 0 = 1; let mut a = [m]; a[0] = 0; a[0]";
+    expect(executeTuff(array)).toEqual({ ok: true, value: 0 });
+  });
+
+  test("proves literals assigned to conditioned arrays and tuples", () => {
+    const array = "let mut a : [I32 > 0; 1] = [1]; a = [2]; a[0]";
+    const tuple = "let mut t : (I32 > 0, I32) = (1, 1); t = (2, 2); t.0";
+    for (const source of [array, tuple]) {
+      expect(executeTuff(source)).toEqual({ ok: true, value: 2 });
+    }
+    expectUnmet(["let mut a : [I32 > 0; 1] = [1]; a = [0]; 0"]);
+    const unrelated = "let a : I32 > 0 = 1; let mut k = 0; a + { k = 1; -1 }";
+    expect(executeTuff(unrelated)).toEqual({ ok: true, value: 0 });
   });
 
   test("rejects a condition no value can meet", () => {

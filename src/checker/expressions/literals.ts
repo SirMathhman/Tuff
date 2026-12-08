@@ -47,6 +47,13 @@ export interface LiteralCore {
   checkPlace: (context: CheckContext, node: AstNode) => Result<PlaceValue, Diagnostic>;
   /** Builds the nesting-limit diagnostic for a violated budget. */
   tooDeep: (span: SourceSpan, max: number) => Result<never, Diagnostic>;
+  /** Checks an array or tuple literal against the same kind of expected type. */
+  checkComposite: (
+    context: CheckContext,
+    node: AstNode,
+    target: Type,
+    role: string,
+  ) => Checked | undefined;
   /** Checks a node whose surroundings expect a numeric width, when they do. */
   checkExpecting: (context: CheckContext, node: StatementNode, width: Type | undefined) => Checked;
 }
@@ -99,6 +106,18 @@ function tupleElementType(context: CheckContext, node: TupleAccessNode): Type | 
  * @returns The demanded narrow integer type, or undefined.
  */
 export function numericDemand(context: CheckContext, node: AstNode): Type | undefined {
+  const found = demandedPlace(context, node);
+  // A demand is a width only: a place's condition says nothing about a result.
+  return found && bare(found);
+}
+
+/**
+ * Finds the type, condition included, of whatever an expression demands from.
+ * @param context - The checking context.
+ * @param node - The expression subtree to scan.
+ * @returns The demanding type, or undefined.
+ */
+function demandedPlace(context: CheckContext, node: AstNode): Type | undefined {
   switch (node.kind) {
     case "literal":
       return node.suffix === undefined ? undefined : INTEGER_TYPES[node.suffix];
@@ -540,7 +559,10 @@ export function checkAssigned(
   target: Type,
   role: string,
 ): Result<Value, Diagnostic> {
-  if (!isNarrowInteger(target)) return core.expectType(context, node, target, role);
+  if (!isNarrowInteger(target)) {
+    const composite = core.checkComposite(context, node, target, role);
+    return composite ?? core.expectType(context, node, target, role);
+  }
   const demand = numericDemand(context, node);
   if (demand !== undefined && !sameType(demand, target)) {
     return failCoded(

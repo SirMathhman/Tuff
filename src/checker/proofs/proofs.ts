@@ -254,10 +254,11 @@ export function guardFacts(context: CheckContext, condition: StatementNode): Fac
  * @param variable - The variable being assigned or mutably borrowed.
  */
 export function forget(context: CheckContext, variable: VariableInfo): void {
-  // A range recorded before the write may have rested on what the write undoes.
-  context.ranges.clear();
   for (const fact of context.position.facts) {
-    if (fact.left === variable || fact.right === variable) context.position.facts.delete(fact);
+    if (fact.left !== variable && fact.right !== variable) continue;
+    context.position.facts.delete(fact);
+    // A range recorded before the write may have rested on this guard.
+    context.ranges.clear();
   }
 }
 

@@ -69,9 +69,19 @@ import { checkSequence, checkTransfer, checkWhile } from "./statements/flow.ts";
 import { checkIsType } from "./expressions/is-types.ts";
 
 import { checkCall } from "./declarations/functions.ts";
-import { checkArrayLiteral, checkIndexAssign, checkIndexRead } from "./expressions/arrays.ts";
+import {
+  checkArrayLiteral,
+  checkIndexAssign,
+  checkIndexRead,
+  checkArrayInitializer,
+} from "./expressions/arrays.ts";
 
-import { checkTupleAssign, checkTupleLiteral, checkTupleRead } from "./expressions/tuples.ts";
+import {
+  checkTupleAssign,
+  checkTupleLiteral,
+  checkTupleRead,
+  checkTupleInitializer,
+} from "./expressions/tuples.ts";
 
 import { checkFieldAssign, checkFieldRead, checkStructLiteral } from "./declarations/structs.ts";
 
@@ -95,8 +105,33 @@ export const literalCore: LiteralCore = {
   expectType,
   checkPlace,
   tooDeep,
+  checkComposite,
   checkExpecting: (context, node, width) => checkExpecting(literalCore, context, node, width),
 };
+
+/**
+ * Checks an array or tuple literal against an expected type of the same kind,
+ * so each element adopts and proves what that type demands.
+ * @param context - The checking context.
+ * @param node - The expression.
+ * @param target - The expected type.
+ * @param role - What the node is used as, for diagnostics.
+ * @returns The checked value, or undefined when this is not such a literal.
+ */
+function checkComposite(
+  context: CheckContext,
+  node: AstNode,
+  target: Type,
+  role: string,
+): Checked | undefined {
+  if (target.kind === "array" && node.kind === "arrayLiteral") {
+    return checkArrayInitializer(literalCore, context, node, target, role);
+  }
+  if (target.kind === "tuple" && node.kind === "tupleLiteral") {
+    return checkTupleInitializer(literalCore, context, node, target, role);
+  }
+  return undefined;
+}
 
 /**
  * Checks that a node has the required type.

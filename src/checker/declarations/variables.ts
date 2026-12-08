@@ -4,9 +4,7 @@ import type { VariableDeclNode } from "../../parser/ast.ts";
 import { emit, newLocal, type CheckContext } from "../core/context.ts";
 import { fail, type Checked, type RefOrigin } from "../core/shared.ts";
 import { UNIT, conditionOf, type Type } from "../core/types.ts";
-import { checkArrayInitializer } from "../expressions/arrays.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
-import { checkTupleInitializer } from "../expressions/tuples.ts";
 import { constantValue } from "../proofs/constants.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { resolveAnnotationType } from "./structs.ts";
@@ -36,32 +34,6 @@ function demandedType(
 }
 
 /**
- * Checks an initializer against the demanded type.
- * @param context - The checking context.
- * @param node - The declaration node.
- * @param target - The demanded type, if any.
- * @param core - The core checker callbacks.
- * @returns The initializer's value or a diagnostic.
- */
-function checkInitializer(
-  context: CheckContext,
-  node: VariableDeclNode,
-  target: Type | undefined,
-  core: LiteralCore,
-): Checked {
-  const { init } = node;
-  const role = `Initializer of '${node.name}'`;
-  if (target === undefined) return core.checkNode(context, init);
-  if (target.kind === "array" && init.kind === "arrayLiteral") {
-    return checkArrayInitializer(core, context, init, target, role);
-  }
-  if (target.kind === "tuple" && init.kind === "tupleLiteral") {
-    return checkTupleInitializer(core, context, init, target, role);
-  }
-  return checkAssigned(core, context, init, target, role);
-}
-
-/**
  * Checks a variable declaration. Redeclaring a name shadows it. An annotation
  * after ':' is the demanded type: unsuffixed literals and arithmetic adopt its
  * width, and every other initializer must have exactly that type.
@@ -77,7 +49,11 @@ export function checkDeclaration(
 ): Checked {
   const target = demandedType(context, node);
   if (!target.ok) return target;
-  const init = checkInitializer(context, node, target.value, core);
+  const role = `Initializer of '${node.name}'`;
+  const init =
+    target.value === undefined
+      ? core.checkNode(context, node.init)
+      : checkAssigned(core, context, node.init, target.value, role);
   if (!init.ok) return init;
   const { temp } = init.value;
   // A conditioned annotation is the variable's type; the initializer's is bare.
