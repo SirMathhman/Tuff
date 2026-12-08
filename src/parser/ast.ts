@@ -379,6 +379,18 @@ export interface MatchNode extends NodeBase {
 export interface TypePointerLevel {
   /** Whether the level is written '*mut' rather than '*'. */
   mutable: boolean;
+  /** The lifetime name tagging the level, as in '*name I32'; undefined when untagged. */
+  lifetime?: string;
+}
+
+/**
+ * Tests whether an expression names storage: a variable or a dereference. The
+ * evaluator, the emitter and the checker all decide places through this one test.
+ * @param node - The expression.
+ * @returns True for a variable reference or a dereference.
+ */
+export function isPlaceNode(node: AstNode): boolean {
+  return node.kind === "variableRef" || node.kind === "deref";
 }
 
 /** An AST node testing whether its operand has a named type. */

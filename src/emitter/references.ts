@@ -1,4 +1,5 @@
 import type { AstNode } from "../parser/ast.ts";
+import { isPlaceNode } from "../parser/ast.ts";
 import { resolve, type EmissionContext } from "./core.ts";
 
 /**
@@ -30,8 +31,7 @@ export function emitPlaceCell(node: AstNode, ctx: EmissionContext): string {
   if (node.kind === "variableRef") return emitCellForName(node.name, ctx);
   if (node.kind !== "deref") return `$rt.values.cell(${ctx.core.value(node, ctx)})`;
   const operand = node.operand;
-  const isPlace = operand.kind === "variableRef" || operand.kind === "deref";
-  if (isPlace) return `(${emitPlaceCell(operand, ctx)}).value`;
+  if (isPlaceNode(operand)) return `(${emitPlaceCell(operand, ctx)}).value`;
   return ctx.core.value(operand, ctx);
 }
 

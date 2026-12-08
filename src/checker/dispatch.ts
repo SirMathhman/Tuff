@@ -31,6 +31,7 @@ import type {
   VariableRefNode,
   WhileNode,
 } from "../parser/ast.ts";
+import { isPlaceNode } from "../parser/ast.ts";
 
 import { emit, lookup, newLocal } from "./core/context.ts";
 
@@ -293,7 +294,7 @@ function checkOperand(context: CheckContext, node: AstNode): Checked {
     const value = functionValue(context, node.name, node.span);
     if (value !== undefined) return value;
   }
-  if (node.kind !== "variableRef" && node.kind !== "deref") return checkNode(context, node);
+  if (!isPlaceNode(node)) return checkNode(context, node);
   const found = checkPlace(context, node);
   if (!found.ok) return found;
   const { place, type } = found.value;

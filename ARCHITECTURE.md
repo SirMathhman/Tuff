@@ -147,7 +147,8 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - At any point a variable has either one live `&mut` or any number of live `&`. A borrow ends at its last use.
 - `&mut` references move when copied. Moving one out through a dereference is rejected.
 - Writing through a path requires every reference on it to be `&mut`.
-- A `lifetimes name { ... }` block declares a lifetime name for the statements inside it, nested blocks included. A pointer in any type position may be tagged with a name in scope, as in `*name I32` or `*mut name I32`. Tags are checked only for scope and never change a type, so `*name I32` is `*I32`; borrow rules alone decide safety.
+- A `lifetimes name { ... }` block declares a lifetime for the statements inside it, nested blocks included. A pointer in any type position may be tagged with a name in scope, as in `*name I32` or `*mut name I32`; the parser rejects any other tag.
+- Tags never change type identity: `*name I32` is `*I32` for equality. A function's result may carry only tags that one of its parameters carries; the signature is otherwise rejected.
 
 ### Invariants
 
@@ -206,15 +207,16 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ## Potential Problems
 
+- **Lifetime tags**: Only signatures are checked. A body may return a value tagged with one lifetime as another that the signature also carries, because no flow analysis relates tags to borrows.
 - **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce it.
 - **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; facts both decide are defined twice — a soundness hole. Define each once. Duplicates: `args` visibility; function values' name fallback.
-- **Stack depth**: Parser, checker and evaluator recurse with no nesting budget, so deep input or runaway recursion can exhaust the host's stack; only the host can bound it.
+- **Stack depth**: Parser, checker and evaluator recurse without a nesting budget; only the host can bound the stack.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught by borrow dataflow. Merge per-call-site origins.
 - **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so two `&mut` references can alias one variable undetected. Until indirect calls reach the flow graph, they cannot return non-handle references.
-- **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected. Unwinding transfers must reach every construct the same way.
+- **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected. Unwinding transfers must reach every construct.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; a placeholder adopting a demanded shape can still mismatch far from its declaration — report conflicts at their source.
-- **Proof by pattern**: Guards are recognized by their written shape, so equivalent conditions prove nothing, and elements, fields and dereferences cannot be named. Soundness against aliasing rests on borrow analysis; each blind spot is also a proof hole.
+- **Proof by pattern**: Guards are matched by written shape, so equivalent conditions prove nothing; elements, fields and dereferences cannot be named.
 
 ## Security Concerns
 

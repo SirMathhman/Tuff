@@ -27,6 +27,7 @@ import type {
   VariableRefNode,
   WhileNode,
 } from "../parser/ast.ts";
+import { isPlaceNode } from "../parser/ast.ts";
 import {
   breakSignal,
   continueSignal,
@@ -287,8 +288,7 @@ function evalPlace(
   }
   // A variable or dereference names a cell holding the reference; any other
   // expression evaluates to the reference itself, which names the cell.
-  const isPlace = node.operand.kind === "variableRef" || node.operand.kind === "deref";
-  if (!isPlace) {
+  if (!isPlaceNode(node.operand)) {
     const reference = evaluate(node.operand, env, folded);
     if (!reference.ok) return reference;
     assert(isCell(reference.value), "Internal fault: a dereferenced value was not a reference");

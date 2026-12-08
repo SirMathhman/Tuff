@@ -239,8 +239,8 @@ function parsePointerChain(state: ParserState): TypePointerLevel[] {
       mutable = true;
       state.pos++;
     }
-    skipLifetimeTag(state);
-    pointers.push({ mutable });
+    const lifetime = skipLifetimeTag(state);
+    pointers.push(lifetime === undefined ? { mutable } : { mutable, lifetime });
   }
   return pointers;
 }
@@ -252,10 +252,13 @@ function parsePointerChain(state: ParserState): TypePointerLevel[] {
  * declared by an enclosing 'lifetimes' block is a tag; any other word is left
  * for the base-name parser.
  * @param state - The parser state, positioned just after the pointer's '*' and any 'mut'.
+ * @returns The tag name consumed, or undefined when no tag is written.
  */
-function skipLifetimeTag(state: ParserState): void {
+function skipLifetimeTag(state: ParserState): string | undefined {
   const token = peek(state);
-  if (token?.kind === "identifier" && state.lifetimes.includes(token.name)) state.pos++;
+  if (token?.kind !== "identifier" || !state.lifetimes.includes(token.name)) return undefined;
+  state.pos++;
+  return token.name;
 }
 
 /**

@@ -38,6 +38,7 @@ export type DiagnosticDetail =
   | "type.structUnsupported"
   | "type.tupleUnsupported"
   | "type.tupleLengthMismatch"
+  | "type.lifetimeUnrelated"
   | "type.valuePosition"
   | "runtime.internalFault";
 

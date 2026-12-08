@@ -98,6 +98,16 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
     const unsound = annotation && rejectAnnotationConditions(annotation);
     if (unsound) return unsound;
   }
+  const unrelated = unrelatedResultTag(node);
+  if (unrelated !== undefined) {
+    return failCoded(
+      "type.lifetimeUnrelated",
+      `Function '${node.name}' returns a reference tagged '${unrelated}' that no parameter carries`,
+      "a result may only borrow from a lifetime one of its parameters carries, so an unrelated lifetime would let it outlive its target",
+      `tag a parameter with '${unrelated}', e.g. '(p : *${unrelated} I32)', or tag the result with a lifetime a parameter carries`,
+      node.span,
+    );
+  }
   // The checks above validated every non-function annotation, so signatureType
   // sees base names only.
   context.declarations.functions.set(node.name, {
@@ -106,6 +116,24 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
     ret: node.ret === undefined ? undefined : signatureType(node.ret),
   });
   return Ok(undefined);
+}
+
+/**
+ * Finds a lifetime tag on the function's result that no parameter carries, the
+ * one shape a result cannot borrow from soundly.
+ * @param node - The function declaration.
+ * @returns The first such tag name, or undefined when every result tag is carried by a parameter.
+ */
+function unrelatedResultTag(node: FunctionDeclNode): string | undefined {
+  if (node.ret === undefined) return undefined;
+  const paramTags = new Set(
+    node.params
+      .flatMap((p) => flattenAnnotation(p.annotation))
+      .flatMap((a) => a.pointers.flatMap((level) => level.lifetime ?? [])),
+  );
+  return flattenAnnotation(node.ret)
+    .flatMap((a) => a.pointers.flatMap((level) => level.lifetime ?? []))
+    .find((tag) => !paramTags.has(tag));
 }
 
 /**

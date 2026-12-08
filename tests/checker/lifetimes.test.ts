@@ -31,6 +31,19 @@ describe("lifetimes blocks end to end", () => {
     expect(program).toMatchObject({ ok: false, error: { detail: "syntax.lifetimeNameClash" } });
   });
 
+  test("rejects a result that borrows from an unrelated lifetime", () => {
+    const program = executeTuff(
+      "lifetimes a { lifetimes b { fn g(p : *a I32) : *b I32 => p; } } let x = 1; *g(&x)",
+    );
+    expect(program).toMatchObject({ ok: false, error: { detail: "type.lifetimeUnrelated" } });
+  });
+
+  test("accepts a result tagged with a lifetime one of its parameters carries", () => {
+    expect(
+      executeTuff("lifetimes a { fn g(p : *a I32) : *a I32 => p; } let x = 1; *g(&x)"),
+    ).toEqual({ ok: true, value: 1 });
+  });
+
   test("keeps 'lifetimes' an ordinary name outside a block header", () => {
     expect(executeTuff("let lifetimes = 3; lifetimes")).toEqual({ ok: true, value: 3 });
   });
