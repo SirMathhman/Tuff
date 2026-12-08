@@ -99,53 +99,14 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
-  // Structs cross the call boundary by value — a parameter receives a copy
-  // of the record and a result copies out — so a declared struct name stands
-  // in a signature. A generic struct crosses only as an instantiation: the
-  // shared resolver rejects a bare name, stray or wrong-count type arguments,
-  // and non-scalar arguments with its own messages. An argument naming one
-  // of this function's type parameters stands as the symbolic kind, exactly
-  // as an annotation inside the body does, so the resolution window carries
-  // them for the walk. A name outside base names, this declaration's type
-  // parameters, and the struct registry — a type parameter leaked from an
-  // enclosing declaration, which a nested signature cannot name — is
-  // rejected here too.
-  const outerTypeParams = context.position.typeParams;
-  context.position.typeParams = [...outerTypeParams, ...typeParams];
-  let structRejection: Result<void, Diagnostic> = Ok(undefined);
-  for (const annotation of annotations) {
-    if (
-      annotation.fn !== undefined ||
-      annotation.slice !== undefined ||
-      isBaseTypeName(annotation.name) ||
-      typeParams.has(annotation.name)
-    )
-      continue;
-    const struct = context.declarations.structs.get(annotation.name);
-    if (struct === undefined) {
-      structRejection = fail(
-        `Function '${node.name}' cannot mention type '${annotation.name}' in its signature`,
-        `a signature names base names, the declaration's own type parameters, and declared structs, and '${annotation.name}' names none of them here`,
-        "declare it with its own type parameters, or annotate with a base or struct type",
-        node.span,
-      );
-      break;
-    }
-    if (annotation.typeArgs !== undefined || (struct.node.typeParams ?? []).length > 0) {
-      const resolved = resolveStructInstantiation(
-        context,
-        annotation.name,
-        annotation.typeArgs,
-        node.span,
-      );
-      if (!resolved.ok) {
-        structRejection = Err(resolved.error);
-        break;
-      }
-    }
-  }
-  context.position.typeParams = outerTypeParams;
-  if (!structRejection.ok) return structRejection;
+  const structGate = rejectStructAnnotations(
+    context,
+    annotations,
+    typeParams,
+    node.name,
+    node.span,
+  );
+  if (!structGate.ok) return structGate;
   for (const annotation of [...params.map((p) => p.annotation), ...(ret ? [ret] : [])]) {
     const unsound = rejectAnnotationConditions(annotation);
     if (unsound) return unsound;
@@ -215,6 +176,68 @@ function isSignatureSliceElement(
   if (element.pointers.length === 0)
     return isBaseTypeName(element.name) || params.has(element.name);
   return element.pointers.length === 1 && !element.pointers[0]!.mutable && element.name === "Str";
+}
+
+/**
+ * Applies the signature's struct rule to every flattened annotation. A
+ * declared struct name crosses the call boundary by value — a parameter
+ * receives a copy of the record and a result copies out — so it stands in a
+ * signature. A generic struct crosses only as an instantiation: the shared
+ * resolver rejects a bare name, stray or wrong-count type arguments, and
+ * non-scalar arguments with its own messages. An argument naming one of the
+ * declaration's type parameters stands as the symbolic kind, exactly as an
+ * annotation inside the body does, so the resolution window carries them for
+ * the walk. A name outside base names, the declaration's own type parameters,
+ * and the struct registry — a type parameter leaked from an enclosing
+ * declaration, which a nested signature cannot name — is rejected here.
+ * @param context - The checking context holding the struct registry.
+ * @param annotations - The flattened signature annotations.
+ * @param typeParams - The declaring function's type-parameter names.
+ * @param functionName - The declaration's name, for diagnostics.
+ * @param span - The declaration's span, for diagnostics.
+ * @returns Success or the first diagnostic.
+ */
+function rejectStructAnnotations(
+  context: CheckContext,
+  annotations: readonly DeclarationAnnotation[],
+  typeParams: ReadonlySet<string>,
+  functionName: string,
+  span: SourceSpan,
+): Result<void, Diagnostic> {
+  const outerTypeParams = context.position.typeParams;
+  context.position.typeParams = [...outerTypeParams, ...typeParams];
+  try {
+    for (const annotation of annotations) {
+      if (
+        annotation.fn !== undefined ||
+        annotation.slice !== undefined ||
+        isBaseTypeName(annotation.name) ||
+        typeParams.has(annotation.name)
+      )
+        continue;
+      const struct = context.declarations.structs.get(annotation.name);
+      if (struct === undefined) {
+        return fail(
+          `Function '${functionName}' cannot mention type '${annotation.name}' in its signature`,
+          `a signature names base names, the declaration's own type parameters, and declared structs, and '${annotation.name}' names none of them here`,
+          "declare it with its own type parameters, or annotate with a base or struct type",
+          span,
+        );
+      }
+      if (annotation.typeArgs !== undefined || (struct.node.typeParams ?? []).length > 0) {
+        const resolved = resolveStructInstantiation(
+          context,
+          annotation.name,
+          annotation.typeArgs,
+          span,
+        );
+        if (!resolved.ok) return Err(resolved.error);
+      }
+    }
+    return Ok(undefined);
+  } finally {
+    context.position.typeParams = outerTypeParams;
+  }
 }
 
 /**

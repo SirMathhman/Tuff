@@ -95,19 +95,19 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - A declared name serves both as an annotation and as a literal prefix: `Point { x : 3, y : 4 }`. A literal must write each declared field exactly once, entries adopt their field's width like assignments, and an unannotated `let` infers its type from the literal's name.
 - Structs have value semantics like arrays: reading copies the record, never aliasing. Writing a field requires `mut` on both the variable (`let mut`) and the field definition.
 - A struct name is disjoint from the base type names: declaring a struct named `Char`, `Int`, or any width is a static error, because a base name never resolves against the struct registry.
-- Surfaces a struct cannot cross yet — references, function signatures, nesting, whole-record comparison, and program results — get ordinary diagnostics; whole-record comparison reports `type.structUnsupported`.
+- Structs cross the call boundary by value — a parameter receives a copy of the record, a result copies out — while references, nesting, whole-record comparison, and program results still get ordinary diagnostics; whole-record comparison reports `type.structUnsupported`.
 
 ### Generic structs
 
 - `struct Name<T> { ... }` declares a generic struct: parameters scope the field annotations under the same freshness rules as functions and aliases, and a field may stand in one of them.
 - Instantiation is explicit everywhere — `Pair<I32> { ... }` at a literal, `let p : Pair<I32>` at an annotation — and a bare use of a generic struct is a static error. Arguments are bare type names only, and each resolves to a scalar type or an enclosing function's type parameter: a field holds a scalar, so a reference, array, tuple, function, or struct cannot stand in a parameter.
 - An instantiation is its own type: `Pair<I32>` and `Pair<U8>` never unify, and diagnostics render the written arguments. Field reads, writes, and compound writes substitute the instantiation's arguments into the field's declared type at the one place a field resolves; struct values keep value semantics.
-- The boundary rules are unchanged: an instantiation still cannot cross a call boundary, and nested struct fields are still rejected.
+- The boundary rules carry over: an instantiation crosses the call boundary by value like its plain struct, and nested struct fields are still rejected.
 
 ### Type aliases
 
 - `type Name = Annotation;` declares a pure alias: the name is the annotation it names. It carries no run-time shape and has no value as a statement. Aliases collect before anything reads an annotation, so order never matters, and the registry must be acyclic — a recursive alias is a static error.
-- One expansion decision serves every reader: signatures and struct fields expand aliases before their boundary rules run, so an alias naming a struct is rejected under its expanded name. A resolved alias is its target: adoption, comparisons, and diagnostics see through it.
+- One expansion decision serves every reader: signatures and struct fields expand aliases before their boundary rules run, so an alias naming a struct or array crosses a signature and is rejected under its expanded name as a field. A resolved alias is its target: adoption, comparisons, and diagnostics see through it.
 - A condition written at any hop of a chain, or at the use site — including after an instantiation — holds on the expanded type.
 - An alias name rides the struct-name gates: it is usable wherever a struct name parses, and is rejected in `is` tests, array-element positions, and width limits.
 - `type Name<T> = Annotation;` declares a generic alias. Parameters follow the function's freshness rule, every use names every argument (`Pair<I32>`), a bare or short use is a static error, and arguments are bare type names only. Substitution is by name before resolution: an argument naming an enclosing function's parameter resolves there, and a target never captures enclosing parameters.
@@ -145,7 +145,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - The return annotation `: R` is optional. Omitted, the checker infers `R` from the body: any path that pins a concrete type makes it inferable, recursion anchors on its pinned paths, and nothing pins it requires the annotation (`type.returnTypeUnknown`). Checking ends with every signature concrete — a placeholder never reaches lowering, borrowing, or execution.
 - A body sees only its parameters, the builtins, and other functions. It captures no surrounding locals, because a recursive call re-enters one lowered region that has no single outer scope.
 - Each argument adopts its parameter's demanded width like a `let` initializer, and arity must match exactly.
-- Only caller-derived references and slices may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference and slice arguments share the caller's storage, so writes through them reach the caller. Arrays cross by value, never sharing storage.
+- Only caller-derived references and slices may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference and slice arguments share the caller's storage, so writes through them reach the caller. Arrays and structs cross by value, never sharing storage.
 - Calls execute as frames nested inside the caller. There is no call-depth cap: runaway recursion runs until the host's stack runs out.
 
 ### Generic functions
@@ -162,7 +162,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - `(T, U) => R` is the function-type annotation: the group's elements are the parameters, the type after `=>` the result, and `() => R` the zero-parameter form. Without `=>` a parenthesized group stays a tuple. The grammar is fully recursive: parameters and results accept any annotation, nested function types included.
 - Function values pass as arguments, return from functions, store in variables, and reassign only among same-typed values; `==` asks whether two values denote the same function. A variable shadows a function name in reads and calls alike.
 - A call through a variable checks arity and argument widths against the stored signature, and the runtime resolves the stored name through the same flat function table every stage shares. A callee is always a plain name, never an index, a field, or another call's result.
-- Signature rules flatten nested function annotations, so tuples and structs stay rejected at every depth; width mixing follows the scalar rule, so an `I32`-parameter function never satisfies a `(I32) => I32` annotation.
+- Signature rules flatten nested function annotations, so tuples stay rejected at every depth; width mixing follows the scalar rule, so an `I32`-parameter function never satisfies a `(I32) => I32` annotation.
 - Surfaces a function value cannot cross yet — struct fields, array elements, `is` tests, and program results — report ordinary rejections.
 
 ### Builtins
@@ -274,7 +274,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 - Inference re-lowers every unpinned body once per round, so long dependency chains repeat whole-body work until types resolve; dependency-ordered resolution lowers each body once.
 - Name lookup through scope chains disappears once symbols map to slots.
 - Dispatch over the flow graph is enough until profiling shows otherwise.
-- Reading an array, struct, or tuple copies its storage — tuples copy recursively at every nesting depth: loops should index elements, which touch storage, while whole-record assignment copies all of it. An array argument copies at every call, so hot loops pass elements or slices instead.
+- Reading an array, struct, or tuple copies its storage — tuples copy recursively at every nesting depth: loops should index elements, which touch storage, while whole-record assignment copies all of it. Array and struct arguments copy at every call, so hot loops pass elements, fields, or slices instead.
 - `.length` walks the string's code points on every read: hoist it out of loop conditions.
 
 ## Future Work
@@ -282,7 +282,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 ### Functional requirements
 
 1. `for`, expressed as flow-graph edges.
-2. Composites crossing boundaries — structs and tuples (arrays cross by value; slices cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
+2. Composites crossing boundaries — tuples (arrays and structs cross by value; slices cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
 3. Replace guard patterns with value-range analysis over the flow graph: facts attach to places, flow along edges, merge at joins and die at writes, so any condition implying a bound proves it. The same ranges prove an index inside a known array length.
 
 ### Nonfunctional requirements
