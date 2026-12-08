@@ -20,6 +20,7 @@ import {
   hasInferred,
   INTEGER_TYPES,
   isNarrowInteger,
+  narrowRange,
   NUMBER,
   sameType,
   typeName,
@@ -403,8 +404,72 @@ export function checkAdopted(
 }
 
 /**
+ * Builds the static overflow diagnostic for constant arithmetic that leaves
+ * the operation's shared narrow range.
+ * @param folded - The value the constant operands fold to.
+ * @param name - The shared width's language name.
+ * @param range - The width's inclusive bounds.
+ * @param span - Where the operation is written.
+ * @returns A failed result.
+ */
+export function narrowOverflow(
+  folded: number,
+  name: string,
+  range: readonly [number, number],
+  span: SourceSpan,
+): Result<never, Diagnostic> {
+  return fail(
+    `Constant ${folded} does not fit ${name}`,
+    `${name} holds values from ${range[0]} to ${range[1]}, so the constant operands overflow it`,
+    "suffix the operands with a wider integer type, or keep them within that range",
+    span,
+  );
+}
+
+/**
+ * Rejects an arithmetic binary whose operands fold to a constant zero
+ * divisor, or whose constant operands overflow the operation's shared narrow
+ * width. Every other pair folds to nothing and passes.
+ * @param context - The checking context.
+ * @param node - The binary node.
+ * @param target - The shared numeric type.
+ * @returns The fault's diagnostic, or undefined when the pair is sound.
+ */
+function rejectFoldedFaults(
+  context: CheckContext,
+  node: BinaryNode,
+  target: Type,
+): Result<never, Diagnostic> | undefined {
+  const { operator } = node;
+  if ((operator === "/" || operator === "%") && constantValue(context, node.right) === 0) {
+    return constantZeroDivisor(operator, node.span);
+  }
+  if (
+    operator !== "+" &&
+    operator !== "-" &&
+    operator !== "*" &&
+    operator !== "/" &&
+    operator !== "%"
+  )
+    return undefined;
+  const range = isNarrowInteger(target) ? narrowRange(target) : undefined;
+  if (range === undefined) return undefined;
+  const left = constantValue(context, node.left);
+  const right = constantValue(context, node.right);
+  if (left === undefined || right === undefined) return undefined;
+  const folded = applyArithmetic(operator, left, right, node.span);
+  if (!folded.ok) return undefined;
+  if (folded.value < range[0] || folded.value > range[1]) {
+    return narrowOverflow(folded.value, typeName(target), range, node.span);
+  }
+  return undefined;
+}
+
+/**
  * Checks both operands of an arithmetic binary against their shared numeric
- * type, producing that type as the operation's result.
+ * type, producing that type as the operation's result. Constant operands are
+ * also folded for the zero-divisor and narrow-width overflow checks, at every
+ * nesting level.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The binary node.
@@ -426,7 +491,9 @@ export function checkBinaryPair(
     target,
     `Right operand of '${node.operator}'`,
   );
-  return right.ok ? Ok({ type: target }) : right;
+  if (!right.ok) return right;
+  const fault = rejectFoldedFaults(context, node, target);
+  return fault ?? Ok({ type: target });
 }
 
 /**

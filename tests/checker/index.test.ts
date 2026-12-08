@@ -44,6 +44,8 @@ describe("executeTuff arithmetic", () => {
     // The fold reaches through constant lets, in blocks and at top level.
     expect(executeTuff("if (false) { 1 / { let y = 0; y } } else 1").ok).toBe(false);
     expect(executeTuff("let y = 0; 1 / y").ok).toBe(false);
+    // Nested binaries fold too: a zero divisor is static at any depth.
+    expect(executeTuff("1 + 0 / 0").ok).toBe(false);
     // A truly computed divisor still reaches the runtime diagnostic.
     const computed = executeTuff("fn f() => 0; 1 / f()");
     expect(computed.ok).toBe(false);
@@ -481,6 +483,19 @@ describe("executeTuff suffixed integer literals", () => {
     if (!result.ok) {
       expect(result.error.message).toContain("does not fit U8");
     }
+  });
+
+  test("rejects constant arithmetic overflowing its width statically", () => {
+    const result = executeTuff("255U8 + 1U8");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain("does not fit U8");
+    }
+    // The fold reaches nested binaries and constant lets, dead branches alike.
+    expect(executeTuff("1 + (255U8 + 1U8)").ok).toBe(false);
+    expect(executeTuff("if (false) { let x = 255U8; x + 1U8 } else 1").ok).toBe(false);
+    // A computed value keeps the generic runtime overflow rule.
+    expect(executeTuff("let mut x = 255U8; x + 1U8")).toEqual({ ok: true, value: 256 });
   });
 
   test("rejects mixing two suffixed widths in one expression", () => {

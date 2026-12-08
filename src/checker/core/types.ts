@@ -1,4 +1,5 @@
 import {
+  INTEGER_RANGES,
   SCALAR_FOR_NAME,
   WIDTH_NAMES,
   type BaseTypeName,
@@ -221,6 +222,16 @@ export function isNarrowInteger(type: Type): boolean {
  */
 export function isStringHandle(type: Type): boolean {
   return type.kind === "ref" && type.inner.kind === "str";
+}
+
+/**
+ * Returns a narrow integer type's inclusive value bounds.
+ * @param type - The type to query.
+ * @returns The width's [min, max], or undefined for any other type.
+ */
+export function narrowRange(type: Type): readonly [number, number] | undefined {
+  const name = NAME_FOR_KIND[type.kind as NarrowKind] as IntegerTypeName | undefined;
+  return name === undefined ? undefined : INTEGER_RANGES[name];
 }
 
 /**
