@@ -17,7 +17,7 @@ This document describes the architecture Tuff, a statically checked language int
 
 - Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
 - Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
-- Numbers are safe integers; division truncates; a zero divisor folds to a static error anywhere — through literals, arithmetic, immutable variables with constant initializers, and blocks of constant lets — while overflow and computed divisors stay runtime diagnostics; no negative zero.
+- Numbers are safe integers; division truncates; zero divisors and constant operands leaving a suffixed width's range fold to static errors anywhere — literals, arithmetic, immutable constant lets, and their blocks — while `Int` overflow and computed divisors stay runtime diagnostics; no negative zero.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
@@ -169,7 +169,7 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 - **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so two `&mut` references can alias one variable undetected. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
 - **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected. Unwinding transfers must reach every construct the same way.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; a placeholder adopting a demanded shape can still mismatch far from its declaration — report conflicts at their source.
-- **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255; carry widths into the flow graph and range-check.
+- **Narrow-width arithmetic**: Constant values range-check against the width they enter, but a computed `U8` place still holds values past 255 untruncated; carry widths into the flow graph and range-check there.
 
 ## Security Concerns
 

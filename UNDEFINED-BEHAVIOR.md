@@ -11,7 +11,7 @@ Tuff aims to fail statically: no stage throws, and every invariant violation bec
 
 ## Under-enforced semantics
 
-- **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255 and reads return the untruncated value. The fix carries widths into the flow graph and range-checks there.
+- **Narrow-width arithmetic**: Constants are range-checked statically — folded arithmetic results and constants adopted into a narrow width (annotation, parameter, return, element demand) fail when they leave the width's range. Computed values are not: only safe-integer overflow is checked, so a `U8` place can still hold values past 255 and reads return the untruncated value. The fix carries widths into the flow graph and range-checks there.
 - **Slice bounds**: A slice carries no length, so slice indices and computed indices bounds-check only at run time; only a literal index into a statically known array fails statically.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests before they land.
 - **Width-inference coverage**: An unannotated array literal adopts a later narrow-width demand only where the pre-pass models it — an annotated slice binding or a direct annotated index read. A demand arriving through a call argument, or a copy that breaks the chain, leaves the default width, so the conflict surfaces as an ordinary mismatch elsewhere.

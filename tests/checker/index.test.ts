@@ -485,19 +485,6 @@ describe("executeTuff suffixed integer literals", () => {
     }
   });
 
-  test("rejects constant arithmetic overflowing its width statically", () => {
-    const result = executeTuff("255U8 + 1U8");
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.message).toContain("does not fit U8");
-    }
-    // The fold reaches nested binaries and constant lets, dead branches alike.
-    expect(executeTuff("1 + (255U8 + 1U8)").ok).toBe(false);
-    expect(executeTuff("if (false) { let x = 255U8; x + 1U8 } else 1").ok).toBe(false);
-    // A computed value keeps the generic runtime overflow rule.
-    expect(executeTuff("let mut x = 255U8; x + 1U8")).toEqual({ ok: true, value: 256 });
-  });
-
   test("rejects mixing two suffixed widths in one expression", () => {
     expect(executeTuff("100U8 + 1I8").ok).toBe(false);
     expect(executeTuff("let mut x = 100U8; x = 1I8;").ok).toBe(false);

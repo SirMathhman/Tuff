@@ -372,6 +372,37 @@ export function checkAdopted(
   target: Type,
   role: string,
 ): Result<Value, Diagnostic> {
+  // A constant entering a narrow width is range-checked wherever it comes
+  // from, so one value is accepted or rejected regardless of its syntax. The
+  // whole expression folds here, so the internal descent skips its own
+  // operands' raw pieces ('-128' is one constant, not the literal 128).
+  const range = narrowRange(target);
+  if (range !== undefined) {
+    const folded = constantValue(context, node);
+    if (folded !== undefined && (folded < range[0] || folded > range[1])) {
+      return narrowOverflow(folded, typeName(target), range, node.span);
+    }
+  }
+  return adoptOperand(core, context, node, target, role);
+}
+
+/**
+ * Adopts an operand without the entry range check, which the exported
+ * wrapper already performed on the whole expression.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The operand expression.
+ * @param target - The shared numeric type unsuffixed literals adopt.
+ * @param role - What the operand is used as, for diagnostics.
+ * @returns The checked value or a diagnostic.
+ */
+function adoptOperand(
+  core: LiteralCore,
+  context: CheckContext,
+  node: AstNode,
+  target: Type,
+  role: string,
+): Result<Value, Diagnostic> {
   if (node.kind === "literal" && node.suffix === undefined) {
     if (!Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
     return Ok({ type: target });
@@ -380,11 +411,17 @@ export function checkAdopted(
     node.kind === "unary" ||
     (node.kind === "binary" && ARITHMETIC_OPERATORS.includes(node.operator))
   ) {
+    if (node.kind === "unary") {
+      // A negated suffixed literal folds through the same definition the
+      // negation check uses, so '-128I8' adopts I8 instead of failing on 128.
+      const folded = negatedSuffixedLiteral(node);
+      if (folded !== undefined) return folded;
+    }
     // Recursive descent replaces the checkNode call, so it tracks the depth budget itself.
     if (!depthEnter(context.budget)) return core.tooDeep(node.span, context.budget.max);
     const value =
       node.kind === "unary"
-        ? checkAdopted(core, context, node.operand, target, `Operand of '-'`)
+        ? adoptOperand(core, context, node.operand, target, `Operand of '-'`)
         : checkBinaryPair(core, context, node, target);
     depthExit(context.budget);
     return value;
@@ -404,12 +441,13 @@ export function checkAdopted(
 }
 
 /**
- * Builds the static overflow diagnostic for constant arithmetic that leaves
- * the operation's shared narrow range.
- * @param folded - The value the constant operands fold to.
- * @param name - The shared width's language name.
+ * Builds the static overflow diagnostic for a constant that leaves a narrow
+ * width's range, whether it folded inside an operation or is adopted into
+ * the width by annotation, parameter, return, or element demand.
+ * @param folded - The value the constant folds to.
+ * @param name - The width's language name.
  * @param range - The width's inclusive bounds.
- * @param span - Where the operation is written.
+ * @param span - Where the constant is written.
  * @returns A failed result.
  */
 export function narrowOverflow(
@@ -420,8 +458,8 @@ export function narrowOverflow(
 ): Result<never, Diagnostic> {
   return fail(
     `Constant ${folded} does not fit ${name}`,
-    `${name} holds values from ${range[0]} to ${range[1]}, so the constant operands overflow it`,
-    "suffix the operands with a wider integer type, or keep them within that range",
+    `${name} holds values from ${range[0]} to ${range[1]}`,
+    "keep the constant within that range, or use a wider integer type",
     span,
   );
 }
@@ -467,9 +505,10 @@ function rejectFoldedFaults(
 
 /**
  * Checks both operands of an arithmetic binary against their shared numeric
- * type, producing that type as the operation's result. Constant operands are
- * also folded for the zero-divisor and narrow-width overflow checks, at every
- * nesting level.
+ * type, producing that type as the operation's result. The operands adopt
+ * without individual range checks — an operation range-checks its folded
+ * result, not its pieces, so '128 - 256' may lawfully yield -128 in I8.
+ * Constant operands still fold for the zero-divisor and overflow checks.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The binary node.
@@ -482,9 +521,9 @@ export function checkBinaryPair(
   node: BinaryNode,
   target: Type,
 ): Result<Value, Diagnostic> {
-  const left = checkAdopted(core, context, node.left, target, `Left operand of '${node.operator}'`);
+  const left = adoptOperand(core, context, node.left, target, `Left operand of '${node.operator}'`);
   if (!left.ok) return left;
-  const right = checkAdopted(
+  const right = adoptOperand(
     core,
     context,
     node.right,
@@ -581,12 +620,23 @@ export function checkLiteral(node: LiteralNode): Checked {
  * @returns The typed value or a diagnostic.
  */
 export function checkNegation(core: LiteralCore, context: CheckContext, node: UnaryNode): Checked {
-  const { operand } = node;
-  if (operand.kind === "literal" && operand.suffix !== undefined) {
-    if (!Number.isSafeInteger(-operand.value)) return unsafeLiteral(node.span);
-    return fitWidth(-operand.value, operand.suffix, node.span);
-  }
-  const target = numericDemand(context, operand) ?? NUMBER;
-  const checked = checkAdopted(core, context, operand, target, "Cannot negate: operand");
+  const folded = negatedSuffixedLiteral(node);
+  if (folded !== undefined) return folded;
+  const target = numericDemand(context, node.operand) ?? NUMBER;
+  const checked = checkAdopted(core, context, node.operand, target, "Cannot negate: operand");
   return checked.ok ? Ok({ type: target }) : checked;
+}
+
+/**
+ * Folds a negated directly suffixed literal into its declared width — the one
+ * definition both the negation check and operand adoption share.
+ * @param node - The unary node.
+ * @returns The typed value or an out-of-range diagnostic, or undefined when
+ * the operand is not a directly suffixed literal.
+ */
+function negatedSuffixedLiteral(node: UnaryNode): Checked | undefined {
+  const { operand } = node;
+  if (operand.kind !== "literal" || operand.suffix === undefined) return undefined;
+  if (!Number.isSafeInteger(-operand.value)) return unsafeLiteral(node.span);
+  return fitWidth(-operand.value, operand.suffix, node.span);
 }
