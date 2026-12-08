@@ -1,9 +1,64 @@
-// Just a scratch file
+// ===== stm32f4.tuff: the only file with raw addresses =====
 
-namespace Foo {
-  fn add(first : I32, second : I32) => first + second;
+type Register<A : literal USize>  = *global volatile mut U32 at A;
+type WriteOnly<A : literal USize> = *global volatile writeonly U32 at A;
+
+extern let RCC_AHB1ENR : Register<0x40023830u>;
+extern let SYST_CSR    : Register<0xE000E010u>;
+extern let SYST_RVR    : Register<0xE000E014u>;
+extern let SYST_CVR    : Register<0xE000E018u>;
+
+out struct Port<Base : literal USize, ClockBit : USize < 32> {}
+out struct ClockedPort<Base : literal USize> {}
+out struct OutputPin<Base : literal USize, N : USize < 16> {}
+out struct Delay {}
+
+out let GPIOA = Port<0x40020000u, 0u> {};
+
+out fn enableClock<Base, ClockBit>(port : Port<Base, ClockBit>) => {
+  *RCC_AHB1ENR |= 1u << ClockBit;
+  ClockedPort<Base> {}
 }
 
-Foo::add(3, 4)
+out fn intoOutput<Base, N>(port : &ClockedPort<Base>) => {
+  extern let mode : Register<Base + 0x00u>;
+  *mode = (*mode & ~(0x3u << (N * 2))) | (0x1u << (N * 2));
+  OutputPin<Base, N> {}
+}
 
-// This should produce 7
+out fn set<Base, N>(pin : &OutputPin<Base, N>) => {
+  extern let bsrr : WriteOnly<Base + 0x18u>;
+  *bsrr = 1u << N;
+}
+
+out fn clear<Base, N>(pin : &OutputPin<Base, N>) => {
+  extern let bsrr : WriteOnly<Base + 0x18u>;
+  *bsrr = 1u << (N + 16);
+}
+
+out fn startDelay() => {
+  *SYST_RVR = 16000u - 1;   // 1 ms at 16 MHz
+  *SYST_CVR = 0;
+  *SYST_CSR = 0x5u;         // enable, CPU clock
+  Delay {}
+}
+
+out fn wait(timer : &Delay, mut ms : U32) => {
+  while (ms > 0) {
+    while ((*SYST_CSR & (1u << 16)) == 0) {}
+    ms -= 1;
+  }
+}
+
+// ===== main.tuff: no addresses, no bit math =====
+
+let port = enableClock(GPIOA);
+let led = intoOutput<_, 5u>(&port);
+let timer = startDelay();
+
+loop {
+  set(&led);
+  wait(&timer, 500);
+  clear(&led);
+  wait(&timer, 500);
+}
