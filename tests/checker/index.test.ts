@@ -39,6 +39,8 @@ describe("executeTuff arithmetic", () => {
       ok: false,
       error: { message: expect.stringContaining("Division by zero") },
     });
+    // A constant zero divisor is an error even in a branch that never runs.
+    expect(executeTuff("if (false) { 1 / 0 } else 1").ok).toBe(false);
   });
 
   test("returns an error diagnostic for incomplete expressions", () => {
@@ -559,8 +561,16 @@ describe("executeTuff else-if and compound dereference", () => {
 
 describe("executeTuff diagnostics", () => {
   test("explains each rejection and names its stage", () => {
-    const cases = { "": "syntax", "@": "syntax", "1 +": "syntax", "{ let x = 1 }": "syntax" };
-    const later = { "1 + true": "type", "1 / 0": "runtime", "1 % 0": "runtime" };
+    const cases = {
+      "": "syntax",
+      "@": "syntax",
+      "1 +": "syntax",
+      "{ let x = 1 }": "syntax",
+      // Constant divisors fold at check time, so div by zero is a static error.
+      "1 / 0": "type",
+      "1 % 0": "type",
+    };
+    const later = { "1 + true": "type" };
     for (const [source, code] of Object.entries({ ...cases, ...later })) {
       const result = executeTuff(source);
       expect(result).toMatchObject({ ok: false, error: { code } });

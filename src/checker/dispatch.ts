@@ -103,6 +103,7 @@ import {
   checkLiteral,
   checkNegation,
   collectDemands,
+  constantValue,
   incompatibleWidths,
   type LiteralCore,
 } from "./expressions/literals.ts";
@@ -336,7 +337,8 @@ function unsupportedCompare(
 /**
  * Checks a binary expression. Arithmetic operands share one numeric type: an
  * explicit width from any operand is adopted by unsuffixed literals anywhere
- * in the operation. Comparisons inspect their operands without moving them.
+ * in the operation. A '/' or '%' whose right side folds to the constant zero
+ * is a static error. Comparisons inspect their operands without moving them.
  * @param context - The checking context.
  * @param node - The binary node.
  * @returns The value or a diagnostic.
@@ -347,6 +349,15 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   if (first !== undefined && second !== undefined) return incompatibleWidths(first, second, span);
 
   if (ARITHMETIC_OPERATORS.includes(operator)) {
+    if ((operator === "/" || operator === "%") && constantValue(node.right) === 0) {
+      return failCoded(
+        "type.divisionByZero",
+        operator === "/" ? "Division by zero" : "Modulo by zero",
+        `the right side of '${node.operator}' is the constant 0, so the operation can never run`,
+        "change the divisor to a nonzero value, or guard the operation with 'if (divisor != 0)'",
+        span,
+      );
+    }
     return checkBinaryPair(literalCore, context, node, first ?? NUMBER);
   }
 

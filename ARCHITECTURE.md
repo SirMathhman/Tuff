@@ -17,7 +17,7 @@ This document describes the architecture Tuff, a statically checked language int
 
 - Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
 - Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
-- Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero.
+- Numbers are safe integers; division truncates; a constant zero divisor folds to a static error anywhere, while overflow and computed divisors stay runtime diagnostics; no negative zero.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.

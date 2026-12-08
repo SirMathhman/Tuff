@@ -26,6 +26,7 @@ export type DiagnosticDetail =
   | "type.referenceEscape"
   | "type.returnTypeUnknown"
   | "type.indexOutOfBounds"
+  | "type.divisionByZero"
   | "runtime.compilerMismatch"
   | "type.arrayUnsupported"
   | "type.arrayLengthMismatch"

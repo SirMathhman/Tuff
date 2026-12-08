@@ -244,6 +244,51 @@ export function adoptable(node: AstNode): boolean {
 }
 
 /**
+ * Folds an expression whose every leaf is a numeric literal into its constant
+ * value: negation and arithmetic combine the folded operands, and anything
+ * else — a variable, a call, a non-numeric operator, or a fold leaving the
+ * safe-integer range or dividing by a constant zero — yields undefined.
+ * @param node - The expression to fold.
+ * @returns The constant value, or undefined when it is not constant.
+ */
+export function constantValue(node: AstNode): number | undefined {
+  switch (node.kind) {
+    case "literal":
+      return node.value;
+    case "unary": {
+      const inner = constantValue(node.operand);
+      return inner === undefined ? undefined : -inner;
+    }
+    case "binary": {
+      const { operator } = node;
+      if (
+        operator !== "+" &&
+        operator !== "-" &&
+        operator !== "*" &&
+        operator !== "/" &&
+        operator !== "%"
+      )
+        return undefined;
+      const left = constantValue(node.left);
+      const right = constantValue(node.right);
+      if (left === undefined || right === undefined) return undefined;
+      if (right === 0 && (operator === "/" || operator === "%")) return undefined;
+      const operations = {
+        "+": () => left + right,
+        "-": () => left - right,
+        "*": () => left * right,
+        "/": () => Math.trunc(left / right),
+        "%": () => left % right,
+      };
+      const folded = operations[operator]() + 0;
+      return Number.isSafeInteger(folded) ? folded : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
  * Checks an operand of a unified numeric operation so that unsuffixed literals
  * adopt the operation's shared numeric type. Purely numeric syntax adopts
  * recursively; every other shape is checked on its own and validated against
