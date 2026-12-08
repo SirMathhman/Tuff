@@ -1,6 +1,6 @@
 import { Ok, type Result } from "../result.ts";
 
-import { recordRange } from "./proofs/ranges.ts";
+import { evaluatedRange } from "./proofs/ranges.ts";
 import { ARITHMETIC_OPERATORS } from "./proofs/constants.ts";
 import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 
@@ -587,7 +587,7 @@ export function checkNode(context: CheckContext, node: StatementNode): Checked {
   const result = dispatch(context, node);
   if (result.ok) {
     // A value read from a conditioned place is not itself conditioned.
-    recordRange(context, node, result.value.type);
+    result.value.range ??= evaluatedRange(context, node, result.value.type);
     if (conditionOf(result.value.type)) result.value.type = bare(result.value.type);
   }
   depthExit(context.budget);

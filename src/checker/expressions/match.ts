@@ -3,7 +3,9 @@ import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type { MatchArmNode, MatchNode, PatternNode, StatementNode } from "../../parser/ast.ts";
 import type { CheckContext } from "../core/context.ts";
 import { emit, newLocal } from "../core/context.ts";
-import { hasInferred, isNumeric, sameType, typeName, type Type } from "../core/types.ts";
+import { hasInferred, isNumeric, joined, typeName, type Type } from "../core/types.ts";
+import { union } from "../proofs/ranges.ts";
+import type { Range } from "../core/context.ts";
 import { deferInference, fail, failCoded, type Checked } from "../core/shared.ts";
 import { valueDemand, type LiteralCore } from "./literals.ts";
 
@@ -92,7 +94,8 @@ function unifyArmType(
   type: Type,
   arm: MatchArmNode,
 ): Result<Type, Diagnostic> {
-  if (sameType(resultType, type)) return Ok(resultType);
+  const shared = joined(resultType, type);
+  if (shared) return Ok(shared);
   // Inside an inference window a pinned arm absorbs the placeholder; two
   // differing placeholders defer instead of failing.
   if (context.position.inferring && (hasInferred(resultType) || hasInferred(type))) {
@@ -107,6 +110,16 @@ function unifyArmType(
     "make each arm end in a value of one type",
     arm.span,
   );
+}
+
+/**
+ * Joins what the arms of a match may produce.
+ * @param ranges - Each arm's range, in order.
+ * @returns A range covering every arm, or undefined when any arm has none.
+ */
+function joinRanges(ranges: (Range | undefined)[]): Range | undefined {
+  const [first, ...rest] = ranges;
+  return rest.reduce((all, next) => all && next && union(all, next), first);
 }
 
 /**
@@ -134,6 +147,7 @@ export function checkMatch(
   const result = newLocal(context);
   let resultType: Type | undefined;
   let escapes: boolean | undefined;
+  const ranges: (Range | undefined)[] = [];
   for (const arm of node.arms) {
     const patternCheck = checkArmPattern(context, arm, scrutineeType);
     if (!patternCheck.ok) return patternCheck;
@@ -145,6 +159,7 @@ export function checkMatch(
     context.position.valuePosition = outerValuePosition;
     if (!body.ok) return body;
     const { temp, type, origin } = body.value;
+    ranges.push(body.value.range);
     if (temp !== undefined) {
       emit(context, {
         kind: "store",
@@ -174,5 +189,5 @@ export function checkMatch(
   }
   return resultType!.kind === "ref" || resultType!.kind === "slice"
     ? Ok({ type: resultType!, temp: result, origin: escapes === true ? "local" : "caller" })
-    : Ok({ type: resultType! });
+    : Ok({ type: resultType!, range: joinRanges(ranges) });
 }

@@ -8,6 +8,7 @@ import {
 } from "../../diagnostic/diagnostic.ts";
 import type { Place } from "./ir.ts";
 import type { Type } from "./types.ts";
+import type { Range } from "./context.ts";
 
 /** Where the storage a reference points into belongs. */
 export type RefOrigin = "caller" | "local";
@@ -20,6 +21,8 @@ export interface Value {
   temp?: number;
   /** Which frame a reference's target lives in, present only for references. */
   origin?: RefOrigin;
+  /** What an integer value may be, fixed at the moment it was evaluated. */
+  range?: Range | undefined;
 }
 
 /** The outcome of resolving a variable or dereference expression to storage. */

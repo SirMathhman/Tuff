@@ -505,5 +505,5 @@ export function checkFieldCompoundAssign(
     write: true,
     span: node.span,
   });
-  return Ok({ type: field.type });
+  return Ok({ type: field.type, range: value.value.range });
 }

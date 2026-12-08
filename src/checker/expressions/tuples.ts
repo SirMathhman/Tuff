@@ -311,7 +311,7 @@ export function checkTupleCompoundAssign(
     write: true,
     span: node.span,
   });
-  return Ok({ type: element });
+  return Ok({ type: element, range: value.value.range });
 }
 
 /**

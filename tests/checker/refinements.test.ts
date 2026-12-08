@@ -105,6 +105,23 @@ describe("conditions inside other types", () => {
     const unrelated = "let a : I32 > 0 = 1; let mut k = 0; a + { k = 1; -1 }";
     expect(executeTuff(unrelated)).toEqual({ ok: true, value: 0 });
   });
+});
+
+describe("conditions across branches and bounds", () => {
+  test("lets branches and arms forget conditions they disagree on", () => {
+    const arrays = "let a : [I32 > 0; 1] = [6]; let b : [I32 != 0; 1] = [2]; let c = [3]; ";
+    const sources = [
+      arrays + "let r = if (true) a else c; r[0]",
+      arrays + "let r = if (true) a else b; r[0]",
+      arrays + "let r = match (1) { case 1 => a; case _ => c; }; r[0]",
+      arrays + "let r = if (true) &a else &c; r[0]",
+    ];
+    for (const source of sources) {
+      expect(executeTuff(source)).toEqual({ ok: true, value: 6 });
+    }
+    const refs = "let mut x : I32 != 0 = 1; let mut y = 1; let r = if (true) &mut x else &mut y; 0";
+    expect(executeTuff(refs)).toMatchObject({ ok: false });
+  });
 
   test("rejects a condition no value can meet", () => {
     expectUnmet([

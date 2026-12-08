@@ -301,7 +301,7 @@ export function checkIndexCompoundAssign(
     write: true,
     span: node.span,
   });
-  return Ok({ type: indexed.element });
+  return Ok({ type: indexed.element, range: value.value.range });
 }
 
 /**

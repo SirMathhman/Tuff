@@ -424,3 +424,35 @@ export function widens(from: Type, to: Type): boolean {
     from.elements.length === elements.length && from.elements.every((e, i) => part(e, elements[i]!))
   );
 }
+
+/**
+ * Drops every condition a copy or read-only view could forget.
+ * @param type - The type.
+ * @returns The type without conditions, outside mutable views and functions.
+ */
+function forgotten(type: Type): Type {
+  if (type.kind === "ref") {
+    return type.mutable ? type : { ...type, inner: forgotten(type.inner) };
+  }
+  if (type.kind === "slice") {
+    return type.mutable ? type : { ...type, element: forgotten(type.element) };
+  }
+  if (type.kind === "array") return { ...type, element: forgotten(type.element) };
+  if (type.kind === "tuple") return { ...type, elements: type.elements.map(forgotten) };
+  return bare(type);
+}
+
+/**
+ * Finds the one type two alternative results share, forgetting the conditions
+ * they disagree on where that is safe.
+ * @param a - One result's type.
+ * @param b - The other's.
+ * @returns The shared type, or undefined when the two do not agree.
+ */
+export function joined(a: Type, b: Type): Type | undefined {
+  if (sameType(a, b)) return a;
+  if (widens(a, b)) return b;
+  if (widens(b, a)) return a;
+  const common = forgotten(a);
+  return widens(a, common) && widens(b, common) ? common : undefined;
+}

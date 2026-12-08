@@ -91,11 +91,12 @@ describe("overflow proofs stay sound", () => {
       "fn set(r : *mut I32) => { *r = max<I32>(); }; " + guard + "set(&mut x); x + 1; }",
       guard + "x /= 1; x + 1; }",
       guard + "match (1) { case _ => { x = max<I32>(); 0 }; }; x + 1; }",
-      guard + "x + { x = max<I32>(); 1 }; }",
     ];
     for (const source of sources) {
       expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.overflow" } });
     }
+    // The left operand is read before the right one writes, so the guard covers it.
+    expect(executeTuff(guard + "x + { x = max<I32>(); 1 }; }")).toEqual({ ok: true, value: 0 });
   });
 
   test("rules out the one signed quotient that overflows", () => {

@@ -22,6 +22,7 @@ import {
   rejectUnprovenDivisor,
   rejectQuotientOverflow,
   rejectUnprovenOverflow,
+  type Overflowable,
 } from "../proofs/proofs.ts";
 import {
   hasInferred,
@@ -35,7 +36,16 @@ import {
   bare,
 } from "../core/types.ts";
 import { fail, failCoded, type Checked, type PlaceValue, type Value } from "../core/shared.ts";
-import { recordRange, rejectUnrefined } from "../proofs/ranges.ts";
+import { combine, known, point, rejectUnrefined, typeRange } from "../proofs/ranges.ts";
+import type { Range } from "../core/context.ts";
+
+/** The ranges the checked operands of a binary operation carry. */
+interface OperandRanges {
+  /** The left operand's range. */
+  leftRange: Range | undefined;
+  /** The right operand's range. */
+  rightRange: Range | undefined;
+}
 
 /** The core checker callbacks the literal machinery needs, injected to keep imports acyclic. */
 export interface LiteralCore {
@@ -363,7 +373,7 @@ function adoptOperand(
 ): Result<Value, Diagnostic> {
   if (node.kind === "literal" && node.suffix === undefined) {
     if (!Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
-    return Ok({ type: target });
+    return Ok({ type: target, range: point(node.value) });
   }
   if (
     node.kind === "unary" ||
@@ -384,10 +394,12 @@ function adoptOperand(
     depthExit(context.budget);
     if (value.ok && node.kind === "unary") {
       const { operand, span } = node;
-      value =
-        rejectUnprovenOverflow(context, { op: "neg", left: operand, type: target, span }) ?? value;
+      const leftRange = value.value.range;
+      const inner = known(context, operand, leftRange);
+      const range = inner ? combine("-", point(0), inner) : typeRange(target);
+      const negation: Overflowable = { op: "neg", left: operand, leftRange, type: target, span };
+      value = rejectUnprovenOverflow(context, negation) ?? Ok({ type: target, range });
     }
-    if (value.ok) recordRange(context, node, target);
     return value;
   }
   const value = core.checkExpecting(context, node, target);
@@ -465,17 +477,20 @@ function rejectConstantResult(
  * @param context - The checking context.
  * @param node - The binary node.
  * @param target - The shared numeric type.
+ * @param operands - The ranges the operands' values carry.
  * @returns The fault's diagnostic, or undefined when the pair is sound.
  */
 function rejectFoldedFaults(
   context: CheckContext,
   node: BinaryNode,
   target: Type,
+  operands: OperandRanges,
 ): Result<never, Diagnostic> | undefined {
   const { operator } = node;
   const bound = operator === "/" && isMaxQuotient(context, node.left, node.right, target);
   if (!bound && (operator === "/" || operator === "%")) {
-    const unproven = rejectUnprovenDivisor(context, operator, node.right, node.span);
+    const { rightRange } = operands;
+    const unproven = rejectUnprovenDivisor(context, operator, node.right, node.span, rightRange);
     if (unproven !== undefined) return unproven;
   }
   if (
@@ -494,6 +509,7 @@ function rejectFoldedFaults(
   if (operator === "%") return undefined;
   if (operator === "/") {
     return rejectQuotientOverflow(context, {
+      ...operands,
       left: node.left,
       right: node.right,
       type: target,
@@ -501,12 +517,34 @@ function rejectFoldedFaults(
     });
   }
   return rejectUnprovenOverflow(context, {
+    ...operands,
     op: operator,
     left: node.left,
     right: node.right,
     type: target,
     span,
   });
+}
+
+/**
+ * Finds what a checked arithmetic binary evaluates to.
+ * @param context - The checking context.
+ * @param node - The binary node.
+ * @param target - The width it computes in.
+ * @param operands - The ranges its operands' values carry.
+ * @returns The combined range, or the width's when nothing narrows it.
+ */
+function resultRange(
+  context: CheckContext,
+  node: BinaryNode,
+  target: Type,
+  operands: OperandRanges,
+): Range | undefined {
+  const { operator } = node;
+  const left = known(context, node.left, operands.leftRange);
+  const right = known(context, node.right, operands.rightRange);
+  const additive = operator === "+" || operator === "-" || operator === "*";
+  return additive && left && right ? combine(operator, left, right) : typeRange(target);
 }
 
 /**
@@ -537,8 +575,9 @@ export function checkBinaryPair(
     `Right operand of '${node.operator}'`,
   );
   if (!right.ok) return right;
-  const fault = rejectFoldedFaults(context, node, target);
-  return fault ?? Ok({ type: target });
+  const operands = { leftRange: left.value.range, rightRange: right.value.range };
+  const fault = rejectFoldedFaults(context, node, target, operands);
+  return fault ?? Ok({ type: target, range: resultRange(context, node, target, operands) });
 }
 
 /**
@@ -575,7 +614,8 @@ export function checkAssigned(
   }
   const checked = checkAdopted(core, context, node, bare(target), role);
   if (!checked.ok) return checked;
-  return rejectUnrefined(context, { value: node, type: target, role }) ?? checked;
+  const { range } = checked.value;
+  return rejectUnrefined(context, { value: node, type: target, role, range }) ?? checked;
 }
 
 /**

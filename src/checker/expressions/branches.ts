@@ -1,10 +1,11 @@
 import { Ok, type Result } from "../../result.ts";
-import { recordRange } from "../proofs/ranges.ts";
+import { union } from "../proofs/ranges.ts";
+import type { Range } from "../core/context.ts";
 import type { IfNode, StatementNode } from "../../parser/ast.ts";
 import { emit, link, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
-import { BOOL, hasInferred, sameType, typeName, UNIT, type Type } from "../core/types.ts";
+import { BOOL, hasInferred, joined, sameType, typeName, UNIT, type Type } from "../core/types.ts";
 import { deferInference, fail, type Checked, type RefOrigin, type Value } from "../core/shared.ts";
 import { adoptable, checkAdopted, valueDemand, type LiteralCore } from "./literals.ts";
 import { checkMatch } from "./match.ts";
@@ -20,6 +21,8 @@ interface ArmValue {
   end: number;
   /** Which frame a reference-typed branch result points into. */
   origin?: RefOrigin;
+  /** What an integer branch result may be. */
+  range?: Range | undefined;
 }
 
 /**
@@ -44,12 +47,13 @@ function checkArm(
   link(context, from, context.current);
   const value = node ? core.checkExpecting(context, node, width) : Ok<Value>({ type: UNIT });
   if (!value.ok) return value;
-  const { temp, type, origin } = value.value;
+  const { temp, type, origin, range } = value.value;
   if (node && temp !== undefined) {
     const dest = { local: result, derefs: 0 };
     emit(context, { kind: "store", dest, src: temp, span: node.span });
   }
-  return Ok({ type, end: context.current, ...(origin === undefined ? {} : { origin }) });
+  const end = context.current;
+  return Ok({ type, range, end, ...(origin === undefined ? {} : { origin }) });
 }
 
 /**
@@ -92,11 +96,12 @@ function joinArms(
     if (hasInferred(firstType) && hasInferred(secondType)) return deferInference();
     absorbedFrom = hasInferred(firstType) ? "first" : "second";
   }
-  const type = absorbedFrom === "first" ? secondType : firstType;
+  const survivor = absorbedFrom === "first" ? secondType : firstType;
   // An absorbed survivor needs no comparison; the placeholder side spoke last.
-  if (absorbedFrom === undefined && !sameType(type, secondType)) {
+  const type = absorbedFrom === undefined ? joined(survivor, secondType) : survivor;
+  if (type === undefined) {
     return fail(
-      `If branches have types ${typeName(type)} and ${typeName(secondType)}`,
+      `If branches have types ${typeName(survivor)} and ${typeName(secondType)}`,
       "both branches of an if with 'else' must have the same type",
       "make the branches end in values of one type, or end both with ';'",
       node.span,
@@ -109,7 +114,7 @@ function joinArms(
     absorbedFrom === undefined ? mergeOrigin(then.origin, other.origin) : (single ?? "local");
   return type.kind === "ref" || type.kind === "slice"
     ? Ok({ type, temp: result, origin })
-    : Ok({ type });
+    : Ok({ type, range: then.range && other.range && union(then.range, other.range) });
 }
 
 /**
@@ -158,7 +163,7 @@ export function checkIf(
  * @param width - The expected width, or undefined when nothing expects one.
  * @returns The value or a diagnostic.
  */
-function checkWithWidth(
+export function checkExpecting(
   core: LiteralCore,
   context: CheckContext,
   node: StatementNode,
@@ -185,29 +190,5 @@ function checkWithWidth(
     );
   }
   depthExit(context.budget);
-  return value;
-}
-
-/**
- * Checks a node under an expected width and records its range.
- * @param core - The core checker callbacks.
- * @param context - The checking context.
- * @param node - The node to check.
- * @param width - The expected width, or undefined when nothing expects one.
- * @returns The value or a diagnostic.
- */
-export function checkExpecting(
-  core: LiteralCore,
-  context: CheckContext,
-  node: StatementNode,
-  width: Type | undefined,
-): Checked {
-  const value = checkWithWidth(core, context, node, width);
-  // A node checked through 'checkNode' already holds the range its place's
-  // condition gives, which its bare type here would lose.
-  const joins = node.kind === "if" || node.kind === "block" || node.kind === "match";
-  if (value.ok && (joins || !context.ranges.has(node))) {
-    recordRange(context, node, value.value.type);
-  }
   return value;
 }

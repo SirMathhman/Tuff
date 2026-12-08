@@ -6,7 +6,6 @@ import type {
   FunctionDeclNode,
   IsTypeNode,
   Refinement,
-  StatementNode,
   StructDeclNode,
 } from "../../parser/ast.ts";
 import type { FlowGraph, Instruction } from "./ir.ts";
@@ -138,8 +137,6 @@ export interface CheckPosition {
 export interface CheckContext {
   /** The flow graph being built. */
   graph: FlowGraph;
-  /** What each checked integer expression may evaluate to. */
-  ranges: Map<StatementNode, Range>;
   /** The statically folded 'is' results collected for the checked program. */
   folded: Map<IsTypeNode, boolean>;
   /** Index of the block receiving instructions. */
@@ -165,7 +162,6 @@ export function createContext(budget: DepthBudget): CheckContext {
   return {
     graph: { blocks: [{ instructions: [], successors: [] }], names: [] },
     folded: new Map(),
-    ranges: new Map(),
     current: 0,
     scope: { names: new Map(), locals: [] },
     budget,

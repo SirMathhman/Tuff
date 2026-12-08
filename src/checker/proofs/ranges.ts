@@ -36,7 +36,7 @@ export function writtenInPlace(node: StatementNode): boolean {
  * @param value - The value.
  * @returns The range.
  */
-function point(value: number): Range {
+export function point(value: number): Range {
   return { lo: value, hi: value, holes: [] };
 }
 
@@ -102,7 +102,7 @@ export function satisfies(range: Range, condition: Refinement): boolean {
  * @param type - The type, when known.
  * @returns The width's range, narrowed by the type's condition, or undefined.
  */
-function typeRange(type: Type | undefined): Range | undefined {
+export function typeRange(type: Type | undefined): Range | undefined {
   const bounds = type && narrowRange(type);
   if (!type || !bounds) return undefined;
   const range = { lo: bounds[0], hi: bounds[1], holes: [] };
@@ -142,53 +142,43 @@ export function combine(operator: "+" | "-" | "*", left: Range, right: Range): R
 }
 
 /**
- * Computes an expression's range from its parts.
+ * Finds what a checked expression evaluates to: the range carried by its
+ * checked value, or the constant written in place.
  * @param context - The checking context.
  * @param node - The expression.
- * @param type - Its type, when known.
+ * @param carried - The range its checked value carries, if any.
  * @returns The range, or undefined when nothing is known.
  */
-function computeRange(
+export function known(
   context: CheckContext,
   node: StatementNode,
-  type: Type | undefined,
+  carried: Range | undefined,
 ): Range | undefined {
-  const constant = writtenInPlace(node) ? constantValue(context, node) : undefined;
-  if (constant !== undefined) return point(constant);
-  if (node.kind === "variableRef") {
-    const found = lookup(context, node.name, node.span);
-    return found.ok ? variableRange(context, found.value) : undefined;
-  }
-  if (node.kind === "unary") {
-    const inner = rangeOf(context, node.operand);
-    return inner && combine("-", point(0), inner);
-  }
-  if (node.kind === "binary") {
-    const { operator } = node;
-    if (operator !== "+" && operator !== "-" && operator !== "*") return typeRange(type);
-    const left = rangeOf(context, node.left);
-    const right = rangeOf(context, node.right);
-    return left && right ? combine(operator, left, right) : typeRange(type);
-  }
-  // A variable shadows a function in call position, and promises nothing.
-  if (node.kind === "call" && !lookup(context, node.callee, node.span).ok) {
-    return typeRange(context.declarations.functions.get(node.callee)?.ret ?? type);
-  }
-  return typeRange(type);
+  if (carried || !writtenInPlace(node)) return carried;
+  const constant = constantValue(context, node);
+  return constant === undefined ? undefined : point(constant);
 }
 
 /**
- * Finds what a checked expression evaluates to, as recorded when it was checked.
- * Only a constant written in place needs no record.
+ * Finds the range of a value as it is evaluated, for an expression that
+ * combines no other ranges: a constant, a variable read under the guards
+ * standing now, or anything else bounded by the type it was read at.
  * @param context - The checking context.
  * @param node - The expression.
- * @returns The range, or undefined when nothing is known.
+ * @param type - Its type, with the condition of the place it was read from.
+ * @returns The range, or undefined when the value is not an integer.
  */
-export function rangeOf(context: CheckContext, node: StatementNode): Range | undefined {
-  const recorded = context.ranges.get(node);
-  if (recorded || !writtenInPlace(node)) return recorded;
-  const constant = constantValue(context, node);
-  return constant === undefined ? undefined : point(constant);
+export function evaluatedRange(
+  context: CheckContext,
+  node: StatementNode,
+  type: Type,
+): Range | undefined {
+  if (narrowRange(type) === undefined) return undefined;
+  const constant = known(context, node, undefined);
+  if (constant) return constant;
+  if (node.kind !== "variableRef") return typeRange(type);
+  const found = lookup(context, node.name, node.span);
+  return found.ok ? variableRange(context, found.value) : undefined;
 }
 
 /**
@@ -197,40 +187,10 @@ export function rangeOf(context: CheckContext, node: StatementNode): Range | und
  * @param b - The other's.
  * @returns A range covering both.
  */
-function union(a: Range, b: Range): Range {
+export function union(a: Range, b: Range): Range {
   const near = [a.lo - 1, a.hi + 1, b.lo - 1, b.hi + 1, ...a.holes, ...b.holes];
   const holes = near.filter((value) => !contains(a, value) && !contains(b, value));
   return tighten({ lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi), holes });
-}
-
-/**
- * Lists the expressions a block, 'if' or 'match' takes its value from.
- * @param node - The node.
- * @returns The result expressions, empty for any other node.
- */
-function results(node: StatementNode): StatementNode[] {
-  if (node.kind === "block") return node.hasTail ? node.body.slice(-1) : [];
-  if (node.kind === "match") return node.arms.map((arm) => arm.body);
-  if (node.kind !== "if" || node.alternate === undefined) return [];
-  return [node.consequent, node.alternate];
-}
-
-/**
- * Records a checked node's range while the scope and guards it was checked
- * under are still in force.
- * @param context - The checking context.
- * @param node - The checked node.
- * @param type - Its type.
- */
-export function recordRange(context: CheckContext, node: StatementNode, type: Type): void {
-  if (narrowRange(type) === undefined) return;
-  const parts = results(node).map((part) => context.ranges.get(part));
-  const known = parts.filter((part) => part !== undefined);
-  const range =
-    known.length > 0 && known.length === parts.length
-      ? known.reduce(union)
-      : computeRange(context, node, type);
-  if (range) context.ranges.set(node, range);
 }
 
 /** A value about to enter a declared place. */
@@ -241,6 +201,8 @@ export interface Refined {
   type: Type;
   /** What the value is used as, for diagnostics. */
   role: string;
+  /** The range the checked value carries. */
+  range?: Range | undefined;
 }
 
 /**
@@ -274,7 +236,8 @@ export function rejectUnrefined(
   const condition = conditionOf(refined.type);
   if (condition === undefined) return undefined;
   const constant = constantValue(context, refined.value);
-  const range = constant === undefined ? rangeOf(context, refined.value) : point(constant);
+  const range =
+    constant === undefined ? known(context, refined.value, refined.range) : point(constant);
   return range && satisfies(range, condition) ? undefined : unmetRefinement(refined);
 }
 

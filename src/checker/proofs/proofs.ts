@@ -1,11 +1,17 @@
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
 import type { AstNode, ComparisonOperator, StatementNode } from "../../parser/ast.ts";
 import type { Result } from "../../result.ts";
-import { lookup, type CheckContext, type Fact, type VariableInfo } from "../core/context.ts";
+import {
+  lookup,
+  type CheckContext,
+  type Fact,
+  type Range,
+  type VariableInfo,
+} from "../core/context.ts";
 import { failCoded } from "../core/shared.ts";
 import { narrowRange, typeName, type Type } from "../core/types.ts";
 import { constantValue } from "./constants.ts";
-import { combine, contains, rangeOf, variableRange, writtenInPlace } from "./ranges.ts";
+import { combine, contains, known, variableRange, writtenInPlace } from "./ranges.ts";
 import { writtenNames } from "./writes.ts";
 
 /**
@@ -33,6 +39,7 @@ function constantZeroDivisor(operator: "/" | "%", span: SourceSpan): Result<neve
  * @param operator - The '/' or '%' operator the operation uses.
  * @param divisor - The right side of the operation.
  * @param span - Where the operation is written.
+ * @param carried - The range the divisor's checked value carries.
  * @returns The fault's diagnostic, or undefined when the divisor is proven.
  */
 export function rejectUnprovenDivisor(
@@ -40,6 +47,7 @@ export function rejectUnprovenDivisor(
   operator: "/" | "%",
   divisor: AstNode,
   span: SourceSpan,
+  carried: Range | undefined,
 ): Result<never, Diagnostic> | undefined {
   const folded = constantValue(context, divisor);
   if (folded === 0) return constantZeroDivisor(operator, span);
@@ -49,7 +57,7 @@ export function rejectUnprovenDivisor(
     if (!found.ok) return found;
     if (holds(context, { op: "nonzero", left: found.value })) return undefined;
   }
-  const range = rangeOf(context, divisor);
+  const range = known(context, divisor, carried);
   if (range && !contains(range, 0)) return undefined;
   const name = divisor.kind === "variableRef" ? divisor.name : "divisor";
   return failCoded(
@@ -255,10 +263,7 @@ export function guardFacts(context: CheckContext, condition: StatementNode): Fac
  */
 export function forget(context: CheckContext, variable: VariableInfo): void {
   for (const fact of context.position.facts) {
-    if (fact.left !== variable && fact.right !== variable) continue;
-    context.position.facts.delete(fact);
-    // A range recorded before the write may have rested on this guard.
-    context.ranges.clear();
+    if (fact.left === variable || fact.right === variable) context.position.facts.delete(fact);
   }
 }
 
@@ -283,6 +288,10 @@ export interface Overflowable {
   left: AstNode;
   /** The right operand of a binary operation. */
   right?: AstNode;
+  /** The range the left operand's value carries. */
+  leftRange?: Range | undefined;
+  /** The range the right operand's value carries. */
+  rightRange?: Range | undefined;
   /** The width the operation computes in. */
   type: Type;
   /** Where the operation is written. */
@@ -322,8 +331,8 @@ function fitsByRange(
   bounds: readonly [number, number],
 ): boolean {
   const { op, left, right } = operation;
-  const first = rangeOf(context, left);
-  const second = right && rangeOf(context, right);
+  const first = known(context, left, operation.leftRange);
+  const second = right && known(context, right, operation.rightRange);
   if (first === undefined) return false;
   const zero = { lo: 0, hi: 0, holes: [] };
   const result = op === "neg" ? combine("-", zero, first) : second && combine(op, first, second);
@@ -410,11 +419,13 @@ export function rejectQuotientOverflow(
   if (divisor !== undefined && (knownFloor(context, divisor) ?? -1) >= 0) return undefined;
   const dividend = operand(context, left);
   if (typeof dividend === "number" && dividend !== min) return undefined;
-  const excluded = (node: AstNode, value: number): boolean => {
-    const range = rangeOf(context, node);
+  const excluded = (node: AstNode, carried: Range | undefined, value: number): boolean => {
+    const range = known(context, node, carried);
     return range !== undefined && !contains(range, value);
   };
-  if (excluded(right, -1) || excluded(left, min)) return undefined;
+  if (excluded(right, division.rightRange, -1) || excluded(left, division.leftRange, min)) {
+    return undefined;
+  }
   const name = typeName(type);
   return failCoded(
     "type.overflow",
