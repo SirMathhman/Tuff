@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS } from "../prelude.ts";
 
 describe("the builtin args slice", () => {
   test("runs the motivating spec example", () => {
@@ -38,7 +39,10 @@ describe("the builtin args slice", () => {
   });
 
   test("is shadowed by a declaration", () => {
-    expect(executeTuff("let args = [1, 2]; args[0] + args[1]")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff(PLUS + "let args = [1, 2]; plus(args[0], args[1])")).toEqual({
+      ok: true,
+      value: 3,
+    });
   });
 
   test("function bodies see the builtin, never a caller's shadow", () => {

@@ -14,7 +14,7 @@ describe("proving divisors nonzero", () => {
     const rejected = [
       "let x = 1; let mut y = 4; y /= x; y",
       "let x = 1; let mut y = 4; y %= x; y",
-      "let mut x = 1; if (x != 0) 4 / x else 0",
+      "let mut x = 1; if (x != 0) { x = 0; 4 / x } else 0",
       "struct P { x : I32 } let p = P { x : 1 }; if (p.x != 0) 4 / p.x else 0",
       "let a = [1]; if (a[0] != 0) 4 / a[0] else 0",
       "let x = 1; if (0 != x) 4 / x else 0",
@@ -30,7 +30,7 @@ describe("proving divisors nonzero", () => {
     }
     const guarded = "let x = 2; let mut y = 9; if (x != 0) { y /= x; y %= x; }; y";
     expect(executeTuff(guarded)).toEqual({ ok: true, value: 0 });
-    const adopted = "let x : I32 = 1; if (x != 0) 0 else 1 + x";
+    const adopted = "let x : I32 = 1; if (x != 0) 0 else x";
     expect(executeTuff(adopted)).toEqual({ ok: true, value: 0 });
   });
 
@@ -45,6 +45,33 @@ describe("proving divisors nonzero", () => {
     for (const body of bodies) {
       const source = `fn f(x : I32) : I32 => ${body}; f(1)`;
       expect(executeTuff(source)).toEqual({ ok: true, value: 1 });
+    }
+  });
+
+  test("requires arithmetic to be proven inside its width", () => {
+    const head = "let x : I32 = 1; let y : I32 = 2; ";
+    expect(executeTuff(head + "x + y").ok).toBe(false);
+    const proven: [string, number][] = [
+      ["if (x <= max<I32>() - y) x + y else 0", 3],
+      ["if (x >= min<I32>() + y) x - y else 0", -1],
+      ["if (x <= max<I32>() / y) x * y else 0", 2],
+      ["if (x != min<I32>()) -x else 0", -1],
+      [
+        "fn add(a : I32, b : I32) : I32 => if (b >= 0) { if (a <= max<I32>() - b) a + b else 0 } else 0; add(x, y)",
+        3,
+      ],
+      ["let mut i = 0; while (i < 3) { if (i <= max<I32>() - 1) { i += 1 } }; i", 3],
+    ];
+    for (const [body, value] of proven) {
+      expect(executeTuff(head + body)).toEqual({ ok: true, value });
+    }
+    const stale = [
+      "let mut i = 0; if (i <= max<I32>() - 1) { while (i < 3) { i += 1 } }; i",
+      "let mut i = 0; if (i <= max<I32>() - 1) { i = max<I32>(); i + 1 } else 0",
+      "let mut i = 0; if (i <= max<I32>() - 1) { let r = &mut i; *r = 5; i + 1 } else 0",
+    ];
+    for (const source of stale) {
+      expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.overflow" } });
     }
   });
 });

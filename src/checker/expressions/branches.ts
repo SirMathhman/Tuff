@@ -1,12 +1,13 @@
 import { Ok, type Result } from "../../result.ts";
 import type { IfNode, StatementNode } from "../../parser/ast.ts";
-import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
-import type { CheckContext, VariableInfo } from "../core/context.ts";
+import { emit, link, newBlock, newLocal } from "../core/context.ts";
+import type { CheckContext } from "../core/context.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import { BOOL, hasInferred, sameType, typeName, UNIT, type Type } from "../core/types.ts";
 import { deferInference, fail, type Checked, type RefOrigin, type Value } from "../core/shared.ts";
 import { adoptable, checkAdopted, valueDemand, type LiteralCore } from "./literals.ts";
 import { checkMatch } from "./match.ts";
+import { guardFacts } from "../proofs/proofs.ts";
 import { checkSequence } from "../statements/flow.ts";
 import { depthEnter, depthExit } from "../../depth.ts";
 
@@ -18,23 +19,6 @@ interface ArmValue {
   end: number;
   /** Which frame a reference-typed branch result points into. */
   origin?: RefOrigin;
-}
-
-/**
- * Finds the variable an 'if (name != 0)' condition newly proves nonzero.
- * @param context - The checking context.
- * @param condition - The if's condition.
- * @returns The immutable variable, or undefined when nothing new is proven.
- */
-function provenNonzero(context: CheckContext, condition: StatementNode): VariableInfo | undefined {
-  if (condition.kind !== "binary" || condition.operator !== "!=") return undefined;
-  const { left, right } = condition;
-  if (left.kind !== "variableRef" || right.kind !== "literal" || right.value !== 0)
-    return undefined;
-  const found = lookup(context, left.name, left.span);
-  if (!found.ok || found.value.mutable || context.position.nonzero.has(found.value))
-    return undefined;
-  return found.value;
 }
 
 /**
@@ -147,10 +131,10 @@ export function checkIf(
   const from = context.current;
   const result = newLocal(context);
   const width = expected ?? valueDemand(context, node);
-  const proven = provenNonzero(context, node.condition);
-  if (proven) context.position.nonzero.add(proven);
+  const proven = guardFacts(context, node.condition);
+  for (const fact of proven) context.position.facts.add(fact);
   const then = checkArm(context, node.consequent, core, width, from, result);
-  if (proven) context.position.nonzero.delete(proven);
+  for (const fact of proven) context.position.facts.delete(fact);
   if (!then.ok) return then;
   const other = checkArm(context, node.alternate, core, width, from, result);
   if (!other.ok) return other;

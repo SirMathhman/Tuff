@@ -1,4 +1,5 @@
 import { Ok } from "../../result.ts";
+import { forget } from "../proofs/proofs.ts";
 import { MAX_DEPTH } from "../../depth.ts";
 import type { RefNode } from "../../parser/ast.ts";
 import { emit, lookup, newLocal } from "../core/context.ts";
@@ -35,6 +36,7 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
       node.span,
     );
   }
+  if (node.mutable) forget(context, found.value);
   if (type.kind === "array") {
     // '&array' borrows the array's storage as a slice: the slice type carries
     // the array's element type and the borrow's mutability, and the borrow

@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS, MINUS } from "../prelude.ts";
 
 describe("first-class function values end to end", () => {
   test("runs the motivating example", () => {
     expect(
       executeTuff(
-        "fn add(first : I32, second : I32) : I32 => first + second; let func : (I32, I32) => I32 = add; func(3, 4)",
+        PLUS +
+          "fn add(first : I32, second : I32) : I32 => plus(first, second); let func : (I32, I32) => I32 = add; func(3, 4)",
       ),
     ).toEqual({ ok: true, value: 7 });
   });
@@ -13,7 +15,8 @@ describe("first-class function values end to end", () => {
   test("infers the function type without an annotation", () => {
     expect(
       executeTuff(
-        "fn add(first : I32, second : I32) : I32 => first + second; let func = add; func(3, 4)",
+        PLUS +
+          "fn add(first : I32, second : I32) : I32 => plus(first, second); let func = add; func(3, 4)",
       ),
     ).toEqual({ ok: true, value: 7 });
   });
@@ -21,7 +24,9 @@ describe("first-class function values end to end", () => {
   test("reassigns a function-typed variable to another function of the same type", () => {
     expect(
       executeTuff(
-        "fn add(a : I32, b : I32) : I32 => a + b; fn sub(a : I32, b : I32) : I32 => a - b; let mut func = add; func = sub; func(5, 2)",
+        PLUS +
+          MINUS +
+          "fn add(a : I32, b : I32) : I32 => plus(a, b); fn sub(a : I32, b : I32) : I32 => minus(a, b); let mut func = add; func = sub; func(5, 2)",
       ),
     ).toEqual({ ok: true, value: 3 });
   });
@@ -36,7 +41,8 @@ describe("first-class function values end to end", () => {
   test("nests function types in annotations and signatures", () => {
     expect(
       executeTuff(
-        "fn double(x : I32) : I32 => x + x; fn curried(x : I32) : (I32) => I32 => double; fn applyNest(f : (I32) => (I32) => I32, n : I32) : I32 => { let g = f(n); g(n) }; applyNest(curried, 3)",
+        PLUS +
+          "fn double(x : I32) : I32 => plus(x, x); fn curried(x : I32) : (I32) => I32 => double; fn applyNest(f : (I32) => (I32) => I32, n : I32) : I32 => { let g = f(n); g(n) }; applyNest(curried, 3)",
       ),
     ).toEqual({ ok: true, value: 6 });
   });
@@ -44,7 +50,8 @@ describe("first-class function values end to end", () => {
   test("passes a function value as an argument", () => {
     expect(
       executeTuff(
-        "fn apply(f : (I32, I32) => I32, a : I32, b : I32) : I32 => f(a, b); fn add(first : I32, second : I32) : I32 => first + second; apply(add, 3, 4)",
+        PLUS +
+          "fn apply(f : (I32, I32) => I32, a : I32, b : I32) : I32 => f(a, b); fn add(first : I32, second : I32) : I32 => plus(first, second); apply(add, 3, 4)",
       ),
     ).toEqual({ ok: true, value: 7 });
   });
@@ -59,13 +66,15 @@ describe("first-class function values end to end", () => {
 
   test("rejects a mismatched function type and a wrong-arity call", () => {
     const mismatch = executeTuff(
-      "fn add(first : I32, second : I32) : I32 => first + second; let func : (I32) => I32 = add; func",
+      PLUS +
+        "fn add(first : I32, second : I32) : I32 => plus(first, second); let func : (I32) => I32 = add; func",
     );
     expect(mismatch.ok).toBe(false);
     if (!mismatch.ok)
       expect(mismatch.error.message).toContain("Initializer of 'func' has type (I32, I32) => I32");
     const arity = executeTuff(
-      "fn add(first : I32, second : I32) : I32 => first + second; let func = add; func(3)",
+      PLUS +
+        "fn add(first : I32, second : I32) : I32 => plus(first, second); let func = add; func(3)",
     );
     expect(arity.ok).toBe(false);
     if (!arity.ok)
@@ -101,7 +110,8 @@ describe("architectural review fixes for function values", () => {
     expect(shadowed.ok).toBe(false);
     if (!shadowed.ok) expect(shadowed.error.message).toContain("Cannot call a value of type I32");
     const throughValue = executeTuff(
-      "fn add(a : I32) : I32 => a; fn inc(a : I32) : I32 => a + 1; let add = inc; add(1)",
+      PLUS +
+        "fn add(a : I32) : I32 => a; fn inc(a : I32) : I32 => plus(a, 1); let add = inc; add(1)",
     );
     expect(throughValue).toEqual({ ok: true, value: 2 });
   });

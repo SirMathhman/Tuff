@@ -5,7 +5,6 @@ import { INTEGER_RANGES, type IntegerTypeName } from "../../type-names.ts";
 import type {
   AstNode,
   BinaryNode,
-  BlockNode,
   CallNode,
   FieldAccessNode,
   IndexNode,
@@ -14,8 +13,10 @@ import type {
   TupleAccessNode,
   UnaryNode,
 } from "../../parser/ast.ts";
-import { lookup, type CheckContext, type Scope } from "../core/context.ts";
+import type { CheckContext, Scope } from "../core/context.ts";
 import { applyArithmetic } from "../../runtime/arithmetic.ts";
+import { ARITHMETIC_OPERATORS, constantValue } from "../proofs/constants.ts";
+import { isMaxQuotient, rejectUnprovenDivisor, rejectUnprovenOverflow } from "../proofs/proofs.ts";
 import {
   hasInferred,
   INTEGER_TYPES,
@@ -41,9 +42,6 @@ export interface LiteralCore {
   /** Checks a node whose surroundings expect a numeric width, when they do. */
   checkExpecting: (context: CheckContext, node: StatementNode, width: Type | undefined) => Checked;
 }
-
-/** The arithmetic operators, whose operands share one numeric type. */
-export const ARITHMETIC_OPERATORS = ["+", "-", "*", "/", "%"];
 
 /**
  * Resolves the static type of a variable or dereference place expression
@@ -287,161 +285,6 @@ export function adoptable(node: AstNode): boolean {
 }
 
 /**
- * Folds an expression into its constant value. Literals fold directly;
- * negation and arithmetic combine folded operands through the runtime's one
- * definition of numeric meaning; a variable read resolves to the constant its
- * declaration recorded (block-local bindings first, then the scope chain);
- * a block folds when every statement but its tail is a constant `let`.
- * Anything else — a call, a mutable or non-constant variable, a fold the
- * runtime rejects (overflow, a zero divisor) — yields undefined.
- * @param context - The checking context, for scope lookup.
- * @param node - The expression to fold.
- * @param locals - Constant bindings introduced inside the block being folded.
- * @returns The constant value, or undefined when it is not constant.
- */
-export function constantValue(
-  context: CheckContext,
-  node: StatementNode,
-  locals?: Map<string, number>,
-): number | undefined {
-  switch (node.kind) {
-    case "literal":
-      return node.value;
-    case "unary": {
-      const inner = constantValue(context, node.operand, locals);
-      return inner === undefined ? undefined : -inner;
-    }
-    case "binary": {
-      const { operator } = node;
-      if (
-        operator !== "+" &&
-        operator !== "-" &&
-        operator !== "*" &&
-        operator !== "/" &&
-        operator !== "%"
-      )
-        return undefined;
-      const left = constantValue(context, node.left, locals);
-      const right = constantValue(context, node.right, locals);
-      if (left === undefined || right === undefined) return undefined;
-      const folded = applyArithmetic(operator, left, right, node.span);
-      return folded.ok ? folded.value : undefined;
-    }
-    case "variableRef": {
-      const local = locals?.get(node.name);
-      if (local !== undefined) return local;
-      let scope: Scope | undefined = context.scope;
-      while (scope) {
-        const found = scope.names.get(node.name);
-        if (found !== undefined) return found.constant;
-        scope = scope.parent;
-      }
-      return undefined;
-    }
-    case "block":
-      // Copy on enter: inner bindings shadow outer ones inside the block but
-      // cannot leak out, while outer block-local constants stay visible.
-      return foldBlock(context, node, new Map(locals));
-    default:
-      return undefined;
-  }
-}
-
-/**
- * Folds a block: every statement but the tail must be a `let` whose
- * initializer folds, contributing a block-local binding; the tail folds
- * against those bindings and the surrounding scope.
- * @param context - The checking context.
- * @param node - The block to fold.
- * @param locals - The block-local bindings collected so far.
- * @returns The tail's constant value, or undefined when the block is not constant.
- */
-function foldBlock(
-  context: CheckContext,
-  node: BlockNode,
-  locals: Map<string, number>,
-): number | undefined {
-  if (!node.hasTail) return undefined;
-  const last = node.body.length - 1;
-  for (const [index, statement] of node.body.entries()) {
-    if (index === last) return constantValue(context, statement, locals);
-    if (statement.kind !== "variableDecl") return undefined;
-    const init = constantValue(context, statement.init, locals);
-    if (init === undefined) return undefined;
-    locals.set(statement.name, init);
-  }
-  return undefined;
-}
-
-/**
- * Builds the static zero-divisor diagnostic for an operation whose divisor
- * folds to the constant zero.
- * @param operator - The '/' or '%' operator the operation uses.
- * @param span - Where the operation is written.
- * @returns A failed result.
- */
-function constantZeroDivisor(operator: "/" | "%", span: SourceSpan): Result<never, Diagnostic> {
-  return failCoded(
-    "type.divisionByZero",
-    operator === "/" ? "Division by zero" : "Modulo by zero",
-    `the right side of '${operator}' is the constant 0, so the operation can never run`,
-    "change the divisor to a nonzero value, or guard the operation with 'if (divisor != 0)'",
-    span,
-  );
-}
-
-/**
- * Tests whether an expression is written purely from literals, so its value is
- * visible where it stands.
- * @param node - The expression.
- * @returns Whether no part of it reads anything.
- */
-function writtenInPlace(node: AstNode): boolean {
-  if (node.kind === "literal") return true;
-  if (node.kind === "unary") return writtenInPlace(node.operand);
-  return (
-    node.kind === "binary" &&
-    ARITHMETIC_OPERATORS.includes(node.operator) &&
-    writtenInPlace(node.left) &&
-    writtenInPlace(node.right)
-  );
-}
-
-/**
- * Rejects a '/' or '%' whose divisor is the constant zero or is not proven
- * nonzero: only a nonzero constant written in place, or an immutable variable
- * inside 'if (name != 0)', is proof.
- * @param context - The checking context.
- * @param operator - The '/' or '%' operator the operation uses.
- * @param divisor - The right side of the operation.
- * @param span - Where the operation is written.
- * @returns The fault's diagnostic, or undefined when the divisor is proven.
- */
-export function rejectUnprovenDivisor(
-  context: CheckContext,
-  operator: "/" | "%",
-  divisor: AstNode,
-  span: SourceSpan,
-): Result<never, Diagnostic> | undefined {
-  const folded = constantValue(context, divisor);
-  if (folded === 0) return constantZeroDivisor(operator, span);
-  if (folded !== undefined && writtenInPlace(divisor)) return undefined;
-  if (divisor.kind === "variableRef") {
-    const found = lookup(context, divisor.name, divisor.span);
-    if (!found.ok) return found;
-    if (context.position.nonzero.has(found.value)) return undefined;
-  }
-  const name = divisor.kind === "variableRef" ? divisor.name : "divisor";
-  return failCoded(
-    "type.divisionByZero",
-    `${operator === "/" ? "Division" : "Modulo"} by zero is not ruled out`,
-    `the right side of '${operator}' is not proven to be nonzero`,
-    `bind the divisor with an immutable 'let' and guard the operation with 'if (${name} != 0)'`,
-    span,
-  );
-}
-
-/**
  * Checks an operand of a unified numeric operation so that unsuffixed literals
  * adopt the operation's shared numeric type. Purely numeric syntax adopts
  * recursively; every other shape is checked on its own and validated against
@@ -507,11 +350,16 @@ function adoptOperand(
     }
     // Recursive descent replaces the checkNode call, so it tracks the depth budget itself.
     if (!depthEnter(context.budget)) return core.tooDeep(node.span, context.budget.max);
-    const value =
+    let value =
       node.kind === "unary"
         ? adoptOperand(core, context, node.operand, target, `Operand of '-'`)
         : checkBinaryPair(core, context, node, target);
     depthExit(context.budget);
+    if (value.ok && node.kind === "unary") {
+      const { operand, span } = node;
+      value =
+        rejectUnprovenOverflow(context, { op: "neg", left: operand, type: target, span }) ?? value;
+    }
     return value;
   }
   const value = core.checkExpecting(context, node, target);
@@ -567,7 +415,8 @@ function rejectFoldedFaults(
   target: Type,
 ): Result<never, Diagnostic> | undefined {
   const { operator } = node;
-  if (operator === "/" || operator === "%") {
+  const bound = operator === "/" && isMaxQuotient(context, node.left, node.right, target);
+  if (!bound && (operator === "/" || operator === "%")) {
     const unproven = rejectUnprovenDivisor(context, operator, node.right, node.span);
     if (unproven !== undefined) return unproven;
   }
@@ -583,13 +432,21 @@ function rejectFoldedFaults(
   if (range === undefined) return undefined;
   const left = constantValue(context, node.left);
   const right = constantValue(context, node.right);
-  if (left === undefined || right === undefined) return undefined;
-  const folded = applyArithmetic(operator, left, right, node.span);
-  if (!folded.ok) return undefined;
-  if (folded.value < range[0] || folded.value > range[1]) {
-    return narrowOverflow(folded.value, typeName(target), range, node.span);
+  if (left !== undefined && right !== undefined) {
+    const folded = applyArithmetic(operator, left, right, node.span);
+    if (folded.ok && (folded.value < range[0] || folded.value > range[1])) {
+      return narrowOverflow(folded.value, typeName(target), range, node.span);
+    }
   }
-  return undefined;
+  if (operator === "/" || operator === "%") return undefined;
+  const { span } = node;
+  return rejectUnprovenOverflow(context, {
+    op: operator,
+    left: node.left,
+    right: node.right,
+    type: target,
+    span,
+  });
 }
 
 /**

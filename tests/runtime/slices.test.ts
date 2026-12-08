@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS } from "../prelude.ts";
 
 describe("slices borrow array storage end to end", () => {
   test("runs the motivating example", () => {
     expect(
       executeTuff(
-        "let array = [1, 2, 3]; let slice: *[I32] = &array; slice[0] + slice[1] + slice[2]",
+        PLUS +
+          "let array = [1, 2, 3]; let slice: *[I32] = &array; plus(plus(slice[0], slice[1]), slice[2])",
       ),
     ).toEqual({ ok: true, value: 6 });
   });
@@ -23,11 +25,13 @@ describe("slices borrow array storage end to end", () => {
 
   test("writes through a mutable slice into the caller's array", () => {
     const source =
-      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; slice[0] = 10; slice[0] + slice[1] + slice[2]";
+      PLUS +
+      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; slice[0] = 10; plus(plus(slice[0], slice[1]), slice[2])";
     expect(executeTuff(source)).toEqual({ ok: true, value: 15 });
     expect(executeTuff(`${source}; array[0]`)).toEqual({ ok: true, value: 10 });
     const compound =
-      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; slice[0] += 10; slice[0]";
+      PLUS +
+      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; slice[0] = plus(slice[0], 10); slice[0]";
     expect(executeTuff(compound)).toEqual({ ok: true, value: 11 });
   });
 
@@ -55,7 +59,8 @@ describe("slices borrow array storage end to end", () => {
   });
 
   test("shares storage with functions taking and returning slice parameters", () => {
-    const head = "fn head(s: *[I32]) => s[0]; let a: [I32; 2] = [1, 2]; head(&a) + a[1]";
+    const head =
+      PLUS + "fn head(s: *[I32]) => s[0]; let a: [I32; 2] = [1, 2]; plus(head(&a), a[1])";
     expect(executeTuff(head)).toEqual({ ok: true, value: 3 });
     const view =
       "fn view(s: *mut [I32]) => s; let mut b: [I32; 2] = [1, 2]; let v = view(&mut b); v[0] = 42; b[0]";

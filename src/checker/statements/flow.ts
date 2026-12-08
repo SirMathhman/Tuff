@@ -4,6 +4,7 @@ import type { CheckContext } from "../core/context.ts";
 import { emit, link, newBlock } from "../core/context.ts";
 import { BOOL, UNIT } from "../core/types.ts";
 import { fail, failCoded, type Checked, type Value } from "../core/shared.ts";
+import { forgetWritten } from "../proofs/proofs.ts";
 import type { LiteralCore } from "../expressions/literals.ts";
 import type { CheckNodeFn } from "../expressions/match.ts";
 
@@ -17,6 +18,7 @@ import type { CheckNodeFn } from "../expressions/match.ts";
  * @returns The value or a diagnostic.
  */
 export function checkWhile(context: CheckContext, node: WhileNode, core: LiteralCore): Checked {
+  forgetWritten(context, node);
   const head = newBlock(context);
   link(context, context.current, head);
   context.current = head;

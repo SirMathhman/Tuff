@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS } from "../prelude.ts";
 
 /**
  * Runs a program that must be rejected.
@@ -22,7 +23,7 @@ describe("borrow checking", () => {
   });
 
   test("tracks borrows around loops", () => {
-    const source = "let mut x = 0; let r = &x; while (x < 3) { x += *r; }";
+    const source = PLUS + "let mut x = 0; let r = &x; while (x < 3) { x = plus(x, *r); }";
     expect(rejection(source)).toContain("Borrow conflict");
   });
 
@@ -64,13 +65,15 @@ describe("borrow checking", () => {
 
   test("tracks a mutable slice around a loop", () => {
     const source =
-      "let mut a: [I32; 3] = [1, 2, 3]; let s: *mut [I32] = &mut a; while (a[0] < 3) { s[0] += 1; } s[0]";
+      PLUS +
+      "let mut a: [I32; 3] = [1, 2, 3]; let s: *mut [I32] = &mut a; while (a[0] < 3) { s[0] = plus(s[0], 1); } s[0]";
     expect(rejection(source)).toContain("Borrow conflict");
   });
 
   test("accepts a slice-only loop over a mutable slice", () => {
     const source =
-      "let mut a: [I32; 3] = [1, 2, 3]; let s: *mut [I32] = &mut a; while (s[0] < 3) { s[0] += 1; } s[0]";
+      PLUS +
+      "let mut a: [I32; 3] = [1, 2, 3]; let s: *mut [I32] = &mut a; while (s[0] < 3) { s[0] = plus(s[0], 1); } s[0]";
     expect(executeTuff(source)).toEqual({ ok: true, value: 3 });
   });
 
@@ -94,7 +97,8 @@ describe("borrow checking", () => {
 
   test("accepts two immutable slices of one array", () => {
     const source =
-      "let a: [I32; 3] = [1, 2, 3]; let s: *[I32] = &a; let t: *[I32] = &a; s[0] + t[0]";
+      PLUS +
+      "let a: [I32; 3] = [1, 2, 3]; let s: *[I32] = &a; let t: *[I32] = &a; plus(s[0], t[0])";
     expect(executeTuff(source)).toEqual({ ok: true, value: 2 });
   });
 

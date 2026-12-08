@@ -33,6 +33,8 @@ import { emitCellForName, emitPlaceCell, emitStored } from "./references.ts";
 export function emitValue(node: StatementNode, ctx: EmissionContext): string {
   switch (node.kind) {
     case "literal":
+      // A negative limit is parenthesized so a leading '-' cannot fuse with it.
+      return node.value < 0 ? `(${node.value})` : String(node.value);
     case "charLiteral":
     case "booleanLiteral":
       return String(node.value);

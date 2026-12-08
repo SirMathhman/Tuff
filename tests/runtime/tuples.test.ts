@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS, plusFor } from "../prelude.ts";
 
 describe("tuple declarations end to end", () => {
   test("runs the motivating example", () => {
-    const source = "let tuple : (I32, I32) = (3, 4); tuple.0 + tuple.1";
+    const source = PLUS + "let tuple : (I32, I32) = (3, 4); plus(tuple.0, tuple.1)";
     expect(executeTuff(source)).toEqual({ ok: true, value: 7 });
   });
 
@@ -13,7 +14,7 @@ describe("tuple declarations end to end", () => {
   });
 
   test("an annotation demands widths and unsuffixed literals adopt them", () => {
-    expect(executeTuff("let t : (U8, I32) = (200, 1); t.0 + 1")).toEqual({
+    expect(executeTuff(plusFor("U8") + "let t : (U8, I32) = (200, 1); plusU8(t.0, 1)")).toEqual({
       ok: true,
       value: 201,
     });
@@ -36,8 +37,11 @@ describe("tuple declarations end to end", () => {
   });
 
   test("compound element writes update in place", () => {
-    expect(executeTuff("let mut t = (1, 2); t.1 += 3; t.1")).toEqual({ ok: true, value: 5 });
-    const immutable = executeTuff("let t = (1, 2); t.1 += 3; t.1");
+    expect(executeTuff(PLUS + "let mut t = (1, 2); t.1 = plus(t.1, 3); t.1")).toEqual({
+      ok: true,
+      value: 5,
+    });
+    const immutable = executeTuff(PLUS + "let t = (1, 2); t.1 = plus(t.1, 3); t.1");
     expect(immutable.ok).toBe(false);
     if (!immutable.ok) expect(immutable.error.message).toContain("immutable variable 't'");
   });
@@ -50,22 +54,24 @@ describe("tuple declarations end to end", () => {
 
 describe("tuple nesting and composite elements", () => {
   test("nests tuples with adoption at every depth", () => {
-    const source = "let t : ((I32, I32), I32) = ((1, 2), 3); t.0.1 + t.1";
+    const source = PLUS + "let t : ((I32, I32), I32) = ((1, 2), 3); plus(t.0.1, t.1)";
     expect(executeTuff(source)).toEqual({ ok: true, value: 5 });
   });
 
   test("adopts widths into a nested element write", () => {
-    const source = "let mut t : ((I32, I32), I32) = ((1, 2), 3); t.0 = (10, 20); t.0.0 + t.0.1";
+    const source =
+      PLUS + "let mut t : ((I32, I32), I32) = ((1, 2), 3); t.0 = (10, 20); plus(t.0.0, t.0.1)";
     expect(executeTuff(source)).toEqual({ ok: true, value: 30 });
   });
 
   test("holds arrays and structs as elements", () => {
-    expect(executeTuff("let t : ([I32; 2], I32) = ([1, 2], 3); t.0[0] + t.1")).toEqual({
+    expect(executeTuff(PLUS + "let t : ([I32; 2], I32) = ([1, 2], 3); plus(t.0[0], t.1)")).toEqual({
       ok: true,
       value: 4,
     });
     const withStruct = executeTuff(
-      "struct P { x : I32, y : I32 } let t : (P, I32) = (P { x : 1, y : 2 }, 3); t.0.x + t.1",
+      PLUS +
+        "struct P { x : I32, y : I32 } let t : (P, I32) = (P { x : 1, y : 2 }, 3); plus(t.0.x, t.1)",
     );
     expect(withStruct).toEqual({ ok: true, value: 4 });
   });

@@ -27,6 +27,7 @@ export type DiagnosticDetail =
   | "type.returnTypeUnknown"
   | "type.indexOutOfBounds"
   | "type.divisionByZero"
+  | "type.overflow"
   | "runtime.compilerMismatch"
   | "type.arrayUnsupported"
   | "type.arrayLengthMismatch"

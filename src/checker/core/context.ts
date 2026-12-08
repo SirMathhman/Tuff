@@ -25,6 +25,16 @@ export interface VariableInfo {
   constant?: number;
 }
 
+/** One thing an enclosing guard proves about its operands. */
+export interface Fact {
+  /** 'nonzero', 'nonnegative', or the operation proven not to overflow. */
+  op: "nonzero" | "nonnegative" | "+" | "-" | "*" | "neg";
+  /** The left, or only, operand: a variable or a constant. */
+  left: VariableInfo | number;
+  /** The right operand of a binary operation. */
+  right?: VariableInfo | number | undefined;
+}
+
 /** One declared function and its lowered region in the flow graph. */
 export interface FunctionSignature {
   /** The declaration node being checked and lowered. */
@@ -106,8 +116,8 @@ export interface CheckPosition {
   valuePosition: boolean;
   /** Whether this context runs inside a return-type inference probe. */
   inferring: boolean;
-  /** Immutable variables an enclosing 'if (x != 0)' proves nonzero here. */
-  nonzero: Set<VariableInfo>;
+  /** What enclosing guards prove here, until a write undoes it. */
+  facts: Set<Fact>;
 }
 
 /** Mutable state threaded through type checking and lowering. */
@@ -153,7 +163,7 @@ export function createContext(budget: DepthBudget): CheckContext {
       loops: [],
       valuePosition: false,
       inferring: false,
-      nonzero: new Set(),
+      facts: new Set(),
     },
   };
 }

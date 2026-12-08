@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS } from "../prelude.ts";
 
 describe("evaluator", () => {
   test("evaluates arithmetic expressions", () => {
@@ -28,8 +29,8 @@ describe("evaluator", () => {
   });
 
   test("evaluates compound assignment", () => {
-    expect(executeTuff("let mut x = 1; x += 2; x")).toEqual({ ok: true, value: 3 });
-    expect(executeTuff("let x = 1; x += 2").ok).toBe(false);
+    expect(executeTuff(PLUS + "let mut x = 1; x = plus(x, 2); x")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff(PLUS + "let x = 1; x = plus(x, 2)").ok).toBe(false);
   });
 
   test("evaluates references and dereferences", () => {
@@ -57,19 +58,21 @@ describe("evaluator", () => {
   });
 
   test("evaluates while loops", () => {
-    expect(executeTuff("let mut x = 0; while (x < 4) { x += 1; } x")).toEqual({
+    expect(executeTuff(PLUS + "let mut x = 0; while (x < 4) { x = plus(x, 1); } x")).toEqual({
       ok: true,
       value: 4,
     });
-    expect(executeTuff("let mut x = 0; while (false) { x += 1; } x")).toEqual({
+    expect(executeTuff(PLUS + "let mut x = 0; while (false) { x = plus(x, 1); } x")).toEqual({
       ok: true,
       value: 0,
     });
-    expect(executeTuff("let mut x = 0; while (x) { x += 1; }").ok).toBe(false);
+    expect(executeTuff(PLUS + "let mut x = 0; while (x) { x = plus(x, 1); }").ok).toBe(false);
   });
 
   test("evaluates break statements", () => {
-    expect(executeTuff("let mut x = 0; while (x < 10) { x += 1; if (x == 3) break; } x")).toEqual({
+    expect(
+      executeTuff(PLUS + "let mut x = 0; while (x < 10) { x = plus(x, 1); if (x == 3) break; } x"),
+    ).toEqual({
       ok: true,
       value: 3,
     });
@@ -82,7 +85,8 @@ describe("evaluator", () => {
   test("scopes break to loops inside its own function body", () => {
     expect(
       executeTuff(
-        "fn f(x : I32) => { let mut i = 0; while (true) { i += 1; if (i >= x) break; } i }; f(7)",
+        PLUS +
+          "fn f(x : I32) => { let mut i = 0; while (true) { i = plus(i, 1); if (i >= x) break; } i }; f(7)",
       ),
     ).toEqual({ ok: true, value: 7 });
   });
@@ -122,7 +126,8 @@ describe("continue statements", () => {
   test("evaluates continue statements", () => {
     expect(
       executeTuff(
-        "let mut i = 0; let mut n = 0; while (i < 5) { i += 1; if (i == 2) continue; n += i; } n",
+        PLUS +
+          "let mut i = 0; let mut n = 0; while (i < 5) { i = plus(i, 1); if (i == 2) continue; n = plus(n, i); } n",
       ),
     ).toEqual({ ok: true, value: 13 });
   });
@@ -130,7 +135,8 @@ describe("continue statements", () => {
   test("scopes continue to the innermost loop", () => {
     expect(
       executeTuff(
-        "let mut s = 0; let mut i = 0; while (i < 3) { i += 1; let mut j = 0; while (j < 3) { j += 1; if (j == 1) continue; s += 1; } } s",
+        PLUS +
+          "let mut s = 0; let mut i = 0; while (i < 3) { i = plus(i, 1); let mut j = 0; while (j < 3) { j = plus(j, 1); if (j == 1) continue; s = plus(s, 1); } } s",
       ),
     ).toEqual({ ok: true, value: 6 });
   });
@@ -138,7 +144,8 @@ describe("continue statements", () => {
   test("scopes continue to loops inside its own function body", () => {
     expect(
       executeTuff(
-        "fn f(x : I32) => { let mut i = 0; let mut n = 0; while (true) { i += 1; if (i >= x) break; if (i == 2) continue; n += i; } n }; f(5)",
+        PLUS +
+          "fn f(x : I32) => { let mut i = 0; let mut n = 0; while (true) { i = plus(i, 1); if (i >= x) break; if (i == 2) continue; n = plus(n, i); } n }; f(5)",
       ),
     ).toEqual({ ok: true, value: 8 });
   });

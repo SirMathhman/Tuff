@@ -1,5 +1,6 @@
 import { Ok, type Result } from "../result.ts";
 
+import { ARITHMETIC_OPERATORS, constantValue } from "./proofs/constants.ts";
 import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 
 import { depthEnter, depthExit } from "../depth.ts";
@@ -95,7 +96,6 @@ import {
 } from "./core/shared.ts";
 
 import {
-  ARITHMETIC_OPERATORS,
   adoptable,
   checkAdopted,
   checkAssigned,
@@ -103,7 +103,6 @@ import {
   checkLiteral,
   checkNegation,
   collectDemands,
-  constantValue,
   incompatibleWidths,
   type LiteralCore,
 } from "./expressions/literals.ts";

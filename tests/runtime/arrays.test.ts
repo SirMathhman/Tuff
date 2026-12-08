@@ -1,17 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS, TIMES, plusFor } from "../prelude.ts";
 
 describe("fixed-size arrays end to end", () => {
   test("runs the motivating example", () => {
-    expect(executeTuff("let array : [I32; 3] = [1, 2, 3]; array[0] + array[1] + array[2]")).toEqual(
-      { ok: true, value: 6 },
-    );
+    expect(
+      executeTuff(
+        PLUS + "let array : [I32; 3] = [1, 2, 3]; plus(plus(array[0], array[1]), array[2])",
+      ),
+    ).toEqual({ ok: true, value: 6 });
   });
 
   test("infers element type and length without an annotation", () => {
-    expect(executeTuff("let xs = [1, 2, 3]; xs[2] * 10")).toEqual({ ok: true, value: 30 });
+    expect(executeTuff(TIMES + "let xs = [1, 2, 3]; times(xs[2], 10)")).toEqual({
+      ok: true,
+      value: 30,
+    });
     // Unsuffixed literals adopt the one suffixed demand across the elements.
-    expect(executeTuff("let xs = [1, 2U8, 3]; xs[0] + xs[1]")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff(plusFor("U8") + "let xs = [1, 2U8, 3]; plusU8(xs[0], xs[1])")).toEqual({
+      ok: true,
+      value: 3,
+    });
   });
 
   test("rejects elements that demand conflicting widths", () => {
@@ -21,7 +30,9 @@ describe("fixed-size arrays end to end", () => {
   });
 
   test("writes indexed elements only through a 'mut' variable", () => {
-    const source = "let mut xs = [1, 2, 3]; xs[0] += 10; xs[2] = 5; xs[0] + xs[1] + xs[2]";
+    const source =
+      PLUS +
+      "let mut xs = [1, 2, 3]; xs[0] = plus(xs[0], 10); xs[2] = 5; plus(plus(xs[0], xs[1]), xs[2])";
     expect(executeTuff(source)).toEqual({ ok: true, value: 18 });
     const immutable = executeTuff("let xs = [1, 2, 3]; xs[0] = 9");
     expect(immutable.ok).toBe(false);
@@ -30,7 +41,7 @@ describe("fixed-size arrays end to end", () => {
         "Cannot assign to an element of immutable variable 'xs'",
       );
     }
-    const compound = executeTuff("let xs = [1, 2, 3]; xs[0] += 1");
+    const compound = executeTuff(PLUS + "let xs = [1, 2, 3]; xs[0] = plus(xs[0], 1)");
     expect(compound.ok).toBe(false);
     if (!compound.ok) {
       expect(compound.error.message).toContain(
@@ -41,7 +52,8 @@ describe("fixed-size arrays end to end", () => {
 
   test("sums elements with a while loop over live storage", () => {
     const source =
-      "let mut xs = [1, 2, 3]; let mut i = 0; let mut s = 0; while (i < 3) { s += xs[i]; i += 1 } s";
+      PLUS +
+      "let mut xs = [1, 2, 3]; let mut i = 0; let mut s = 0; while (i < 3) { s = plus(s, xs[i]); i = plus(i, 1) } s";
     expect(executeTuff(source)).toEqual({ ok: true, value: 6 });
   });
 
@@ -61,7 +73,10 @@ describe("fixed-size arrays end to end", () => {
   });
 
   test("adopts the annotated width for unsuffixed literals and rejects length mismatches", () => {
-    expect(executeTuff("let xs : [U8; 2] = [1, 2]; xs[1] + 5U8")).toEqual({ ok: true, value: 7 });
+    expect(executeTuff(plusFor("U8") + "let xs : [U8; 2] = [1, 2]; plusU8(xs[1], 5U8)")).toEqual({
+      ok: true,
+      value: 7,
+    });
     const mismatch = executeTuff("let xs : [I32; 4] = [1, 2, 3]; xs[0]");
     expect(mismatch.ok).toBe(false);
     if (!mismatch.ok) expect(mismatch.error.detail).toBe("type.arrayLengthMismatch");

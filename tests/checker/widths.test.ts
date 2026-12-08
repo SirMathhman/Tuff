@@ -11,8 +11,8 @@ describe("executeTuff narrow-width constants", () => {
     // The fold reaches nested binaries and constant lets, dead branches alike.
     expect(executeTuff("1 + (255U8 + 1U8)").ok).toBe(false);
     expect(executeTuff("if (false) { let x = 255U8; x + 1U8 } else 1").ok).toBe(false);
-    // A computed value keeps the generic runtime overflow rule.
-    expect(executeTuff("let mut x = 255U8; x + 1U8")).toEqual({ ok: true, value: 256 });
+    // A computed value needs a guard before it can be added to.
+    expect(executeTuff("let mut x = 255U8; x + 1U8").ok).toBe(false);
   });
 
   test("range-checks constants adopted into narrow widths", () => {

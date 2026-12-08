@@ -1,19 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS, TIMES, plusFor } from "../prelude.ts";
 
 describe("struct declarations end to end", () => {
   test("runs the motivating example", () => {
     const source =
-      "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; pt.x + pt.y";
+      PLUS +
+      "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 }; plus(pt.x, pt.y)";
     expect(executeTuff(source)).toEqual({ ok: true, value: 7 });
   });
 
   test("infers the struct type from the name without an annotation", () => {
     // Unsuffixed literals adopt the declared field widths.
-    expect(executeTuff("struct P { a : U8, b : I32 } let p = P { a : 1, b : 2 }; p.b + 5")).toEqual(
-      { ok: true, value: 7 },
-    );
-    expect(executeTuff("struct P { a : U8 } let p = P { a : 2 }; p.a + 1U8")).toEqual({
+    expect(
+      executeTuff(PLUS + "struct P { a : U8, b : I32 } let p = P { a : 1, b : 2 }; plus(p.b, 5)"),
+    ).toEqual({ ok: true, value: 7 });
+    expect(
+      executeTuff(plusFor("U8") + "struct P { a : U8 } let p = P { a : 2 }; plusU8(p.a, 1U8)"),
+    ).toEqual({
       ok: true,
       value: 3,
     });
@@ -21,7 +25,9 @@ describe("struct declarations end to end", () => {
 
   test("writes fields only when both the variable and the field are 'mut'", () => {
     const source =
-      "struct S { mut a : I32, b : I32 } let mut s = S { a : 1, b : 2 }; s.a += 5; s.a * 10 + s.b";
+      PLUS +
+      TIMES +
+      "struct S { mut a : I32, b : I32 } let mut s = S { a : 1, b : 2 }; s.a = plus(s.a, 5); plus(times(s.a, 10), s.b)";
     expect(executeTuff(source)).toEqual({ ok: true, value: 62 });
     const immutableVar = executeTuff("struct S { mut a : I32 } let s = S { a : 1 }; s.a = 9");
     expect(immutableVar.ok).toBe(false);
@@ -60,7 +66,7 @@ describe("struct mutability, copying, and rejected surfaces", () => {
   });
 
   test("collects declarations before checking so any order works", () => {
-    const usedFirst = "let mut s = S { a : 4 }; struct S { mut a : I32 }; s.a + 1";
+    const usedFirst = PLUS + "let mut s = S { a : 4 }; struct S { mut a : I32 }; plus(s.a, 1)";
     expect(executeTuff(usedFirst)).toEqual({ ok: true, value: 5 });
     const nested =
       "let n = if (1 == 1) { struct Q { v : I32 } let q = Q { v : 6 }; q.v } else { 0I32 }; n";

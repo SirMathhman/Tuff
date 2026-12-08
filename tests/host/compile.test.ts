@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PLUS } from "../prelude.ts";
 
 /** The outcome of one CLI or compiled-program process run. */
 interface ProcessRun {
@@ -27,7 +28,7 @@ describe("compiling a Tuff file to JavaScript", () => {
   test("writes a standalone .js next to the source that runs to the program's result", async () => {
     const base = join(tmpdir(), `tuff-compile-${Date.now()}`);
     const source = `${base}.tuff`;
-    await Bun.write(source, "fn double(x : I32) : I32 => x + x; double(21)");
+    await Bun.write(source, PLUS + "fn double(x : I32) : I32 => plus(x, x); double(21)");
     try {
       const compiled = await run(["bun", "src/cli.ts", "--compile", source]);
       expect(compiled.code).toBe(0);

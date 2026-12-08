@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
+import { PLUS, TIMES, MINUS, plusFor, timesFor } from "../prelude.ts";
 
 describe("executeTuff arithmetic", () => {
   test("evaluates a literal integer", () => {
@@ -99,9 +100,15 @@ describe("executeTuff variables and references", () => {
   });
 
   test("supports compound assignment operators", () => {
-    expect(executeTuff("let mut x = 1; x += 2; x")).toEqual({ ok: true, value: 3 });
-    expect(executeTuff("let mut y = 10; y -= 3; y")).toEqual({ ok: true, value: 7 });
-    expect(executeTuff("let mut z = 4; z *= 5; z")).toEqual({ ok: true, value: 20 });
+    expect(executeTuff(PLUS + "let mut x = 1; x = plus(x, 2); x")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff(MINUS + "let mut y = 10; y = minus(y, 3); y")).toEqual({
+      ok: true,
+      value: 7,
+    });
+    expect(executeTuff(TIMES + "let mut z = 4; z = times(z, 5); z")).toEqual({
+      ok: true,
+      value: 20,
+    });
     expect(executeTuff("let mut w = 20; w /= 4; w")).toEqual({ ok: true, value: 5 });
     expect(executeTuff("let mut v = 10; v %= 3; v")).toEqual({ ok: true, value: 1 });
   });
@@ -248,7 +255,10 @@ describe("executeTuff control flow", () => {
   test("supports assignment statements as if statement branches", () => {
     expect(executeTuff("let mut x = 0; if (true) x = 1; x")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let mut x = 0; if (false) x = 1; x")).toEqual({ ok: true, value: 0 });
-    expect(executeTuff("let mut x = 1; if (true) x += 2; x")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff(PLUS + "let mut x = 1; if (true) x = plus(x, 2); x")).toEqual({
+      ok: true,
+      value: 3,
+    });
   });
 
   test("rejects let declarations as unbraced branches", () => {
@@ -308,8 +318,8 @@ describe("executeTuff control flow", () => {
 
   test("if-else in arithmetic context via parenthesization", () => {
     // Parenthesized if-else can be used in arithmetic
-    expect(executeTuff("(if (true) 1 else 2) * 3")).toEqual({ ok: true, value: 3 });
-    expect(executeTuff("(if (false) 1 else 2) + 10")).toEqual({ ok: true, value: 12 });
+    expect(executeTuff(TIMES + "times(if (true) 1 else 2, 3)")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff(PLUS + "plus(if (false) 1 else 2, 10)")).toEqual({ ok: true, value: 12 });
   });
 
   test("if-else with side effects in sub-expression position", () => {
@@ -334,23 +344,26 @@ describe("executeTuff block scoping and loops", () => {
   });
 
   test("supports while loops", () => {
-    expect(executeTuff("let mut x = 0; while (x < 4) { x += 1; } x")).toEqual({
+    expect(executeTuff(PLUS + "let mut x = 0; while (x < 4) { x = plus(x, 1); } x")).toEqual({
       ok: true,
       value: 4,
     });
-    expect(executeTuff("let mut x = 0; while (false) { x += 1; } x")).toEqual({
+    expect(executeTuff(PLUS + "let mut x = 0; while (false) { x = plus(x, 1); } x")).toEqual({
       ok: true,
       value: 0,
     });
   });
 
   test("while loop body accepts bare statements", () => {
-    expect(executeTuff("let mut x = 0; while (x < 3) x += 1; x")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff(PLUS + "let mut x = 0; while (x < 3) x = plus(x, 1); x")).toEqual({
+      ok: true,
+      value: 3,
+    });
   });
 
   test("while condition must be a boolean", () => {
-    expect(executeTuff("let mut x = 0; while (x) { x += 1; }").ok).toBe(false);
-    expect(executeTuff("let mut x = 0; while (x < 2) { x += 1; } x")).toEqual({
+    expect(executeTuff(PLUS + "let mut x = 0; while (x) { x = plus(x, 1); }").ok).toBe(false);
+    expect(executeTuff(PLUS + "let mut x = 0; while (x < 2) { x = plus(x, 1); } x")).toEqual({
       ok: true,
       value: 2,
     });
@@ -468,7 +481,10 @@ describe("executeTuff suffixed integer literals", () => {
 
   test("variables carry their initializer's width", () => {
     expect(executeTuff("let x = 200U8; x is U8")).toEqual({ ok: true, value: 1 });
-    expect(executeTuff("let mut x = 100U8; x += 1; x is U8")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff(plusFor("U8") + "let mut x = 100U8; x = plusU8(x, 1); x is U8")).toEqual({
+      ok: true,
+      value: 1,
+    });
     expect(executeTuff("let x = 7I16; let r = &x; r is *I16")).toEqual({ ok: true, value: 1 });
   });
 
@@ -492,7 +508,7 @@ describe("executeTuff suffixed integer literals", () => {
 
   test("keeps unsuffixed literals as an integer by default", () => {
     expect(executeTuff("1 is Int")).toEqual({ ok: true, value: 1 });
-    expect(executeTuff("let x = 5; x + 1")).toEqual({ ok: true, value: 6 });
+    expect(executeTuff(PLUS + "let x = 5; plus(x, 1)")).toEqual({ ok: true, value: 6 });
   });
 
   test("accepts the extreme values of every width", () => {
@@ -522,7 +538,10 @@ describe("executeTuff annotated declarations", () => {
 
   test("unsuffixed literals and arithmetic adopt the annotated width", () => {
     expect(executeTuff("let x : U8 = 1; x is U8")).toEqual({ ok: true, value: 1 });
-    expect(executeTuff("let y : I16 = 2 + 3; y * 2")).toEqual({ ok: true, value: 10 });
+    expect(executeTuff(timesFor("I16") + "let y : I16 = 2 + 3; timesI16(y, 2)")).toEqual({
+      ok: true,
+      value: 10,
+    });
   });
 
   test("rejects an explicitly different width than the annotation", () => {
@@ -560,11 +579,11 @@ describe("executeTuff else-if and compound dereference", () => {
   });
 
   test("supports compound assignment through a reference", () => {
-    expect(executeTuff("let mut x = 0; let r = &mut x; *r += 1; x")).toEqual({
+    expect(executeTuff(PLUS + "let mut x = 0; let r = &mut x; *r = plus(*r, 1); x")).toEqual({
       ok: true,
       value: 1,
     });
-    expect(executeTuff("let x = 0; let r = &x; *r += 1").ok).toBe(false);
+    expect(executeTuff(PLUS + "let x = 0; let r = &x; *r = plus(*r, 1)").ok).toBe(false);
   });
 });
 

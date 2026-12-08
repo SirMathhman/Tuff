@@ -9,8 +9,9 @@ import type {
 import { emit, lookup } from "../core/context.ts";
 import type { CheckContext, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
-import { UNIT, isNumeric, typeName } from "../core/types.ts";
-import { checkAssigned, rejectUnprovenDivisor, type LiteralCore } from "./literals.ts";
+import { DEFAULT_INTEGER, UNIT, isNumeric, typeName } from "../core/types.ts";
+import { checkAssigned, type LiteralCore } from "./literals.ts";
+import { forget, rejectUnprovenDivisor, rejectUnprovenOverflow } from "../proofs/proofs.ts";
 import { checkIndexCompoundAssign } from "./arrays.ts";
 import { checkTupleCompoundAssign } from "./tuples.ts";
 import { checkFieldCompoundAssign } from "../declarations/structs.ts";
@@ -50,6 +51,7 @@ export function checkAssign(core: LiteralCore, context: CheckContext, node: Assi
   const { local, type } = target.value;
   const value = checkAssigned(core, context, node.value, type, `Value assigned to '${node.name}'`);
   if (!value.ok) return value;
+  forget(context, target.value);
   // A stored reference or slice decides which frame the variable points into from now on.
   if (type.kind === "ref" || type.kind === "slice")
     target.value.origin = value.value.origin ?? "local";
@@ -88,6 +90,38 @@ function writableDeref(
  * @returns No value, or a diagnostic.
  */
 export function checkCompoundAssign(
+  core: LiteralCore,
+  context: CheckContext,
+  node: CompoundAssignNode,
+): Checked {
+  const checked = checkCompoundTarget(core, context, node);
+  if (!checked.ok) return checked;
+  const { operator, target, value, span } = node;
+  const variable = target.kind === "variableRef" ? lookup(context, target.name, span) : undefined;
+  if (operator !== "/" && operator !== "%") {
+    // Only a variable can be named by a guard, so other places are never proven.
+    const type = variable?.ok ? variable.value.type : DEFAULT_INTEGER;
+    const unproven = rejectUnprovenOverflow(context, {
+      op: operator,
+      left: target,
+      right: value,
+      type,
+      span,
+    });
+    if (unproven !== undefined) return unproven;
+  }
+  if (variable?.ok) forget(context, variable.value);
+  return checked;
+}
+
+/**
+ * Checks the target and value of a compound assignment.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The compound assignment.
+ * @returns No value, or a diagnostic.
+ */
+function checkCompoundTarget(
   core: LiteralCore,
   context: CheckContext,
   node: CompoundAssignNode,

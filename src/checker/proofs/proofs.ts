@@ -1,0 +1,329 @@
+import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
+import type { AstNode, StatementNode } from "../../parser/ast.ts";
+import type { Result } from "../../result.ts";
+import { lookup, type CheckContext, type Fact, type VariableInfo } from "../core/context.ts";
+import { failCoded } from "../core/shared.ts";
+import { narrowRange, typeName, type Type } from "../core/types.ts";
+import { ARITHMETIC_OPERATORS, constantValue } from "./constants.ts";
+
+/**
+ * Builds the static zero-divisor diagnostic for an operation whose divisor
+ * folds to the constant zero.
+ * @param operator - The '/' or '%' operator the operation uses.
+ * @param span - Where the operation is written.
+ * @returns A failed result.
+ */
+function constantZeroDivisor(operator: "/" | "%", span: SourceSpan): Result<never, Diagnostic> {
+  return failCoded(
+    "type.divisionByZero",
+    operator === "/" ? "Division by zero" : "Modulo by zero",
+    `the right side of '${operator}' is the constant 0, so the operation can never run`,
+    "change the divisor to a nonzero value, or guard the operation with 'if (divisor != 0)'",
+    span,
+  );
+}
+
+/**
+ * Tests whether an expression is written purely from literals, so its value is
+ * visible where it stands.
+ * @param node - The expression.
+ * @returns Whether no part of it reads anything.
+ */
+function writtenInPlace(node: AstNode): boolean {
+  if (node.kind === "literal") return true;
+  if (node.kind === "unary") return writtenInPlace(node.operand);
+  return (
+    node.kind === "binary" &&
+    ARITHMETIC_OPERATORS.includes(node.operator) &&
+    writtenInPlace(node.left) &&
+    writtenInPlace(node.right)
+  );
+}
+
+/**
+ * Rejects a '/' or '%' whose divisor is the constant zero or is not proven
+ * nonzero: only a nonzero constant written in place, or a variable
+ * inside 'if (name != 0)', is proof.
+ * @param context - The checking context.
+ * @param operator - The '/' or '%' operator the operation uses.
+ * @param divisor - The right side of the operation.
+ * @param span - Where the operation is written.
+ * @returns The fault's diagnostic, or undefined when the divisor is proven.
+ */
+export function rejectUnprovenDivisor(
+  context: CheckContext,
+  operator: "/" | "%",
+  divisor: AstNode,
+  span: SourceSpan,
+): Result<never, Diagnostic> | undefined {
+  const folded = constantValue(context, divisor);
+  if (folded === 0) return constantZeroDivisor(operator, span);
+  if (folded !== undefined && writtenInPlace(divisor)) return undefined;
+  if (divisor.kind === "variableRef") {
+    const found = lookup(context, divisor.name, divisor.span);
+    if (!found.ok) return found;
+    if (holds(context, { op: "nonzero", left: found.value })) return undefined;
+  }
+  const name = divisor.kind === "variableRef" ? divisor.name : "divisor";
+  return failCoded(
+    "type.divisionByZero",
+    `${operator === "/" ? "Division" : "Modulo"} by zero is not ruled out`,
+    `the right side of '${operator}' is not proven to be nonzero`,
+    `bind the divisor to a variable and guard the operation with 'if (${name} != 0)'`,
+    span,
+  );
+}
+
+/**
+ * Resolves an operand a guard can name: a variable, or a constant written in
+ * place.
+ * @param context - The checking context.
+ * @param node - The operand.
+ * @returns The variable or constant, or undefined for any other expression.
+ */
+function operand(context: CheckContext, node: AstNode): VariableInfo | number | undefined {
+  if (writtenInPlace(node)) return constantValue(context, node);
+  if (node.kind !== "variableRef") return undefined;
+  const found = lookup(context, node.name, node.span);
+  return found.ok ? found.value : undefined;
+}
+
+/**
+ * Finds the least value an operand is known to hold.
+ * @param context - The checking context.
+ * @param value - The operand.
+ * @returns Its constant, zero when unsigned or guarded by '>= 0', or undefined.
+ */
+function knownFloor(context: CheckContext, value: VariableInfo | number): number | undefined {
+  if (typeof value === "number") return value;
+  if (value.constant !== undefined) return value.constant;
+  const unsigned = narrowRange(value.type)?.[0] === 0;
+  return unsigned || holds(context, { op: "nonnegative", left: value }) ? 0 : undefined;
+}
+
+/**
+ * Tests whether a fact is currently established.
+ * @param context - The checking context.
+ * @param fact - The fact sought.
+ * @returns True when an enclosing guard established it and no write undid it.
+ */
+function holds(context: CheckContext, fact: Fact): boolean {
+  return [...context.position.facts].some(
+    (known) => known.op === fact.op && known.left === fact.left && known.right === fact.right,
+  );
+}
+
+/**
+ * Tests whether an operand is known to be above zero.
+ * @param context - The checking context.
+ * @param value - The operand.
+ * @returns True for a positive constant, or a nonzero-guarded unsigned value.
+ */
+function knownPositive(context: CheckContext, value: VariableInfo | number): boolean {
+  const floor = knownFloor(context, value);
+  if (floor === undefined) return false;
+  return floor > 0 || (floor === 0 && holds(context, { op: "nonzero", left: value }));
+}
+
+/**
+ * Recognizes the bound side of a mirrored guard: 'max<T>() - b' or
+ * 'min<T>() + b' with 'b' not negative, or 'max<T>() / b' with 'b' positive.
+ * @param context - The checking context.
+ * @param left - The compared operand.
+ * @param comparison - The guard's '<=' or '>='.
+ * @param bound - The other side of the comparison.
+ * @returns The fact the guard establishes, or undefined.
+ */
+function boundFact(
+  context: CheckContext,
+  left: VariableInfo | number,
+  comparison: "<=" | ">=",
+  bound: StatementNode,
+): Fact | undefined {
+  if (bound.kind !== "binary" || !writtenInPlace(bound.left)) return undefined;
+  const right = operand(context, bound.right);
+  if (right === undefined) return undefined;
+  const variable = typeof left === "number" ? right : left;
+  if (typeof variable === "number") return undefined;
+  const range = narrowRange(variable.type);
+  const limit = comparison === "<=" ? range?.[1] : range?.[0];
+  if (limit === undefined || constantValue(context, bound.left) !== limit) return undefined;
+  const nonNegative = (knownFloor(context, right) ?? -1) >= 0;
+  if (comparison === ">=") {
+    return bound.operator === "+" && nonNegative ? { op: "-", left, right } : undefined;
+  }
+  if (bound.operator === "-") return nonNegative ? { op: "+", left, right } : undefined;
+  const factorsSafe = (knownFloor(context, left) ?? -1) >= 0 && knownPositive(context, right);
+  return bound.operator === "/" && factorsSafe ? { op: "*", left, right } : undefined;
+}
+
+/**
+ * Finds what an 'if' condition proves inside its then-branch: 'x != 0',
+ * 'x >= 0', 'x != min<T>()', or one of the mirrored overflow guards.
+ * @param context - The checking context.
+ * @param condition - The if's condition.
+ * @returns The facts established, possibly none.
+ */
+export function guardFacts(context: CheckContext, condition: StatementNode): Fact[] {
+  if (condition.kind !== "binary") return [];
+  const { operator } = condition;
+  const left = operand(context, condition.left);
+  if (left === undefined) return [];
+  const zero = writtenInPlace(condition.right) && constantValue(context, condition.right) === 0;
+  if (operator === ">=" && zero) {
+    return typeof left === "number" ? [] : [{ op: "nonnegative", left }];
+  }
+  if (operator === "<=" || operator === ">=") {
+    const fact = boundFact(context, left, operator, condition.right);
+    return fact ? [fact] : [];
+  }
+  if (operator !== "!=" || typeof left === "number" || !writtenInPlace(condition.right)) return [];
+  const against = constantValue(context, condition.right);
+  const min = narrowRange(left.type)?.[0];
+  const facts: Fact[] = [];
+  if (against === 0) facts.push({ op: "nonzero", left });
+  if (min !== undefined && min < 0 && against === min) facts.push({ op: "neg", left });
+  return facts;
+}
+
+/**
+ * Drops every fact that mentions a variable, because it is about to change.
+ * @param context - The checking context.
+ * @param variable - The variable being assigned or mutably borrowed.
+ */
+export function forget(context: CheckContext, variable: VariableInfo): void {
+  for (const fact of context.position.facts) {
+    if (fact.left === variable || fact.right === variable) context.position.facts.delete(fact);
+  }
+}
+
+/**
+ * Collects the names a subtree assigns or mutably borrows.
+ * @param node - Any part of the AST.
+ * @param names - The set receiving the names.
+ */
+function writtenNames(node: unknown, names: Set<string>): void {
+  if (typeof node !== "object" || node === null) return;
+  const fields = new Map<string, unknown>(Object.entries(node));
+  const kind = fields.get("kind");
+  if (kind === "assign" || (kind === "ref" && fields.get("mutable") === true)) {
+    names.add(String(fields.get("name")));
+  }
+  const target = fields.get("target");
+  if (
+    kind === "compoundAssign" &&
+    typeof target === "object" &&
+    target !== null &&
+    "name" in target
+  ) {
+    names.add(String(target.name));
+  }
+  for (const child of fields.values()) writtenNames(child, names);
+}
+
+/**
+ * Drops the facts a loop could invalidate: a later iteration runs after every
+ * write in the loop, so none of those variables stays proven inside it.
+ * @param context - The checking context.
+ * @param loop - The loop about to be checked.
+ */
+export function forgetWritten(context: CheckContext, loop: StatementNode): void {
+  const names = new Set<string>();
+  writtenNames(loop, names);
+  for (const name of names) {
+    const found = lookup(context, name, loop.span);
+    if (found.ok) forget(context, found.value);
+  }
+}
+
+/** An arithmetic operation that can leave its width's range. */
+export interface Overflowable {
+  /** The operator; 'neg' is unary negation. */
+  op: "+" | "-" | "*" | "neg";
+  /** The left, or only, operand. */
+  left: AstNode;
+  /** The right operand of a binary operation. */
+  right?: AstNode;
+  /** The width the operation computes in. */
+  type: Type;
+  /** Where the operation is written. */
+  span: SourceSpan;
+}
+
+/**
+ * Tests whether an operation is a bound a guard computes: 'max<T>() - b' or
+ * 'min<T>() + b' with 'b' not negative cannot leave the width.
+ * @param context - The checking context.
+ * @param operation - The operation.
+ * @param range - The width's bounds.
+ * @returns True when the operation is such a bound.
+ */
+function isSafeBound(
+  context: CheckContext,
+  operation: Overflowable,
+  range: readonly [number, number],
+): boolean {
+  const { op, left, right } = operation;
+  if (right === undefined || !writtenInPlace(left) || (op !== "+" && op !== "-")) return false;
+  const value = operand(context, right);
+  if (value === undefined || (knownFloor(context, value) ?? -1) < 0) return false;
+  return constantValue(context, left) === (op === "-" ? range[1] : range[0]);
+}
+
+/**
+ * Rejects arithmetic that is not proven to stay inside its width: it must be
+ * written wholly from constants, compute a guard's bound, or sit inside the
+ * mirrored guard.
+ * @param context - The checking context.
+ * @param operation - The operation.
+ * @returns The diagnostic, or undefined when the operation is proven.
+ */
+export function rejectUnprovenOverflow(
+  context: CheckContext,
+  operation: Overflowable,
+): Result<never, Diagnostic> | undefined {
+  const { op, left, right, type, span } = operation;
+  const range = narrowRange(type);
+  if (range === undefined) return undefined;
+  if (writtenInPlace(left) && (right === undefined || writtenInPlace(right))) return undefined;
+  if (isSafeBound(context, operation, range)) return undefined;
+  const first = operand(context, left);
+  const second = right === undefined ? undefined : operand(context, right);
+  const named = first !== undefined && (right === undefined || second !== undefined);
+  if (named && holds(context, { op, left: first, right: second })) return undefined;
+  const name = typeName(type);
+  const guards = {
+    "+": `'if (a <= max<${name}>() - b)' around 'a + b', with 'b' not negative`,
+    "-": `'if (a >= min<${name}>() + b)' around 'a - b', with 'b' not negative`,
+    "*": `'if (a <= max<${name}>() / b)' around 'a * b', with 'a' not negative and 'b' positive`,
+    neg: `'if (a != min<${name}>())' around '-a', with 'a' signed`,
+  };
+  return failCoded(
+    "type.overflow",
+    `Overflow of ${name} is not ruled out for '${op === "neg" ? "-" : op}'`,
+    "no constant or enclosing guard keeps the result inside the width",
+    `guard it with ${guards[op]}`,
+    span,
+  );
+}
+
+/**
+ * Tests whether a division is the multiplication guard's bound,
+ * 'max<T>() / b' with 'b' known positive, whose divisor needs no other proof.
+ * @param context - The checking context.
+ * @param dividend - The left side of the division.
+ * @param divisor - The right side of the division.
+ * @param type - The width the division computes in.
+ * @returns True when the division is such a bound.
+ */
+export function isMaxQuotient(
+  context: CheckContext,
+  dividend: AstNode,
+  divisor: AstNode,
+  type: Type,
+): boolean {
+  const value = operand(context, divisor);
+  if (value === undefined || !writtenInPlace(dividend)) return false;
+  const max = narrowRange(type)?.[1];
+  return constantValue(context, dividend) === max && knownPositive(context, value);
+}

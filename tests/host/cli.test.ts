@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PLUS } from "../prelude.ts";
 
 /** The outcome of one CLI process run. */
 interface CliRun {
@@ -34,7 +35,7 @@ describe("the tuff command-line interface", () => {
   test("runs a --eval snippet and prints its result", async () => {
     const run = await runCli([
       "--eval",
-      "fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)",
+      PLUS + "fn add(first : I32, second : I32) : I32 => plus(first, second); add(3, 4)",
     ]);
     expect(run.code).toBe(0);
     expect(run.out.trim()).toBe("7");
@@ -42,7 +43,7 @@ describe("the tuff command-line interface", () => {
 
   test("runs a program file", async () => {
     const file = join(tmpdir(), `tuff-cli-${Date.now()}.tuff`);
-    await Bun.write(file, "fn double(x : I32) : I32 => x + x; double(21)");
+    await Bun.write(file, PLUS + "fn double(x : I32) : I32 => plus(x, x); double(21)");
     try {
       const run = await runCli([file]);
       expect(run.code).toBe(0);

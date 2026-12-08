@@ -4,6 +4,7 @@ import { executeTuff } from "../../src/index.ts";
 import { createRuntime } from "../../src/runtime/runtime.ts";
 import { isCell, isStructValue, makeCell } from "../../src/evaluator/environment.ts";
 import { isRuntimeCarrier } from "../../src/diagnostic/diagnostic.ts";
+import { PLUS, TIMES } from "../prelude.ts";
 
 const SPAN = { start: 0, end: 1 };
 
@@ -29,18 +30,23 @@ describe("compiled path parity", () => {
     // evaluator swallows the marker into the declaration; the compiled path
     // must ride the marker out the same way instead of breaking the loop.
     const source =
-      "let mut c = true; let mut n = 0; while (c) { n = n + 1; if (n > 2) { c = false }; let z = { break; 1 }; }; n";
+      PLUS +
+      "let mut c = true; let mut n = 0; while (c) { n = plus(n, 1); if (n > 2) { c = false }; let z = { break; 1 }; }; n";
     expect(executeTuff(source)).toEqual({ ok: true, value: 3 });
   });
 
   test("initializes a shadowing declaration from the outer name", () => {
     // A unique generated binding per declaration keeps the initializer from
     // hitting a temporal dead zone, so it sees the outer value like Tuff says.
-    expect(executeTuff("let x = 1; { let x = x + 1; x }")).toEqual({ ok: true, value: 2 });
+    expect(executeTuff(PLUS + "let x = 1; { let x = plus(x, 1); x }")).toEqual({
+      ok: true,
+      value: 2,
+    });
   });
 
   test("dispatches dynamically through a variable that shadows a function", () => {
-    const source = "fn double(v : I32) : I32 => v * 2; let double = double; double(21)";
+    const source =
+      TIMES + "fn double(v : I32) : I32 => times(v, 2); let double = double; double(21)";
     expect(executeTuff(source)).toEqual({ ok: true, value: 42 });
   });
 
@@ -60,12 +66,12 @@ describe("compiled path parity", () => {
   });
 
   test("runs a loop that stays within the host's iteration cap", () => {
-    const source = "let mut i = 0; while (i < 3) { i = i + 1 }; i";
+    const source = PLUS + "let mut i = 0; while (i < 3) { i = plus(i, 1) }; i";
     expect(executeTuff(source, { maxIterations: 3 })).toEqual({ ok: true, value: 3 });
   });
 
   test("reports the loop cap with the host's count at zero", () => {
-    const source = "let mut i = 0; while (i < 3) { i = i + 1 }; i";
+    const source = PLUS + "let mut i = 0; while (i < 3) { i = plus(i, 1) }; i";
     const capped = executeTuff(source, { maxIterations: 0 });
     expect(capped.ok).toBe(false);
     if (!capped.ok) {
@@ -75,7 +81,7 @@ describe("compiled path parity", () => {
   });
 
   test("reports the call-depth cap with the callee text", () => {
-    const source = "fn f(v : I32) : I32 => f(v + 1); f(0)";
+    const source = "fn f(v : I32) : I32 => f(v); f(0)";
     const deep = executeTuff(source, { maxCallDepth: 1 });
     expect(deep.ok).toBe(false);
     if (!deep.ok) {
