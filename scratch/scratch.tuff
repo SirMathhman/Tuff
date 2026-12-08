@@ -1,0 +1,9 @@
+// Just a scratch file
+
+namespace Foo {
+  fn add(first : I32, second : I32) => first + second;
+}
+
+Foo::add(3, 4)
+
+// This should produce 7
