@@ -93,6 +93,8 @@ export interface DeclarationAnnotation {
   name: string;
   /** The array length when the annotation is written '[name; length]', undefined otherwise. */
   array?: ArrayShape;
+  /** The element annotation when the annotation is written '*[element]' or '*mut [element]', undefined otherwise. */
+  slice?: DeclarationAnnotation;
   /** The element annotations when the annotation is written '(T, U)', undefined otherwise; at least two entries. */
   tuple?: DeclarationAnnotation[];
   /** The parameter and result annotations when the annotation is written '(T) => R', undefined otherwise. */
@@ -377,10 +379,12 @@ export interface IsTypeNode extends NodeBase {
   operand: AstNode;
   /** The pointer levels written before the base name, outermost first. Empty for arrays. */
   pointers: TypePointerLevel[];
-  /** The base type name; for an array test, the element type name. */
+  /** The base type name; for an array or slice test, the element type name. */
   name: BaseTypeName;
   /** The array length when the test is written 'is [name; length]', undefined otherwise. */
   array?: ArrayShape;
+  /** Whether the test is written 'is *[name]', testing a slice of the named element type. */
+  slice?: boolean;
 }
 
 /** One parameter of a function declaration: a name with its demanded type. */

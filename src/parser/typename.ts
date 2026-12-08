@@ -12,14 +12,16 @@ import {
   type ParserState,
 } from "./state.ts";
 
-/** A parsed type name: pointer levels followed by a base name, an array shape, a tuple, or a function type. */
+/** A parsed type name: pointer levels followed by a base name, an array shape, a slice, a tuple, or a function type. */
 export interface ParsedTypeName {
   /** The pointer levels written before the base name, outermost first. Empty for arrays, tuples, and function types. */
   pointers: TypePointerLevel[];
-  /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple or function type. */
+  /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a slice, tuple, or function type. */
   name: string;
   /** The declared length when the name is an array shape '[name; length]'. */
   array?: ArrayShape;
+  /** The element annotation when the name is a slice '*[element]' or '*mut [element]'; the base name is empty. */
+  slice?: ParsedTypeName;
   /** The element annotations when the name is a tuple '(T, U)'; at least two entries. */
   tuple?: ParsedTypeName[];
   /** The parameter and result annotations when the name is a function type '(T) => R'. */
@@ -28,7 +30,8 @@ export interface ParsedTypeName {
 
 /**
  * Parses a type name written after 'is' or a declaration's ':': a chain of
- * '*' / '*mut' pointer levels, then a base name from the shared table. Each
+ * '*' / '*mut' pointer levels, then a base name from the shared table, or a
+ * slice's '[element]' when a bracket follows the chain. Each
  * pointer level holds one unit of the shared nesting budget for as long as the
  * chain is open, so an unbounded run of '*' is rejected instead of overflowing
  * the stack in later stages. When allowStructNames is set, a bare name may also
@@ -70,15 +73,12 @@ export function parseTypeName(
     pointers.push({ mutable });
   }
   if (peek(state)?.kind === "leftBracket") {
+    // Pointer levels followed by '[element]' name a slice: the innermost
+    // level sets the slice's mutability and outer levels wrap it in refs.
+    const slice = parseSliceElement(state, allowStructNames);
     releaseBudget();
-    return Err(
-      errorAtCurrent(
-        state,
-        "References to arrays are not supported",
-        "an array annotation stands alone, so no pointer level may precede it",
-        "declare the array without a reference, e.g. '[I32; 3]'",
-      ),
-    );
+    if (!slice.ok) return slice;
+    return Ok({ pointers, name: "", slice: slice.value });
   }
   const token = peek(state);
   const known =
@@ -100,6 +100,36 @@ export function parseTypeName(
   state.pos++;
   releaseBudget();
   return Ok({ pointers, name: token.name });
+}
+
+/**
+ * Parses a slice element written just inside a slice annotation's '[': a full
+ * annotation parsed like the whole type, so slice elements nest and hold any
+ * type. A ']' must close the bracket directly; a '; length' inside a slice's
+ * bracket writes an array shape, which no pointer level may precede.
+ * @param state - The parser state, positioned at '['.
+ * @param allowStructNames - Whether the element name may be a declared struct name.
+ * @returns The parsed element annotation, or a diagnostic error.
+ */
+function parseSliceElement(
+  state: ParserState,
+  allowStructNames: boolean,
+): Result<ParsedTypeName, Diagnostic> {
+  state.pos++; // consume '['
+  const element = parseTypeName(state, allowStructNames);
+  if (!element.ok) return element;
+  if (peek(state)?.kind !== "rightBracket") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected ']' to close the slice type",
+        "a slice annotation writes '[element]' with no length; a ';' inside a slice's bracket would write an array shape, and an array annotation stands alone",
+        "write a slice without a length, like '*[I32]', or an array on its own, like '[I32; 3]'",
+      ),
+    );
+  }
+  state.pos++;
+  return element;
 }
 
 /**

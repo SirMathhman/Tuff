@@ -132,6 +132,42 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
       ),
     );
   }
+  if (typeName.value.slice !== undefined) {
+    const element = typeName.value.slice;
+    if (
+      element.pointers.length > 0 ||
+      element.array !== undefined ||
+      element.tuple !== undefined ||
+      element.fn !== undefined
+    ) {
+      return Err(
+        errorAtCurrent(
+          state,
+          "'is' slice tests accept a plain element name only",
+          "'is' tests a slice shape against one scalar element name; a nested shape inside the slice's brackets has no static test form",
+          "write 'is *[name]', like 'is *[I32]'",
+        ),
+      );
+    }
+    if (!isBaseTypeName(element.name)) {
+      return Err(
+        errorAtCurrent(
+          state,
+          `'${element.name}' is not a type 'is' can test`,
+          "'is' tests base scalar names, pointer levels, array shapes, and slice shapes over a scalar element only",
+          "test against 'Bool', 'Int', a width like 'U8', '*' / '*mut', an array shape '[name; length]', or a slice shape '*[name]'",
+        ),
+      );
+    }
+    return Ok({
+      kind: "isType",
+      operand: operand.value,
+      pointers: typeName.value.pointers,
+      name: element.name,
+      slice: true,
+      span: spanFrom(state, first),
+    });
+  }
   if (!isBaseTypeName(typeName.value.name)) {
     return Err(
       errorAtCurrent(

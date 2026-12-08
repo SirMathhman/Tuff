@@ -38,6 +38,16 @@ export interface ArrayType {
   length: number;
 }
 
+/** The type of a slice: a borrow of an array's storage, with a shared element type. */
+export interface SliceType {
+  /** The discriminant tag. */
+  kind: "slice";
+  /** Whether the slice is '*mut', writable through an index. */
+  mutable: boolean;
+  /** The shared element type: a scalar, or a string handle for '*Str' elements. */
+  element: Type;
+}
+
 /** The type of a declared struct value. */
 export interface StructType {
   /** The discriminant tag. */
@@ -65,7 +75,7 @@ export interface FnType {
 }
 
 /** A Tuff static type. */
-export type Type = ScalarType | RefType | ArrayType | StructType | TupleType | FnType;
+export type Type = ScalarType | RefType | ArrayType | SliceType | StructType | TupleType | FnType;
 
 /**
  * Builds the static type of a function value from its parameter and result types.
@@ -164,13 +174,32 @@ export function typeForAnnotation(
 }
 
 /**
+ * Builds the static type a slice annotation demands: the element's resolved
+ * type as the slice's element, with the innermost pointer level setting the
+ * slice's mutability and every outer pointer level wrapping the slice in a
+ * reference. At least one pointer level is required, since a slice annotation
+ * always writes '*'.
+ * @param pointers - The pointer levels written before the slice, outermost first.
+ * @param element - The element annotation's resolved type.
+ * @returns The type the slice annotation declares.
+ */
+export function sliceType(pointers: readonly TypePointerLevel[], element: Type): Type {
+  const innermost = pointers[pointers.length - 1]!;
+  let type: Type = { kind: "slice", mutable: innermost.mutable, element };
+  for (let i = pointers.length - 2; i >= 0; i--) {
+    type = { kind: "ref", mutable: pointers[i]!.mutable, inner: type };
+  }
+  return type;
+}
+
+/**
  * Tests whether a type is any numeric scalar, at any width.
  * @param type - The type to test.
  * @returns True for 'number' and every suffixed integer width.
  */
 export function isNumeric(type: Type): boolean {
-  if (type.kind === "ref" || type.kind === "array" || type.kind === "struct") return false;
-  if (type.kind === "tuple" || type.kind === "fn") return false;
+  if (type.kind === "ref" || type.kind === "array" || type.kind === "slice") return false;
+  if (type.kind === "struct" || type.kind === "tuple" || type.kind === "fn") return false;
   return NUMERIC_KINDS.includes(type.kind);
 }
 
@@ -180,8 +209,8 @@ export function isNumeric(type: Type): boolean {
  * @returns True for 'I8' through 'U64', but not for 'Int', 'bool', or references.
  */
 export function isNarrowInteger(type: Type): boolean {
-  if (type.kind === "ref" || type.kind === "array" || type.kind === "struct") return false;
-  if (type.kind === "tuple" || type.kind === "fn") return false;
+  if (type.kind === "ref" || type.kind === "array" || type.kind === "slice") return false;
+  if (type.kind === "struct" || type.kind === "tuple" || type.kind === "fn") return false;
   return Object.hasOwn(NAME_FOR_KIND, type.kind);
 }
 
@@ -202,6 +231,7 @@ export function isStringHandle(type: Type): boolean {
 export function typeName(type: Type): string {
   if (type.kind === "ref") return `&${type.mutable ? "mut " : ""}${typeName(type.inner)}`;
   if (type.kind === "array") return `[${typeName(type.element)}; ${type.length}]`;
+  if (type.kind === "slice") return `${type.mutable ? "*mut [" : "*["}${typeName(type.element)}]`;
   if (type.kind === "tuple") return `(${type.elements.map(typeName).join(", ")})`;
   if (type.kind === "fn")
     return `(${type.params.map(typeName).join(", ")}) => ${typeName(type.ret)}`;
@@ -224,13 +254,14 @@ export function hasInferred(type: Type): boolean {
   if (type.kind === "ref") return hasInferred(type.inner);
   if (type.kind === "tuple") return type.elements.some(hasInferred);
   if (type.kind === "fn") return type.params.some(hasInferred) || hasInferred(type.ret);
-  return type.kind === "array" && hasInferred(type.element);
+  if (type.kind === "array" || type.kind === "slice") return hasInferred(type.element);
+  return false;
 }
 
 /**
  * Decides whether two operand types may be compared with each other: equality
- * needs one shared type (references comparing their pointees), while ordering
- * needs one shared numeric or character type.
+ * needs one shared type (references comparing their pointees, slices their
+ * element types), while ordering needs one shared numeric or character type.
  * @param a - The left operand's type.
  * @param b - The right operand's type.
  * @param equality - Whether the operator is '==' or '!='.
@@ -239,7 +270,11 @@ export function hasInferred(type: Type): boolean {
 export function isComparablePair(a: Type, b: Type, equality: boolean): boolean {
   return equality
     ? a.kind !== "unit" &&
-        (a.kind === "ref" && b.kind === "ref" ? sameType(a.inner, b.inner) : sameType(a, b))
+        (a.kind === "ref" && b.kind === "ref"
+          ? sameType(a.inner, b.inner)
+          : a.kind === "slice" && b.kind === "slice"
+            ? sameType(a.element, b.element)
+            : sameType(a, b))
     : (isNumeric(a) || a.kind === "char") && (isNumeric(b) || b.kind === "char") && sameType(a, b);
 }
 
@@ -260,6 +295,10 @@ export function sameType(a: Type, b: Type): boolean {
       return a.mutable === (b as RefType).mutable && sameType(a.inner, (b as RefType).inner);
     case "array":
       return a.length === (b as ArrayType).length && sameType(a.element, (b as ArrayType).element);
+    case "slice":
+      return (
+        a.mutable === (b as SliceType).mutable && sameType(a.element, (b as SliceType).element)
+      );
     case "struct":
       return a.name === (b as StructType).name;
     case "tuple": {
