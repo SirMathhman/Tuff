@@ -24,8 +24,8 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Integers
 
-- Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
-- Numbers are safe integers; division truncates; no negative zero. Every value of a width lies inside it. `I64` and `U64` are bounded by the safe-integer range.
+- Ten integer widths (`I8`–`U64`, `ISize`, `USize`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
+- Numbers are safe integers; division truncates; no negative zero. Every value of a width lies inside it. `ISize` and `USize` are distinct from `I64` and `U64` but share their range for now; all four are bounded by the safe-integer range.
 - `Int` is only the supertype `is Int` tests. No value has it, annotating with it is an error, and an unsuffixed number nothing demands a width of is `I32`.
 - `max<T>()` and `min<T>()` are the limits of width `T`, identical to suffixed literals.
 

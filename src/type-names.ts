@@ -1,6 +1,19 @@
 /** A base scalar type name understood by every stage that mentions types. */
 export type BaseTypeName =
-  "Bool" | "Char" | "Int" | "I8" | "U8" | "I16" | "U16" | "I32" | "U32" | "I64" | "U64" | "Str";
+  | "Bool"
+  | "Char"
+  | "Int"
+  | "I8"
+  | "U8"
+  | "I16"
+  | "U16"
+  | "I32"
+  | "U32"
+  | "I64"
+  | "U64"
+  | "ISize"
+  | "USize"
+  | "Str";
 
 /** Every base type name. One shared definition consumed by the grammar and the type system. */
 export const BASE_TYPE_NAMES: readonly BaseTypeName[] = [
@@ -15,6 +28,8 @@ export const BASE_TYPE_NAMES: readonly BaseTypeName[] = [
   "U32",
   "I64",
   "U64",
+  "ISize",
+  "USize",
   "Str",
 ];
 
@@ -28,6 +43,8 @@ const MAX_SAFE = Number.MAX_SAFE_INTEGER;
  * The inclusive value ranges of the suffixed integer types: the single source
  * of truth for every stage. Widths wider than a safe integer are capped at
  * Number.MAX_SAFE_INTEGER, which literals beyond that already fail to check.
+ * 'ISize' and 'USize' are types of their own that take the 64-bit ranges for
+ * now.
  */
 export const INTEGER_RANGES: Record<IntegerTypeName, readonly [number, number]> = {
   I8: [-128, 127],
@@ -38,9 +55,11 @@ export const INTEGER_RANGES: Record<IntegerTypeName, readonly [number, number]> 
   U32: [0, 4294967295],
   I64: [-MAX_SAFE, MAX_SAFE],
   U64: [0, MAX_SAFE],
+  ISize: [-MAX_SAFE, MAX_SAFE],
+  USize: [0, MAX_SAFE],
 };
 
-/** The eight suffixed integer widths in canonical order, derived from INTEGER_RANGES. */
+/** The suffixed integer widths in canonical order, derived from INTEGER_RANGES. */
 export const WIDTH_NAMES: readonly IntegerTypeName[] =
   Object.keys(INTEGER_RANGES).filter(isIntegerTypeName);
 
@@ -65,6 +84,8 @@ export const SCALAR_FOR_NAME: Record<BaseTypeName, ScalarTag> = {
   U32: "u32",
   I64: "i64",
   U64: "u64",
+  ISize: "isize",
+  USize: "usize",
 };
 
 /**

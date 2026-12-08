@@ -134,6 +134,8 @@ export const INTEGER_TYPES: Record<IntegerTypeName, ScalarType> = {
   U32: { kind: SCALAR_FOR_NAME.U32 },
   I64: { kind: SCALAR_FOR_NAME.I64 },
   U64: { kind: SCALAR_FOR_NAME.U64 },
+  ISize: { kind: SCALAR_FOR_NAME.ISize },
+  USize: { kind: SCALAR_FOR_NAME.USize },
 };
 
 /** The type a number takes when nothing demands a width. */
@@ -219,9 +221,9 @@ export function isNumeric(type: Type): boolean {
 }
 
 /**
- * Tests whether a type is one of the eight suffixed integer widths.
+ * Tests whether a type is one of the suffixed integer widths.
  * @param type - The type to test.
- * @returns True for 'I8' through 'U64', but not for 'Int', 'bool', or references.
+ * @returns True for 'I8' through 'USize', but not for 'Int', 'bool', or references.
  */
 export function isNarrowInteger(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "slice") return false;
