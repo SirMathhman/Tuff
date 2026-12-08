@@ -134,6 +134,12 @@ export interface Environment {
   depth: number;
   /** Declared functions, carried by the root environment only. */
   functions?: Map<string, FunctionDeclNode>;
+  /** Whether this environment is a function body's call frame: variable
+   * resolution ends here instead of continuing into the caller's chain. */
+  frame?: boolean;
+  /** The program's builtins, shared by reference with the root environment;
+   * consulted when variable resolution ends at this environment. */
+  builtins?: Map<string, Cell>;
 }
 
 /**
@@ -147,35 +153,57 @@ export function createEnvironment(parent?: Environment): Environment {
 
 /**
  * Creates the environment of one in-flight call, one level deeper than the
- * caller and lexically nested inside it.
+ * caller and lexically nested inside it. The frame is a resolution boundary:
+ * it carries the root environment's builtins by reference, so a body resolves
+ * its names against its own bindings and the builtins without ever walking
+ * into the caller's chain.
  * @param parent - The caller's environment.
  * @returns A fresh frame with no variables.
  */
 export function createCallFrame(parent: Environment): Environment {
-  return { variables: new Map(), parent, depth: parent.depth + 1 };
+  let rootEnv = parent;
+  while (rootEnv.parent !== undefined) rootEnv = rootEnv.parent;
+  return {
+    variables: new Map(),
+    parent,
+    depth: parent.depth + 1,
+    frame: true,
+    builtins: rootEnv.builtins,
+  };
 }
 
 /**
  * Looks up a variable in the environment chain. The type checker guarantees the
- * name is declared.
+ * name is declared, so a miss here means the stages disagree.
  * @param env - The environment to search.
  * @param name - The variable name to find.
  * @returns The variable's cell.
  */
 export function lookupCell(env: Environment, name: string): Cell {
-  return env.variables.get(name) ?? lookupCell(env.parent!, name);
+  const cell = findCell(env, name);
+  if (cell === undefined) {
+    throw new Error(`Internal fault: variable '${name}' has no storage in this scope`);
+  }
+  return cell;
 }
 
 /**
- * Finds a variable cell without assuming the name is bound.
+ * Finds a variable cell without assuming the name is bound. The walk ends at
+ * the enclosing call frame or the root environment, then falls back to the
+ * builtins, mirroring the checker: a body resolves its own bindings and the
+ * builtins, never the caller's, and a declaration shadows a builtin only
+ * within the scope that declares it.
  * @param env - The environment to search.
  * @param name - The variable name to find.
- * @returns The variable's cell, or undefined when no scope in the chain binds it.
+ * @returns The variable's cell, or undefined when nothing in reach binds it.
  */
 export function findCell(env: Environment, name: string): Cell | undefined {
   for (let current: Environment | undefined = env; current; current = current.parent) {
     const found = current.variables.get(name);
     if (found !== undefined) return found;
+    if (current.frame === true || current.parent === undefined) {
+      return current.builtins?.get(name);
+    }
   }
   return undefined;
 }

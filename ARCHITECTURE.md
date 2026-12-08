@@ -16,14 +16,14 @@ This document describes the architecture Tuff, a statically checked language int
 ### Types and values
 
 - Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
-- Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths and out-of-range values are static errors.
-- Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero exists.
+- Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
+- Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
-- A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are static errors.
-- **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
-- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically; a mismatch is false. Annotations share this grammar; function shapes join annotations only.
-- Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus declared struct names. A name known to one stage but not another is a soundness hole.
-- A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, structs, tuples, and function values cannot be results.
+- A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
+- **Arrays**: `[T; N]`: one shared element type, a scalar or `*Str` handle, positive length, value semantics: reading copies. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
+- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
+- Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus struct names. A name known to one stage but not another is a soundness hole.
+- A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, structs, tuples, and functions cannot be results.
 
 ### Characters
 
@@ -35,11 +35,11 @@ This document describes the architecture Tuff, a statically checked language int
 ### Strings
 
 - A double-quoted literal decodes at lex time (the character escapes plus `\"`; the empty string is legal) and holds a sequence of Unicode code points.
-- `Str` is a pointee, not a writable scalar: no value ever has type `Str`, so a bare `Str` annotation is a static error and no value of it can fill an array element, tuple element, or struct field.
+- `Str` is a pointee, not a writable scalar: no value ever has type `Str`, so a bare `Str` annotation is a static error, and no value of it — nor any mutable reference — can fill an array element, tuple element, or struct field.
 - A string literal denotes an immutable string handle, statically `&Str`, obtained without writing `&`. This deliberately bends the reference model: a handle's storage is the literal's own, and `&s` on a handle refers to the handle, not to the string.
 - `.length` is the only member: it yields the code-point count as `Int`, computed in `number` width. Any other member is a static error; indexing and ordering stay errors; `==` and `!=` compare content.
 - Handles cross the call boundary like references: parameters and caller-derived returns work, and a literal returned from a function is a value, not an escaping reference, since a handle carries no storage that could dangle.
-- Surfaces a handle cannot cross yet — tuple elements, annotations, array elements, struct fields, and program results — report ordinary rejections. Indexing and slicing wait on member reads becoming typed places.
+- Surfaces a handle cannot cross yet — tuple elements, annotations, struct fields, and program results — report ordinary rejections. Array elements cross as `*Str`. Indexing and slicing wait on member reads becoming typed places.
 
 ### Structs
 
@@ -73,7 +73,7 @@ This document describes the architecture Tuff, a statically checked language int
 
 - A declaration reads `fn name(p : T, ...) [: R] => expr`: one expression-bodied function in the single flat namespace every stage shares. Declarations may appear in any order and inside blocks, may recurse, and duplicate names are static errors.
 - The return annotation `: R` is optional. Omitted, the checker infers `R` from the body: any path that pins a concrete type makes it inferable, recursion anchors on its pinned paths, and nothing pins it requires the annotation (`type.returnTypeUnknown`). Checking ends with every signature concrete — a placeholder never reaches lowering, borrowing, or execution.
-- A body sees only its parameters and other functions. It captures no surrounding locals, because a recursive call re-enters one lowered region that has no single outer scope.
+- A body sees only its parameters, the builtins, and other functions. It captures no surrounding locals, because a recursive call re-enters one lowered region that has no single outer scope.
 - Each argument adopts its parameter's demanded width like a `let` initializer, and arity must match exactly.
 - Only caller-derived references may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference arguments share the caller's storage, so writes through them reach the caller.
 - Calls execute as frames nested inside the caller. A host call-depth cap (default 512) turns runaway recursion into a runtime diagnostic, never a stack overflow.
@@ -86,6 +86,13 @@ This document describes the architecture Tuff, a statically checked language int
 - A call through a variable checks arity and argument widths against the stored signature, and the runtime resolves the stored name through the same flat function table every stage shares. A callee is always a plain name, never an index, a field, or another call's result.
 - Signature rules flatten nested function annotations, so arrays, tuples, and structs stay rejected at every depth; width mixing follows the scalar rule, so an `Int`-parameter function never satisfies a `(I32) => I32` annotation.
 - Surfaces a function value cannot cross yet — struct fields, array elements, `is` tests, and program results — report ordinary rejections.
+
+### Builtins
+
+- A builtin is a name the language provides without a declaration. Today exactly one exists: `args`.
+- `args` is host-provided: statically `[*Str; N]`, where N is one plus the number of arguments the host passed. Its first element is a placeholder program name; its elements are immutable string handles.
+- A builtin is visible everywhere a declaration does not shadow it, including inside function bodies. Every stage applies one visibility rule; a builtin one stage resolves differently from another is a soundness hole, not a corner case.
+- A host owns a builtin's contents: the program reads them, and nothing else crosses that boundary.
 
 ### Borrowing
 
@@ -123,16 +130,16 @@ Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name tab
 
 ### Module responsibilities
 
-- **Syntax** decides grammar only, never whether a branch has a value (a type question). It may reject words that cannot begin a construct, but legal type names come from the shared table. The lexer decodes a literal and records its span; only the checker decides what type it denotes.
+- **Syntax** decides grammar only, never whether a branch has a value. It may reject words that cannot begin a construct, but legal type names come from the shared table. The lexer decodes a literal and records its span; only the checker decides what type it denotes.
 - **Resolve** owns scoping and shadowing, so no later stage looks up a name by string.
 - **Types** owns type rules and mutability, and resolves omitted return annotations before any lowering begins. Types are interned, so equality is constant time.
 - **Lowering** owns evaluation order and the meaning of places, the single definition shared by borrow checking and execution. Each function body lowers once into its own entry/exit region that call sites stitch into the same graph, so borrow rules apply across calls with no second analysis.
 - **Borrow** works only on the flow graph: liveness, then loan and move dataflow. It knows no syntax.
 - **Runtime** executes the flow graph with indexed local slots. It trusts the checker and holds no type casts the IR could express.
 
-A member read is checked from the base's static type through one place resolver, never guessed from syntax. Every stage dispatching on a read consults that resolver, so a base shape cannot split the stages.
+A member read is checked from the base's static type through one place resolver, never from syntax. Every stage dispatching on a read consults that resolver, so a base shape cannot split stages.
 
-The command-line runner is the reference host: it resolves a program from `--eval`, a file, or piped standard input, prints the result or diagnostic, and maps failure to an exit code. Every host owns that boundary, and no stage imports one.
+The command-line runner is the reference host: it resolves a program from `--eval`, a file, or piped standard input, forwards post-program arguments to builtin `args`, prints the result or diagnostic, and maps failure to an exit code. Every host owns that boundary, and no stage imports one.
 
 ### Dependency direction
 
@@ -149,11 +156,11 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 ## Potential Problems
 
 - **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce this.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: function values' name fallback and name-string representation.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: the builtin `args` visibility and function values' name fallback and name-string representation.
 - **Stack depth**: Recursive walks need bounded budgets; expression nesting and function lowering have separate limits; each future pass must pick one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught by borrow dataflow. Merge per-call-site origins.
-- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so borrow analysis sees nothing: two `&mut` references alias one variable — rejected via a name, accepted via a variable. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
+- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction: two `&mut` references alias one variable — rejected via a name, accepted via a variable. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
 - **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected — each needs a borrow test mirroring `if`. Unwinding transfers must reach every construct the same way.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; a placeholder adopting a demanded shape can still mismatch far from its declaration — report conflicts at their source.
 - **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255; carry widths into the flow graph and range-check.
@@ -161,6 +168,8 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 ## Security Concerns
 
 Tuff source is untrusted input. It can consume the host's CPU, memory and stack, and nothing else: there is no file, network, process or `eval` access, and none may be added without an explicit host-granted capability.
+
+The builtin `args` is the one path by which a host hands data into a program. Its contents are the host's own argument list — trusted host data, never source text — and a host that forwards values it did not choose must treat them as data the program reads.
 
 Controls the host should have:
 
@@ -192,7 +201,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution, with a pooled string table giving handles real storage.
 3. A formatter rendering spans into line and column with a source excerpt.
 4. Host fuel and size budgets.
-5. The runner becomes a reference host: every budget is wired through its options, the runner stays one host among many (each owning input resolution, budgets, and diagnostic rendering), and the argument list reaches the program the way `executeTuff`'s `args` already accepts it.
+5. The runner becomes a reference host: every budget is wired through its options, and the runner stays one host among many (each owning input resolution, budgets, and diagnostic rendering).
 6. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.
 7. `for`, expressed as flow-graph edges.
 8. Composites crossing boundaries — arrays, structs, and tuples: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.

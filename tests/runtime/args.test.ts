@@ -31,6 +31,20 @@ describe("the builtin args array", () => {
   test("is shadowed by a declaration", () => {
     expect(executeTuff("let args = [1, 2]; args[0] + args[1]")).toEqual({ ok: true, value: 3 });
   });
+
+  test("function bodies see the builtin, never a caller's shadow", () => {
+    expect(executeTuff("let args = [1, 2]; fn f() => args[0].length; f()")).toEqual({
+      ok: true,
+      value: 11,
+    });
+    expect(executeTuff('fn f() => args[0].length; { let args = ["abc"]; f() }')).toEqual({
+      ok: true,
+      value: 11,
+    });
+    expect(
+      executeTuff('fn g() => args[0]; fn f() => g(); { let args = ["zz"]; f().length }'),
+    ).toEqual({ ok: true, value: 11 });
+  });
 });
 
 describe("string-handle arrays", () => {

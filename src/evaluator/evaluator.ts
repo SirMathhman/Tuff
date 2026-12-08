@@ -691,9 +691,11 @@ export function evaluateProgram(
 ): Result<number, Diagnostic> {
   const root = createEnvironment();
   root.functions = new Map(functions);
-  // The builtin 'args' lives in the root environment, so every call frame sees
-  // it through the lexical parent chain.
-  root.variables.set("args", { value: [...argv] });
+  // The builtins live in a namespace the program cannot write to: variable
+  // resolution ends at the root environment or a call frame and consults this
+  // map, so a declaration shadows a builtin only within its own scope, and no
+  // body ever reaches a caller's bindings.
+  root.builtins = new Map([["args", { value: [...argv] }]]);
   const result = evalSequence(program, options, root, folded);
   return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }
