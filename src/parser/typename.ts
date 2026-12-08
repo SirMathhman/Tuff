@@ -1,5 +1,5 @@
 import { Err, Ok, type Result } from "../result.ts";
-import { codedDiagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
+import { codedDiagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import { BASE_TYPE_NAMES, INTEGER_RANGES, isIntegerTypeName } from "../type-names.ts";
 import { depthEnter, depthExit } from "../depth.ts";
 import type {
@@ -22,8 +22,8 @@ import {
 
 /** A parsed type name: pointer levels followed by a base name, an array shape, a slice, a tuple, or a function type. */
 export interface ParsedTypeName {
-  /** The condition written after the type, where one is allowed. */
-  refinement?: Refinement | undefined;
+  /** The conditions written after the type, where allowed; every one must hold. */
+  refinements?: Refinement[] | undefined;
   /** The pointer levels written before the base name, outermost first. Empty for arrays, tuples, and function types. */
   pointers: TypePointerLevel[];
   /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a slice, tuple, or function type. */
@@ -52,6 +52,102 @@ export interface ParsedTypeName {
  * @returns The pointer levels and type name, or a diagnostic error.
  */
 export function parseTypeName(
+  state: ParserState,
+  allowStructNames = false,
+): Result<ParsedTypeName, Diagnostic> {
+  const first = parseSingleTypeName(state, allowStructNames);
+  // '&' joins types that must match, so every condition written on any part holds.
+  if (!first.ok || state.testingType) return first;
+  let joined = first.value;
+  while (peek(state)?.kind === "ampersand") {
+    const amp = state.pos;
+    state.pos++;
+    const next = parseSingleTypeName(state, allowStructNames);
+    if (!next.ok) return next;
+    const merged = joinTypeNames(joined, next.value, spanFrom(state, amp));
+    if (!merged.ok) return merged;
+    joined = merged.value;
+  }
+  return Ok(joined);
+}
+
+/**
+ * Joins two annotations written with '&'. Both must have the same shape once
+ * their conditions are set aside, and the result carries every condition from
+ * both, at every level.
+ * @param first - The annotation before '&'.
+ * @param second - The annotation after '&'.
+ * @param span - Where the joined annotation is written.
+ * @returns The joined annotation, or a diagnostic when the shapes differ.
+ */
+function joinTypeNames(
+  first: ParsedTypeName,
+  second: ParsedTypeName,
+  span: SourceSpan,
+): Result<ParsedTypeName, Diagnostic> {
+  if (!sameShape(first, second)) {
+    return Err(
+      codedDiagnostic(
+        "type.refinement",
+        "'&' joins two different types",
+        "conditions joined with '&' all describe one value, so both sides must name the same type",
+        "write the same type on both sides, e.g. 'I32 > 0 & I32 < 4'",
+        span,
+      ),
+    );
+  }
+  return Ok(mergeTypeNames(first, second));
+}
+
+/**
+ * Tests whether two annotations have the same type, ignoring their conditions.
+ * @param a - One annotation.
+ * @param b - The other.
+ * @returns True when pointers, base name, array shape and nested parts match.
+ */
+function sameShape(a: ParsedTypeName, b: ParsedTypeName): boolean {
+  if (a.name !== b.name || a.pointers.length !== b.pointers.length) return false;
+  if (a.pointers.some((level, i) => level.mutable !== b.pointers[i]!.mutable)) return false;
+  if (a.array?.length !== b.array?.length || a.array?.handle !== b.array?.handle) return false;
+  if ((a.slice === undefined) !== (b.slice === undefined)) return false;
+  if (a.slice && b.slice && !sameShape(a.slice, b.slice)) return false;
+  if (a.tuple?.length !== b.tuple?.length) return false;
+  if (a.tuple && b.tuple && !a.tuple.every((e, i) => sameShape(e, b.tuple![i]!))) return false;
+  if (a.fn?.params.length !== b.fn?.params.length) return false;
+  if (a.fn && b.fn) {
+    const params = a.fn.params.every((p, i) => sameShape(p, b.fn!.params[i]!));
+    if (!params || !sameShape(a.fn.ret, b.fn.ret)) return false;
+  }
+  return true;
+}
+
+/**
+ * Merges two annotations of the same shape, keeping every condition at each level.
+ * @param a - One annotation.
+ * @param b - The other, of the same shape.
+ * @returns The merged annotation.
+ */
+function mergeTypeNames(a: ParsedTypeName, b: ParsedTypeName): ParsedTypeName {
+  const merged: ParsedTypeName = {
+    ...a,
+    refinements: [...(a.refinements ?? []), ...(b.refinements ?? [])],
+  };
+  if (a.slice && b.slice) merged.slice = mergeTypeNames(a.slice, b.slice);
+  if (a.tuple && b.tuple) merged.tuple = a.tuple.map((e, i) => mergeTypeNames(e, b.tuple![i]!));
+  if (a.fn && b.fn) {
+    const params = a.fn.params.map((p, i) => mergeTypeNames(p, b.fn!.params[i]!));
+    merged.fn = { params, ret: mergeTypeNames(a.fn.ret, b.fn.ret) };
+  }
+  return merged;
+}
+
+/**
+ * Parses one type name without a trailing '&'.
+ * @param state - The parser state.
+ * @param allowStructNames - Whether a bare name may be a declared struct name.
+ * @returns The type name, or a diagnostic error.
+ */
+function parseSingleTypeName(
   state: ParserState,
   allowStructNames = false,
 ): Result<ParsedTypeName, Diagnostic> {
@@ -202,7 +298,7 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
     ? Ok<ParsedTypeName>({ pointers: [], name })
     : parseCondition(state, { pointers: [], name });
   if (!conditionedElement.ok) return conditionedElement;
-  const { refinement } = conditionedElement.value;
+  const { refinements } = conditionedElement.value;
   const separator = peek(state);
   if (!separator || separator.kind !== "semicolon") {
     return Err(
@@ -247,7 +343,7 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
   return Ok({
     pointers: [],
     name,
-    refinement,
+    refinements,
     array: { length: lengthToken.value, ...(handle ? { handle: true } : {}) },
   });
 }
@@ -511,5 +607,5 @@ function parseCondition(
   const value = parseBound(state);
   if (!value.ok) return value;
   const refinement = { operator: token.operator, value: value.value, span: spanFrom(state, first) };
-  return Ok({ ...type, refinement });
+  return Ok({ ...type, refinements: [refinement] });
 }

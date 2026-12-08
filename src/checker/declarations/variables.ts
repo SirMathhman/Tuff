@@ -3,7 +3,7 @@ import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type { VariableDeclNode } from "../../parser/ast.ts";
 import { emit, newLocal, type CheckContext } from "../core/context.ts";
 import { fail, type Checked, type RefOrigin } from "../core/shared.ts";
-import { UNIT, conditionOf, type Type } from "../core/types.ts";
+import { UNIT, conditionsOf, type Type } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import { constantValue } from "../proofs/constants.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
@@ -57,7 +57,8 @@ export function checkDeclaration(
   if (!init.ok) return init;
   const { temp } = init.value;
   // A conditioned annotation is the variable's type; the initializer's is bare.
-  const type = target.value && conditionOf(target.value) ? target.value : init.value.type;
+  const type =
+    target.value && conditionsOf(target.value).length > 0 ? target.value : init.value.type;
   if (type.kind === "unit") {
     return fail(
       `Variable '${node.name}' is initialized with no value`,

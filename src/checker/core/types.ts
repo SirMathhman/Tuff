@@ -19,8 +19,8 @@ export type ScalarKind = ScalarTag | "unit" | "infer";
 export interface ScalarType {
   /** The discriminant tag; 'unit' is the type of constructs with no value. */
   kind: ScalarKind;
-  /** The condition every value stored in a place of this integer type meets. */
-  refinement?: Refinement | undefined;
+  /** The conditions every value stored in a place of this integer type meets, all of which hold. */
+  refinements?: readonly Refinement[] | undefined;
 }
 
 /** The type of a reference. */
@@ -166,16 +166,16 @@ export function scalarForName(name: BaseTypeName): ScalarKind {
  * @param pointers - The pointer levels written before the base name.
  * @param name - The base type name.
  * @param array - The declared array shape when the annotation writes '[name; length]'.
- * @param refinement - The condition written on the base name, if any.
+ * @param refinements - The conditions written on the base name, if any.
  * @returns The type the annotation declares.
  */
 export function typeForAnnotation(
   pointers: readonly TypePointerLevel[],
   name: BaseTypeName,
   array?: ArrayShape,
-  refinement?: Refinement,
+  refinements?: readonly Refinement[],
 ): Type {
-  const scalar = conditioned({ kind: scalarForName(name) }, refinement);
+  const scalar = conditioned({ kind: scalarForName(name) }, refinements);
   let type: Type =
     array === undefined
       ? scalar
@@ -268,8 +268,11 @@ export function typeName(type: Type): string {
   if (type.kind === "char") return "Char";
   if (type.kind === "str") return "Str";
   const narrow = NAME_FOR_KIND[type.kind] ?? type.kind;
-  const { refinement } = type;
-  return refinement ? `${narrow} ${refinement.operator} ${refinement.value}` : narrow;
+  const conditions = conditionsOf(type);
+  if (conditions.length === 0) return narrow;
+  // Every condition is written against the same width, so '&' joins them.
+  const written = conditions.map((c) => `${c.operator} ${c.value}`);
+  return `${narrow} ${written.join(` & ${narrow} `)}`;
 }
 
 /**
@@ -356,23 +359,23 @@ function isIntegerScalar(type: Type): type is ScalarType {
 }
 
 /**
- * Reads the condition a type carries.
+ * Reads the conditions a type carries.
  * @param type - The type.
- * @returns The condition, or undefined for an unconditioned type.
+ * @returns The conditions every value of the type meets; empty when unconditioned.
  */
-export function conditionOf(type: Type): Refinement | undefined {
-  return "refinement" in type ? type.refinement : undefined;
+export function conditionsOf(type: Type): readonly Refinement[] {
+  return "refinements" in type && type.refinements ? type.refinements : [];
 }
 
 /**
- * Puts a written condition on a declared place's type. A condition on a type
+ * Puts written conditions on a declared place's type. A condition on a type
  * that is not an integer is left off, for the caller to reject.
  * @param type - The declared type.
- * @param refinement - The written condition, if any.
+ * @param refinements - The written conditions, if any.
  * @returns The place's type.
  */
-export function conditioned(type: Type, refinement: Refinement | undefined): Type {
-  return refinement && isIntegerScalar(type) ? { ...type, refinement } : type;
+export function conditioned(type: Type, refinements: readonly Refinement[] | undefined): Type {
+  return refinements?.length && isIntegerScalar(type) ? { ...type, refinements } : type;
 }
 
 /**
@@ -382,7 +385,7 @@ export function conditioned(type: Type, refinement: Refinement | undefined): Typ
  * @returns The type without its condition.
  */
 export function bare(type: Type): Type {
-  return isIntegerScalar(type) && type.refinement ? { kind: type.kind } : type;
+  return isIntegerScalar(type) && type.refinements ? { kind: type.kind } : type;
 }
 
 /**
@@ -394,9 +397,11 @@ export function bare(type: Type): Type {
  * @returns True when the types and their conditions are the same.
  */
 function samePart(a: Type, b: Type): boolean {
-  const first = conditionOf(a);
-  const second = conditionOf(b);
-  const agree = first?.operator === second?.operator && first?.value === second?.value;
+  const first = conditionsOf(a);
+  const second = conditionsOf(b);
+  const agree =
+    first.length === second.length &&
+    first.every((c, i) => c.operator === second[i]!.operator && c.value === second[i]!.value);
   return agree && sameType(a, b);
 }
 
@@ -410,7 +415,7 @@ function samePart(a: Type, b: Type): boolean {
  */
 export function widens(from: Type, to: Type): boolean {
   const part = (a: Type, b: Type): boolean =>
-    samePart(a, b) || (conditionOf(b) === undefined && (sameType(a, b) || widens(a, b)));
+    samePart(a, b) || (conditionsOf(b).length === 0 && (sameType(a, b) || widens(a, b)));
   if (from.kind === "ref" && to.kind === "ref") {
     return !from.mutable && !to.mutable && part(from.inner, to.inner);
   }

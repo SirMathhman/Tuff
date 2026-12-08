@@ -95,8 +95,8 @@ export interface Refinement extends NodeBase {
 
 /** An explicit declaration annotation written after ':': pointer levels then a base or struct name, an array shape, a tuple, or a function type. */
 export interface DeclarationAnnotation {
-  /** The condition on the annotation's base name or array element. */
-  refinement?: Refinement | undefined;
+  /** The conditions on the annotation's base name or array element, all of which hold, joined by '&'. */
+  refinements?: Refinement[] | undefined;
   /** The pointer levels written before the base name, outermost first. Empty for arrays, tuples, and function types. */
   pointers: TypePointerLevel[];
   /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple or function annotation. */

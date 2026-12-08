@@ -10,7 +10,7 @@ import type {
 import { emit, lookup } from "../core/context.ts";
 import type { CheckContext, Range, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
-import { DEFAULT_INTEGER, UNIT, bare, conditionOf, isNumeric, typeName } from "../core/types.ts";
+import { DEFAULT_INTEGER, UNIT, bare, conditionsOf, isNumeric, typeName } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
 import {
   forget,
@@ -105,14 +105,15 @@ function rejectRefinedUpdate(
   carried: Range | undefined,
 ): Result<never, Diagnostic> | undefined {
   const { type } = variable;
-  const refinement = conditionOf(type);
-  if (refinement === undefined) return undefined;
+  const conditions = conditionsOf(type);
+  if (conditions.length === 0) return undefined;
   const { operator, value } = node;
   const refined = { value, type, role: "The result of this assignment" };
   const left = variableRange(context, variable);
   const right = known(context, value, carried);
   if (operator === "/" || operator === "%" || !left || !right) return unmetRefinement(refined);
-  const proven = satisfies(combine(operator, left, right), refinement);
+  const result = combine(operator, left, right);
+  const proven = conditions.every((condition) => satisfies(result, condition));
   return proven ? undefined : unmetRefinement(refined);
 }
 
@@ -154,7 +155,7 @@ export function checkCompoundAssign(
     const unmet = rejectRefinedUpdate(context, variable.value, node, checked.value.range);
     if (unmet) return unmet;
     forget(context, variable.value);
-  } else if (conditionOf(checked.value.type)) {
+  } else if (conditionsOf(checked.value.type).length > 0) {
     // Nothing tracks what a field, element or referent holds beyond its condition.
     const role = "The result of this assignment";
     return unmetRefinement({ value, type: checked.value.type, role });

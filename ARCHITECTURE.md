@@ -45,7 +45,7 @@ A guard comparing a variable with any constant also narrows that variable's rang
 
 ### Conditions on types
 
-An integer type may carry one comparison with a constant, such as `I32 != 0`. The condition is part of the type and may stand in every type position: bindings, parameters, returns, fields, elements, references and function types.
+An integer type may carry comparisons with a constant, such as `I32 != 0`, and `&` joins several that must all hold, as in `I32 > 0 & I32 < 4`. Both sides of `&` must name the same type. The conditions are part of the type and may stand in every type position: bindings, parameters, returns, fields, elements, references and function types.
 
 - A value enters a conditioned place only when a constant, its range or a guard proves the condition.
 - Every write is checked. A mutable reference must not allow a write that breaks the condition.

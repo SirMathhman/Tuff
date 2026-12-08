@@ -52,7 +52,7 @@ import {
   UNIT,
   type Type,
   bare,
-  conditionOf,
+  conditionsOf,
   widens,
 } from "./core/types.ts";
 
@@ -588,7 +588,7 @@ export function checkNode(context: CheckContext, node: StatementNode): Checked {
   if (result.ok) {
     // A value read from a conditioned place is not itself conditioned.
     result.value.range ??= evaluatedRange(context, node, result.value.type);
-    if (conditionOf(result.value.type)) result.value.type = bare(result.value.type);
+    if (conditionsOf(result.value.type).length > 0) result.value.type = bare(result.value.type);
   }
   depthExit(context.budget);
   return result;

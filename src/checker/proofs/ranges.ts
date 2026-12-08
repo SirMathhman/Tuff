@@ -5,7 +5,7 @@ import { lookup, type CheckContext, type Range, type VariableInfo } from "../cor
 import { failCoded } from "../core/shared.ts";
 import {
   bare,
-  conditionOf,
+  conditionsOf,
   narrowRange,
   typeForAnnotation,
   typeName,
@@ -105,9 +105,7 @@ export function satisfies(range: Range, condition: Refinement): boolean {
 export function typeRange(type: Type | undefined): Range | undefined {
   const bounds = type && narrowRange(type);
   if (!type || !bounds) return undefined;
-  const range = { lo: bounds[0], hi: bounds[1], holes: [] };
-  const condition = conditionOf(type);
-  return condition ? narrowBy(range, condition) : range;
+  return conditionsOf(type).reduce(narrowBy, { lo: bounds[0], hi: bounds[1], holes: [] });
 }
 
 /**
@@ -212,13 +210,11 @@ export interface Refined {
  */
 export function unmetRefinement(refined: Refined): Result<never, Diagnostic> {
   const { type, role, value } = refined;
-  const refinement = conditionOf(type)!;
-  const condition = `${refinement.operator} ${refinement.value}`;
   return failCoded(
     "type.refinement",
     `${role} is not proven to be '${typeName(type)}'`,
     "neither a constant, a declared condition nor an enclosing guard establishes it",
-    `use a value that satisfies '${condition}', or guard it with 'if' first`,
+    `use a value that satisfies '${typeName(type)}', or guard it with 'if' first`,
     value.span,
   );
 }
@@ -233,36 +229,40 @@ export function rejectUnrefined(
   context: CheckContext,
   refined: Refined,
 ): Result<never, Diagnostic> | undefined {
-  const condition = conditionOf(refined.type);
-  if (condition === undefined) return undefined;
+  const conditions = conditionsOf(refined.type);
+  if (conditions.length === 0) return undefined;
   const constant = constantValue(context, refined.value);
   const range =
     constant === undefined ? known(context, refined.value, refined.range) : point(constant);
-  return range && satisfies(range, condition) ? undefined : unmetRefinement(refined);
+  const proven = range && conditions.every((condition) => satisfies(range, condition));
+  return proven ? undefined : unmetRefinement(refined);
 }
 
 /**
  * Rejects a condition written after a type that is not an integer, or one that
  * no value of the width can meet.
- * @param refinement - The condition, if one was written.
+ * @param refinements - The conditions, if any were written.
  * @param type - The declared type.
  * @returns The diagnostic, or undefined when the annotation is sound.
  */
 export function rejectRefinedType(
-  refinement: Refinement | undefined,
+  refinements: readonly Refinement[] | undefined,
   type: Type,
 ): Result<never, Diagnostic> | undefined {
-  if (refinement === undefined) return undefined;
+  if (refinements === undefined || refinements.length === 0) return undefined;
   const range = typeRange(bare(type));
+  const first = refinements[0]!;
   if (range) {
-    const met = narrowBy(range, refinement);
+    // Each condition narrows the values the width leaves; '&' needs one value to meet all.
+    const met = refinements.reduce(narrowBy, range);
     if (met.lo <= met.hi) return undefined;
+    const written = refinements.map((c) => `${c.operator} ${c.value}`).join(" & ");
     return failCoded(
       "type.refinement",
-      `No ${typeName(bare(type))} is '${refinement.operator} ${refinement.value}'`,
-      `${typeName(bare(type))} holds values from ${range.lo} to ${range.hi}`,
-      "change the condition or declare a wider integer type",
-      refinement.span,
+      `No ${typeName(bare(type))} meets '${written}'`,
+      `${typeName(bare(type))} holds values from ${range.lo} to ${range.hi}, and no value meets every condition`,
+      "change the conditions or declare a wider integer type",
+      first.span,
     );
   }
   return failCoded(
@@ -270,7 +270,7 @@ export function rejectRefinedType(
     `A condition cannot follow ${typeName(type)}`,
     "only integer widths can be compared with a constant",
     "remove the condition, or declare an integer width such as 'I32'",
-    refinement.span,
+    first.span,
   );
 }
 
@@ -282,13 +282,13 @@ export function rejectRefinedType(
 export function rejectAnnotationConditions(
   annotation: DeclarationAnnotation,
 ): Result<never, Diagnostic> | undefined {
-  const { slice, tuple, fn, name, refinement } = annotation;
+  const { slice, tuple, fn, name, refinements } = annotation;
   const nested = slice ? [slice] : (tuple ?? (fn ? [...fn.params, fn.ret] : []));
   for (const part of nested) {
     const unsound = rejectAnnotationConditions(part);
     if (unsound) return unsound;
   }
-  if (refinement === undefined) return undefined;
+  if (refinements === undefined) return undefined;
   const type: Type = isBaseTypeName(name) ? typeForAnnotation([], name) : { kind: "struct", name };
-  return rejectRefinedType(refinement, type);
+  return rejectRefinedType(refinements, type);
 }

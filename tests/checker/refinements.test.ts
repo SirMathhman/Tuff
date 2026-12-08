@@ -154,3 +154,35 @@ describe("conditions across branches and bounds", () => {
     ]);
   });
 });
+
+describe("joined conditions with '&'", () => {
+  test("holds every condition a value must meet", () => {
+    expect(executeTuff("let x : I32 > 0 & I32 < 4 = 2; x")).toEqual({ ok: true, value: 2 });
+    expect(executeTuff("fn inc(a : I32 >= 0 & I32 <= 100) => a + 1; inc(5)")).toEqual({
+      ok: true,
+      value: 6,
+    });
+    const rejected = [
+      "let x : I32 > 0 & I32 < 4 = 4; x",
+      "let x : I32 > 0 & I32 < 1 = 1; x",
+      "let mut x : I32 > 0 & I32 < 4 = 1; x = 5; x",
+    ];
+    for (const source of rejected) {
+      expect(executeTuff(source)).toMatchObject({
+        ok: false,
+        error: { detail: "type.refinement" },
+      });
+    }
+  });
+
+  test("joins conditions inside nested types and rejects different types", () => {
+    expect(executeTuff("let t : (I32 > 0, I32) & (I32 < 4, I32) = (2, 0); t.0")).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(executeTuff("let x : I32 & U8 = 1; x")).toMatchObject({
+      ok: false,
+      error: { detail: "type.refinement" },
+    });
+  });
+});

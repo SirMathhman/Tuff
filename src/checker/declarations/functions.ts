@@ -160,8 +160,8 @@ function signatureType(annotation: DeclarationAnnotation): Type {
     return sliceType(annotation.pointers, signatureType(annotation.slice));
   }
   if (isBaseTypeName(annotation.name)) {
-    const { pointers, name, array, refinement } = annotation;
-    return typeForAnnotation(pointers, name, array, refinement);
+    const { pointers, name, array, refinements } = annotation;
+    return typeForAnnotation(pointers, name, array, refinements);
   }
   assert.fail(`Internal fault: signature annotation '${annotation.name}' has no base name`);
 }

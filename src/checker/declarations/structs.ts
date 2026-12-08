@@ -128,7 +128,7 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
     const scalar = { kind: scalarForName(field.annotation.name) };
     fields.set(field.name, {
       name: field.name,
-      type: conditioned(scalar, field.annotation.refinement),
+      type: conditioned(scalar, field.annotation.refinements),
       mutable: field.mutable,
     });
   }
@@ -230,8 +230,8 @@ export function resolveAnnotationType(
   }
   if (isBaseTypeName(annotation.name)) {
     // A base name never resolves against the struct registry.
-    const { pointers, name, array, refinement } = annotation;
-    return Ok(typeForAnnotation(pointers, name, array, refinement));
+    const { pointers, name, array, refinements } = annotation;
+    return Ok(typeForAnnotation(pointers, name, array, refinements));
   }
   const sig = context.declarations.structs.get(annotation.name);
   if (sig === undefined) {
