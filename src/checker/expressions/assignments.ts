@@ -10,15 +10,7 @@ import type {
 import { emit, lookup } from "../core/context.ts";
 import type { CheckContext, Range, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
-import {
-  DEFAULT_INTEGER,
-  UNIT,
-  bare,
-  conditionsOf,
-  isFloatScalar,
-  isNumeric,
-  typeName,
-} from "../core/types.ts";
+import { UNIT, bare, conditionsOf, isFloatScalar, isNumeric, typeName } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
 import {
   forget,
@@ -153,7 +145,9 @@ export function checkCompoundAssign(
   }
   if (operator !== "%") {
     // Only a variable can be named by a guard, so other places are never proven.
-    const type = variable?.ok ? variable.value.type : DEFAULT_INTEGER;
+    // The proof runs at the place's real width: a float place has no range to
+    // leave, and an integer place is held to its own width, never an assumed I32.
+    const type = variable?.ok ? variable.value.type : checked.value.type;
     // The target is read once the value is evaluated, under the guards left standing.
     const leftRange = variable?.ok ? variableRange(context, variable.value) : undefined;
     const rightRange = checked.value.range;

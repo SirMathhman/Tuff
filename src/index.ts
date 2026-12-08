@@ -83,11 +83,15 @@ export function executeTuff(tuffSource: string, args: string[] = []): Result<num
     const compiledResult = compileAndExecute(tuffSource, args);
     if (!compiledResult.ok) return compiledResult;
 
-    if (interpretResult.value !== compiledResult.value) {
+    const interpreted = interpretResult.value;
+    const compiled = compiledResult.value;
+    // Two NaNs agree: NaN !== NaN would report a mismatch the strategies do
+    // not have, and an overflowing float result is a legal value.
+    if (interpreted !== compiled && !(Number.isNaN(interpreted) && Number.isNaN(compiled))) {
       return Err(
         codedDiagnostic(
           "runtime.compilerMismatch",
-          `Interpreter and compiler disagree: interpreted as ${interpretResult.value}, compiled as ${compiledResult.value}`,
+          `Interpreter and compiler disagree: interpreted as ${interpreted}, compiled as ${compiled}`,
           "the same program must produce the same result under both execution strategies",
           "report this as a bug in the compiler or interpreter",
           { start: 0, end: tuffSource.length },

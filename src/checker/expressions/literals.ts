@@ -418,15 +418,7 @@ function adoptOperand(
   role: string,
 ): Result<Value, Diagnostic> {
   if (node.kind === "literal" && node.suffix === undefined) {
-    // A float-form literal enters only float widths; an integer-form literal
-    // adopts any numeric width, which is what makes '13.0F64 + 1' lawful.
-    if (node.isFloat === true && !isFloatScalar(target)) {
-      return floatIntoIntegerWidth(role, target, node.span);
-    }
-    if (node.isFloat !== true && !Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
-    // Floats carry no integer range: only an integer width bounds a value.
-    const range = isFloatScalar(target) ? undefined : point(node.value);
-    return Ok({ type: target, range });
+    return adoptUnsuffixedLiteral(node, target, role);
   }
   if (
     node.kind === "unary" ||
@@ -464,6 +456,29 @@ function adoptOperand(
     `use a ${typeName(target)} expression`,
     node.span,
   );
+}
+
+/**
+ * Adopts an unsuffixed literal into a shared numeric width: a float-form
+ * literal enters only float widths, while an integer-form literal adopts any
+ * numeric width — which is what makes '13.0F64 + 1' lawful — and only an
+ * integer width bounds the value with a range.
+ * @param node - The unsuffixed literal to adopt.
+ * @param target - The shared numeric width.
+ * @param role - What the operand is used as, for diagnostics.
+ * @returns The adopted value or a diagnostic.
+ */
+function adoptUnsuffixedLiteral(
+  node: LiteralNode,
+  target: Type,
+  role: string,
+): Result<Value, Diagnostic> {
+  if (node.isFloat === true && !isFloatScalar(target)) {
+    return floatIntoIntegerWidth(role, target, node.span);
+  }
+  if (node.isFloat !== true && !Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
+  const range = isFloatScalar(target) ? undefined : point(node.value);
+  return Ok({ type: target, range });
 }
 
 /**

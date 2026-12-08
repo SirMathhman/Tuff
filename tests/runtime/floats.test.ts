@@ -149,3 +149,35 @@ describe("float division", () => {
     expect(executeTuff("7.5 % 2.0")).toEqual({ ok: true, value: 1.5 });
   });
 });
+
+describe("float compound assignment on non-variable places", () => {
+  test("divides a float struct field by a proven-nonzero variable", () => {
+    const source =
+      "struct P { mut x : F64 } let mut p = P { x : 8.0 }; " +
+      "let mut b = 2.0; if (b != 0) { p.x /= b; } p.x";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 4 });
+  });
+
+  test("divides a float array element by a proven-nonzero variable", () => {
+    const source =
+      "let mut xs = [8.0, 4.0]; let mut b = 2.0; " + "if (b != 0) { xs[0] /= b; } xs[0]";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 4 });
+  });
+
+  test("adds to a float struct field under a guard", () => {
+    const source =
+      "struct P { mut x : F64 } let mut p = P { x : 2.0 }; " +
+      "let mut b = 3.0; if (b != 0) { p.x += b; } p.x";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 5 });
+  });
+});
+
+test("two strategies agree on a NaN result instead of reporting a mismatch", () => {
+  // Repeated squaring overflows F64 to Infinity (2^2048); Infinity - Infinity
+  // is NaN under both strategies, which the parity check must read as agreement.
+  const squarings = Array.from({ length: 11 }, () => "x = x * x;").join(" ");
+  const result = executeTuff(`let mut x = 2.0; ${squarings} x - x`);
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(Number.isNaN(result.value)).toBe(true);
+});
