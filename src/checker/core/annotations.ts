@@ -87,7 +87,12 @@ export function resolveAnnotationType(
     return Ok(fnType(params, ret.value));
   }
   if (annotation.typeArgs !== undefined) {
-    return resolveInstantiation(context, annotation, annotation.typeArgs, span);
+    const unresolved = rejectUnresolvedInstantiation(context, annotation, span);
+    if (unresolved !== undefined) return unresolved;
+    // The expansion consumed every parameter: the written arguments substitute
+    // into the target, and the instantiated type resolves in their place.
+    const expanded = expandAliasAnnotation(context.declarations.aliases, annotation);
+    return resolveAnnotationType(context, expanded, span);
   }
   if (isBaseTypeName(annotation.name)) {
     // A base name never resolves against the struct registry.
@@ -130,27 +135,28 @@ export function resolveAnnotationType(
 }
 
 /**
- * Resolves a generic alias instantiation: the written type arguments must name
- * every declared parameter exactly once, and the expansion substitutes them
- * into the target annotation before it resolves. A name that declares no type
- * parameters — a base type, a type parameter, a struct, or a plain alias —
- * takes no type arguments. An unknown name never arrives here: the parser
- * rejects it before any annotation resolves.
+ * Rejects a declaration annotation whose generic alias use did not expand: a
+ * bare or short instantiation of a generic alias, or type arguments written on
+ * a name that declares no type parameters — a base type, a type parameter, a
+ * struct, or a plain alias. Expansion consumes every fully-instantiated
+ * generic alias before this runs, so anything still standing here names the
+ * wrong number of arguments, or none at all. The messages match the resolver's,
+ * so a signature, a struct field, and a let binding reject the same mistake
+ * the same way.
  * @param context - The checking context holding the alias registry.
- * @param annotation - The instantiation as written.
- * @param written - The type-argument names the annotation carries.
- * @param span - Where the instantiation is used, for diagnostics.
- * @returns The instantiated type or a diagnostic.
+ * @param annotation - The expanded annotation to inspect.
+ * @param span - Where the annotation is written, for diagnostics.
+ * @returns The first diagnostic, or undefined when the annotation stands clean.
  */
-function resolveInstantiation(
+export function rejectUnresolvedInstantiation(
   context: CheckContext,
   annotation: DeclarationAnnotation,
-  written: readonly string[],
   span: SourceSpan,
-): Result<Type, Diagnostic> {
+): Result<never, Diagnostic> | undefined {
   const alias = context.declarations.aliases.get(annotation.name);
   const declared = alias?.typeParams ?? [];
-  if (alias === undefined || declared.length === 0) {
+  if (declared.length === 0) {
+    if (annotation.typeArgs === undefined) return undefined;
     return failCoded(
       "type.arityMismatch",
       `'${annotation.name}' takes no type arguments`,
@@ -159,8 +165,18 @@ function resolveInstantiation(
       span,
     );
   }
-  if (written.length !== declared.length) {
-    const expected = declared.length;
+  const written = annotation.typeArgs;
+  const expected = declared.length;
+  if (written === undefined) {
+    return failCoded(
+      "type.arityMismatch",
+      `Type alias '${annotation.name}' is generic — supply ${expected} type argument${expected === 1 ? "" : "s"}`,
+      "every use of a generic type alias names its type arguments: none are inferred",
+      `write '${annotation.name}<...>' naming one type argument per declared parameter`,
+      span,
+    );
+  }
+  if (written.length !== expected) {
     return failCoded(
       "type.arityMismatch",
       `Type alias '${annotation.name}' expects ${expected} type argument${expected === 1 ? "" : "s"}, got ${written.length}`,
@@ -169,6 +185,5 @@ function resolveInstantiation(
       span,
     );
   }
-  const expanded = expandAliasAnnotation(context.declarations.aliases, annotation);
-  return resolveAnnotationType(context, expanded, span);
+  return undefined;
 }

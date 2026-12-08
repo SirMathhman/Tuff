@@ -12,6 +12,7 @@ import type {
   TypeAliasDeclNode,
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
+import { rejectUnresolvedInstantiation } from "../core/annotations.ts";
 import { emit, link, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext, FunctionSignature } from "../core/context.ts";
 import { fail, failCoded } from "../core/shared.ts";
@@ -64,6 +65,13 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   const annotations = [...params.map((p) => p.annotation), ...(ret ? [ret] : [])].flatMap(
     flattenAnnotation,
   );
+  // An instantiation that did not expand — a bare or short alias use, or type
+  // arguments on a name that declares none — is rejected here, before any
+  // shape or struct gate can misname it.
+  for (const annotation of annotations) {
+    const unresolved = rejectUnresolvedInstantiation(context, annotation, node.span);
+    if (unresolved !== undefined) return unresolved;
+  }
   if (annotations.some((annotation) => annotation.array !== undefined)) {
     return failCoded(
       "type.arrayUnsupported",

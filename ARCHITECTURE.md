@@ -100,9 +100,10 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 ### Type aliases
 
 - `type Name = Annotation;` declares a pure alias: the name is the annotation it names. It carries no run-time shape and has no value as a statement. Aliases collect before anything reads an annotation, so order never matters, and the registry must be acyclic — a recursive alias is a static error.
-- One expansion decision serves every reader: signatures and struct fields expand aliases before their boundary rules run, so a signature sees the type each name names, and an alias naming a struct or array is rejected by the existing rules under its expanded name. A resolved alias is its target: adoption, comparisons, and diagnostics see through it.
-- A condition written at any hop of a chain, or at the use site, holds on the expanded type.
+- One expansion decision serves every reader: signatures and struct fields expand aliases before their boundary rules run, so an alias naming a struct or array is rejected under its expanded name. A resolved alias is its target: adoption, comparisons, and diagnostics see through it.
+- A condition written at any hop of a chain, or at the use site — including after an instantiation — holds on the expanded type.
 - An alias name rides the struct-name gates: it is usable wherever a struct name parses, and is rejected in `is` tests, array-element positions, and width limits.
+- `type Name<T> = Annotation;` declares a generic alias. Parameters follow the function's freshness rule, every use names every argument (`Pair<I32>`), a bare or short use is a static error, and arguments are bare type names only. Substitution is by name before resolution: an argument naming an enclosing function's parameter resolves there, and a target never captures enclosing parameters.
 - Collisions are errors in both directions: an alias against a base name, another alias, or a struct. Alias names and function names coexist, one namespace each.
 
 ### Tuples
@@ -146,7 +147,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - Every call names every type argument: `name<I32, F64>(...)`. Nothing is inferred, and arity is checked both ways. A bare call is lawful only for recursion, which defaults to the function's own parameters. A non-generic callee, and a call through a stored function value, rejects type arguments.
 - The body is checked once per signature as a symbolic region: a parameter stands as a symbolic kind, and each call site substitutes the type arguments it writes — resolved through the shared annotation leaf — into the parameter and result types. One lowered region serves every instantiation.
 - The body is strict: an operation on a parameter-typed value is rejected, because a parameter names no width and no proof can hold. Bodies are limited to identity, copy, return, passing, indexing, and field access. No condition stands on a parameter.
-- Type arguments are bare type names only — base names, widths, struct names, alias names expanded — never pointer, array, or tuple shapes. `is` tests reject a parameter name exactly as they reject a struct name.
+- Type arguments are bare type names only — base names, widths, plain alias names expanded — never pointer, array, or tuple shapes. `is` tests reject a parameter name exactly as they reject a struct name.
 
 ### Function values
 

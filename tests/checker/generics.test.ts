@@ -272,3 +272,39 @@ describe("generic type alias errors", () => {
     expect(field.error.message).toContain("struct fields hold plain scalar values");
   });
 });
+
+describe("generic alias gates at declaration positions", () => {
+  test("type arguments on a base name or parameter are rejected in signatures and fields", () => {
+    const inSignature = executeTuff("fn f(x : I32<I32>) => x; f(1)");
+    expect(inSignature.ok).toBe(false);
+    if (inSignature.ok) return;
+    expect(inSignature.error.message).toContain("takes no type arguments");
+    const inField = executeTuff("struct P { mut x : I32<U8> } let p = P { x : 1 }; p.x");
+    expect(inField.ok).toBe(false);
+    if (inField.ok) return;
+    expect(inField.error.message).toContain("takes no type arguments");
+    const onParam = executeTuff("fn f<T>(x : T<I32>) => x; f<I32>(1)");
+    expect(onParam.ok).toBe(false);
+    if (onParam.ok) return;
+    expect(onParam.error.message).toContain("takes no type arguments");
+  });
+
+  test("unresolved alias instantiations in signatures name the alias, not a struct", () => {
+    const bare = executeTuff("type Box<T> = T; fn f(x : Box) => x; f<I32>(1)");
+    expect(bare.ok).toBe(false);
+    if (bare.ok) return;
+    expect(bare.error.message).toContain("supply 1 type argument");
+    const short = executeTuff("type P2<T, U> = (T, U); fn f(x : P2<I32>) => x; f(1, 2)");
+    expect(short.ok).toBe(false);
+    if (short.ok) return;
+    expect(short.error.message).toContain("expects 2 type arguments");
+    const plain = executeTuff("type Count = I32; fn f(x : Count<I32>) => x; f(1)");
+    expect(plain.ok).toBe(false);
+    if (plain.ok) return;
+    expect(plain.error.message).toContain("takes no type arguments");
+    const field = executeTuff("type Box<T> = T; struct P { mut x : Box } let p = P { x : 1 }; p.x");
+    expect(field.ok).toBe(false);
+    if (field.ok) return;
+    expect(field.error.message).toContain("supply 1 type argument");
+  });
+});

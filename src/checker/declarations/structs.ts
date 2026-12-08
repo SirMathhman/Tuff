@@ -9,6 +9,7 @@ import type {
   StructLiteralNode,
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
+import { rejectUnresolvedInstantiation } from "../core/annotations.ts";
 import { emit, type CheckContext, type StructFieldInfo } from "../core/context.ts";
 import { walkDeclarations } from "./functions.ts";
 import {
@@ -102,6 +103,10 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
   for (const field of node.fields) {
     const written = field.annotation;
     const expanded = expandAliasAnnotation(context.declarations.aliases, written);
+    // An instantiation that did not expand is rejected here, before the shape
+    // and struct gates can misname it.
+    const unresolved = rejectUnresolvedInstantiation(context, expanded, field.span);
+    if (unresolved !== undefined) return unresolved;
     if (
       expanded.pointers.length > 0 ||
       expanded.array !== undefined ||
