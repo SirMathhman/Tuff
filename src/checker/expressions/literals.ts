@@ -1,6 +1,6 @@
 import { Ok, type Result } from "../../result.ts";
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
-import { INTEGER_RANGES, type IntegerTypeName } from "../../type-names.ts";
+import { INTEGER_RANGES, isFloatTypeName, type IntegerTypeName } from "../../type-names.ts";
 import type {
   ArithmeticOperator,
   AstNode,
@@ -24,6 +24,8 @@ import {
   type Overflowable,
 } from "../proofs/proofs.ts";
 import {
+  DEFAULT_FLOAT,
+  FLOAT_TYPES,
   hasInferred,
   INTEGER_TYPES,
   isNarrowInteger,
@@ -128,8 +130,11 @@ export function numericDemand(context: CheckContext, node: AstNode): Type | unde
  */
 function demandedPlace(context: CheckContext, node: AstNode): Type | undefined {
   switch (node.kind) {
-    case "literal":
-      return node.suffix === undefined ? undefined : INTEGER_TYPES[node.suffix];
+    case "literal": {
+      const suffix = node.suffix;
+      if (suffix === undefined) return undefined;
+      return isFloatTypeName(suffix) ? FLOAT_TYPES[suffix] : INTEGER_TYPES[suffix];
+    }
     case "unary":
       return numericDemand(context, node.operand);
     case "binary":
@@ -658,13 +663,19 @@ export function unsafeLiteral(span: SourceSpan): Result<never, Diagnostic> {
 }
 
 /**
- * Checks a numeric literal, folding a suffixed one to its declared width.
+ * Checks a numeric literal, folding a suffixed one to its declared width. A
+ * float-form literal — written with a fractional part or a float-width
+ * suffix — takes its suffix's width, or the default float when unsuffixed;
+ * floats carry no range, so no fit check applies to them.
  * @param node - The literal node.
  * @returns The typed value or a diagnostic.
  */
 export function checkLiteral(node: LiteralNode): Checked {
+  const { suffix } = node;
+  if (suffix !== undefined && isFloatTypeName(suffix)) return Ok({ type: FLOAT_TYPES[suffix] });
+  if (node.isFloat === true) return Ok({ type: DEFAULT_FLOAT });
   if (!Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
-  return fitWidth(node.value, node.suffix ?? "I32", node.span);
+  return fitWidth(node.value, suffix ?? "I32", node.span);
 }
 
 /**
@@ -694,6 +705,10 @@ export function checkNegation(core: LiteralCore, context: CheckContext, node: Un
 function negatedSuffixedLiteral(node: UnaryNode): Checked | undefined {
   const { operand } = node;
   if (operand.kind !== "literal" || operand.suffix === undefined) return undefined;
+  const { suffix } = operand;
+  // A negated float-form literal takes its width as written: '-13.0F32' is
+  // the F32 value -13, and no range check applies to floats.
+  if (isFloatTypeName(suffix)) return Ok({ type: FLOAT_TYPES[suffix] });
   if (!Number.isSafeInteger(-operand.value)) return unsafeLiteral(node.span);
-  return fitWidth(-operand.value, operand.suffix, node.span);
+  return fitWidth(-operand.value, suffix, node.span);
 }

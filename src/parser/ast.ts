@@ -1,5 +1,5 @@
 import type { SourceSpan } from "../diagnostic/diagnostic.ts";
-import type { BaseTypeName, IntegerTypeName } from "../type-names.ts";
+import type { BaseTypeName, NumericTypeName } from "../type-names.ts";
 
 /** Fields shared by every AST node. */
 export interface NodeBase {
@@ -13,8 +13,10 @@ export interface LiteralNode extends NodeBase {
   kind: "literal";
   /** The numeric value. */
   value: number;
-  /** The suffixed integer type name written directly after the digits, if any. */
-  suffix?: IntegerTypeName;
+  /** The suffixed numeric type name written directly after the digits, if any. */
+  suffix?: NumericTypeName;
+  /** Whether the literal was written in float form: with a fractional part, or with a float-width suffix. */
+  isFloat?: boolean;
 }
 
 /** An AST node representing a boolean literal. */

@@ -1,7 +1,7 @@
 import type { OperatorToken, Token } from "./tokens.ts";
 import { Err, Ok, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
-import { isIntegerTypeName } from "../type-names.ts";
+import { isFloatTypeName, isIntegerTypeName, type NumericTypeName } from "../type-names.ts";
 
 /** Mapping from delimiter characters to their token kinds. */
 const DELIMITER_MAP: Record<string, "leftParen" | "rightParen" | "leftBrace" | "rightBrace"> = {
@@ -153,9 +153,13 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
     }
 
     if (ch >= "0" && ch <= "9") {
-      const digits = scanDigits(source, i);
-      const end = scanSuffix(source, i, digits, tokens);
-      i = end;
+      // After a '.', a number is a member name or a tuple index, never a
+      // float literal: 't.0.1' indexes twice, and the second '1' is no
+      // fraction of the first index.
+      const afterDot = tokens[tokens.length - 1]?.kind === "dot";
+      const scanned = scanNumber(source, i, tokens, afterDot);
+      if (!scanned.ok) return scanned;
+      i = scanned.value;
       continue;
     }
 
@@ -390,32 +394,73 @@ function scanDigits(source: string, i: number): string {
 }
 
 /**
- * Emits a number token for the scanned digits, attaching an immediately
- * following word as a type suffix when it names a suffixed integer type.
+ * Scans a numeric literal starting at its first digit: a digit run, an
+ * optional '.' followed by at least one fractional digit, and an immediately
+ * following word as a type suffix when it names a numeric type. A fractional
+ * literal may carry only a float suffix, and a float suffix marks the literal
+ * as float-form even when no fraction is written. A '.' that no fractional
+ * digit follows stays out of the literal, so '13.length' still lexes as a
+ * number, a dot, and a word. When the literal directly follows a '.', no
+ * fraction is scanned: the digits are a member name or tuple index there, as
+ * in the two indexes of 't.0.1'.
  * @param source - The source text.
- * @param start - The digits' start position.
- * @param digits - The scanned digit run.
+ * @param i - The position of the first digit.
  * @param tokens - The token stream receiving the number token.
- * @returns The source position just past the emitted token.
+ * @param afterDot - Whether the number directly follows a '.' token.
+ * @returns The source position just past the emitted token, or a diagnostic
+ * for a fractional literal suffixed with an integer width.
  */
-function scanSuffix(source: string, start: number, digits: string, tokens: Token[]): number {
-  const afterDigits = start + digits.length;
-  const next = source[afterDigits];
+function scanNumber(
+  source: string,
+  i: number,
+  tokens: Token[],
+  afterDot: boolean,
+): Result<number, Diagnostic> {
+  const intDigits = scanDigits(source, i);
+  let p = i + intDigits.length;
+  let fraction = "";
+  if (
+    !afterDot &&
+    source[p] === "." &&
+    source[p + 1] !== undefined &&
+    source[p + 1]! >= "0" &&
+    source[p + 1]! <= "9"
+  ) {
+    p += 1;
+    fraction = scanDigits(source, p);
+    p += fraction.length;
+  }
+  let suffix: NumericTypeName | undefined;
+  let end = p;
+  const next = source[p];
   if (next !== undefined && /[A-Za-z_]/.test(next)) {
-    const word = scanWord(source, afterDigits);
-    if (isIntegerTypeName(word)) {
-      tokens.push({
-        kind: "number",
-        value: Number(digits),
-        suffix: word,
-        start,
-        end: afterDigits + word.length,
-      });
-      return afterDigits + word.length;
+    const word = scanWord(source, p);
+    if (isIntegerTypeName(word) || isFloatTypeName(word)) {
+      if (fraction !== "" && isIntegerTypeName(word)) {
+        return Err(
+          diagnostic(
+            `A fractional literal cannot carry the integer width suffix '${word}'`,
+            "only the float widths 'F32' and 'F64' suffix a literal written with a fractional part",
+            "suffix it with 'F32' or 'F64', or drop the fractional part",
+            { start: p, end: p + word.length },
+          ),
+        );
+      }
+      suffix = word;
+      end = p + word.length;
     }
   }
-  tokens.push({ kind: "number", value: Number(digits), start, end: afterDigits });
-  return afterDigits;
+  const isFloat = fraction !== "" || (suffix !== undefined && isFloatTypeName(suffix));
+  const text = fraction === "" ? intDigits : `${intDigits}.${fraction}`;
+  tokens.push({
+    kind: "number",
+    value: Number(text),
+    ...(suffix === undefined ? {} : { suffix }),
+    ...(isFloat ? { isFloat: true } : {}),
+    start: i,
+    end,
+  });
+  return Ok(end);
 }
 
 /**

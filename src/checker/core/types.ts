@@ -1,9 +1,11 @@
 import {
+  FLOAT_TYPE_NAMES,
   INTEGER_RANGES,
   isIntegerTypeName,
   SCALAR_FOR_NAME,
   WIDTH_NAMES,
   type BaseTypeName,
+  type FloatTypeName,
   type IntegerTypeName,
   type ScalarTag,
 } from "../../type-names.ts";
@@ -138,16 +140,34 @@ export const INTEGER_TYPES: Record<IntegerTypeName, ScalarType> = {
   USize: { kind: SCALAR_FOR_NAME.USize },
 };
 
+/**
+ * The scalar type of each float width. The keys are checked against
+ * FloatTypeName and the kind tags come from the shared table. Floats carry no
+ * range: F32 and F64 are distinct only to the static type system, both being
+ * plain runtime numbers.
+ */
+export const FLOAT_TYPES: Record<FloatTypeName, ScalarType> = {
+  F32: { kind: SCALAR_FOR_NAME.F32 },
+  F64: { kind: SCALAR_FOR_NAME.F64 },
+};
+
 /** The type a number takes when nothing demands a width. */
 export const DEFAULT_INTEGER: ScalarType = INTEGER_TYPES.I32;
 
-/** The language-facing names of the suffixed widths, keyed by lowercase kind. */
+/** The type a float-form number takes when nothing demands a width. */
+export const DEFAULT_FLOAT: ScalarType = FLOAT_TYPES.F64;
+
+/** The language-facing names of the numeric widths, keyed by lowercase kind. */
 const NAME_FOR_KIND: Readonly<Record<string, string | undefined>> = Object.fromEntries(
-  WIDTH_NAMES.map((name) => [name.toLowerCase(), name]),
+  [...WIDTH_NAMES, ...FLOAT_TYPE_NAMES].map((name) => [name.toLowerCase(), name]),
 );
 
-/** The scalar kinds that hold a number: the widths. 'Int' is only their supertype. */
-const NUMERIC_KINDS: readonly ScalarKind[] = WIDTH_NAMES.map((name) => SCALAR_FOR_NAME[name]);
+/** The scalar kinds that hold a number: the integer widths and the floats. 'Int' is only the integer widths' supertype. */
+const NUMERIC_KINDS: readonly ScalarKind[] = [
+  ...WIDTH_NAMES.map((name) => SCALAR_FOR_NAME[name]),
+  SCALAR_FOR_NAME.F32,
+  SCALAR_FOR_NAME.F64,
+];
 
 /**
  * Looks up the scalar kind an 'is' type name tests against.
@@ -212,7 +232,7 @@ export function sliceType(pointers: readonly TypePointerLevel[], element: Type):
 /**
  * Tests whether a type is any numeric scalar, at any width.
  * @param type - The type to test.
- * @returns True for every integer width.
+ * @returns True for every integer width and every float width.
  */
 export function isNumeric(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "slice") return false;
@@ -223,12 +243,22 @@ export function isNumeric(type: Type): boolean {
 /**
  * Tests whether a type is one of the suffixed integer widths.
  * @param type - The type to test.
- * @returns True for 'I8' through 'USize', but not for 'Int', 'bool', or references.
+ * @returns True for 'I8' through 'USize', but not for 'Int', the floats, 'bool', or references.
  */
 export function isNarrowInteger(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "slice") return false;
   if (type.kind === "struct" || type.kind === "tuple" || type.kind === "fn") return false;
-  return Object.hasOwn(NAME_FOR_KIND, type.kind);
+  const name = NAME_FOR_KIND[type.kind];
+  return name !== undefined && isIntegerTypeName(name);
+}
+
+/**
+ * Tests whether a type is one of the float widths.
+ * @param type - The type to test.
+ * @returns True for 'F32' or 'F64', but not for an integer width or 'Int'.
+ */
+export function isFloatScalar(type: Type): boolean {
+  return type.kind === "f32" || type.kind === "f64";
 }
 
 /**

@@ -178,3 +178,58 @@ describe("tokenize string literals", () => {
     expect(result.error.message).toContain("Unknown escape sequence");
   });
 });
+
+describe("tokenize floats", () => {
+  test("scans a fractional literal as one float-form number", () => {
+    const result = tokenize("13.0 2.5");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([
+      { kind: "number", value: 13, isFloat: true, start: 0, end: 4 },
+      { kind: "number", value: 2.5, isFloat: true, start: 5, end: 8 },
+    ]);
+  });
+
+  test("attaches float width suffixes to numeric literals", () => {
+    const result = tokenize("13.0F32 2.5F64 7F64");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([
+      { kind: "number", value: 13, suffix: "F32", isFloat: true, start: 0, end: 7 },
+      { kind: "number", value: 2.5, suffix: "F64", isFloat: true, start: 8, end: 14 },
+      { kind: "number", value: 7, suffix: "F64", isFloat: true, start: 15, end: 19 },
+    ]);
+  });
+
+  test("rejects an integer width suffix on a fractional literal", () => {
+    const result = tokenize("13.0U8");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("fractional literal cannot carry");
+    expect(result.error.span).toEqual({ start: 4, end: 6 });
+  });
+
+  test("lexes chained tuple indexes without scanning a fraction", () => {
+    const result = tokenize("t.0.1");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([
+      { kind: "identifier", name: "t", start: 0, end: 1 },
+      { kind: "dot", start: 1, end: 2 },
+      { kind: "number", value: 0, start: 2, end: 3 },
+      { kind: "dot", start: 3, end: 4 },
+      { kind: "number", value: 1, start: 4, end: 5 },
+    ]);
+  });
+
+  test("leaves a dot with no fractional digits out of the number", () => {
+    const result = tokenize("13.length");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual([
+      { kind: "number", value: 13, start: 0, end: 2 },
+      { kind: "dot", start: 2, end: 3 },
+      { kind: "identifier", name: "length", start: 3, end: 9 },
+    ]);
+  });
+});

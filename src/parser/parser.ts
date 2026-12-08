@@ -179,6 +179,7 @@ function parsePrimaryCore(state: ParserState): Result<AstNode, Diagnostic> {
       kind: "literal",
       value: token.value,
       ...(token.suffix === undefined ? {} : { suffix: token.suffix }),
+      ...(token.isFloat === true ? { isFloat: true } : {}),
       span: spanFrom(state, first),
     };
     return Ok(literal);

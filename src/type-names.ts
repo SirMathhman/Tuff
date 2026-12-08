@@ -13,6 +13,8 @@ export type BaseTypeName =
   | "U64"
   | "ISize"
   | "USize"
+  | "F32"
+  | "F64"
   | "Str";
 
 /** Every base type name. One shared definition consumed by the grammar and the type system. */
@@ -30,11 +32,25 @@ export const BASE_TYPE_NAMES: readonly BaseTypeName[] = [
   "U64",
   "ISize",
   "USize",
+  "F32",
+  "F64",
   "Str",
 ];
 
+/** The float type names a numeric literal suffix may carry. */
+export type FloatTypeName = "F32" | "F64";
+
+/** Every float type name, in canonical order. */
+export const FLOAT_TYPE_NAMES: readonly FloatTypeName[] = ["F32", "F64"];
+
 /** The integer type names a numeric literal suffix may carry. */
-export type IntegerTypeName = Exclude<BaseTypeName, "Bool" | "Char" | "Int" | "Str">;
+export type IntegerTypeName = Exclude<
+  BaseTypeName,
+  "Bool" | "Char" | "Int" | "Str" | FloatTypeName
+>;
+
+/** The numeric type names a literal suffix may carry: every integer width and float. */
+export type NumericTypeName = IntegerTypeName | FloatTypeName;
 
 /** The greatest magnitude a Tuff number can hold, since numbers are safe integers. */
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
@@ -63,13 +79,15 @@ export const INTEGER_RANGES: Record<IntegerTypeName, readonly [number, number]> 
 export const WIDTH_NAMES: readonly IntegerTypeName[] =
   Object.keys(INTEGER_RANGES).filter(isIntegerTypeName);
 
-/** The internal scalar-kind tags: every base name's tag, each width in lowercase. */
-export type ScalarTag = "bool" | "char" | "str" | "number" | Lowercase<IntegerTypeName>;
+/** The internal scalar-kind tags: every base name's tag, each numeric width in lowercase. */
+export type ScalarTag =
+  "bool" | "char" | "str" | "number" | Lowercase<IntegerTypeName> | Lowercase<FloatTypeName>;
 
 /**
  * Maps each base type name to its internal scalar kind tag: 'Bool' is "bool",
- * 'Char' is "char", 'Str' is "str", 'Int' is "number", and each width is its
- * lowercase name. The record's keys are checked against BaseTypeName.
+ * 'Char' is "char", 'Str' is "str", 'Int' is "number", and each integer width
+ * and float is its lowercase name. The record's keys are checked against
+ * BaseTypeName.
  */
 export const SCALAR_FOR_NAME: Record<BaseTypeName, ScalarTag> = {
   Bool: "bool",
@@ -86,6 +104,8 @@ export const SCALAR_FOR_NAME: Record<BaseTypeName, ScalarTag> = {
   U64: "u64",
   ISize: "isize",
   USize: "usize",
+  F32: "f32",
+  F64: "f64",
 };
 
 /**
@@ -104,4 +124,13 @@ export function isBaseTypeName(word: string): word is BaseTypeName {
  */
 export function isIntegerTypeName(word: string): word is IntegerTypeName {
   return Object.hasOwn(INTEGER_RANGES, word);
+}
+
+/**
+ * Tests whether a word names one of the float types.
+ * @param word - The scanned word.
+ * @returns True when the word is a float type name.
+ */
+export function isFloatTypeName(word: string): word is FloatTypeName {
+  return FLOAT_TYPE_NAMES.some((known) => known === word);
 }

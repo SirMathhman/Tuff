@@ -1,4 +1,4 @@
-import type { IntegerTypeName } from "../type-names.ts";
+import type { NumericTypeName } from "../type-names.ts";
 
 /** The set of operator characters recognized by the lexer. */
 export type OperatorToken = "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=";
@@ -9,8 +9,10 @@ export interface NumberToken {
   kind: "number";
   /** The numeric value. */
   value: number;
-  /** The suffixed integer type name written directly after the digits, if any. */
-  suffix?: IntegerTypeName;
+  /** The suffixed numeric type name written directly after the digits, if any. */
+  suffix?: NumericTypeName;
+  /** Whether the literal was written in float form: with a fractional part, or with a float-width suffix. */
+  isFloat?: boolean;
   /** The starting position in the source. */
   start: number;
   /** The ending position in the source. */

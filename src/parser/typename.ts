@@ -317,8 +317,8 @@ function parseBaseName(
       codedDiagnostic(
         "syntax.typeNameExpected",
         "Expected a type name after 'is' or ':'",
-        "only 'Bool', suffixed integer widths like 'U8', '*' / '*mut' pointer types, and struct names declared in the program are known",
-        "write 'Bool', 'U8', '*I32', or '*mut I32'",
+        "only 'Bool', suffixed integer widths like 'U8', float widths like 'F64', '*' / '*mut' pointer types, and struct names declared in the program are known",
+        "write 'Bool', 'U8', 'F64', '*I32', or '*mut I32'",
         currentSpan(state),
       ),
     );
@@ -392,6 +392,7 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
     !lengthToken ||
     lengthToken.kind !== "number" ||
     lengthToken.suffix !== undefined ||
+    lengthToken.isFloat === true ||
     !Number.isSafeInteger(lengthToken.value) ||
     lengthToken.value < 1
   ) {
@@ -399,7 +400,7 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
       errorAtCurrent(
         state,
         "Expected a positive integer as the array length",
-        "a length counts whole elements, so it must be written directly, without a suffix, as a number of at least 1",
+        "a length counts whole elements, so it must be written directly, without a suffix or a fractional part, as a number of at least 1",
         "write the count itself, e.g. '[I32; 3]'",
       ),
     );
