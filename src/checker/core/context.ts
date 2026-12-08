@@ -113,7 +113,7 @@ export interface CheckDeclarations {
   structs: Map<string, StructSignature>;
   /** Element widths a pre-pass collects for unannotated array literals, keyed
    * by the literal node: a later annotated declaration that reads through the
-   * array demands a narrow width the literal's elements adopt. */
+   * array demands a numeric width the literal's elements adopt. */
   arrayDemands: Map<ArrayLiteralNode, Type>;
   /** The builtin 'args' variable, seeded by the type checker; name lookup falls
    * back to it after the scope walk, so any declaration shadows it. */

@@ -108,6 +108,13 @@ describe("floats in composite positions", () => {
   test("function parameters and results take float widths", () => {
     expect(executeTuff("fn f(x : F64) => x * 2.0; f(1.5)")).toEqual({ ok: true, value: 3 });
   });
+
+  test("an annotated read demands a float width into an array literal", () => {
+    expect(executeTuff("let xs = [1.0, 2.0]; let y : F32 = xs[0]; y * 2.0")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
 });
 
 describe("float negative zero", () => {

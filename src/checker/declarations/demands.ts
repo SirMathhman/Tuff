@@ -7,7 +7,7 @@ import type {
   VariableDeclNode,
 } from "../../parser/ast.ts";
 import type { CheckContext } from "../core/context.ts";
-import { bare, isNarrowInteger, type Type } from "../core/types.ts";
+import { bare, isNumeric, type Type } from "../core/types.ts";
 import { resolveAnnotationType } from "./structs.ts";
 
 /** The unannotated array-literal initializer each visible name currently denotes. */
@@ -15,12 +15,13 @@ type Candidates = Map<string, ArrayLiteralNode>;
 
 /**
  * Collects the element widths an unannotated array literal is later demanded to
- * hold, keyed by the literal node. A declaration annotated with a narrow slice
- * element type ('let s: *[I32] = &array') or a narrow-typed read through the
- * array ('let y: I32 = array[0]') demands that width; the declaration pass
- * then checks the literal as if it carried the annotation. Sites the walk does
- * not model leave the literal at its default width, and resolution failures are
- * skipped because the real check reports them.
+ * hold, keyed by the literal node. A declaration annotated with a numeric slice
+ * element type ('let s: *[I32] = &array') or a numeric-typed read through the
+ * array ('let y: I32 = array[0]') demands that width, an integer width or a
+ * float; the declaration pass then checks the literal as if it carried the
+ * annotation. Sites the walk does not model leave the literal at its default
+ * width, and resolution failures are skipped because the real check reports
+ * them.
  * @param context - The checking context whose demand map is filled.
  * @param program - The parsed program to walk.
  */
@@ -122,11 +123,12 @@ function visitVariableDecl(node: VariableDeclNode, names: Candidates, context: C
 }
 
 /**
- * Records the narrow width an annotated declaration demands from a visible
+ * Records the numeric width an annotated declaration demands from a visible
  * candidate: a slice binding borrowed from it ('let s: *[I32] = &array')
  * demands the slice's element type, and a read through it ('let y: I32 =
- * array[0]') demands the declared type. The first demand recorded for a
- * literal wins; a later conflicting site fails in the real check.
+ * array[0]') demands the declared type — either an integer width or a float.
+ * The first demand recorded for a literal wins; a later conflicting site fails
+ * in the real check.
  * @param node - The annotated declaration carrying the demand.
  * @param names - The candidate bindings visible here.
  * @param context - The checking context.
@@ -138,7 +140,7 @@ function recordDemand(node: VariableDeclNode, names: Candidates, context: CheckC
     const candidate = names.get(node.init.name);
     if (candidate === undefined) return;
     const element = resolveAnnotationType(context, annotation.slice, node.span);
-    if (!element.ok || !isNarrowInteger(element.value)) return;
+    if (!element.ok || !isNumeric(element.value)) return;
     record(context, candidate, element.value);
     return;
   }
@@ -146,7 +148,7 @@ function recordDemand(node: VariableDeclNode, names: Candidates, context: CheckC
     const candidate = names.get(node.init.target.name);
     if (candidate === undefined) return;
     const demanded = resolveAnnotationType(context, annotation, node.span);
-    if (!demanded.ok || !isNarrowInteger(demanded.value)) return;
+    if (!demanded.ok || !isNumeric(demanded.value)) return;
     // A read demands a width only: a condition on the copy says nothing of the array.
     record(context, candidate, bare(demanded.value));
   }
