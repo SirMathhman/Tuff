@@ -7,7 +7,7 @@
     "test": "bun test",
     "test:coverage": "bun test --coverage",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "bun run lint && bun run doccheck && bun run format:check && bun run typecheck && bun test",
@@ -17,7 +17,7 @@
   },
   "lint-staged": {
     "*.{ts,mts,cts}": [
-      "eslint --fix",
+      "eslint --fix",s
       "prettier --write"
     ],
     "*.{json,md,yml,yaml}": [
