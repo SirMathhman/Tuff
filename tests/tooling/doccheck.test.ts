@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkText, main } from "../tools/doccheck.ts";
+import { checkText, main } from "../../tools/doccheck.ts";
 
 describe("the markdown doc linter", () => {
   test("passes a clean document", () => {

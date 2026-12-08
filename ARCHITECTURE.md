@@ -144,7 +144,7 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ### Tooling and tests
 
-`bun run check` gates lint (zero warnings), format, types and tests. Lint enforces file, function and complexity limits. No linter expresses a directory limit, so folder sizes are reviewed by hand: every folder holds at most ten direct files, grouped by responsibility once exceeded. All tests live in `tests/`, covering modules and end-to-end behavior; the CLI is tested as a spawned process, asserting exit codes, streams, and diagnostics.
+`bun run check` gates lint (zero warnings), the doc linter, format, types and tests. Lint enforces file, function and complexity limits. The doc linter (`bun run doccheck`) checks every markdown file against the rules this document lives by: no section exceeds 250 visible words, no list exceeds ten items, and no diagram is hand-made — a diagram is rendered to an image and linked. No linter expresses a directory limit, so folder sizes are reviewed by hand: every folder holds at most ten direct files, grouped by responsibility once exceeded. All tests live in `tests/`, covering modules and end-to-end behavior; the CLI is tested as a spawned process, asserting exit codes, streams, and diagnostics.
 
 ## Potential Problems
 

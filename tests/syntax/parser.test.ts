@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { tokenize } from "../src/parser/lexer.ts";
-import { parse } from "../src/parser/parser.ts";
-import { createDepthBudget } from "../src/depth.ts";
+import { tokenize } from "../../src/parser/lexer.ts";
+import { parse } from "../../src/parser/parser.ts";
+import { createDepthBudget } from "../../src/depth.ts";
 
 describe("parse", () => {
   test("parses a program of statements", () => {

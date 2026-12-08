@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 describe("tuple declarations end to end", () => {
   test("runs the motivating example", () => {
