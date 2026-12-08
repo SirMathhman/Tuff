@@ -146,9 +146,9 @@ export function checkTransfer(context: CheckContext, node: BreakNode | ContinueN
     return fail(
       `'${keyword}' used outside a loop`,
       keyword === "break"
-        ? "break exits the innermost enclosing 'while', no while encloses this point, and a call boundary never carries a break outward"
-        : "continue skips to the next iteration of the innermost enclosing 'while', no while encloses this point, and a call boundary never carries a continue outward",
-      `move the '${keyword}' inside a 'while' body, or remove it`,
+        ? "break exits the innermost enclosing loop, no loop encloses this point, and a call boundary never carries a break outward"
+        : "continue skips to the next iteration of the innermost enclosing loop, no loop encloses this point, and a call boundary never carries a continue outward",
+      `move the '${keyword}' inside a loop body — a 'while' or a 'for' — or remove it`,
       node.span,
     );
   }

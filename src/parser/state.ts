@@ -249,7 +249,7 @@ export function unexpectedTokenError(state: ParserState): Diagnostic {
     token === undefined
       ? "the input ended where a token was expected"
       : `${describeToken(token)} cannot appear here`,
-    "separate statements with ';' (only a block, if, while or struct ending in '}' may omit it)",
+    "separate statements with ';' (only a block, if, while, for, or declaration ending in '}' may omit it)",
   );
 }
 

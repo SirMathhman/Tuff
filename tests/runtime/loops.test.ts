@@ -80,6 +80,39 @@ describe("for loops over arrays", () => {
     if (!variable.ok)
       expect(variable.error.message).toContain("Cannot assign to immutable variable 'x'");
   });
+
+  test("reads each element from the target's live storage, not a snapshot", () => {
+    const head =
+      "fn plus(a : I32, b : I32) : I32 => { let mut r : I32 = 0; if (b >= 0) { if (a <= max<I32>() - b) { r = a + b } }; r }; let mut xs = [1, 2]";
+    // The second iteration reads the element the first iteration overwrote.
+    expect(
+      executeTuff(`${head}; let mut s = 0; for (x in xs) { s = plus(s, x); xs[1] = 10 }; s`),
+    ).toEqual({ ok: true, value: 11 });
+    // The write is visible after the loop too.
+    expect(executeTuff(`${head}; for (x in xs) { xs[0] = 9 }; xs[0]`)).toEqual({
+      ok: true,
+      value: 9,
+    });
+  });
+
+  test("transfers target the innermost loop across kinds", () => {
+    const head =
+      "fn plus(a : I32, b : I32) : I32 => { let mut r : I32 = 0; if (b >= 0) { if (a <= max<I32>() - b) { r = a + b } }; r }; ";
+    // A break in the inner for ends it, and the while keeps iterating.
+    expect(
+      executeTuff(
+        head +
+          "let mut s = 0; let mut i = 0; while (i < 3) { for (x in [10, 20]) { if (x > 15) { break }; s = plus(s, x) }; i = i + 1 }; s",
+      ),
+    ).toEqual({ ok: true, value: 30 });
+    // A continue in the inner while skips its iteration, not the for's.
+    expect(
+      executeTuff(
+        head +
+          "let mut s = 0; for (x in [1, 2]) { let mut i = 0USize; while (i < 3USize) { i = i + 1USize; if (i == 1USize) { continue }; s = plus(s, x) } }; s",
+      ),
+    ).toEqual({ ok: true, value: 6 });
+  });
 });
 
 describe("for loops over slices", () => {
@@ -99,5 +132,15 @@ describe("for loops over slices", () => {
           "let mut xs = [1, 2, 3]; let sl = &mut xs; let mut s = 0; for (x in sl) { s = plus(s, x) } s",
       ),
     ).toEqual({ ok: true, value: 6 });
+  });
+
+  test("rejects using a reference to the loop variable after the loop", () => {
+    // The body stores a borrow of the loop variable through a mutable
+    // pointer; using it once the loop's frame is gone is a borrow error.
+    const failed = executeTuff(
+      "fn store(xs : *[I32], out : *mut *I32) : I32 => { for (x in xs) { *out = &x }; 0 }; let ys = [7, 8]; let y = 5; let mut q = &y; store(&ys, &mut q); *q",
+    );
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error.message).toContain("Borrow conflict");
   });
 });

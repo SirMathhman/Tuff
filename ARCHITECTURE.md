@@ -129,15 +129,19 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 
 ### Statements and values
 
-- Declarations, assignments, `while`, and `if` without `else` have no value.
+- Declarations, assignments, `while`, `for`, and `if` without `else` have no value.
 - A `;` discards a value. A block used as a value needs a tail expression, and a nested value construct in tail position counts.
 - `else if` chains are ordinary nesting, with or without a final `else`. A dangling `else` binds to the nearest `if`.
 - An unbraced `let` as a branch or loop body is a syntax error.
-- `break` exits the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a break outward, and no value construct may contain it — every arm of a `match` must produce a value.
-- `continue` skips to the next iteration of the innermost enclosing `while` from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a continue outward, and no value construct may contain it.
 - Every place that accepts `=` also accepts the compound operators.
 - `match` is a value construct: `match (scrutinee) { case pattern => value; ... }`. The first arm whose pattern matches produces the value, every arm ends with `;`, and all arms share one type.
 - Patterns are literals and `_` today; the literal set should span every scalar kind, `Char` included. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
+
+#### Loops
+
+- A `for (name in target)` loop iterates an array or slice in order, binding `name` to a copy of each element as an immutable value; the body runs once per element, and the loop's internal index is proven below the target's length by construction, so no guard applies.
+- `break` exits the innermost enclosing loop — a `while` or a `for` — from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a break outward, and no value construct may contain it.
+- `continue` skips to the next iteration of the innermost enclosing loop — a `while` or a `for` — from anywhere in its body and has no value. Outside any loop it is a static error, a call boundary never carries a continue outward, and no value construct may contain it.
 
 ### Functions
 
@@ -281,9 +285,8 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 
 ### Functional requirements
 
-1. `for`, expressed as flow-graph edges.
-2. Composites crossing boundaries — tuples (arrays and structs cross by value; slices cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
-3. Replace guard patterns with value-range analysis over the flow graph: facts attach to places, flow along edges, merge at joins and die at writes, so any condition implying a bound proves it. The same ranges prove an index inside a known array length.
+1. Composites crossing boundaries — tuples (arrays and structs cross by value; slices cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, content equality, and iteration.
+2. Replace guard patterns with value-range analysis over the flow graph: facts attach to places, flow along edges, merge at joins and die at writes, so any condition implying a bound proves it. The same ranges prove an index inside a known array length.
 
 ### Nonfunctional requirements
 
