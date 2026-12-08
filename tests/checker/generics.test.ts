@@ -125,3 +125,150 @@ describe("generic function errors", () => {
     expect(viaStruct.ok).toBe(false);
   });
 });
+
+describe("generic type aliases", () => {
+  test("type arguments instantiate every target shape", () => {
+    expect(executeTuff("type Pair<T> = (T, T); let p : Pair<I32> = (1, 2); p.0")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("type Both<T, U> = (T, U); let b : Both<I32, F64> = (1, 2.5); b.1")).toEqual(
+      { ok: true, value: 2.5 },
+    );
+    expect(executeTuff("type Num<T> = T; let x : Num<I32> = 5; x")).toEqual({ ok: true, value: 5 });
+    expect(executeTuff("type Row<T> = [T; 2]; let r : Row<I32> = [1, 2]; r[1]")).toEqual({
+      ok: true,
+      value: 2,
+    });
+    expect(
+      executeTuff("type Op<T> = (T) => T; fn g(x : I32) => x; let f : Op<I32> = g; f(1)"),
+    ).toEqual({ ok: true, value: 1 });
+    expect(
+      executeTuff(
+        "type Ptr<T> = *mut T; fn f(p : Ptr<I32>) => *p; fn g() => { let mut v : I32 = 9; f(&mut v) }; g()",
+      ),
+    ).toEqual({ ok: true, value: 9 });
+  });
+
+  test("instantiations chain through generic and plain aliases", () => {
+    expect(
+      executeTuff(
+        "type Pair<T> = (T, T); type Wrapper<T> = Pair<T>; let w : Wrapper<I32> = (1, 2); w.1",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+    expect(
+      executeTuff(
+        "type Pair<T> = (T, T); type P2<T> = Pair<T>; type P3<T> = P2<T>; let p : P3<I32> = (1, 2); p.1",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+    expect(
+      executeTuff(
+        "type Op<T> = (T) => T; type FnOp = Op<I32>; fn g(x : I32) => x; let f : FnOp = g; f(2)",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+  });
+
+  test("type arguments name aliases, structs, and each other", () => {
+    expect(
+      executeTuff("type Count = I32; type Pair<T> = (T, T); let p : Pair<Count> = (1, 2); p.0"),
+    ).toEqual({ ok: true, value: 1 });
+    expect(
+      executeTuff("struct P { mut x : I32 } type Box<T> = T; let b : Box<P> = P { x : 3 }; b.x"),
+    ).toEqual({ ok: true, value: 3 });
+    expect(executeTuff("type Both<T, U> = (T, U); let b : Both<I32, I32> = (1, 2); b.1")).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("an instantiation resolves its arguments where it is written", () => {
+    // Pair's parameter T and the enclosing function's parameter T share a
+    // name: the written argument resolves in the use site's scope, not the
+    // alias's own.
+    expect(
+      executeTuff(
+        "type Pair<T> = (T, T); fn f<T>(x : T) => { let p : Pair<T> = (x, x); p.0 }; f<I32>(5)",
+      ),
+    ).toEqual({ ok: true, value: 5 });
+    expect(
+      executeTuff("type Pair<T> = (T, T); let t : (Pair<I32>, I32) = ((1, 2), 3); t.0.1"),
+    ).toEqual({ ok: true, value: 2 });
+  });
+
+  test("a struct field takes the scalar an instantiation expands to", () => {
+    expect(
+      executeTuff("type Num<T> = T; struct S { mut x : Num<I32> } let s = S { x : 1 }; s.x"),
+    ).toEqual({ ok: true, value: 1 });
+  });
+});
+
+describe("generic type alias errors", () => {
+  test("a bare use must name its type arguments", () => {
+    const bare = executeTuff("type Pair<T> = (T, T); let p : Pair = (1, 2); p.0");
+    expect(bare.ok).toBe(false);
+    if (bare.ok) return;
+    expect(bare.error.message).toContain("generic");
+    expect(bare.error.message).toContain("supply 1 type argument");
+  });
+
+  test("a use names every type argument exactly once", () => {
+    const many = executeTuff("type Pair<T> = (T, T); let p : Pair<I32, U8> = (1, 2); p.0");
+    expect(many.ok).toBe(false);
+    if (many.ok) return;
+    expect(many.error.message).toContain("expects 1 type argument, got 2");
+    const few = executeTuff("type Both<T, U> = (T, U); let b : Both<I32> = (1, 2); b.0");
+    expect(few.ok).toBe(false);
+    if (few.ok) return;
+    expect(few.error.message).toContain("expects 2 type arguments, got 1");
+  });
+
+  test("type arguments on a non-generic name are rejected", () => {
+    const plain = executeTuff("type Count = I32; let x : Count<I32> = 5; x");
+    expect(plain.ok).toBe(false);
+    if (plain.ok) return;
+    expect(plain.error.message).toContain("'Count' takes no type arguments");
+    const base = executeTuff("let x : I32<I32> = 5; x");
+    expect(base.ok).toBe(false);
+    if (base.ok) return;
+    expect(base.error.message).toContain("'I32' takes no type arguments");
+    const viaStruct = executeTuff("struct P { mut x : I32 } let p : P<I32> = P { x : 1 }; p.x");
+    expect(viaStruct.ok).toBe(false);
+    if (viaStruct.ok) return;
+    expect(viaStruct.error.message).toContain("'P' takes no type arguments");
+  });
+
+  test("a recursive instantiation is rejected", () => {
+    const self = executeTuff("type A<T> = A<T>; 0");
+    expect(self.ok).toBe(false);
+    if (self.ok) return;
+    expect(self.error.message).toContain("is recursive");
+    // The cycle closes through an instantiation's argument, so the argument's
+    // name counts as a reference the walk sees.
+    const viaArg = executeTuff("type X = Y<X>; type Y<T> = (T, T); 0");
+    expect(viaArg.ok).toBe(false);
+    if (viaArg.ok) return;
+    expect(viaArg.error.message).toContain("is recursive");
+  });
+
+  test("an unknown type argument is rejected", () => {
+    const unknown = executeTuff("type Pair<T> = (T, T); let p : Pair<Nope> = (1, 2); p.0");
+    expect(unknown.ok).toBe(false);
+    if (unknown.ok) return;
+    expect(unknown.error.message).toContain("Unknown type 'Nope'");
+  });
+
+  test("an instantiation obeys the boundary rules it expands to", () => {
+    const array = executeTuff("type Row<T> = [T; 2]; fn f(r : Row<I32>) => 1");
+    expect(array.ok).toBe(false);
+    if (array.ok) return;
+    expect(array.error.message).toContain("cannot mention an array");
+    const tuple = executeTuff("type Pair<T> = (T, T); fn f(p : Pair<I32>) => 1; f((1, 2))");
+    expect(tuple.ok).toBe(false);
+    if (tuple.ok) return;
+    expect(tuple.error.message).toContain("cannot mention a tuple");
+    const field = executeTuff("type Row<T> = [T; 2]; struct S { mut r : Row<I32> } 0");
+    expect(field.ok).toBe(false);
+    if (field.ok) return;
+    expect(field.error.message).toContain("struct fields hold plain scalar values");
+  });
+});
