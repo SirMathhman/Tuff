@@ -41,6 +41,13 @@ describe("executeTuff arithmetic", () => {
     });
     // A constant zero divisor is an error even in a branch that never runs.
     expect(executeTuff("if (false) { 1 / 0 } else 1").ok).toBe(false);
+    // The fold reaches through constant lets, in blocks and at top level.
+    expect(executeTuff("if (false) { 1 / { let y = 0; y } } else 1").ok).toBe(false);
+    expect(executeTuff("let y = 0; 1 / y").ok).toBe(false);
+    // A truly computed divisor still reaches the runtime diagnostic.
+    const computed = executeTuff("fn f() => 0; 1 / f()");
+    expect(computed.ok).toBe(false);
+    if (!computed.ok) expect(computed.error.code).toBe("runtime");
   });
 
   test("returns an error diagnostic for incomplete expressions", () => {

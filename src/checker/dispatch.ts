@@ -350,7 +350,7 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   if (first !== undefined && second !== undefined) return incompatibleWidths(first, second, span);
 
   if (ARITHMETIC_OPERATORS.includes(operator)) {
-    if ((operator === "/" || operator === "%") && constantValue(node.right) === 0) {
+    if ((operator === "/" || operator === "%") && constantValue(context, node.right) === 0) {
       return constantZeroDivisor(operator, span);
     }
     return checkBinaryPair(literalCore, context, node, first ?? NUMBER);
@@ -435,11 +435,15 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
     type.kind === "ref" || type.kind === "slice"
       ? (init.value.origin ?? (context.fnDepth > 0 ? "local" : "caller"))
       : undefined;
+  // An immutable variable can never be reassigned, so a constant initializer
+  // stays constant and later reads can fold through it.
+  const constant = node.mutable ? undefined : constantValue(context, node.init);
   context.scope.names.set(node.name, {
     local,
     type,
     mutable: node.mutable,
     ...(origin === undefined ? {} : { origin }),
+    ...(constant === undefined ? {} : { constant }),
   });
   context.scope.locals.push(local);
   emit(context, { kind: "store", dest: { local, derefs: 0 }, src: temp, span: node.span });

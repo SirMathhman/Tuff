@@ -93,7 +93,10 @@ export function checkCompoundAssign(
   node: CompoundAssignNode,
 ): Checked {
   const { target, span } = node;
-  if ((node.operator === "/" || node.operator === "%") && constantValue(node.value) === 0) {
+  if (
+    (node.operator === "/" || node.operator === "%") &&
+    constantValue(context, node.value) === 0
+  ) {
     return constantZeroDivisor(node.operator, span);
   }
   if (target.kind === "index") {

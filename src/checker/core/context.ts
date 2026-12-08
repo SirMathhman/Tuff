@@ -21,6 +21,8 @@ export interface VariableInfo {
   mutable: boolean;
   /** Which frame a reference-typed variable's target belongs to. */
   origin?: RefOrigin;
+  /** The constant value an immutable declaration's initializer folds to, when it folds. */
+  constant?: number;
 }
 
 /** One declared function and its lowered region in the flow graph. */
