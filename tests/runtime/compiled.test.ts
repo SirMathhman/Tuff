@@ -3,26 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../src/index.ts";
 import { createRuntime } from "../../src/runtime/runtime.ts";
 import { isCell, isStructValue, makeCell } from "../../src/evaluator/environment.ts";
-import { isRuntimeCarrier } from "../../src/diagnostic/diagnostic.ts";
 import { PLUS, TIMES } from "../prelude.ts";
-
-const SPAN = { start: 0, end: 1 };
-
-/**
- * Runs an action expected to throw a runtime carrier and returns the
- * diagnostic message it carries.
- * @param action - The action that must throw a carrier.
- * @returns The carrier's diagnostic message.
- */
-function carrierMessage(action: () => void): string {
-  try {
-    action();
-  } catch (error) {
-    assert(isRuntimeCarrier(error), String(error));
-    return error.diagnostic.message;
-  }
-  assert.fail("expected a runtime carrier throw");
-}
 
 describe("compiled path parity", () => {
   test("swallows an unwinding marker into a value-position block", () => {
@@ -83,56 +64,39 @@ describe("runtime namespace helpers", () => {
     expect(rt.checked.call(() => 5, [])).toBe(5);
   });
 
-  test("delegates arithmetic and carries its diagnostics", () => {
+  test("delegates arithmetic", () => {
     const rt = createRuntime([]);
-    expect(rt.checked.arith("+", 2, 3, SPAN)).toBe(5);
-    expect(carrierMessage(() => rt.checked.arith("/", 1, 0, SPAN))).toContain("Division by zero");
+    expect(rt.checked.arith("+", 2, 3)).toBe(5);
   });
 
-  test("steps a slice through its borrowed cell when validating an array", () => {
+  test("steps a slice through its borrowed cell when resolving an array", () => {
     const rt = createRuntime([]);
-    expect(rt.checked.arrayOf(makeCell([1, 2]), SPAN)).toEqual([1, 2]);
-    expect(rt.checked.arrayOf([3], SPAN)).toEqual([3]);
-    expect(carrierMessage(() => rt.checked.arrayOf(5, SPAN))).toContain(
-      "Indexed a value that is not an array",
-    );
+    expect(rt.checked.arrayOf(makeCell([1, 2]))).toEqual([1, 2]);
+    expect(rt.checked.arrayOf([3])).toEqual([3]);
   });
 
-  test("bounds-checks an index read with the shared message", () => {
+  test("reads an element from the resolved storage", () => {
     const rt = createRuntime([]);
-    expect(rt.checked.indexRead([1, 2], 1, SPAN)).toBe(2);
-    expect(carrierMessage(() => rt.checked.indexRead([1, 2], 2, SPAN))).toContain(
-      "Array index 2 is out of range",
-    );
+    expect(rt.checked.indexRead([1, 2], 1)).toBe(2);
   });
 
-  test("reads string lengths and struct fields, carrying the other cases", () => {
+  test("reads string lengths and struct fields", () => {
     const rt = createRuntime([]);
-    expect(rt.checked.fieldRead("hi", "length", SPAN)).toBe(2);
-    expect(carrierMessage(() => rt.checked.fieldRead("hi", "count", SPAN))).toContain(
-      "String has no member 'count'",
-    );
+    expect(rt.checked.fieldRead("hi", "length")).toBe(2);
     const record = rt.values.struct({ x: 1 });
-    expect(rt.checked.fieldRead(record, "x", SPAN)).toBe(1);
-    expect(carrierMessage(() => rt.checked.fieldRead(5, "x", SPAN))).toContain(
-      "Accessed a field of a value that is not a struct",
-    );
+    expect(rt.checked.fieldRead(record, "x")).toBe(1);
   });
 
-  test("writes struct fields and validates the record", () => {
+  test("writes struct fields", () => {
     const rt = createRuntime([]);
     const record = rt.values.struct({ x: 1 });
-    rt.checked.setField(record, "x", 9, SPAN);
-    expect(rt.checked.fieldRead(record, "x", SPAN)).toBe(9);
-    expect(carrierMessage(() => rt.checked.setField(5, "x", 9, SPAN))).toContain(
-      "Accessed a field of a value that is not a struct",
-    );
+    rt.checked.setField(record, "x", 9);
+    expect(rt.checked.fieldRead(record, "x")).toBe(9);
   });
 
-  test("builds tagged struct records and throws the no-match carrier", () => {
+  test("builds tagged struct records", () => {
     const rt = createRuntime([]);
     expect(isStructValue(rt.values.struct({ x: 1 }))).toBe(true);
-    expect(carrierMessage(() => rt.checked.noMatch(SPAN))).toContain("No match arm applied");
   });
 
   test("copies composites deeply and scalars by identity", () => {

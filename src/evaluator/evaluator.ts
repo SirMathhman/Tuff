@@ -99,7 +99,7 @@ function evalBinary(
     case ">=":
       return Ok(numberValue(a) >= numberValue(b));
     default:
-      return arithmetic(node.operator, numberValue(a), numberValue(b), node.span);
+      return Ok(arithmetic(node.operator, numberValue(a), numberValue(b)));
   }
 }
 
@@ -312,39 +312,34 @@ function evalCompoundAssign(
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const { operator, span } = node;
+  const { operator } = node;
   const written = numberValue(value);
-  const combine = (base: number): Result<number, Diagnostic> =>
-    arithmetic(operator, base, written, span);
+  const combine = (base: number): number => arithmetic(operator, base, written);
   if (node.target.kind === "index") {
     const slot = evalIndexedSlot(arrayCore, node.target, env, folded);
     if (!slot.ok) return slot;
-    const result = combine(numberValue(slot.value.array[slot.value.position]));
-    if (!result.ok) return result;
-    slot.value.array[slot.value.position] = result.value;
+    slot.value.array[slot.value.position] = combine(
+      numberValue(slot.value.array[slot.value.position]),
+    );
     return Ok(undefined);
   }
   if (node.target.kind === "fieldAccess") {
     const fields = evalStructRecord(structCore, node.target, env, folded);
     if (!fields.ok) return fields;
-    const result = combine(numberValue(fields.value[node.target.field]));
-    if (!result.ok) return result;
-    fields.value[node.target.field] = result.value;
+    fields.value[node.target.field] = combine(numberValue(fields.value[node.target.field]));
     return Ok(undefined);
   }
   if (node.target.kind === "tupleAccess") {
     const slot = evalTupleSlot(tupleCore, node.target, env, folded);
     if (!slot.ok) return slot;
-    const result = combine(numberValue(slot.value.tuple[slot.value.position]));
-    if (!result.ok) return result;
-    slot.value.tuple[slot.value.position] = result.value;
+    slot.value.tuple[slot.value.position] = combine(
+      numberValue(slot.value.tuple[slot.value.position]),
+    );
     return Ok(undefined);
   }
   const cell = evalPlace(node.target, env, folded);
   if (!cell.ok) return cell;
-  const result = combine(numberValue(cell.value.value));
-  if (!result.ok) return result;
-  cell.value.value = result.value;
+  cell.value.value = combine(numberValue(cell.value.value));
   return Ok(undefined);
 }
 

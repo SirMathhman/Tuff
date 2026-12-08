@@ -460,14 +460,21 @@ function rejectConstantResult(
   const left = constantValue(context, node.left);
   const right = constantValue(context, node.right);
   if (left === undefined || right === undefined) return undefined;
-  const folded = applyArithmetic(operator, left, right, node.span);
-  if (!folded.ok) {
+  const folded = applyArithmetic(operator, left, right);
+  if (!Number.isSafeInteger(folded)) {
+    // On '/' and '%' an unsafe result can only come from a zero divisor,
+    // which the divisor check already rejects.
     if (operator === "/" || operator === "%") return undefined;
-    const { what, why } = folded.error;
-    return failCoded("type.overflow", what, why, "use smaller constants", node.span);
+    return failCoded(
+      "type.overflow",
+      `Integer overflow in ${left} ${operator} ${right}`,
+      `the result's magnitude exceeds ${Number.MAX_SAFE_INTEGER}`,
+      "use smaller constants",
+      node.span,
+    );
   }
-  if (folded.value >= range[0] && folded.value <= range[1]) return undefined;
-  return narrowOverflow(folded.value, typeName(target), range, node.span);
+  if (folded >= range[0] && folded <= range[1]) return undefined;
+  return narrowOverflow(folded, typeName(target), range, node.span);
 }
 
 /**

@@ -15,7 +15,6 @@ import {
   fresh,
   leaveScope,
   resolve,
-  spanLiteral,
   functionBinding,
   type EmissionContext,
 } from "./core.ts";
@@ -74,7 +73,7 @@ function emitStructuralValue(node: StatementNode, ctx: EmissionContext): string 
     case "index":
       return emitIndexRead(node, ctx);
     case "fieldAccess":
-      return `$rt.checked.fieldRead(${ctx.core.value(node.target, ctx)}, ${JSON.stringify(node.field)}, ${spanLiteral(node.span)})`;
+      return `$rt.checked.fieldRead(${ctx.core.value(node.target, ctx)}, ${JSON.stringify(node.field)})`;
     case "tupleAccess":
       return `$rt.values.copy(${emitStored(node.target, ctx)}[${node.index}])`;
     case "arrayLiteral":
@@ -100,7 +99,7 @@ function emitStructuralValue(node: StatementNode, ctx: EmissionContext): string 
 /**
  * Emits a binary node: equality compares with JavaScript identity, ordering
  * compares the numbers directly, and arithmetic goes through the shared
- * runtime helper with the node's own span.
+ * runtime helper.
  * @param node - The binary node to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript expression producing the comparison or result.
@@ -122,7 +121,7 @@ function emitBinary(node: BinaryNode, ctx: EmissionContext): string {
     case ">=":
       return `(${left} >= ${right})`;
     default:
-      return `$rt.checked.arith(${JSON.stringify(node.operator)}, ${left}, ${right}, ${spanLiteral(node.span)})`;
+      return `$rt.checked.arith(${JSON.stringify(node.operator)}, ${left}, ${right})`;
   }
 }
 
@@ -144,15 +143,14 @@ function emitVariableValue(node: VariableRefNode, ctx: EmissionContext): string 
 
 /**
  * Emits an indexed read. JavaScript evaluates the arguments left to right, so
- * the storage resolves and validates first, the index expression runs next,
- * and the bounds check runs last — exactly the evaluator's order.
+ * the storage resolves first and the index expression runs next — exactly the
+ * evaluator's order.
  * @param node - The index expression to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript expression producing the element value.
  */
 function emitIndexRead(node: IndexNode, ctx: EmissionContext): string {
-  const span = spanLiteral(node.span);
-  return `$rt.checked.indexRead($rt.checked.arrayOf(${emitStored(node.target, ctx)}, ${span}), ${ctx.core.value(node.index, ctx)}, ${span})`;
+  return `$rt.checked.indexRead($rt.checked.arrayOf(${emitStored(node.target, ctx)}), ${ctx.core.value(node.index, ctx)})`;
 }
 
 /**
@@ -186,8 +184,8 @@ function emitIfValue(node: IfNode, ctx: EmissionContext): string {
 
 /**
  * Emits a match as an IIFE: the scrutinee evaluates once into a fresh
- * constant, the arms test against it in order, and the unreachable tail
- * throws the no-match carrier.
+ * constant, and the arms test against it in order. The checker requires a '_'
+ * wildcard arm, so some arm always returns and the IIFE carries no tail.
  * @param node - The match node to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript expression producing the matched arm's value.
@@ -202,7 +200,6 @@ function emitMatch(node: MatchNode, ctx: EmissionContext): string {
         : `(${JSON.stringify(arm.pattern.value)} === ${scrutinee})`;
     lines.push(`if (${test}) return ${ctx.core.value(arm.body, ctx)};`);
   }
-  lines.push(`return $rt.checked.noMatch(${spanLiteral(node.span)});`);
   return `(() => {\n${lines.join("\n")}\n})()`;
 }
 

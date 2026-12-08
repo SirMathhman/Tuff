@@ -25,4 +25,4 @@ No index fails at run time: every index must be proven inside its array or slice
 ## Errors a compiled program cannot trigger
 
 - **Unbounded work:** there is no call-depth cap and no iteration limit, so runaway recursion and infinite loops run until the host's stack or time runs out. Bounding them belongs to the host, not the language.
-- **Internal faults:** non-array indexing, non-struct field access, unknown string member, non-scalar field write and "No match arm applied" should all be blocked by the type checker. `tests/runtime/compiled.test.ts` covers most of them by calling the runtime helpers directly.
+- **Internal faults:** non-array indexing, non-struct field access, unknown string member, non-scalar field write and "No match arm applied" are all blocked by the type checker, and the generated runtime carries no branches for them: the helpers are total, so a checker regression surfaces as an assertion internal fault instead of a diagnostic.

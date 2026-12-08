@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import type { CheckedProgram } from "../checker/core/ir.ts";
-import type { SourceSpan } from "../diagnostic/diagnostic.ts";
 import type { FunctionDeclNode, IsTypeNode, Sequence, StatementNode } from "../parser/ast.ts";
 
 /** A name resolved to one of the emitter's scope bindings. */
@@ -115,16 +114,6 @@ export function resolve(ctx: EmissionContext, name: string): NameResolution {
   if (name === "args") return { kind: "builtin" };
   if (ctx.functions.has(name)) return { kind: "function" };
   return { kind: "unresolved" };
-}
-
-/**
- * Renders one source span as the JavaScript object literal the runtime
- * helpers carry into their diagnostics.
- * @param span - The span to render.
- * @returns The '{ start: n, end: n }' source text.
- */
-export function spanLiteral(span: SourceSpan): string {
-  return `{ start: ${span.start}, end: ${span.end} }`;
 }
 
 /**

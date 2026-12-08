@@ -11,8 +11,8 @@ export const ARITHMETIC_OPERATORS = ["+", "-", "*", "/", "%"];
  * definition of numeric meaning; a variable read resolves to the constant its
  * declaration recorded (block-local bindings first, then the scope chain);
  * a block folds when every statement but its tail is a constant `let`.
- * Anything else — a call, a mutable or non-constant variable, a fold the
- * runtime rejects (overflow, a zero divisor) — yields undefined.
+ * Anything else — a call, a mutable or non-constant variable, a fold outside
+ * the safe-integer range (overflow, a zero divisor) — yields undefined.
  * @param context - The checking context, for scope lookup.
  * @param node - The expression to fold.
  * @param locals - Constant bindings introduced inside the block being folded.
@@ -43,8 +43,8 @@ export function constantValue(
       const left = constantValue(context, node.left, locals);
       const right = constantValue(context, node.right, locals);
       if (left === undefined || right === undefined) return undefined;
-      const folded = applyArithmetic(operator, left, right, node.span);
-      return folded.ok ? folded.value : undefined;
+      const folded = applyArithmetic(operator, left, right);
+      return Number.isSafeInteger(folded) ? folded : undefined;
     }
     case "variableRef": {
       const local = locals?.get(node.name);

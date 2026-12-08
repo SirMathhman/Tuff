@@ -27,7 +27,7 @@ function programSource(body: string): string {
     `try {`,
     `  $main({ exit(code) { $value = code; } });`,
     `} catch (error) {`,
-    `  console.error(error && error.diagnostic ? error.diagnostic.message : String(error));`,
+    `  console.error(String(error));`,
     `  process.exitCode = 1;`,
     `}`,
     `if ($value !== undefined) console.log($value);`,

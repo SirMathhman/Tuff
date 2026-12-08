@@ -9,7 +9,6 @@ import type {
 } from "../parser/ast.ts";
 import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
 import { isCell, numberValue, rejectUnwindInValue, scalarValue } from "./environment.ts";
-import { checkArrayIndex } from "../runtime/indexing.ts";
 import type { Evaluated } from "./evaluator.ts";
 
 /**
@@ -31,20 +30,20 @@ export interface ArrayEvalCore {
   ) => Evaluated;
 }
 
-/** An array storage position validated at run time. */
+/** An array storage position. */
 interface IndexedSlot {
   /** The array the Tuff variable holds; widened because a tuple is also an array at run time. */
   array: Value[];
-  /** The element position, known to be in range. */
+  /** The element position, proven inside the storage before compilation. */
   position: number;
 }
 
 /**
- * Resolves an indexed write or read to its backing array and a validated
- * position. A slice names its backing array's cell, so the stored value is one
- * cell deeper than a direct array read and is stepped through when it is one.
- * A computed index that falls outside the array becomes a runtime diagnostic,
- * mirroring the overflow and division-by-zero checks.
+ * Resolves an indexed write or read to its backing array and position. A slice
+ * names its backing array's cell, so the stored value is one cell deeper than a
+ * direct array read and is stepped through when it is one. The checker proves
+ * every index inside its storage before compilation, so no run-time bounds
+ * check remains.
  * @param core - The injected evaluator callbacks.
  * @param node - The index expression naming the storage.
  * @param env - Variable bindings.
@@ -75,10 +74,7 @@ export function evalIndexedSlot(
   }
   const index = core.evaluate(node.index, env, folded);
   if (!index.ok) return index;
-  const position = numberValue(index.value);
-  const checked = checkArrayIndex(array.length, position, node.span);
-  if (!checked.ok) return checked;
-  return Ok({ array, position: checked.value });
+  return Ok({ array, position: numberValue(index.value) });
 }
 
 /**

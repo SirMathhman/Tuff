@@ -14,14 +14,7 @@ import type {
   BlockNode,
   StatementNode,
 } from "../parser/ast.ts";
-import {
-  currentScope,
-  enterScope,
-  fresh,
-  leaveScope,
-  spanLiteral,
-  type EmissionContext,
-} from "./core.ts";
+import { currentScope, enterScope, fresh, leaveScope, type EmissionContext } from "./core.ts";
 import { emitCellForName, emitPlaceCell, emitStored } from "./references.ts";
 
 /**
@@ -122,13 +115,14 @@ function emitCompoundAssign(node: CompoundAssignNode, ctx: EmissionContext): str
   return [
     `const ${temp} = ${rhs};`,
     `const ${place} = ${placeCell};`,
-    `${place}.value = $rt.checked.arith(${JSON.stringify(node.operator)}, ${place}.value, ${temp}, ${spanLiteral(node.span)});`,
+    `${place}.value = $rt.checked.arith(${JSON.stringify(node.operator)}, ${place}.value, ${temp});`,
   ].join("\n");
 }
 
 /**
- * Emits a compound assignment onto an indexed place: the array validates, the
- * position checks, and the arithmetic uses the compound node's own span.
+ * Emits a compound assignment onto an indexed place: the storage resolves
+ * through its cell, the position evaluates, and the arithmetic combines the
+ * stored element with the value before the store lands.
  * @param node - The compound assignment.
  * @param target - The narrowed index target.
  * @param ctx - The emission context.
@@ -143,24 +137,21 @@ function emitIndexCompound(
   temp: string,
   rhs: string,
 ): string {
-  const span = spanLiteral(target.span);
   const array = fresh(ctx, "a");
   const index = fresh(ctx, "i");
   const stored = emitStored(target.target, ctx);
   const indexExpr = ctx.core.value(target.index, ctx);
-  const arith = `$rt.checked.arith(${JSON.stringify(node.operator)}, `;
   return [
     `const ${temp} = ${rhs};`,
-    `const ${array} = $rt.checked.arrayOf(${stored}, ${span});`,
+    `const ${array} = $rt.checked.arrayOf(${stored});`,
     `const ${index} = ${indexExpr};`,
-    `$rt.checked.checkIndex(${array}.length, ${index}, ${span});`,
-    `${array}[${index}] = ${arith}${array}[${index}], ${temp}, ${spanLiteral(node.span)});`,
+    `${array}[${index}] = $rt.checked.arith(${JSON.stringify(node.operator)}, ${array}[${index}], ${temp});`,
   ].join("\n");
 }
 
 /**
  * Emits a compound assignment onto a field place: the record resolves as a
- * place, and the arithmetic uses the compound node's own span.
+ * place, and the arithmetic combines the stored field with the value.
  * @param node - The compound assignment.
  * @param target - The narrowed field target.
  * @param ctx - The emission context.
@@ -181,13 +172,13 @@ function emitFieldCompound(
   return [
     `const ${temp} = ${rhs};`,
     `const ${record} = ${base};`,
-    `${record}[${field}] = $rt.checked.arith(${JSON.stringify(node.operator)}, ${record}[${field}], ${temp}, ${spanLiteral(node.span)});`,
+    `${record}[${field}] = $rt.checked.arith(${JSON.stringify(node.operator)}, ${record}[${field}], ${temp});`,
   ].join("\n");
 }
 
 /**
  * Emits a compound assignment onto a tuple element: the tuple resolves as a
- * place, and the arithmetic uses the compound node's own span.
+ * place, and the arithmetic combines the stored element with the value.
  * @param node - The compound assignment.
  * @param target - The narrowed tuple target.
  * @param ctx - The emission context.
@@ -207,7 +198,7 @@ function emitTupleCompound(
   return [
     `const ${temp} = ${rhs};`,
     `const ${tuple} = ${base};`,
-    `${tuple}[${target.index}] = $rt.checked.arith(${JSON.stringify(node.operator)}, ${tuple}[${target.index}], ${temp}, ${spanLiteral(node.span)});`,
+    `${tuple}[${target.index}] = $rt.checked.arith(${JSON.stringify(node.operator)}, ${tuple}[${target.index}], ${temp});`,
   ].join("\n");
 }
 
@@ -234,7 +225,7 @@ function emitDerefAssign(node: DerefAssignNode, ctx: EmissionContext): string {
 
 /**
  * Emits a field assignment: the value evaluates first, then the base resolves
- * as a place and the shared helper validates the record before the store.
+ * as a place and the shared helper writes the field.
  * @param node - The field assignment to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript statements performing the store.
@@ -245,19 +236,18 @@ function emitFieldAssign(node: FieldAssignNode, ctx: EmissionContext): string {
   const base = emitStored(node.target.target, ctx);
   return [
     `const ${temp} = ${value};`,
-    `$rt.checked.setField(${base}, ${JSON.stringify(node.target.field)}, ${temp}, ${spanLiteral(node.target.span)});`,
+    `$rt.checked.setField(${base}, ${JSON.stringify(node.target.field)}, ${temp});`,
   ].join("\n");
 }
 
 /**
- * Emits an indexed assignment: the value evaluates first, then the array
- * validates, the position checks, and the store lands.
+ * Emits an indexed assignment: the value evaluates first, then the storage
+ * resolves through its cell, the position evaluates, and the store lands.
  * @param node - The indexed assignment to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript statements performing the store.
  */
 function emitIndexAssign(node: IndexAssignNode, ctx: EmissionContext): string {
-  const span = spanLiteral(node.target.span);
   const temp = fresh(ctx, "t");
   const array = fresh(ctx, "a");
   const index = fresh(ctx, "i");
@@ -266,9 +256,8 @@ function emitIndexAssign(node: IndexAssignNode, ctx: EmissionContext): string {
   const indexExpr = ctx.core.value(node.target.index, ctx);
   return [
     `const ${temp} = ${value};`,
-    `const ${array} = $rt.checked.arrayOf(${stored}, ${span});`,
+    `const ${array} = $rt.checked.arrayOf(${stored});`,
     `const ${index} = ${indexExpr};`,
-    `$rt.checked.checkIndex(${array}.length, ${index}, ${span});`,
     `${array}[${index}] = ${temp};`,
   ].join("\n");
 }

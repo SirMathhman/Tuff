@@ -2,7 +2,6 @@ import { Err, Ok, type Result } from "./result.ts";
 import {
   codedDiagnostic,
   diagnostic,
-  isRuntimeCarrier,
   type Diagnostic,
   type DiagnosticCode,
 } from "./diagnostic/diagnostic.ts";
@@ -189,10 +188,8 @@ export function compileTuffToJS(tuffSource: string): Result<string, Diagnostic> 
 /**
  * Compiles a Tuff source string, builds the run-time namespace from the
  * execution inputs, and runs the generated function. The public boundary
- * never throws: a branded carrier throw from the generated code becomes a
- * runtime diagnostic with the interpreter's own message, a host stack
- * exhaustion becomes a host-limit diagnostic, and any other throw becomes an
- * internal-fault diagnostic.
+ * never throws: a host stack exhaustion becomes a host-limit diagnostic, and
+ * any other throw becomes an internal-fault diagnostic.
  * @param tuffSource - The Tuff source code to compile and execute.
  * @param args - Optional arguments passed to the program.
  * @returns The compiled program's result, or a diagnostic error.
@@ -214,9 +211,6 @@ function compileAndExecute(tuffSource: string, args: string[] = []): Result<numb
 
     new Function("$rt", "process", compiledJS.value)(runtime, process);
   } catch (error) {
-    if (isRuntimeCarrier(error)) {
-      return tag("runtime", Err(error.diagnostic));
-    }
     // Runaway recursion in the generated code exhausts the host's stack: a
     // host limit, not a compiler fault.
     if (error instanceof RangeError) {
