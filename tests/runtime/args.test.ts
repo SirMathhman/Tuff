@@ -17,6 +17,10 @@ describe("the builtin args array", () => {
     expect(executeTuff("args[1].length", {}, ["hi"])).toEqual({ ok: true, value: 2 });
   });
 
+  test("compares an argument with a string literal by content", () => {
+    expect(executeTuff('args[1] == "foo"', {}, ["foo"])).toEqual({ ok: true, value: 1 });
+  });
+
   test("reads arguments inside a function, annotated and inferred", () => {
     expect(executeTuff("fn first() : *Str => args[0]; first().length", {}, ["x"])).toEqual({
       ok: true,
