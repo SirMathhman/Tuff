@@ -5,6 +5,7 @@ import { createContext, newLocal } from "./core/context.ts";
 import type { CheckedProgram } from "./core/ir.ts";
 import { checkSequence } from "./statements/flow.ts";
 import { collectFunctions, lowerFunction } from "./declarations/functions.ts";
+import { collectTypeAliases, validateTypeAliases } from "./declarations/aliases.ts";
 import { collectElementDemands } from "./declarations/demands.ts";
 import { inferReturnTypes } from "./declarations/infer.ts";
 import { collectStructs } from "./declarations/structs.ts";
@@ -22,10 +23,18 @@ import { checkNode, literalCore } from "./dispatch.ts";
  */
 export function typecheck(program: ProgramNode): Result<CheckedProgram, Diagnostic> {
   const context = createContext();
+  // Aliases register before anything reads an annotation: signatures and
+  // struct fields expand them, and recursive definitions are rejected before
+  // any expansion runs. Their own targets resolve against the struct registry
+  // once structs are collected.
+  const aliases = collectTypeAliases(context, program);
+  if (!aliases.ok) return aliases;
   const collected = collectFunctions(context, program);
   if (!collected.ok) return collected;
   const structs = collectStructs(context, program);
   if (!structs.ok) return structs;
+  const validated = validateTypeAliases(context);
+  if (!validated.ok) return validated;
   // Unannotated array literals adopt widths demanded by later annotated
   // declarations, so the demands are collected before anything is checked.
   collectElementDemands(context, program);
@@ -43,6 +52,7 @@ export function typecheck(program: ProgramNode): Result<CheckedProgram, Diagnost
     [...context.declarations.functions.values()],
     literalCore,
     context.declarations.structs,
+    context.declarations.aliases,
     context.declarations.arrayDemands,
     context.declarations.builtinArgs,
   );

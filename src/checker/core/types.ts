@@ -9,7 +9,13 @@ import {
   type IntegerTypeName,
   type ScalarTag,
 } from "../../type-names.ts";
-import type { ArrayShape, Refinement, TypePointerLevel } from "../../parser/ast.ts";
+import type {
+  ArrayShape,
+  DeclarationAnnotation,
+  Refinement,
+  TypeAliasDeclNode,
+  TypePointerLevel,
+} from "../../parser/ast.ts";
 
 /** A narrow integer scalar kind, derived from the shared width names. */
 export type NarrowKind = Lowercase<IntegerTypeName>;
@@ -510,4 +516,63 @@ export function joined(a: Type, b: Type): Type | undefined {
   if (widens(b, a)) return a;
   const common = forgotten(a);
   return widens(a, common) && widens(b, common) ? common : undefined;
+}
+
+/**
+ * Expands one annotation through the alias chain: every alias name is replaced
+ * by the annotation it names, at any nesting depth, and the conditions written
+ * at each hop are all kept, since each of them holds on the expanded type. The
+ * caller guarantees the registry is acyclic — collection rejects recursive
+ * aliases before any expansion runs — so following a chain always ends. An
+ * annotation that names no alias and nests none comes back unchanged.
+ * @param aliases - The collected alias registry, keyed by name.
+ * @param annotation - The written annotation to expand.
+ * @returns The annotation the chain lands on, with every hop's conditions.
+ */
+export function expandAliasAnnotation(
+  aliases: ReadonlyMap<string, TypeAliasDeclNode>,
+  annotation: DeclarationAnnotation,
+): DeclarationAnnotation {
+  let current = annotation;
+  let conditions = annotation.refinements;
+  while (current.name !== "" && aliases.has(current.name)) {
+    const target = aliases.get(current.name)!.annotation;
+    conditions = joinConditions(conditions, target.refinements);
+    current = target;
+  }
+  let expanded = current;
+  if (current.slice !== undefined) {
+    expanded = { ...current, slice: expandAliasAnnotation(aliases, current.slice) };
+  } else if (current.tuple !== undefined) {
+    expanded = {
+      ...current,
+      tuple: current.tuple.map((element) => expandAliasAnnotation(aliases, element)),
+    };
+  } else if (current.fn !== undefined) {
+    expanded = {
+      ...current,
+      fn: {
+        params: current.fn.params.map((param) => expandAliasAnnotation(aliases, param)),
+        ret: expandAliasAnnotation(aliases, current.fn.ret),
+      },
+    };
+  }
+  if (current === annotation && expanded === current) return annotation;
+  return { ...expanded, refinements: conditions };
+}
+
+/**
+ * Joins two condition lists so every condition written at any hop holds on the
+ * expanded type.
+ * @param outer - The conditions accumulated so far, if any.
+ * @param inner - The next annotation's conditions, if any.
+ * @returns Both lists joined, or whichever side exists.
+ */
+function joinConditions(
+  outer: Refinement[] | undefined,
+  inner: Refinement[] | undefined,
+): Refinement[] | undefined {
+  if (outer === undefined) return inner;
+  if (inner === undefined) return outer;
+  return [...outer, ...inner];
 }

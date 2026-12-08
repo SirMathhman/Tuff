@@ -14,6 +14,7 @@ import { emit, type CheckContext, type StructFieldInfo } from "../core/context.t
 import { walkDeclarations } from "./functions.ts";
 import {
   bare,
+  expandAliasAnnotation,
   fnType,
   isNumeric,
   isStringHandle,
@@ -68,8 +69,10 @@ function quotedList(names: readonly string[]): string {
 
 /**
  * Declares one struct in the flat namespace, rejecting a name that collides
- * with a base type name, a duplicate name, and any field whose demanded type
- * cannot be a struct field yet.
+ * with a base type name, a duplicate name, a type alias, and any field whose
+ * demanded type cannot be a struct field yet. Each field's annotation is
+ * expanded through the alias registry first, so a scalar alias declares a
+ * scalar field exactly as the type it names would.
  * @param context - The checking context receiving the signature.
  * @param node - The declaration node.
  * @returns Success or the first diagnostic.
@@ -92,13 +95,23 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
       node.span,
     );
   }
+  if (context.declarations.aliases.has(node.name)) {
+    return fail(
+      `Struct '${node.name}' collides with a type alias of the same name`,
+      "struct names and alias names resolve in the same annotation position, so one word cannot name both",
+      "rename the struct or the alias",
+      node.span,
+    );
+  }
   const fields = new Map<string, StructFieldInfo>();
   for (const field of node.fields) {
+    const written = field.annotation;
+    const expanded = expandAliasAnnotation(context.declarations.aliases, written);
     if (
-      field.annotation.pointers.length > 0 ||
-      field.annotation.array !== undefined ||
-      field.annotation.tuple !== undefined ||
-      field.annotation.fn !== undefined
+      expanded.pointers.length > 0 ||
+      expanded.array !== undefined ||
+      expanded.tuple !== undefined ||
+      expanded.fn !== undefined
     ) {
       return fail(
         `Struct '${node.name}' cannot declare field '${field.name}' with this type`,
@@ -107,11 +120,11 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
         field.span,
       );
     }
-    if (!isBaseTypeName(field.annotation.name)) {
+    if (!isBaseTypeName(expanded.name)) {
       return fail(
-        `Struct '${node.name}' cannot declare field '${field.name}' with struct type '${field.annotation.name}'`,
+        `Struct '${node.name}' cannot declare field '${field.name}' with struct type '${written.name}'`,
         "a struct field holding another struct would nest storage the field model does not support yet",
-        `declare it with a scalar type, or keep '${field.annotation.name}' separate`,
+        `declare it with a scalar type, or keep '${written.name}' separate`,
         field.span,
       );
     }
@@ -123,12 +136,12 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
         field.span,
       );
     }
-    const unsound = rejectAnnotationConditions(field.annotation);
+    const unsound = rejectAnnotationConditions(expanded);
     if (unsound) return unsound;
-    const scalar = { kind: scalarForName(field.annotation.name) };
+    const scalar = { kind: scalarForName(expanded.name) };
     fields.set(field.name, {
       name: field.name,
-      type: conditioned(scalar, field.annotation.refinements),
+      type: conditioned(scalar, expanded.refinements),
       mutable: field.mutable,
     });
   }
@@ -193,15 +206,17 @@ function resolveTupleElements(
 
 /**
  * Resolves a declaration annotation to its static type. Base names build their
- * scalar, reference, or array shape as usual; a pointer chain before '[element]'
- * denotes a slice whose element resolves the same way; a bare struct name
- * denotes the declared struct value; a parenthesized element list denotes a
- * tuple whose elements resolve the same way; a group followed by '=>' denotes a
- * function type whose parameters and result resolve the same way.
- * @param context - The checking context holding the struct registry.
+ * scalar, reference, or array shape as usual; a type alias name resolves the
+ * annotation it names, which may itself name another alias; a pointer chain
+ * before '[element]' denotes a slice whose element resolves the same way; a
+ * bare struct name denotes the declared struct value; a parenthesized element
+ * list denotes a tuple whose elements resolve the same way; a group followed
+ * by '=>' denotes a function type whose parameters and result resolve the same
+ * way.
+ * @param context - The checking context holding the struct and alias registries.
  * @param annotation - The written annotation.
  * @param span - Where the annotation is used, for diagnostics.
- * @returns The resolved type or an unknown-struct diagnostic.
+ * @returns The resolved type or an unknown-type diagnostic.
  */
 export function resolveAnnotationType(
   context: CheckContext,
@@ -233,12 +248,19 @@ export function resolveAnnotationType(
     const { pointers, name, array, refinements } = annotation;
     return Ok(typeForAnnotation(pointers, name, array, refinements));
   }
+  const alias = context.declarations.aliases.get(annotation.name);
+  if (alias !== undefined) {
+    // A pure alias is its target: resolve the annotation it names, which may
+    // itself name another alias. Collection proved the registry acyclic, so
+    // this recursion ends.
+    return resolveAnnotationType(context, alias.annotation, span);
+  }
   const sig = context.declarations.structs.get(annotation.name);
   if (sig === undefined) {
     return fail(
       `Unknown type '${annotation.name}'`,
-      "no base type or 'struct' declaration of that name exists in the program",
-      "use a base type name like 'I32', or declare the struct before use",
+      "no base type, struct, or type alias of that name exists in the program",
+      "use a base type name like 'I32', a declared struct, or a type alias",
       span,
     );
   }

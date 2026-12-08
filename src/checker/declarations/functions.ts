@@ -6,6 +6,7 @@ import type {
   CallNode,
   DeclarationAnnotation,
   FunctionDeclNode,
+  FunctionParameter,
   ProgramNode,
   StatementNode,
   StructDeclNode,
@@ -17,6 +18,7 @@ import type { CheckContext, FunctionSignature } from "../core/context.ts";
 import { fail, failCoded, type Checked } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import {
+  expandAliasAnnotation,
   fnType,
   hasInferred,
   INFERRED,
@@ -33,9 +35,11 @@ export type CollectedDecl = FunctionDeclNode | StructDeclNode | TypeAliasDeclNod
 
 /**
  * Declares one function in the flat namespace, rejecting a duplicate name.
+ * Every signature annotation is expanded through the alias registry first, so
+ * the boundary rules read the type each name names.
  * @param context - The checking context receiving the signature.
  * @param node - The declaration node.
- * @returns Success or the duplicate-declaration diagnostic.
+ * @returns Success or the first diagnostic.
  */
 function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<void, Diagnostic> {
   const existing = context.declarations.functions.get(node.name);
@@ -47,10 +51,20 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
-  const annotations = [
-    ...node.params.map((p) => p.annotation),
-    ...(node.ret ? [node.ret] : []),
-  ].flatMap(flattenAnnotation);
+  // A signature sees the annotation each name names: an alias is a pure
+  // expansion, so the boundary rules read the same whether a name was written
+  // directly or through an alias. Collection proved the registry acyclic.
+  const params = node.params.map((p) => ({
+    ...p,
+    annotation: expandAliasAnnotation(context.declarations.aliases, p.annotation),
+  }));
+  const ret =
+    node.ret === undefined
+      ? undefined
+      : expandAliasAnnotation(context.declarations.aliases, node.ret);
+  const annotations = [...params.map((p) => p.annotation), ...(ret ? [ret] : [])].flatMap(
+    flattenAnnotation,
+  );
   if (annotations.some((annotation) => annotation.array !== undefined)) {
     return failCoded(
       "type.arrayUnsupported",
@@ -96,11 +110,11 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       );
     }
   }
-  for (const annotation of [...node.params.map((p) => p.annotation), node.ret]) {
-    const unsound = annotation && rejectAnnotationConditions(annotation);
+  for (const annotation of [...params.map((p) => p.annotation), ...(ret ? [ret] : [])]) {
+    const unsound = rejectAnnotationConditions(annotation);
     if (unsound) return unsound;
   }
-  const unrelated = unrelatedResultTag(node);
+  const unrelated = unrelatedResultTag(params, ret);
   if (unrelated !== undefined) {
     return failCoded(
       "type.lifetimeUnrelated",
@@ -114,26 +128,31 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   // sees base names only.
   context.declarations.functions.set(node.name, {
     node,
-    paramTypes: node.params.map((p) => signatureType(p.annotation)),
-    ret: node.ret === undefined ? undefined : signatureType(node.ret),
+    paramTypes: params.map((p) => signatureType(p.annotation)),
+    ret: ret === undefined ? undefined : signatureType(ret),
   });
   return Ok(undefined);
 }
 
 /**
- * Finds a lifetime tag on the function's result that no parameter carries, the
- * one shape a result cannot borrow from soundly.
- * @param node - The function declaration.
+ * Finds a lifetime tag on the result that no parameter carries, the one shape
+ * a result cannot borrow from soundly. The expanded annotations are inspected,
+ * so a tag carried by an alias's target counts like one written directly.
+ * @param params - The expanded parameters.
+ * @param ret - The expanded result annotation, when written.
  * @returns The first such tag name, or undefined when every result tag is carried by a parameter.
  */
-function unrelatedResultTag(node: FunctionDeclNode): string | undefined {
-  if (node.ret === undefined) return undefined;
+function unrelatedResultTag(
+  params: readonly FunctionParameter[],
+  ret: DeclarationAnnotation | undefined,
+): string | undefined {
+  if (ret === undefined) return undefined;
   const paramTags = new Set(
-    node.params
+    params
       .flatMap((p) => flattenAnnotation(p.annotation))
       .flatMap((a) => a.pointers.flatMap((level) => level.lifetime ?? [])),
   );
-  return flattenAnnotation(node.ret)
+  return flattenAnnotation(ret)
     .flatMap((a) => a.pointers.flatMap((level) => level.lifetime ?? []))
     .find((tag) => !paramTags.has(tag));
 }

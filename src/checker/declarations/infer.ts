@@ -6,7 +6,7 @@ import {
   type StructSignature,
   type VariableInfo,
 } from "../core/context.ts";
-import type { ArrayLiteralNode } from "../../parser/ast.ts";
+import type { ArrayLiteralNode, TypeAliasDeclNode } from "../../parser/ast.ts";
 import { lowerFunction } from "./functions.ts";
 import type { LiteralCore } from "../expressions/literals.ts";
 import type { Type } from "../core/types.ts";
@@ -35,6 +35,8 @@ function resetRegion(sig: FunctionSignature): void {
  * @param signatures - Every declared function's signature.
  * @param core - The core checker callbacks for body checking.
  * @param structs - The program's declared struct registry, copied into the probe.
+ * @param aliases - The program's declared type aliases, copied into the probe so
+ * a body that names an alias in an annotation infers like any other.
  * @param arrayDemands - The collected element demands, shared into the probe so
  * an unannotated array literal inside a body adopts its width during inference
  * exactly as it does in the real check.
@@ -46,6 +48,7 @@ export function inferReturnTypes(
   signatures: readonly FunctionSignature[],
   core: LiteralCore,
   structs: ReadonlyMap<string, StructSignature>,
+  aliases: ReadonlyMap<string, TypeAliasDeclNode>,
   arrayDemands: Map<ArrayLiteralNode, Type>,
   builtinArgs?: VariableInfo,
 ): Result<void, Diagnostic> {
@@ -60,6 +63,8 @@ export function inferReturnTypes(
   for (const sig of signatures) probe.declarations.functions.set(sig.node.name, sig);
   // Bodies may name structs in annotations, so the probe sees the same registry.
   for (const [name, decl] of structs) probe.declarations.structs.set(name, decl);
+  // Bodies may name aliases in annotations, so the probe sees that registry too.
+  for (const [name, decl] of aliases) probe.declarations.aliases.set(name, decl);
   let remaining = pending;
   while (remaining.length > 0) {
     const deferred: FunctionSignature[] = [];
