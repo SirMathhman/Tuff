@@ -1,0 +1,36 @@
+import { describe, expect, test } from "bun:test";
+import { executeTuff } from "../../index.ts";
+
+describe("proving divisors nonzero", () => {
+  test("requires a divisor to be proven nonzero", () => {
+    expect(executeTuff("let x : I32 = 1; let y = 1 / x; y").ok).toBe(false);
+    expect(executeTuff("let x : I32 = 1; let y = if (x != 0) 1 / x else 0; y")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("accepts only the stated proofs of a nonzero divisor", () => {
+    const rejected = [
+      "let x = 1; let mut y = 4; y /= x; y",
+      "let x = 1; let mut y = 4; y %= x; y",
+      "let mut x = 1; if (x != 0) 4 / x else 0",
+      "struct P { x : I32 } let p = P { x : 1 }; if (p.x != 0) 4 / p.x else 0",
+      "let a = [1]; if (a[0] != 0) 4 / a[0] else 0",
+      "let x = 1; if (0 != x) 4 / x else 0",
+      "let x = 1; if (x != 0) 0 else 4 / x",
+      "let x = 1; if (x != 0) { let x = 2; 4 / x } else 0",
+      "let x = 1; if (x != 0) { fn f(x : I32) : I32 => 4 / x; f(x) }",
+    ];
+    for (const source of rejected) {
+      expect(executeTuff(source)).toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining("by zero is not ruled out") },
+      });
+    }
+    const guarded = "let x = 2; let mut y = 9; if (x != 0) { y /= x; y %= x; }; y";
+    expect(executeTuff(guarded)).toEqual({ ok: true, value: 0 });
+    const adopted = "let x : I32 = 1; if (x != 0) 0 else 1 + x";
+    expect(executeTuff(adopted)).toEqual({ ok: true, value: 0 });
+  });
+});

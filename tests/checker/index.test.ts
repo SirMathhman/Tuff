@@ -34,14 +34,6 @@ describe("executeTuff arithmetic", () => {
     }
   });
 
-  test("requires a divisor to be proven nonzero", () => {
-    expect(executeTuff("let x : I32 = 1; let y = 1 / x; y").ok).toBe(false);
-    expect(executeTuff("let x : I32 = 1; let y = if (x != 0) 1 / x else 0; y")).toEqual({
-      ok: true,
-      value: 1,
-    });
-  });
-
   test("returns an error diagnostic for division by zero", () => {
     expect(executeTuff("1 / 0")).toMatchObject({
       ok: false,

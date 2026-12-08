@@ -113,6 +113,55 @@ function mergeOrigin(first: RefOrigin | undefined, second: RefOrigin | undefined
 }
 
 /**
+ * Decides the type and origin of a valued if from its two checked branches.
+ * @param context - The checking context.
+ * @param node - The if node.
+ * @param then - The consequent's outcome.
+ * @param other - The alternate's outcome.
+ * @param result - The temporary holding a reference result.
+ * @returns The value or a diagnostic.
+ */
+function joinArms(
+  context: CheckContext,
+  node: IfNode,
+  then: ArmValue,
+  other: ArmValue,
+  result: number,
+): Checked {
+  // Inside an inference window a pinned branch type absorbs the placeholder,
+  // so an anchor on any path resolves the construct regardless of order.
+  let absorbedFrom: "first" | "second" | undefined;
+  const firstType = then.type;
+  const secondType = other.type;
+  if (
+    context.position.inferring &&
+    !sameType(firstType, secondType) &&
+    (hasInferred(firstType) || hasInferred(secondType))
+  ) {
+    if (hasInferred(firstType) && hasInferred(secondType)) return deferInference();
+    absorbedFrom = hasInferred(firstType) ? "first" : "second";
+  }
+  const type = absorbedFrom === "first" ? secondType : firstType;
+  // An absorbed survivor needs no comparison; the placeholder side spoke last.
+  if (absorbedFrom === undefined && !sameType(type, secondType)) {
+    return fail(
+      `If branches have types ${typeName(type)} and ${typeName(secondType)}`,
+      "both branches of an if with 'else' must have the same type",
+      "make the branches end in values of one type, or end both with ';'",
+      node.span,
+    );
+  }
+  // An absorbed construct speaks only through its surviving branch; a merged
+  // pair of concrete branches keeps the conservative both-sides rule.
+  const single = absorbedFrom === "first" ? other.origin : then.origin;
+  const origin =
+    absorbedFrom === undefined ? mergeOrigin(then.origin, other.origin) : (single ?? "local");
+  return type.kind === "ref" || type.kind === "slice"
+    ? Ok({ type, temp: result, origin })
+    : Ok({ type });
+}
+
+/**
  * Checks an if construct: the condition, both branches, their shared result
  * type, and where control rejoins afterwards.
  * @param context - The checking context.
@@ -139,37 +188,5 @@ export function checkIf(context: CheckContext, node: IfNode, core: LiteralCore):
   link(context, other.value.end, context.current);
 
   if (node.alternate === undefined) return Ok({ type: UNIT });
-  // Inside an inference window a pinned branch type absorbs the placeholder,
-  // so an anchor on any path resolves the construct regardless of order.
-  let absorbedFrom: "first" | "second" | undefined;
-  const firstType = then.value.type;
-  const secondType = other.value.type;
-  if (
-    context.position.inferring &&
-    !sameType(firstType, secondType) &&
-    (hasInferred(firstType) || hasInferred(secondType))
-  ) {
-    if (hasInferred(firstType) && hasInferred(secondType)) return deferInference();
-    absorbedFrom = hasInferred(firstType) ? "first" : "second";
-  }
-  const type = absorbedFrom === "first" ? secondType : firstType;
-  // An absorbed survivor needs no comparison; the placeholder side spoke last.
-  if (absorbedFrom === undefined && !sameType(type, secondType)) {
-    return fail(
-      `If branches have types ${typeName(type)} and ${typeName(secondType)}`,
-      "both branches of an if with 'else' must have the same type",
-      "make the branches end in values of one type, or end both with ';'",
-      node.span,
-    );
-  }
-  // An absorbed construct speaks only through its surviving branch; a merged
-  // pair of concrete branches keeps the conservative both-sides rule.
-  const single = absorbedFrom === "first" ? other.value.origin : then.value.origin;
-  const origin =
-    absorbedFrom === undefined
-      ? mergeOrigin(then.value.origin, other.value.origin)
-      : (single ?? "local");
-  return type.kind === "ref" || type.kind === "slice"
-    ? Ok({ type, temp: result, origin })
-    : Ok({ type });
+  return joinArms(context, node, then.value, other.value, result);
 }
