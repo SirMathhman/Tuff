@@ -1,16 +1,16 @@
 // ===== stm32f4.tuff: the only file with raw addresses =====
 
-type Register<A : literal USize>  = *global volatile mut U32 at A;
-type WriteOnly<A : literal USize> = *global volatile writeonly U32 at A;
+type Register<A : const USize>  = *global volatile mut U32 at A;
+type WriteOnly<A : const USize> = *global volatile writeonly U32 at A;
 
 extern let RCC_AHB1ENR : Register<0x40023830u>;
 extern let SYST_CSR    : Register<0xE000E010u>;
 extern let SYST_RVR    : Register<0xE000E014u>;
 extern let SYST_CVR    : Register<0xE000E018u>;
 
-out struct Port<Base : literal USize, ClockBit : USize < 32> {}
-out struct ClockedPort<Base : literal USize> {}
-out struct OutputPin<Base : literal USize, N : USize < 16> {}
+out struct Port<Base : const USize, ClockBit : USize < 32> {}
+out struct ClockedPort<Base : const USize> {}
+out struct OutputPin<Base : const USize, N : USize < 16> {}
 out struct Delay {}
 
 out let GPIOA = Port<0x40020000u, 0u> {};
