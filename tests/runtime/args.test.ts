@@ -78,7 +78,7 @@ describe("string-handle arrays", () => {
     const mut = executeTuff('let xs : [*mut Str; 2] = ["a", "b"]; xs[0]');
     expect(mut.ok).toBe(false);
     if (!mut.ok) expect(mut.error.message).toContain("Array elements cannot be mutable references");
-    const other = executeTuff("let xs : [*Int; 2] = [1, 2]; xs[0]");
+    const other = executeTuff("let xs : [*I32; 2] = [1, 2]; xs[0]");
     expect(other.ok).toBe(false);
     if (!other.ok) expect(other.error.message).toContain("Expected 'Str' after '*'");
     const mixed = executeTuff('let xs = ["a", 5]; xs[0]');

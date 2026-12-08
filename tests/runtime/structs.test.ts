@@ -68,7 +68,7 @@ describe("struct mutability, copying, and rejected surfaces", () => {
   });
 
   test("rejects duplicate struct names", () => {
-    const failed = executeTuff("struct P { x : Int } struct P { y : Int } 0");
+    const failed = executeTuff("struct P { x : I32 } struct P { y : I32 } 0");
     expect(failed.ok).toBe(false);
     if (!failed.ok) {
       expect(failed.error.message).toContain("Struct 'P' is declared twice");
@@ -129,7 +129,7 @@ describe("struct mutability, copying, and rejected surfaces", () => {
 
 describe("struct names are disjoint from base type names", () => {
   test("rejects a struct named Char", () => {
-    const result = executeTuff("struct Char { x : Int }; 0");
+    const result = executeTuff("struct Char { x : I32 }; 0");
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toContain("cannot use a base type name");
@@ -137,17 +137,17 @@ describe("struct names are disjoint from base type names", () => {
   });
 
   test("rejects a struct named Int", () => {
-    const result = executeTuff("struct Int { x : Int }; 0");
+    const result = executeTuff("struct Int { x : I32 }; 0");
     expect(result.ok).toBe(false);
   });
 
   test("a struct whose rendered name matches a scalar is not that scalar", () => {
-    const result = executeTuff("struct number { x : Int }; let n : Int = number { x : 1 }; n");
+    const result = executeTuff("struct number { x : I32 }; let n : I32 = number { x : 1 }; n");
     expect(result.ok).toBe(false);
   });
 
   test("Char-typed parameters reject struct values of a colliding name", () => {
-    const result = executeTuff("fn f(c : Char) => c; struct Char { x : Int }; f(Char { x : 1 })");
+    const result = executeTuff("fn f(c : Char) => c; struct Char { x : I32 }; f(Char { x : 1 })");
     expect(result.ok).toBe(false);
   });
 });

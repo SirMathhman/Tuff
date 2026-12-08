@@ -16,7 +16,7 @@ import {
   fnType,
   isNumeric,
   isStringHandle,
-  NUMBER,
+  DEFAULT_INTEGER,
   scalarForName,
   sliceType,
   typeName,
@@ -360,7 +360,7 @@ export function checkFieldRead(
   const base = core.checkPlace(context, node.target);
   if (!base.ok) return base;
   if (isStringHandle(base.value.type)) {
-    if (node.field === "length") return Ok({ type: NUMBER });
+    if (node.field === "length") return Ok({ type: DEFAULT_INTEGER });
     return fail(
       `String has no member '${node.field}'`,
       "a string value only supports reading 'length', its count of Unicode code points",

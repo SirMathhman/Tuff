@@ -92,8 +92,10 @@ describe("slices borrow array storage end to end", () => {
     const copied = executeTuff("let array = [1, 2, 3]; let copy = array; let y: I8 = copy[0]");
     expect(copied.ok).toBe(false);
     if (!copied.ok) {
-      expect(copied.error.detail).toBe("type.mismatch");
-      expect(copied.error.message).toContain("Initializer of 'y' has type number: it must be I8");
+      expect(copied.error.detail).toBe("type.widthConflict");
+      expect(copied.error.message).toContain(
+        "Initializer of 'y' demands I32, but the target holds I8",
+      );
     }
   });
 });

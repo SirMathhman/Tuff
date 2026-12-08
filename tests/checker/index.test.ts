@@ -457,7 +457,7 @@ describe("executeTuff is type tests", () => {
 describe("executeTuff suffixed integer literals", () => {
   test("folds a type test on a suffixed literal", () => {
     expect(executeTuff("100U8 is U8")).toEqual({ ok: true, value: 1 });
-    expect(executeTuff("100U8 is Int")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("100U8 is Int")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let y = -42I8; y is I8")).toEqual({ ok: true, value: 1 });
   });
 
@@ -490,7 +490,7 @@ describe("executeTuff suffixed integer literals", () => {
     expect(executeTuff("let mut x = 100U8; x = 1I8;").ok).toBe(false);
   });
 
-  test("keeps unsuffixed literals as Int by default", () => {
+  test("keeps unsuffixed literals as an integer by default", () => {
     expect(executeTuff("1 is Int")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let x = 5; x + 1")).toEqual({ ok: true, value: 6 });
   });
@@ -527,20 +527,20 @@ describe("executeTuff annotated declarations", () => {
 
   test("rejects an explicitly different width than the annotation", () => {
     expect(executeTuff("let x : U8 = 100I8").ok).toBe(false);
-    expect(executeTuff("let x : Int = 100U8").ok).toBe(false);
+    expect(executeTuff("let x : I32 = 100U8").ok).toBe(false);
   });
 
   test("accepts scalar and pointer annotations with matching types", () => {
     expect(executeTuff("let b : Bool = true; b")).toEqual({ ok: true, value: 1 });
-    expect(executeTuff("let x = 7; let p : *Int = &x; *p")).toEqual({ ok: true, value: 7 });
-    expect(executeTuff("let mut x = 1; let p : *mut Int = &mut x; *p")).toEqual({
+    expect(executeTuff("let x = 7; let p : *I32 = &x; *p")).toEqual({ ok: true, value: 7 });
+    expect(executeTuff("let mut x = 1; let p : *mut I32 = &mut x; *p")).toEqual({
       ok: true,
       value: 1,
     });
   });
 
   test("rejects a pointer annotation whose mutability disagrees", () => {
-    expect(executeTuff("let mut x = 1; let p : *Int = &mut x").ok).toBe(false);
+    expect(executeTuff("let mut x = 1; let p : *I32 = &mut x").ok).toBe(false);
   });
 
   test("rejects an unknown type name after ':'", () => {

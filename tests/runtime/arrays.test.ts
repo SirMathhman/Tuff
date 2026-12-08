@@ -50,7 +50,7 @@ describe("fixed-size arrays end to end", () => {
     expect(staticFail.ok).toBe(false);
     if (!staticFail.ok) {
       expect(staticFail.error.detail).toBe("type.indexOutOfBounds");
-      expect(staticFail.error.message).toContain("out of range for [number; 3]");
+      expect(staticFail.error.message).toContain("out of range for [I32; 3]");
     }
     const runtimeFail = executeTuff("let xs = [1, 2, 3]; let i = 3; xs[i]");
     expect(runtimeFail.ok).toBe(false);
@@ -75,7 +75,7 @@ describe("fixed-size arrays end to end", () => {
 
   test("rejects arrays on unsupported surfaces with type.arrayUnsupported", () => {
     for (const source of [
-      "fn f(a : [Int; 2]) : Int => a[0]; f([1, 2])",
+      "fn f(a : [I32; 2]) : I32 => a[0]; f([1, 2])",
       "fn f() => { let xs = [1, 2]; xs }; f()",
       "let xs = [1, 2]; xs",
     ]) {
@@ -94,7 +94,7 @@ describe("fixed-size arrays end to end", () => {
     expect(compared.ok).toBe(false);
     if (!compared.ok) {
       expect(compared.error.detail).toBe("type.arrayUnsupported");
-      expect(compared.error.message).toContain("Cannot compare [number; 2]");
+      expect(compared.error.message).toContain("Cannot compare [I32; 2]");
     }
   });
 });

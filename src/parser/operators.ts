@@ -188,7 +188,9 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
   const operand = parseUnaryOperand(state);
   if (!operand.ok || peek(state)?.kind !== "is") return operand;
   state.pos++;
+  state.testingType = true;
   const typeName = parseTypeName(state);
+  state.testingType = false;
   if (!typeName.ok) return typeName;
   if (typeName.value.tuple !== undefined) {
     return Err(

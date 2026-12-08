@@ -82,7 +82,7 @@ describe("evaluator", () => {
   test("scopes break to loops inside its own function body", () => {
     expect(
       executeTuff(
-        "fn f(x : Int) => { let mut i = 0; while (true) { i += 1; if (i >= x) break; } i }; f(7)",
+        "fn f(x : I32) => { let mut i = 0; while (true) { i += 1; if (i >= x) break; } i }; f(7)",
       ),
     ).toEqual({ ok: true, value: 7 });
   });
@@ -138,7 +138,7 @@ describe("continue statements", () => {
   test("scopes continue to loops inside its own function body", () => {
     expect(
       executeTuff(
-        "fn f(x : Int) => { let mut i = 0; let mut n = 0; while (true) { i += 1; if (i >= x) break; if (i == 2) continue; n += i; } n }; f(5)",
+        "fn f(x : I32) => { let mut i = 0; let mut n = 0; while (true) { i += 1; if (i >= x) break; if (i == 2) continue; n += i; } n }; f(5)",
       ),
     ).toEqual({ ok: true, value: 8 });
   });

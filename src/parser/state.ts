@@ -25,6 +25,8 @@ export interface ParserState {
   dispatch: ParseDispatch;
   /** Every struct name declared anywhere in the program, so annotations can accept them. */
   structNames: Set<string>;
+  /** Whether the type being parsed follows 'is', the one place 'Int' may stand. */
+  testingType: boolean;
 }
 
 /**
@@ -56,7 +58,14 @@ export function createParserState(
   budget: DepthBudget,
   dispatch: ParseDispatch,
 ): ParserState {
-  return { pos: 0, tokens, budget, dispatch, structNames: collectStructNames(tokens) };
+  return {
+    pos: 0,
+    tokens,
+    budget,
+    dispatch,
+    structNames: collectStructNames(tokens),
+    testingType: false,
+  };
 }
 
 /**

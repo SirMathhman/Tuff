@@ -27,7 +27,7 @@ describe("first-class function values end to end", () => {
   });
 
   test("supports a zero-parameter function type", () => {
-    expect(executeTuff("fn answer() : Int => 42; let f : () => Int = answer; f()")).toEqual({
+    expect(executeTuff("fn answer() : I32 => 42; let f : () => I32 = answer; f()")).toEqual({
       ok: true,
       value: 42,
     });
@@ -75,8 +75,8 @@ describe("first-class function values end to end", () => {
   test("rejects calling a non-function and ending a program with a function", () => {
     const call = executeTuff("let n = 5; n(3)");
     expect(call.ok).toBe(false);
-    if (!call.ok) expect(call.error.message).toContain("Cannot call a value of type number");
-    const result = executeTuff("fn add(x : Int) : Int => x; add");
+    if (!call.ok) expect(call.error.message).toContain("Cannot call a value of type I32");
+    const result = executeTuff("fn add(x : I32) : I32 => x; add");
     expect(result.ok).toBe(false);
     if (!result.ok)
       expect(result.error.message).toContain("Expected a numeric value, got a function");
@@ -89,7 +89,7 @@ describe("first-class function values end to end", () => {
     const empty = executeTuff("fn add(x : I32) : I32 => x; let f : () = add; f");
     expect(empty.ok).toBe(false);
     if (!empty.ok) expect(empty.error.message).toContain("Expected '=>' after '()'");
-    const field = executeTuff("struct P { f : (Int) => Int }; P { f : 1 }");
+    const field = executeTuff("struct P { f : (I32) => I32 }; P { f : 1 }");
     expect(field.ok).toBe(false);
     if (!field.ok) expect(field.error.message).toContain("cannot declare field 'f' with this type");
   });
@@ -97,24 +97,23 @@ describe("first-class function values end to end", () => {
 
 describe("architectural review fixes for function values", () => {
   test("a shadowing variable wins in call position, like in reads", () => {
-    const shadowed = executeTuff("fn add(a : Int) : Int => a; let add = 5; add(1)");
+    const shadowed = executeTuff("fn add(a : I32) : I32 => a; let add = 5; add(1)");
     expect(shadowed.ok).toBe(false);
-    if (!shadowed.ok)
-      expect(shadowed.error.message).toContain("Cannot call a value of type number");
+    if (!shadowed.ok) expect(shadowed.error.message).toContain("Cannot call a value of type I32");
     const throughValue = executeTuff(
-      "fn add(a : Int) : Int => a; fn inc(a : Int) : Int => a + 1; let add = inc; add(1)",
+      "fn add(a : I32) : I32 => a; fn inc(a : I32) : I32 => a + 1; let add = inc; add(1)",
     );
     expect(throughValue).toEqual({ ok: true, value: 2 });
   });
 
   test("rejects a dynamic call returning a reference until indirect calls reach the flow graph", () => {
     const program = executeTuff(
-      "fn idr(r : *mut Int) : *mut Int => r; fn make() : (*mut Int) => *mut Int => idr; let mut x = 5; let f = make(); let r = f(&mut x); *r",
+      "fn idr(r : *mut I32) : *mut I32 => r; fn make() : (*mut I32) => *mut I32 => idr; let mut x = 5; let f = make(); let r = f(&mut x); *r",
     );
     expect(program.ok).toBe(false);
     if (!program.ok) expect(program.error.message).toContain("cannot return a reference");
     const shared = executeTuff(
-      "fn idr(r : *Int) : *Int => r; fn make() : (*Int) => *Int => idr; let mut x = 5; let f = make(); let r = f(&x); let p = &mut x; *p = 9; *r",
+      "fn idr(r : *I32) : *I32 => r; fn make() : (*I32) => *I32 => idr; let mut x = 5; let f = make(); let r = f(&x); let p = &mut x; *p = 9; *r",
     );
     expect(shared.ok).toBe(false);
   });

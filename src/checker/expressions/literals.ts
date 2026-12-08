@@ -21,7 +21,7 @@ import {
   INTEGER_TYPES,
   isNarrowInteger,
   narrowRange,
-  NUMBER,
+  DEFAULT_INTEGER,
   sameType,
   typeName,
   type Type,
@@ -267,7 +267,7 @@ export function incompatibleWidths(
     "type.widthConflict",
     `Operands demand different integer widths (${typeName(first)} and ${typeName(second)})`,
     "one expression cannot mix two suffixed integer types",
-    "suffix every literal with one width, or drop the suffixes to keep 'Int'",
+    "suffix every literal with one width, or drop the suffixes to use the default 'I32'",
     span,
   );
 }
@@ -667,7 +667,7 @@ export function fitWidth(value: number, name: IntegerTypeName, span: SourceSpan)
   const [min, max] = INTEGER_RANGES[name];
   if (value >= min && value <= max) return Ok({ type: INTEGER_TYPES[name] });
   return fail(
-    `Literal ${value}${name} does not fit ${name}`,
+    `Literal ${value} does not fit ${name}`,
     `${name} holds values from ${min} to ${max}`,
     "use a value within that range, or suffix it with a wider integer type",
     span,
@@ -695,14 +695,13 @@ export function unsafeLiteral(span: SourceSpan): Result<never, Diagnostic> {
  */
 export function checkLiteral(node: LiteralNode): Checked {
   if (!Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
-  if (node.suffix !== undefined) return fitWidth(node.value, node.suffix, node.span);
-  return Ok({ type: NUMBER });
+  return fitWidth(node.value, node.suffix ?? "I32", node.span);
 }
 
 /**
  * Checks unary negation. Negation folds into a directly suffixed literal, so
  * '-128I8' checks the negated value against the width; otherwise the operand
- * adopts the width it demands, defaulting to 'Int'.
+ * adopts the width it demands, defaulting to 'I32'.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The negation node.
@@ -711,8 +710,8 @@ export function checkLiteral(node: LiteralNode): Checked {
 export function checkNegation(core: LiteralCore, context: CheckContext, node: UnaryNode): Checked {
   const folded = negatedSuffixedLiteral(node);
   if (folded !== undefined) return folded;
-  const target = numericDemand(context, node.operand) ?? NUMBER;
-  const checked = checkAdopted(core, context, node.operand, target, "Cannot negate: operand");
+  const target = numericDemand(context, node.operand) ?? DEFAULT_INTEGER;
+  const checked = checkAdopted(core, context, node, target, "Cannot negate: operand");
   return checked.ok ? Ok({ type: target }) : checked;
 }
 

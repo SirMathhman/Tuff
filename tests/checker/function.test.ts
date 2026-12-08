@@ -31,7 +31,7 @@ describe("parse functions", () => {
   });
 
   test("parses a braced block body", () => {
-    const program = parseSource("fn f(x : Int) : Int => { let y = x + 1; y * 2 }");
+    const program = parseSource("fn f(x : I32) : I32 => { let y = x + 1; y * 2 }");
     expect(program.ok).toBe(true);
     if (!program.ok) return;
     const decl = program.value.body[0]!;
@@ -55,26 +55,26 @@ describe("parse functions", () => {
   });
 
   test("requires ';' after a declaration inside a block", () => {
-    const program = parseSource("{ fn f() : Int => 1 }");
+    const program = parseSource("{ fn f() : I32 => 1 }");
     expect(program.ok).toBe(false);
   });
 
   test("rejects an unbraced declaration in a branch", () => {
-    const program = parseSource("if (true) fn f() : Int => 1 else 0");
+    const program = parseSource("if (true) fn f() : I32 => 1 else 0");
     expect(program.ok).toBe(false);
   });
 
   test("rejects missing parts of a declaration", () => {
     // name, parameter list, parameter annotation, and '=>' each matter.
-    expect(parseSource("fn f : Int => 1").ok).toBe(false);
-    expect(parseSource("fn f(x Int) : Int => x").ok).toBe(false);
-    expect(parseSource("fn f(x) : Int => x").ok).toBe(false);
-    expect(parseSource("fn f(x : Int) Int => x").ok).toBe(false);
-    expect(parseSource("fn f(x : Int) : => x").ok).toBe(false);
+    expect(parseSource("fn f : I32 => 1").ok).toBe(false);
+    expect(parseSource("fn f(x Int) : I32 => x").ok).toBe(false);
+    expect(parseSource("fn f(x) : I32 => x").ok).toBe(false);
+    expect(parseSource("fn f(x : I32) Int => x").ok).toBe(false);
+    expect(parseSource("fn f(x : I32) : => x").ok).toBe(false);
   });
 
   test("accepts a declaration whose return type is omitted", () => {
-    const program = parseSource("fn id(x : Int) => x");
+    const program = parseSource("fn id(x : I32) => x");
     expect(program.ok).toBe(true);
     if (!program.ok) return;
     const decl = program.value.body[0];
@@ -88,7 +88,7 @@ describe("parse functions", () => {
   });
 
   test("parses functions declared after their use", () => {
-    const program = parseSource("add(1, 2); fn add(a : Int, b : Int) : Int => a + b");
+    const program = parseSource("add(1, 2); fn add(a : I32, b : I32) : I32 => a + b");
     expect(program.ok).toBe(true);
   });
 });

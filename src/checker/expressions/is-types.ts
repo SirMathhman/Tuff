@@ -4,7 +4,25 @@ import type { BaseTypeName } from "../../type-names.ts";
 import { emit } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
 import type { Checked } from "../core/shared.ts";
-import { BOOL, scalarForName, sameType, STRING_HANDLE, type Type } from "../core/types.ts";
+import {
+  BOOL,
+  isNumeric,
+  scalarForName,
+  sameType,
+  STRING_HANDLE,
+  type Type,
+} from "../core/types.ts";
+
+/**
+ * Tests whether a scalar type is the one a base name denotes; 'Int' is the
+ * supertype of every integer width.
+ * @param type - The scalar type.
+ * @param name - The base type name.
+ * @returns True when the name covers the type.
+ */
+function isNamed(type: Type, name: BaseTypeName): boolean {
+  return name === "Int" ? isNumeric(type) : type.kind === scalarForName(name);
+}
 
 /**
  * Tests whether a static type matches an 'is' type name exactly: each pointer
@@ -36,7 +54,7 @@ function matchesTypeName(
       type.kind === "array" &&
       (array.handle === true
         ? sameType(type.element, STRING_HANDLE)
-        : type.element.kind === scalarForName(name)) &&
+        : isNamed(type.element, name)) &&
       type.length === array.length
     );
   }
@@ -50,14 +68,14 @@ function matchesTypeName(
     if (current.kind !== "slice" || current.mutable !== innermost.mutable) return false;
     return handle === true
       ? sameType(current.element, STRING_HANDLE)
-      : current.element.kind === scalarForName(name);
+      : isNamed(current.element, name);
   }
   let current: Type = type;
   for (const level of pointers) {
     if (current.kind !== "ref" || current.mutable !== level.mutable) return false;
     current = current.inner;
   }
-  return current.kind === scalarForName(name);
+  return isNamed(current, name);
 }
 
 /**

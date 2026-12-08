@@ -4,7 +4,7 @@ import type { ArithmeticOperator, ArrayLiteralNode, AstNode, IndexNode } from ".
 import { emit, type CheckContext } from "../core/context.ts";
 import type { Place } from "../core/ir.ts";
 import {
-  NUMBER,
+  DEFAULT_INTEGER,
   isNumeric,
   STRING_HANDLE,
   typeName,
@@ -65,7 +65,7 @@ function resolveIndexed(
     return fail(
       "Only arrays and slices can be indexed",
       `${described} has type ${typeName(base.value.type)}, not an array or slice`,
-      "index an array, e.g. 'xs[0]' where 'let xs = [1, 2, 3]' or 'let xs : [Int; 3]'",
+      "index an array, e.g. 'xs[0]' where 'let xs = [1, 2, 3]' or 'let xs : [I32; 3]'",
       node.span,
     );
   }
@@ -119,7 +119,7 @@ function checkElements(
 /**
  * Checks an array literal written without an annotation. The element type comes
  * from the widths its elements demand — defaulting to the string handle when
- * every element is a string literal, and to 'Int' otherwise — and the length is
+ * every element is a string literal, and to 'I32' otherwise — and the length is
  * the element count.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
@@ -143,7 +143,7 @@ export function checkArrayLiteral(
       ? first
       : node.elements.every((item) => item.kind === "stringLiteral")
         ? STRING_HANDLE
-        : NUMBER;
+        : DEFAULT_INTEGER;
   const checked = checkElements(
     core,
     context,

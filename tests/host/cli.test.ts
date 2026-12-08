@@ -61,7 +61,7 @@ describe("the tuff command-line interface", () => {
   test("reports a program failure on stderr with exit code 1", async () => {
     const run = await runCli(["--eval", "let n = 5; n(3)"]);
     expect(run.code).toBe(1);
-    expect(run.err).toContain("Cannot call a value of type number");
+    expect(run.err).toContain("Cannot call a value of type I32");
     expect(run.err).toContain("why:");
     expect(run.err).toContain("fix:");
   });

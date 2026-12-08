@@ -133,12 +133,13 @@ function parseBaseName(
       codedDiagnostic(
         "syntax.typeNameExpected",
         "Expected a type name after 'is' or ':'",
-        "only 'Bool', 'Int', suffixed integer widths like 'U8', '*' / '*mut' pointer types, and struct names declared in the program are known",
-        "write 'Bool', 'Int', 'U8', '*Int', or '*mut Int'",
+        "only 'Bool', suffixed integer widths like 'U8', '*' / '*mut' pointer types, and struct names declared in the program are known",
+        "write 'Bool', 'U8', '*I32', or '*mut I32'",
         currentSpan(state),
       ),
     );
   }
+  if (token.name === "Int" && !state.testingType) return Err(abstractIntError(state));
   state.pos++;
   return Ok({ pointers, name: token.name });
 }
@@ -294,6 +295,7 @@ function parseArrayElement(state: ParserState): Result<ArrayElement, Diagnostic>
       ),
     );
   }
+  if (element.name === "Int" && !state.testingType) return Err(abstractIntError(state));
   state.pos++;
   return Ok({ name: element.name, handle: false });
 }
@@ -374,11 +376,25 @@ function parseParenName(
         state,
         "Expected at least two elements in the tuple type",
         "a tuple holds at least two elements, so a one-element group is not a tuple",
-        "write a second element, e.g. '(I32, Int)'",
+        "write a second element, e.g. '(I32, U8)'",
       ),
     );
   }
   return Ok({ pointers: [], name: "", tuple: elements });
+}
+
+/**
+ * Builds the diagnostic for 'Int' written as the type of a value.
+ * @param state - The parser state, positioned at the name.
+ * @returns The diagnostic.
+ */
+function abstractIntError(state: ParserState): Diagnostic {
+  return errorAtCurrent(
+    state,
+    "'Int' is not a type a value can have",
+    "'Int' is only the supertype of the integer widths, for 'is' tests",
+    "write a width, such as 'I32'",
+  );
 }
 
 /**

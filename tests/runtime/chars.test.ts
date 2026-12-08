@@ -27,7 +27,7 @@ describe("character literals end to end", () => {
     if (!mismatch.ok) expect(mismatch.error.detail).toBe("type.mismatch");
     const compare = executeTuff("'a' != 97");
     expect(compare.ok).toBe(false);
-    if (!compare.ok) expect(compare.error.message).toContain("Cannot compare Char with number");
+    if (!compare.ok) expect(compare.error.message).toContain("Cannot compare Char with I32");
   });
 
   test("flows through annotations, mutation, and 'is' tests", () => {

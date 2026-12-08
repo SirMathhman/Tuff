@@ -90,9 +90,6 @@ export function fnType(params: readonly Type[], ret: Type): FnType {
   return { kind: "fn", params: [...params], ret };
 }
 
-/** The number type. */
-export const NUMBER: ScalarType = { kind: "number" };
-
 /** The boolean type. */
 export const BOOL: ScalarType = { kind: "bool" };
 
@@ -137,16 +134,16 @@ export const INTEGER_TYPES: Record<IntegerTypeName, ScalarType> = {
   U64: { kind: SCALAR_FOR_NAME.U64 },
 };
 
+/** The type a number takes when nothing demands a width. */
+export const DEFAULT_INTEGER: ScalarType = INTEGER_TYPES.I32;
+
 /** The language-facing names of the suffixed widths, keyed by lowercase kind. */
 const NAME_FOR_KIND: Readonly<Record<string, string | undefined>> = Object.fromEntries(
   WIDTH_NAMES.map((name) => [name.toLowerCase(), name]),
 );
 
-/** The scalar kinds that hold a number, including every suffixed width. */
-const NUMERIC_KINDS: readonly ScalarKind[] = [
-  "number",
-  ...WIDTH_NAMES.map((name) => SCALAR_FOR_NAME[name]),
-];
+/** The scalar kinds that hold a number: the widths. 'Int' is only their supertype. */
+const NUMERIC_KINDS: readonly ScalarKind[] = WIDTH_NAMES.map((name) => SCALAR_FOR_NAME[name]);
 
 /**
  * Looks up the scalar kind an 'is' type name tests against.
@@ -208,7 +205,7 @@ export function sliceType(pointers: readonly TypePointerLevel[], element: Type):
 /**
  * Tests whether a type is any numeric scalar, at any width.
  * @param type - The type to test.
- * @returns True for 'number' and every suffixed integer width.
+ * @returns True for every integer width.
  */
 export function isNumeric(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "slice") return false;

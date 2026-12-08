@@ -37,7 +37,7 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
         state,
         "Expected '{' after the struct name",
         "every struct declares its fields inside braces",
-        `write 'struct ${nameToken.name} { x : Int, ... }'`,
+        `write 'struct ${nameToken.name} { x : I32, ... }'`,
       ),
     );
   }

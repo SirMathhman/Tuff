@@ -44,7 +44,7 @@ import {
   hasInferred,
   isComparablePair,
   isStringHandle,
-  NUMBER,
+  DEFAULT_INTEGER,
   sameType,
   typeName,
   UNIT,
@@ -356,7 +356,7 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   if (first !== undefined && second !== undefined) return incompatibleWidths(first, second, span);
 
   if (ARITHMETIC_OPERATORS.includes(operator)) {
-    return checkBinaryPair(literalCore, context, node, first ?? NUMBER);
+    return checkBinaryPair(literalCore, context, node, first ?? DEFAULT_INTEGER);
   }
 
   const checkSide = (side: AstNode): Checked =>
