@@ -32,6 +32,47 @@ describe("types with conditions", () => {
     }
   });
 
+  test("keeps conditions on fields, elements, references and function types", () => {
+    const sources = [
+      "struct P { x : I32 > 0 } let p = P { x : 2 }; 12 / p.x",
+      "let a : [I32 != 0; 2] = [1, 2]; 12 / a[1]",
+      "let t : (I32 != 0, I32) = (2, 0); 12 / t.0",
+      "let x : I32 != 0 = 2; let r : *I32 != 0 = &x; 12 / *r",
+      "let mut x : I32 != 0 = 1; let r : *mut I32 != 0 = &mut x; *r = 6; x",
+      "let mut a : [I32 > 0; 2] = [1, 2]; let s : *mut [I32 > 0] = &mut a; s[0] = 6; a[0]",
+      "fn half(a : I32 > 0) => 12 / a; let h : (I32 > 0) => I32 = half; h(2)",
+      "fn two() : I32 > 0 => 2; let h = two; 12 / h()",
+      "fn read(r : *I32) => *r; let x : I32 != 0 = 6; read(&x)",
+      "let a : [I32 != 0; 1] = [6]; let s : *[I32] = &a; s[0]",
+      "let a = [6]; let v : I32 != 0 = 6; let w : I32 = a[0]; w",
+    ];
+    for (const source of sources) {
+      expect(executeTuff(source)).toEqual({ ok: true, value: 6 });
+    }
+  });
+
+  test("rejects unproven values entering nested conditions", () => {
+    expectUnmet([
+      "struct P { x : I32 > 0 } let p = P { x : 0 }; 0",
+      "let a : [I32 != 0; 2] = [1, 0]; 0",
+      "let t : (I32 != 0, I32) = (0, 0); 0",
+      "struct P { mut x : I32 > 0 } let mut p = P { x : 1 }; p.x = 0; 0",
+      "let mut a : [I32 != 0; 1] = [1]; a[0] %= 1; 0",
+      "fn g(a : I32 > 0) => a; let h : (I32 > 0) => I32 = g; h(0)",
+      "struct P { x : Bool != 0 } 0",
+      "let a = [5]; let v : I32 != 0 = a[0]; 0",
+    ]);
+    const mismatched = [
+      "let mut x : I32 != 0 = 1; let r : *mut I32 = &mut x; 0",
+      "let mut x = 1; let r : *mut I32 != 0 = &mut x; 0",
+      "let mut a : [I32 != 0; 1] = [1]; let s : *mut [I32] = &mut a; 0",
+      "fn g(a : I32 > 0) => a; let h : (I32) => I32 = g; 0",
+    ];
+    for (const source of mismatched) {
+      expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.mismatch" } });
+    }
+  });
+
   test("rejects a condition no value can meet", () => {
     expectUnmet([
       "fn f(a : I32 > max<I32>()) => a; 0",
@@ -57,9 +98,9 @@ describe("types with conditions", () => {
       "fn f(n : I32) : I32 != 0 => n; 0",
       "let mut x : I32 >= 0 = 1; x = -1; x",
       "let mut x : I32 < 10 = 1; x += 1; x",
-      "let mut x : I32 != 0 = 1; let r = &mut x; 0",
+      "let mut x : I32 != 0 = 1; let r = &mut x; *r = 0; 0",
       "let x : Bool != 0 = true; 0",
-      "fn g(a : I32 > 0) => a; let h = g; 0",
+      "fn g(a : I32 > 0) => a; let h = g; h(0)",
     ]);
   });
 });

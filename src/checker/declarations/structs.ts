@@ -13,6 +13,7 @@ import { isBaseTypeName } from "../../type-names.ts";
 import { emit, type CheckContext, type StructFieldInfo } from "../core/context.ts";
 import { walkDeclarations } from "./functions.ts";
 import {
+  bare,
   fnType,
   isNumeric,
   isStringHandle,
@@ -21,10 +22,12 @@ import {
   sliceType,
   typeName,
   typeForAnnotation,
+  conditioned,
   UNIT,
   type StructType,
   type Type,
 } from "../core/types.ts";
+import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 
@@ -120,9 +123,12 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
         field.span,
       );
     }
+    const unsound = rejectAnnotationConditions(field.annotation);
+    if (unsound) return unsound;
+    const scalar = { kind: scalarForName(field.annotation.name) };
     fields.set(field.name, {
       name: field.name,
-      type: { kind: scalarForName(field.annotation.name) },
+      type: conditioned(scalar, field.annotation.refinement),
       mutable: field.mutable,
     });
   }
@@ -224,8 +230,8 @@ export function resolveAnnotationType(
   }
   if (isBaseTypeName(annotation.name)) {
     // A base name never resolves against the struct registry.
-    const { pointers, name, array } = annotation;
-    return Ok(typeForAnnotation(pointers, name, array));
+    const { pointers, name, array, refinement } = annotation;
+    return Ok(typeForAnnotation(pointers, name, array, refinement));
   }
   const sig = context.declarations.structs.get(annotation.name);
   if (sig === undefined) {
@@ -489,7 +495,7 @@ export function checkFieldCompoundAssign(
     core,
     context,
     node.value,
-    field.type,
+    bare(field.type),
     `Right side of '${node.operator}='`,
   );
   if (!value.ok) return value;
@@ -499,5 +505,5 @@ export function checkFieldCompoundAssign(
     write: true,
     span: node.span,
   });
-  return Ok({ type: UNIT });
+  return Ok({ type: field.type });
 }

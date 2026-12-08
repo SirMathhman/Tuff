@@ -53,6 +53,7 @@ import {
   type Type,
   bare,
   conditionOf,
+  widens,
 } from "./core/types.ts";
 
 import { checkMatch } from "./expressions/match.ts";
@@ -108,6 +109,7 @@ export const literalCore: LiteralCore = {
 function expectType(context: CheckContext, node: AstNode, expected: Type, role: string): Checked {
   const value = checkNode(context, node);
   if (!value.ok || sameType(value.value.type, expected)) return value;
+  if (widens(value.value.type, expected)) return Ok({ ...value.value, type: expected });
   // A placeholder value adopts the demanded concrete shape, letting the
   // surrounding structure decide; an inferred expectation defers to a later round.
   if (context.position.inferring && hasInferred(value.value.type))
@@ -136,15 +138,6 @@ function expectType(context: CheckContext, node: AstNode, expected: Type, role: 
 function functionValue(context: CheckContext, name: string, span: SourceSpan): Checked | undefined {
   if (!context.declarations.functions.has(name) || lookup(context, name, span).ok) return undefined;
   const sig = context.declarations.functions.get(name)!;
-  if (sig.node.params.some((param) => param.annotation.refinement)) {
-    return failCoded(
-      "type.refinement",
-      `Function '${name}' cannot be used as a value`,
-      "its parameters carry conditions, which a function type cannot express yet",
-      `call '${name}' directly`,
-      span,
-    );
-  }
   return Ok({ type: fnType(sig.paramTypes, sig.ret ?? INFERRED) });
 }
 

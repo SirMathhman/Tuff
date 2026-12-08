@@ -156,8 +156,12 @@ export function checkCompoundAssign(
     const unmet = rejectRefinedUpdate(context, variable.value, node);
     if (unmet) return unmet;
     forget(context, variable.value);
+  } else if (conditionOf(checked.value.type)) {
+    // Nothing tracks what a field, element or referent holds beyond its condition.
+    const role = "The result of this assignment";
+    return unmetRefinement({ value, type: checked.value.type, role });
   }
-  return checked;
+  return Ok({ type: UNIT });
 }
 
 /**
@@ -165,7 +169,7 @@ export function checkCompoundAssign(
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The compound assignment.
- * @returns No value, or a diagnostic.
+ * @returns The written place's type, or a diagnostic.
  */
 function checkCompoundTarget(
   core: LiteralCore,
@@ -224,7 +228,7 @@ function checkCompoundTarget(
   );
   if (!value.ok) return value;
   emit(context, { kind: "access", place, write: true, span });
-  return Ok({ type: UNIT });
+  return Ok({ type });
 }
 
 /**

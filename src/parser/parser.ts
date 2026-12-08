@@ -11,7 +11,7 @@ import type {
   StatementNode,
   WhileNode,
 } from "./ast.ts";
-import { parseRefined, parseWidthLimit } from "./typename.ts";
+import { parseTypeName, parseWidthLimit } from "./typename.ts";
 import {
   createParserState,
   endOfInputError,
@@ -558,7 +558,7 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
   let annotation: DeclarationAnnotation | undefined;
   if (peek(state)?.kind === "colon") {
     state.pos++;
-    const parsed = parseRefined(state);
+    const parsed = parseTypeName(state, true);
     if (!parsed.ok) return parsed;
     annotation = parsed.value;
   }

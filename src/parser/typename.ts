@@ -151,7 +151,7 @@ function parseBaseName(
   }
   if (token.name === "Int" && !state.testingType) return Err(abstractIntError(state));
   state.pos++;
-  return Ok({ pointers, name: token.name });
+  return parseCondition(state, { pointers, name: token.name });
 }
 
 /**
@@ -198,6 +198,11 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
   if (!element.ok) return element;
   const name = element.value.name;
   const handle = element.value.handle;
+  const conditionedElement = handle
+    ? Ok<ParsedTypeName>({ pointers: [], name })
+    : parseCondition(state, { pointers: [], name });
+  if (!conditionedElement.ok) return conditionedElement;
+  const { refinement } = conditionedElement.value;
   const separator = peek(state);
   if (!separator || separator.kind !== "semicolon") {
     return Err(
@@ -242,6 +247,7 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
   return Ok({
     pointers: [],
     name,
+    refinement,
     array: { length: lengthToken.value, ...(handle ? { handle: true } : {}) },
   });
 }
@@ -485,19 +491,25 @@ function parseBound(state: ParserState): Result<number, Diagnostic> {
 }
 
 /**
- * Parses a type name followed by an optional condition, as 'let', parameter and
- * return annotations allow.
- * @param state - The parser state.
- * @returns The type name carrying its condition, or a diagnostic.
+ * Parses the optional condition after a base type name, which binds to that
+ * name: '*I32 != 0' points at a nonzero I32. A type written after 'is' takes
+ * none, because the comparison there belongs to the expression.
+ * @param state - The parser state, positioned just after the name.
+ * @param type - The annotation parsed so far.
+ * @returns The annotation carrying its condition, or a diagnostic.
  */
-export function parseRefined(state: ParserState): Result<ParsedTypeName, Diagnostic> {
-  const type = parseTypeName(state, true);
+function parseCondition(
+  state: ParserState,
+  type: ParsedTypeName,
+): Result<ParsedTypeName, Diagnostic> {
   const token = peek(state);
-  if (!type.ok || token?.kind !== "operator" || !isComparison(token.operator)) return type;
+  if (state.testingType || token?.kind !== "operator" || !isComparison(token.operator)) {
+    return Ok(type);
+  }
   const first = state.pos;
   state.pos++;
   const value = parseBound(state);
   if (!value.ok) return value;
   const refinement = { operator: token.operator, value: value.value, span: spanFrom(state, first) };
-  return Ok({ ...type.value, refinement });
+  return Ok({ ...type, refinement });
 }

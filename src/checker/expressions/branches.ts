@@ -203,6 +203,11 @@ export function checkExpecting(
   width: Type | undefined,
 ): Checked {
   const value = checkWithWidth(core, context, node, width);
-  if (value.ok) recordRange(context, node, value.value.type);
+  // A node checked through 'checkNode' already holds the range its place's
+  // condition gives, which its bare type here would lose.
+  const joins = node.kind === "if" || node.kind === "block" || node.kind === "match";
+  if (value.ok && (joins || !context.ranges.has(node))) {
+    recordRange(context, node, value.value.type);
+  }
   return value;
 }

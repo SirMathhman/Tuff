@@ -3,12 +3,12 @@ import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type { VariableDeclNode } from "../../parser/ast.ts";
 import { emit, newLocal, type CheckContext } from "../core/context.ts";
 import { fail, type Checked, type RefOrigin } from "../core/shared.ts";
-import { UNIT, conditionOf, conditioned, type Type } from "../core/types.ts";
+import { UNIT, conditionOf, type Type } from "../core/types.ts";
 import { checkArrayInitializer } from "../expressions/arrays.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import { checkTupleInitializer } from "../expressions/tuples.ts";
 import { constantValue } from "../proofs/constants.ts";
-import { rejectRefinedType } from "../proofs/ranges.ts";
+import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { resolveAnnotationType } from "./structs.ts";
 
 /**
@@ -24,10 +24,7 @@ function demandedType(
   if (node.annotation !== undefined) {
     const resolved = resolveAnnotationType(context, node.annotation, node.span);
     if (!resolved.ok) return resolved;
-    const { refinement } = node.annotation;
-    return (
-      rejectRefinedType(refinement, resolved.value) ?? Ok(conditioned(resolved.value, refinement))
-    );
+    return rejectAnnotationConditions(node.annotation) ?? resolved;
   }
   if (node.init.kind !== "arrayLiteral") return Ok(undefined);
   // The pre-pass recorded a later annotated declaration reading through this

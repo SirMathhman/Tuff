@@ -7,7 +7,7 @@ import type {
   VariableDeclNode,
 } from "../../parser/ast.ts";
 import type { CheckContext } from "../core/context.ts";
-import { isNarrowInteger, type Type } from "../core/types.ts";
+import { bare, isNarrowInteger, type Type } from "../core/types.ts";
 import { resolveAnnotationType } from "./structs.ts";
 
 /** The unannotated array-literal initializer each visible name currently denotes. */
@@ -147,7 +147,8 @@ function recordDemand(node: VariableDeclNode, names: Candidates, context: CheckC
     if (candidate === undefined) return;
     const demanded = resolveAnnotationType(context, annotation, node.span);
     if (!demanded.ok || !isNarrowInteger(demanded.value)) return;
-    record(context, candidate, demanded.value);
+    // A read demands a width only: a condition on the copy says nothing of the array.
+    record(context, candidate, bare(demanded.value));
   }
 }
 

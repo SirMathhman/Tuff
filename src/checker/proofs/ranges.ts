@@ -1,9 +1,17 @@
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
-import type { Refinement, StatementNode } from "../../parser/ast.ts";
+import type { DeclarationAnnotation, Refinement, StatementNode } from "../../parser/ast.ts";
 import type { Result } from "../../result.ts";
 import { lookup, type CheckContext, type Range, type VariableInfo } from "../core/context.ts";
 import { failCoded } from "../core/shared.ts";
-import { conditionOf, narrowRange, typeName, type Type } from "../core/types.ts";
+import {
+  bare,
+  conditionOf,
+  narrowRange,
+  typeForAnnotation,
+  typeName,
+  type Type,
+} from "../core/types.ts";
+import { isBaseTypeName } from "../../type-names.ts";
 import { ARITHMETIC_OPERATORS, constantValue } from "./constants.ts";
 
 /**
@@ -246,7 +254,7 @@ export function unmetRefinement(refined: Refined): Result<never, Diagnostic> {
   const condition = `${refinement.operator} ${refinement.value}`;
   return failCoded(
     "type.refinement",
-    `${role} is not proven to be '${typeName(type)} ${condition}'`,
+    `${role} is not proven to be '${typeName(type)}'`,
     "neither a constant, a declared condition nor an enclosing guard establishes it",
     `use a value that satisfies '${condition}', or guard it with 'if' first`,
     value.span,
@@ -282,14 +290,14 @@ export function rejectRefinedType(
   type: Type,
 ): Result<never, Diagnostic> | undefined {
   if (refinement === undefined) return undefined;
-  const range = typeRange(type);
+  const range = typeRange(bare(type));
   if (range) {
     const met = narrowBy(range, refinement);
     if (met.lo <= met.hi) return undefined;
     return failCoded(
       "type.refinement",
-      `No ${typeName(type)} is '${refinement.operator} ${refinement.value}'`,
-      `${typeName(type)} holds values from ${range.lo} to ${range.hi}`,
+      `No ${typeName(bare(type))} is '${refinement.operator} ${refinement.value}'`,
+      `${typeName(bare(type))} holds values from ${range.lo} to ${range.hi}`,
       "change the condition or declare a wider integer type",
       refinement.span,
     );
@@ -301,4 +309,23 @@ export function rejectRefinedType(
     "remove the condition, or declare an integer width such as 'I32'",
     refinement.span,
   );
+}
+
+/**
+ * Rejects every unsound condition an annotation writes, at any depth.
+ * @param annotation - The written annotation.
+ * @returns The first diagnostic, or undefined when every condition is sound.
+ */
+export function rejectAnnotationConditions(
+  annotation: DeclarationAnnotation,
+): Result<never, Diagnostic> | undefined {
+  const { slice, tuple, fn, name, refinement } = annotation;
+  const nested = slice ? [slice] : (tuple ?? (fn ? [...fn.params, fn.ret] : []));
+  for (const part of nested) {
+    const unsound = rejectAnnotationConditions(part);
+    if (unsound) return unsound;
+  }
+  if (refinement === undefined) return undefined;
+  const type: Type = isBaseTypeName(name) ? typeForAnnotation([], name) : { kind: "struct", name };
+  return rejectRefinedType(refinement, type);
 }

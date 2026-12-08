@@ -164,19 +164,22 @@ export function scalarForName(name: BaseTypeName): ScalarKind {
  * @param pointers - The pointer levels written before the base name.
  * @param name - The base type name.
  * @param array - The declared array shape when the annotation writes '[name; length]'.
+ * @param refinement - The condition written on the base name, if any.
  * @returns The type the annotation declares.
  */
 export function typeForAnnotation(
   pointers: readonly TypePointerLevel[],
   name: BaseTypeName,
   array?: ArrayShape,
+  refinement?: Refinement,
 ): Type {
+  const scalar = conditioned({ kind: scalarForName(name) }, refinement);
   let type: Type =
     array === undefined
-      ? { kind: scalarForName(name) }
+      ? scalar
       : {
           kind: "array",
-          element: array.handle === true ? STRING_HANDLE : { kind: scalarForName(name) },
+          element: array.handle === true ? STRING_HANDLE : scalar,
           length: array.length,
         };
   for (let i = pointers.length - 1; i >= 0; i--) {
@@ -262,8 +265,9 @@ export function typeName(type: Type): string {
   if (type.kind === "infer") return "an inferred type";
   if (type.kind === "char") return "Char";
   if (type.kind === "str") return "Str";
-  const narrow = NAME_FOR_KIND[type.kind];
-  return narrow ?? type.kind;
+  const narrow = NAME_FOR_KIND[type.kind] ?? type.kind;
+  const { refinement } = type;
+  return refinement ? `${narrow} ${refinement.operator} ${refinement.value}` : narrow;
 }
 
 /**
@@ -315,25 +319,25 @@ export function sameType(a: Type, b: Type): boolean {
   // The kinds already match, so each arm re-tests b's kind to narrow it.
   switch (a.kind) {
     case "ref":
-      return b.kind === "ref" && a.mutable === b.mutable && sameType(a.inner, b.inner);
+      return b.kind === "ref" && a.mutable === b.mutable && samePart(a.inner, b.inner);
     case "array":
-      return b.kind === "array" && a.length === b.length && sameType(a.element, b.element);
+      return b.kind === "array" && a.length === b.length && samePart(a.element, b.element);
     case "slice":
-      return b.kind === "slice" && a.mutable === b.mutable && sameType(a.element, b.element);
+      return b.kind === "slice" && a.mutable === b.mutable && samePart(a.element, b.element);
     case "struct":
       return b.kind === "struct" && a.name === b.name;
     case "tuple":
       return (
         b.kind === "tuple" &&
         a.elements.length === b.elements.length &&
-        a.elements.every((element, i) => sameType(element, b.elements[i]!))
+        a.elements.every((element, i) => samePart(element, b.elements[i]!))
       );
     case "fn":
       return (
         b.kind === "fn" &&
         a.params.length === b.params.length &&
-        a.params.every((param, i) => sameType(param, b.params[i]!)) &&
-        sameType(a.ret, b.ret)
+        a.params.every((param, i) => samePart(param, b.params[i]!)) &&
+        samePart(a.ret, b.ret)
       );
     default:
       return true;
@@ -377,4 +381,46 @@ export function conditioned(type: Type, refinement: Refinement | undefined): Typ
  */
 export function bare(type: Type): Type {
   return isIntegerScalar(type) && type.refinement ? { kind: type.kind } : type;
+}
+
+/**
+ * Tests whether two types nested inside others agree. A condition there must
+ * match exactly: nothing re-proves it when a value is read or written through
+ * the enclosing type. At the top level each value is proven instead.
+ * @param a - One nested type.
+ * @param b - The other.
+ * @returns True when the types and their conditions are the same.
+ */
+function samePart(a: Type, b: Type): boolean {
+  const first = conditionOf(a);
+  const second = conditionOf(b);
+  const agree = first?.operator === second?.operator && first?.value === second?.value;
+  return agree && sameType(a, b);
+}
+
+/**
+ * Tests whether a value may be used where a type with fewer conditions is
+ * expected. Only a value that cannot be written back through may forget a
+ * condition: an immutable reference or slice, or a copied array or tuple.
+ * @param from - The value's type.
+ * @param to - The expected type.
+ * @returns True when the two differ only by conditions that may be forgotten.
+ */
+export function widens(from: Type, to: Type): boolean {
+  const part = (a: Type, b: Type): boolean =>
+    samePart(a, b) || (conditionOf(b) === undefined && (sameType(a, b) || widens(a, b)));
+  if (from.kind === "ref" && to.kind === "ref") {
+    return !from.mutable && !to.mutable && part(from.inner, to.inner);
+  }
+  if (from.kind === "slice" && to.kind === "slice") {
+    return !from.mutable && !to.mutable && part(from.element, to.element);
+  }
+  if (from.kind === "array" && to.kind === "array") {
+    return from.length === to.length && part(from.element, to.element);
+  }
+  if (from.kind !== "tuple" || to.kind !== "tuple") return false;
+  const { elements } = to;
+  return (
+    from.elements.length === elements.length && from.elements.every((e, i) => part(e, elements[i]!))
+  );
 }

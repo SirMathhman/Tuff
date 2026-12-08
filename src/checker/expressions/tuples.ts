@@ -8,7 +8,7 @@ import type {
 } from "../../parser/ast.ts";
 import { emit, type CheckContext } from "../core/context.ts";
 import type { Place } from "../core/ir.ts";
-import { isNumeric, typeName, UNIT, type TupleType, type Type } from "../core/types.ts";
+import { bare, isNumeric, typeName, UNIT, type TupleType, type Type } from "../core/types.ts";
 import { fail, failCoded, type Checked, type PlaceValue } from "../core/shared.ts";
 import { checkArrayInitializer } from "./arrays.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
@@ -301,7 +301,7 @@ export function checkTupleCompoundAssign(
     core,
     context,
     node.value,
-    element,
+    bare(element),
     `Right side of '${node.operator}='`,
   );
   if (!value.ok) return value;
@@ -311,7 +311,7 @@ export function checkTupleCompoundAssign(
     write: true,
     span: node.span,
   });
-  return Ok({ type: UNIT });
+  return Ok({ type: element });
 }
 
 /**

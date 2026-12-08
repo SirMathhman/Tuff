@@ -4,8 +4,8 @@ import { MAX_DEPTH } from "../../depth.ts";
 import type { RefNode } from "../../parser/ast.ts";
 import { emit, lookup, newLocal } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
-import { fail, failCoded, type Checked, type RefOrigin } from "../core/shared.ts";
-import { conditionOf, type Type } from "../core/types.ts";
+import { fail, type Checked, type RefOrigin } from "../core/shared.ts";
+import type { Type } from "../core/types.ts";
 
 /**
  * Counts the reference levels of a type.
@@ -37,15 +37,6 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
     );
   }
   if (node.mutable) forget(context, found.value);
-  if (node.mutable && conditionOf(found.value.type)) {
-    return failCoded(
-      "type.refinement",
-      `Cannot create a mutable reference to '${node.name}'`,
-      "a write through it could break the condition its type declares",
-      `assign to '${node.name}' directly`,
-      node.span,
-    );
-  }
   if (type.kind === "array") {
     // '&array' borrows the array's storage as a slice: the slice type carries
     // the array's element type and the borrow's mutability, and the borrow

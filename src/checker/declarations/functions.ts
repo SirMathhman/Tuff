@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rejectRefinedType } from "../proofs/ranges.ts";
+import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { Err, Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type {
@@ -23,7 +23,6 @@ import {
   sliceType,
   typeName,
   typeForAnnotation,
-  conditioned,
   type Type,
 } from "../core/types.ts";
 
@@ -95,17 +94,16 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       );
     }
   }
+  for (const annotation of [...node.params.map((p) => p.annotation), node.ret]) {
+    const unsound = annotation && rejectAnnotationConditions(annotation);
+    if (unsound) return unsound;
+  }
   // The checks above validated every non-function annotation, so signatureType
   // sees base names only.
   context.declarations.functions.set(node.name, {
     node,
-    paramTypes: node.params.map((p) =>
-      conditioned(signatureType(p.annotation), p.annotation.refinement),
-    ),
-    ret:
-      node.ret === undefined
-        ? undefined
-        : conditioned(signatureType(node.ret), node.ret.refinement),
+    paramTypes: node.params.map((p) => signatureType(p.annotation)),
+    ret: node.ret === undefined ? undefined : signatureType(node.ret),
   });
   return Ok(undefined);
 }
@@ -162,7 +160,8 @@ function signatureType(annotation: DeclarationAnnotation): Type {
     return sliceType(annotation.pointers, signatureType(annotation.slice));
   }
   if (isBaseTypeName(annotation.name)) {
-    return typeForAnnotation(annotation.pointers, annotation.name, annotation.array);
+    const { pointers, name, array, refinement } = annotation;
+    return typeForAnnotation(pointers, name, array, refinement);
   }
   assert.fail(`Internal fault: signature annotation '${annotation.name}' has no base name`);
 }
@@ -365,20 +364,6 @@ function rejectBoundaryResult(
 }
 
 /**
- * Rejects conditions a signature writes on non-integers.
- * @param sig - The function being lowered.
- * @returns The diagnostic, or undefined when every condition is on an integer.
- */
-function rejectSignatureConditions(sig: FunctionSignature): Result<never, Diagnostic> | undefined {
-  for (const [index, param] of sig.node.params.entries()) {
-    const unsound = rejectRefinedType(param.annotation.refinement, sig.paramTypes[index]!);
-    if (unsound) return unsound;
-  }
-  const refinement = sig.node.ret?.refinement;
-  return sig.ret && rejectRefinedType(refinement, sig.ret);
-}
-
-/**
  * Lowers one function body into its own region of the flow graph: parameters
  * become locals fed by call sites, the tail becomes the result, and scope ends
  * drop the frame. Recursion is safe because the region exists before the body
@@ -451,11 +436,6 @@ export function lowerFunction(
     return body;
   }
   const { type, temp, origin } = body.value;
-  const unmet = rejectSignatureConditions(sig);
-  if (unmet) {
-    restore();
-    return unmet;
-  }
   const rejected = rejectBoundaryResult(sig, type, origin);
   if (!rejected.ok) {
     restore();

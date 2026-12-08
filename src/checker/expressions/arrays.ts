@@ -4,6 +4,7 @@ import type { ArithmeticOperator, ArrayLiteralNode, AstNode, IndexNode } from ".
 import { emit, type CheckContext } from "../core/context.ts";
 import type { Place } from "../core/ir.ts";
 import {
+  bare,
   DEFAULT_INTEGER,
   isNumeric,
   STRING_HANDLE,
@@ -290,7 +291,7 @@ export function checkIndexCompoundAssign(
     core,
     context,
     node.value,
-    indexed.element,
+    bare(indexed.element),
     `Right side of '${node.operator}='`,
   );
   if (!value.ok) return value;
@@ -300,7 +301,7 @@ export function checkIndexCompoundAssign(
     write: true,
     span: node.span,
   });
-  return Ok({ type: UNIT });
+  return Ok({ type: indexed.element });
 }
 
 /**
