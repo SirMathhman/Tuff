@@ -113,7 +113,7 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
 
     // '//' and '/*' open comments wherever they appear; a '/' followed by
     // anything else is the division operator, dispatched below.
-    if (ch === "/" && (source[i + 1] === "/" || source[i + 1] === "*")) {
+    if (opensComment(source, i)) {
       const comment = scanComment(source, i);
       if (!comment.ok) return comment;
       i = comment.value;
@@ -131,19 +131,11 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       continue;
     }
 
-    if (ch === "'") {
-      const charLit = scanCharLiteral(source, i);
-      if (!charLit.ok) return charLit;
-      tokens.push(charLit.value.token);
-      i = charLit.value.end;
-      continue;
-    }
-
-    if (ch === '"') {
-      const strLit = scanStringLiteral(source, i);
-      if (!strLit.ok) return strLit;
-      tokens.push(strLit.value.token);
-      i = strLit.value.end;
+    const quoted = scanQuotedLiteral(source, i, ch);
+    if (!quoted.ok) return quoted;
+    if (quoted.value !== undefined) {
+      tokens.push(quoted.value.token);
+      i = quoted.value.end;
       continue;
     }
 
@@ -190,6 +182,17 @@ interface ScannedToken {
   token: Token;
   /** The source index just past the token. */
   end: number;
+}
+
+/**
+ * Tests whether a position opens a comment: a slash followed by another
+ * slash or by a star.
+ * @param source - The source text.
+ * @param i - The position to test.
+ * @returns True when a comment opener starts at the position.
+ */
+function opensComment(source: string, i: number): boolean {
+  return source[i] === "/" && (source[i + 1] === "/" || source[i + 1] === "*");
 }
 
 /**
@@ -420,6 +423,26 @@ function scanStringLiteral(source: string, i: number): Result<ScannedToken, Diag
     );
   }
   return Ok({ token: { kind: "string", value, start: i, end: p + 1 }, end: p + 1 });
+}
+
+/**
+ * Scans a character or string literal when the current character opens one:
+ * the quote character decides which scanner runs, and any other character
+ * yields no literal.
+ * @param source - The source text.
+ * @param i - The position of the quote.
+ * @param ch - The character at the position.
+ * @returns The scanned literal, or undefined when the character opens
+ * neither, or a diagnostic for a malformed literal.
+ */
+function scanQuotedLiteral(
+  source: string,
+  i: number,
+  ch: string,
+): Result<ScannedToken | undefined, Diagnostic> {
+  if (ch === "'") return scanCharLiteral(source, i);
+  if (ch === '"') return scanStringLiteral(source, i);
+  return Ok(undefined);
 }
 
 /**

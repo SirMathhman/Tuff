@@ -5,6 +5,7 @@ This document describes the architecture Tuff, a statically checked language int
 ## Definitions
 
 - **Source**: Tuff text, plus a name used to report locations.
+- **Comment**: `//` runs to the end of the line and `/* */` runs to its close without nesting. A comment is trivia wherever tokens appear and yields no token; there is no doc-comment form, and an unclosed `/*` is a located syntax error.
 - **AST**: Plain syntax data. Every node carries a source span. The AST is immutable after parsing; every fact a later stage decides belongs to that stage's output, never written back onto a node.
 - **Member read**: `base.name` selects a struct field or a string's length. It yields a value; the read expression is not itself a place.
 - **Symbol**: The identity of one declaration. Shadowing makes a new symbol.
