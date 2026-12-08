@@ -7,7 +7,7 @@ import { fail } from "../core/shared.ts";
 import { expandAliasAnnotation } from "../core/types.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { walkDeclarations } from "./functions.ts";
-import { resolveAnnotationType } from "./structs.ts";
+import { resolveAnnotationType } from "../core/annotations.ts";
 
 /**
  * Declares one type alias in the flat namespace, rejecting a name that

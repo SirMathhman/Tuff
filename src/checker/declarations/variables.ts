@@ -7,7 +7,7 @@ import { UNIT, conditionsOf, expandAliasAnnotation, type Type } from "../core/ty
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import { constantValue } from "../proofs/constants.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
-import { resolveAnnotationType } from "./structs.ts";
+import { resolveAnnotationType } from "../core/annotations.ts";
 import type { RefOrigin } from "../core/ir.ts";
 
 /**

@@ -8,7 +8,7 @@ import type {
 } from "../../parser/ast.ts";
 import type { CheckContext } from "../core/context.ts";
 import { bare, isNumeric, type Type } from "../core/types.ts";
-import { resolveAnnotationType } from "./structs.ts";
+import { resolveAnnotationType } from "../core/annotations.ts";
 
 /** The unannotated array-literal initializer each visible name currently denotes. */
 type Candidates = Map<string, ArrayLiteralNode>;
