@@ -292,11 +292,12 @@ function isTagFollowedByType(state: ParserState): boolean {
 
 /**
  * Parses the base name written after the pointer chain: a base type name, or
- * with allowStructNames and no pointer levels, a struct or type alias declared
- * anywhere in the program.
+ * with allowStructNames a type parameter of the enclosing function — pointer
+ * levels allowed, as in '*mut T' — or, with no pointer levels, a struct or
+ * type alias declared anywhere in the program.
  * @param state - The parser state, positioned at the name.
- * @param allowStructNames - Whether a bare name may be a declared struct or
- * type alias name.
+ * @param allowStructNames - Whether a bare name may be a type parameter or a
+ * declared struct or type alias name.
  * @param pointers - The pointer levels already parsed; a struct or alias name
  * requires none.
  * @returns The parsed name, or a diagnostic error.
@@ -311,8 +312,9 @@ function parseBaseName(
     token?.kind === "identifier" &&
     (isTypeName(token.name) ||
       (allowStructNames &&
-        pointers.length === 0 &&
-        (state.structNames.has(token.name) || state.typeAliasNames.has(token.name))));
+        (state.typeParams.includes(token.name) ||
+          (pointers.length === 0 &&
+            (state.structNames.has(token.name) || state.typeAliasNames.has(token.name))))));
   if (!token || token.kind !== "identifier" || !known) {
     if (token?.kind === "identifier" && pointers.length > 0 && isTagFollowedByType(state)) {
       return Err(undeclaredLifetimeError(state, token.name));
@@ -515,12 +517,16 @@ function parseArrayElement(state: ParserState): Result<ArrayElement, Diagnostic>
     state.pos++;
     return Ok({ name: elementName.name, handle: true });
   }
-  if (!element || element.kind !== "identifier" || !isTypeName(element.name)) {
+  if (
+    !element ||
+    element.kind !== "identifier" ||
+    (!isTypeName(element.name) && !state.typeParams.includes(element.name))
+  ) {
     return Err(
       codedDiagnostic(
         "syntax.typeNameExpected",
         "Expected an element type inside '['",
-        "array elements must be scalar type names or an immutable string handle '*Str'; arrays cannot nest inside one another",
+        "array elements must be scalar type names, a type parameter of the enclosing function, or an immutable string handle '*Str'; arrays cannot nest inside one another",
         "write a scalar element type, e.g. '[I32; 3]', or a handle element, e.g. '[*Str; 3]'",
         currentSpan(state),
       ),

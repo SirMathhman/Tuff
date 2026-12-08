@@ -441,6 +441,9 @@ export interface FunctionDeclNode extends NodeBase {
   kind: "functionDecl";
   /** The function's name, callable as 'name(args)'. */
   name: string;
+  /** The type parameters written between the name and '(', or undefined when
+   * the function is not generic. */
+  typeParams?: string[];
   /** The declared parameters, in order. */
   params: FunctionParameter[];
   /** The declared return type written after ')', or undefined when omitted. */
@@ -455,6 +458,9 @@ export interface CallNode extends NodeBase {
   kind: "call";
   /** The called function's name. */
   callee: string;
+  /** The type arguments written between the name and '(' of a generic call,
+   * or undefined when none were written. */
+  typeArgs?: string[];
   /** The argument expressions, in order. */
   args: AstNode[];
 }

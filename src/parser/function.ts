@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import type { AstNode, DeclarationAnnotation, FunctionDeclNode, FunctionParameter } from "./ast.ts";
-import { parseTypeName } from "./typename.ts";
+import { isTypeName, parseTypeName } from "./typename.ts";
 import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 
 /**
@@ -103,8 +103,79 @@ export function parseCallArguments(state: ParserState): Result<AstNode[], Diagno
 }
 
 /**
- * Parses a function declaration: fn name '(' params ')' [':' typeName] '=>' expression.
- * The return annotation is optional; omitting it infers the type from the body.
+ * Parses the type-parameter list written between a function's name and '(':
+ * '<' name (',' name)* '>'. Each name must be fresh and must not name a base
+ * type, struct, or alias, since those names already resolve in the annotation
+ * positions a type parameter stands in.
+ * @param state - The parser state, positioned at '<'.
+ * @returns The parsed type-parameter names, or a diagnostic error.
+ */
+function parseTypeParams(state: ParserState): Result<string[], Diagnostic> {
+  state.pos++; // consume '<'
+  const names: string[] = [];
+  for (;;) {
+    const token = peek(state);
+    if (!token || token.kind !== "identifier") {
+      return Err(
+        errorAtCurrent(
+          state,
+          "Expected a type-parameter name",
+          "each type parameter is written as a bare name between '<' and '>'",
+          "use an identifier that is not a keyword, e.g. 'fn f<T>(...)'",
+        ),
+      );
+    }
+    if (
+      isTypeName(token.name) ||
+      state.structNames.has(token.name) ||
+      state.typeAliasNames.has(token.name)
+    ) {
+      return Err(
+        errorAtCurrent(
+          state,
+          `Type parameter '${token.name}' cannot use a base type, struct, or alias name`,
+          "a type parameter's name resolves in every annotation position inside the function, where base, struct, and alias names already resolve",
+          `rename the type parameter, e.g. 'fn f<T>(...)'`,
+        ),
+      );
+    }
+    if (names.includes(token.name)) {
+      return Err(
+        errorAtCurrent(
+          state,
+          `Type parameter '${token.name}' is declared twice`,
+          "each type parameter of one function has its own name",
+          "remove the duplicate or rename one",
+        ),
+      );
+    }
+    state.pos++;
+    names.push(token.name);
+    const next = peek(state);
+    if (next?.kind === "comma") {
+      state.pos++;
+      continue;
+    }
+    if (next?.kind === "operator" && next.operator === ">") {
+      state.pos++;
+      return Ok(names);
+    }
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected ',' or '>' between type parameters",
+        "type parameters are separated by commas and closed by '>'",
+        "separate them with ',' and close the list with '>'",
+      ),
+    );
+  }
+}
+
+/**
+ * Parses a function declaration: fn name ['<' type parameters '>'] '(' params
+ * ')' [':' typeName] '=>' expression. The return annotation is optional;
+ * omitting it infers the type from the body. Type parameters scope the whole
+ * signature and body: an annotation inside the function names them.
  * @param state - The parser state, positioned at 'fn'.
  * @returns The parsed declaration node or a diagnostic error.
  */
@@ -123,6 +194,14 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
     );
   }
   state.pos++;
+  let typeParams: string[] | undefined;
+  const afterName = peek(state);
+  if (afterName?.kind === "operator" && afterName.operator === "<") {
+    const parsed = parseTypeParams(state);
+    if (!parsed.ok) return parsed;
+    typeParams = parsed.value;
+    state.typeParams.push(...typeParams);
+  }
   if (peek(state)?.kind !== "leftParen") {
     return Err(
       errorAtCurrent(
@@ -158,9 +237,11 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
   state.pos++;
   const body = state.dispatch.expression(state);
   if (!body.ok) return body;
+  for (let i = 0; i < (typeParams?.length ?? 0); i++) state.typeParams.pop();
   return Ok({
     kind: "functionDecl",
     name: nameToken.name,
+    ...(typeParams === undefined ? {} : { typeParams }),
     params: params.value,
     ret,
     body: body.value,

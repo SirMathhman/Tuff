@@ -25,6 +25,9 @@ export interface ParserState {
   /** Every type alias name declared anywhere in the program, so annotations
    * accept them wherever they accept struct names. */
   typeAliasNames: Set<string>;
+  /** The type parameters of the function being parsed, innermost last: an
+   * annotation inside a generic function names its parameters here. */
+  typeParams: string[];
   /** Whether the type being parsed follows 'is', the one place 'Int' may stand. */
   testingType: boolean;
   /** The lifetime names of the enclosing 'lifetimes' blocks, innermost last. */
@@ -78,6 +81,7 @@ export function createParserState(tokens: Token[], dispatch: ParseDispatch): Par
     dispatch,
     structNames: collectStructNames(tokens),
     typeAliasNames: collectTypeAliasNames(tokens),
+    typeParams: [],
     testingType: false,
     lifetimes: [],
   };

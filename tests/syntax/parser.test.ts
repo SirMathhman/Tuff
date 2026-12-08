@@ -225,3 +225,120 @@ describe("parse type aliases", () => {
     expect(program.error.message).toContain("Expected a type name after 'is'");
   });
 });
+
+describe("parse generic functions", () => {
+  test("parses type parameters on a function and type arguments on a call", () => {
+    const tokens = tokenize("fn id<T>(x : T) => x; id<I32>(5)");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    expect(program.value.body.map((stmt) => stmt.kind)).toEqual(["functionDecl", "call"]);
+    const decl = program.value.body[0]!;
+    if (decl.kind !== "functionDecl") return;
+    expect(decl.typeParams).toEqual(["T"]);
+    const call = program.value.body[1]!;
+    if (call.kind !== "call") return;
+    expect(call.typeArgs).toEqual(["I32"]);
+  });
+
+  test("parses several type parameters and type arguments", () => {
+    const tokens = tokenize("fn g<T, U>(a : T) => a; g<I32, F64>(1)");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    const decl = program.value.body[0]!;
+    if (decl.kind !== "functionDecl") return;
+    expect(decl.typeParams).toEqual(["T", "U"]);
+    const call = program.value.body[1]!;
+    if (call.kind !== "call") return;
+    expect(call.typeArgs).toEqual(["I32", "F64"]);
+  });
+
+  test("leaves '<' a comparison unless a generic call shape follows", () => {
+    const plain = tokenize("let v = a < b; v");
+    expect(plain.ok).toBe(true);
+    if (!plain.ok) return;
+    const parsed = parse(plain.value);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.body[0]!.kind).toBe("variableDecl");
+    // 'f < I32 > (5)' is a chained comparison today — a parse error — so the
+    // lookahead reclaims it as a generic call and changes no valid program.
+    const reclaimed = tokenize("let v = f < I32 > (5); v");
+    expect(reclaimed.ok).toBe(true);
+    if (!reclaimed.ok) return;
+    const parsedReclaimed = parse(reclaimed.value);
+    expect(parsedReclaimed.ok).toBe(true);
+    if (!parsedReclaimed.ok) return;
+    const decl = parsedReclaimed.value.body[0]!;
+    expect(decl.kind).toBe("variableDecl");
+    if (decl.kind !== "variableDecl") return;
+    expect(decl.init.kind).toBe("call");
+    if (decl.init.kind !== "call") return;
+    expect(decl.init.typeArgs).toEqual(["I32"]);
+  });
+});
+
+describe("reject generic malformations", () => {
+  test("rejects malformed type-parameter lists", () => {
+    const empty = tokenize("fn f<>(x : I32) => x");
+    expect(empty.ok).toBe(true);
+    if (!empty.ok) return;
+    const first = parse(empty.value);
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.error.message).toContain("Expected a type-parameter name");
+    const duplicate = tokenize("fn f<T, T>(x : T) => x");
+    expect(duplicate.ok).toBe(true);
+    if (!duplicate.ok) return;
+    const second = parse(duplicate.value);
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.error.message).toContain("declared twice");
+    const unclosed = tokenize("fn f<T(x : I32) => x");
+    expect(unclosed.ok).toBe(true);
+    if (!unclosed.ok) return;
+    const third = parse(unclosed.value);
+    expect(third.ok).toBe(false);
+    if (third.ok) return;
+    expect(third.error.message).toContain("Expected ',' or '>' between type parameters");
+  });
+
+  test("rejects type parameters naming existing types", () => {
+    const base = tokenize("fn f<I32>(x : I32) => x");
+    expect(base.ok).toBe(true);
+    if (!base.ok) return;
+    const first = parse(base.value);
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.error.message).toContain("cannot use a base type, struct, or alias name");
+    const viaStruct = tokenize("struct P { mut x : I32 } fn f<P>(p : P) => p");
+    expect(viaStruct.ok).toBe(true);
+    if (!viaStruct.ok) return;
+    const second = parse(viaStruct.value);
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.error.message).toContain("cannot use a base type, struct, or alias name");
+    const viaAlias = tokenize("type A = I32; fn f<A>(x : A) => x");
+    expect(viaAlias.ok).toBe(true);
+    if (!viaAlias.ok) return;
+    const third = parse(viaAlias.value);
+    expect(third.ok).toBe(false);
+    if (third.ok) return;
+    expect(third.error.message).toContain("cannot use a base type, struct, or alias name");
+  });
+
+  test("rejects a type parameter in an is-test", () => {
+    const tokens = tokenize("fn f<T>(x : T) => x is T");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(false);
+    if (program.ok) return;
+    expect(program.error.message).toContain("Expected a type name after 'is'");
+  });
+});
