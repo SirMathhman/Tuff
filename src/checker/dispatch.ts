@@ -396,6 +396,14 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
     const resolved = resolveAnnotationType(context, node.annotation, node.span);
     if (!resolved.ok) return resolved;
     target = resolved.value;
+  } else if (node.init.kind === "arrayLiteral") {
+    // The pre-pass recorded a later annotated declaration reading through this
+    // array, so the literal adopts the demanded element width like an
+    // annotation would; its length still comes from the element count.
+    const demanded = context.arrayDemands.get(node.init);
+    if (demanded !== undefined) {
+      target = { kind: "array", element: demanded, length: node.init.elements.length };
+    }
   }
   const role = `Initializer of '${node.name}'`;
   const init =

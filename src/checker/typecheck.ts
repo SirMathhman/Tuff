@@ -6,6 +6,7 @@ import { createContext, newLocal } from "./core/context.ts";
 import type { CheckedProgram } from "./core/ir.ts";
 import { checkSequence } from "./statements/flow.ts";
 import { collectFunctions, lowerFunction } from "./declarations/functions.ts";
+import { collectElementDemands } from "./declarations/demands.ts";
 import { inferReturnTypes } from "./declarations/infer.ts";
 import { collectStructs } from "./declarations/structs.ts";
 import { fail, failCoded } from "./core/shared.ts";
@@ -33,6 +34,9 @@ export function typecheck(
   if (!collected.ok) return collected;
   const structs = collectStructs(context, program);
   if (!structs.ok) return structs;
+  // Unannotated array literals adopt widths demanded by later annotated
+  // declarations, so the demands are collected before anything is checked.
+  collectElementDemands(context, program);
   // The builtin 'args' is a string-handle array whose length counts the
   // placeholder program name plus the arguments actually passed.
   context.builtinArgs = {
@@ -44,6 +48,7 @@ export function typecheck(
     [...context.functions.values()],
     literalCore,
     context.structs,
+    context.arrayDemands,
     context.builtinArgs,
   );
   if (!inferred.ok) return inferred;

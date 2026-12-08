@@ -1,0 +1,99 @@
+import { describe, expect, test } from "bun:test";
+import { executeTuff } from "../../index.ts";
+
+describe("slices borrow array storage end to end", () => {
+  test("runs the motivating example", () => {
+    expect(
+      executeTuff(
+        "let array = [1, 2, 3]; let slice: *[I32] = &array; slice[0] + slice[1] + slice[2]",
+      ),
+    ).toEqual({ ok: true, value: 6 });
+  });
+
+  test("infers the element width a slice binding or index read demands", () => {
+    expect(executeTuff("let array = [1, 2, 3]; let slice: *[U8] = &array; slice[0]")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("let array = [1, 2, 3]; let y: I32 = array[0]; y")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("writes through a mutable slice into the caller's array", () => {
+    const source =
+      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; slice[0] = 10; slice[0] + slice[1] + slice[2]";
+    expect(executeTuff(source)).toEqual({ ok: true, value: 15 });
+    expect(executeTuff(`${source}; array[0]`)).toEqual({ ok: true, value: 10 });
+    const compound =
+      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; slice[0] += 10; slice[0]";
+    expect(executeTuff(compound)).toEqual({ ok: true, value: 11 });
+  });
+
+  test("rejects writes through an immutable slice", () => {
+    const failed = executeTuff(
+      "let array: [I32; 3] = [1, 2, 3]; let slice: *[I32] = &array; slice[0] = 9",
+    );
+    expect(failed.ok).toBe(false);
+    if (!failed.ok)
+      expect(failed.error.message).toContain("Cannot assign through an immutable slice");
+  });
+
+  test("compares slices by identity, not by elements", () => {
+    const same = "let a = [1, 2, 3]; let s: *[I32] = &a; let t: *[I32] = &a; s == t";
+    const different =
+      "let a = [1, 2, 3]; let b = [4, 5, 6]; let s: *[I32] = &a; let t: *[I32] = &b; s == t";
+    expect(executeTuff(same)).toEqual({ ok: true, value: 1 });
+    expect(executeTuff(different)).toEqual({ ok: true, value: 0 });
+  });
+
+  test("folds 'is' tests written against slice annotations", () => {
+    const head = "let array: [I32; 3] = [1, 2, 3]; let slice: *[I32] = &array";
+    expect(executeTuff(`${head}; slice is *[I32]`)).toEqual({ ok: true, value: 1 });
+    expect(executeTuff(`${head}; slice is *[U8]`)).toEqual({ ok: true, value: 0 });
+  });
+
+  test("shares storage with functions taking and returning slice parameters", () => {
+    const head = "fn head(s: *[I32]) => s[0]; let a: [I32; 2] = [1, 2]; head(&a) + a[1]";
+    expect(executeTuff(head)).toEqual({ ok: true, value: 3 });
+    const view =
+      "fn view(s: *mut [I32]) => s; let mut b: [I32; 2] = [1, 2]; let v = view(&mut b); v[0] = 42; b[0]";
+    expect(executeTuff(view)).toEqual({ ok: true, value: 42 });
+  });
+
+  test("rejects returning a slice into the function's own scope", () => {
+    const failed = executeTuff("fn make() => { let xs = [1, 2, 3]; &xs }; make()");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error.detail).toBe("type.referenceEscape");
+  });
+
+  test("bounds-checks slice indices at run time", () => {
+    const failed = executeTuff("let array = [1, 2, 3]; let slice: *[I32] = &array; slice[5]");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.code).toBe("runtime");
+      expect(failed.error.message).toContain("Array index 5 is out of range");
+    }
+  });
+
+  test("rejects literals that conflict with the demanded element width", () => {
+    const failed = executeTuff("let array = [1, 2U8, 3]; let slice: *[I32] = &array; slice[0]");
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error.detail).toBe("type.widthConflict");
+  });
+
+  test("infers only through demand sites the walk models", () => {
+    // The demand arrives before the array exists, so nothing is inferred.
+    const before = executeTuff("let slice: *[I32] = &array; let array = [1, 2, 3]");
+    expect(before.ok).toBe(false);
+    if (!before.ok) expect(before.error.message).toContain("Undefined variable 'array'");
+    // A copy is no longer the literal the demand was collected against.
+    const copied = executeTuff("let array = [1, 2, 3]; let copy = array; let y: I8 = copy[0]");
+    expect(copied.ok).toBe(false);
+    if (!copied.ok) {
+      expect(copied.error.detail).toBe("type.mismatch");
+      expect(copied.error.message).toContain("Initializer of 'y' has type number: it must be I8");
+    }
+  });
+});

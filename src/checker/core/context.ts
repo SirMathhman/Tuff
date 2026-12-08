@@ -1,7 +1,12 @@
 import { Err, type Result } from "../../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../../diagnostic/diagnostic.ts";
 import { createDepthBudget, MAX_CALL_CHAIN_DEPTH, type DepthBudget } from "../../depth.ts";
-import type { FunctionDeclNode, IsTypeNode, StructDeclNode } from "../../parser/ast.ts";
+import type {
+  ArrayLiteralNode,
+  FunctionDeclNode,
+  IsTypeNode,
+  StructDeclNode,
+} from "../../parser/ast.ts";
 import type { FlowGraph, Instruction } from "./ir.ts";
 import type { RefOrigin } from "./shared.ts";
 import type { Type } from "./types.ts";
@@ -88,6 +93,10 @@ export interface CheckContext {
   functions: Map<string, FunctionSignature>;
   /** Declared structs by name, collected before checking. */
   structs: Map<string, StructSignature>;
+  /** Element widths a pre-pass collects for unannotated array literals, keyed
+   * by the literal node: a later annotated declaration that reads through the
+   * array demands a narrow width the literal's elements adopt. */
+  arrayDemands: Map<ArrayLiteralNode, Type>;
   /** How many function regions enclose the position being checked. */
   fnDepth: number;
   /** The transfer targets of each enclosing 'while' in this body, innermost last. */
@@ -118,6 +127,7 @@ export function createContext(budget: DepthBudget): CheckContext {
     scope: { names: new Map(), locals: [] },
     functions: new Map(),
     structs: new Map(),
+    arrayDemands: new Map(),
     fnDepth: 0,
     loops: [],
     valuePosition: false,
