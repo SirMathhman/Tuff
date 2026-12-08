@@ -57,6 +57,11 @@ export default tseslint.config(
           message: "Classes are not allowed. Use functions and closures instead.",
         },
         {
+          selector: "ThrowStatement",
+          message:
+            "'throw' is not allowed. Return a Result for failures, or use assert for internal invariants.",
+        },
+        {
           selector: "TSAsExpression",
           message:
             "Type assertions with 'as' are not allowed. Use a type guard, narrowing, or generics instead.",

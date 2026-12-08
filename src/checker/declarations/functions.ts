@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { Err, Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type {
@@ -156,7 +157,7 @@ function signatureType(annotation: DeclarationAnnotation): Type {
   if (isBaseTypeName(annotation.name)) {
     return typeForAnnotation(annotation.pointers, annotation.name, annotation.array);
   }
-  throw new Error(`Internal fault: signature annotation '${annotation.name}' has no base name`);
+  assert.fail(`Internal fault: signature annotation '${annotation.name}' has no base name`);
 }
 
 /**

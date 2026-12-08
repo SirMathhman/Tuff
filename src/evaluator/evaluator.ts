@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { Err, Ok, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
 import { applyArithmetic as arithmetic } from "../runtime/arithmetic.ts";
@@ -339,9 +340,7 @@ function evalPlace(
   const isPlace = node.operand.kind === "variableRef" || node.operand.kind === "deref";
   if (!isPlace) return Ok(operand.value);
   const stored = operand.value.value;
-  if (!isCell(stored)) {
-    throw new Error("Internal fault: a place operand's storage did not hold a cell");
-  }
+  assert(isCell(stored), "Internal fault: a place operand's storage did not hold a cell");
   return Ok(stored);
 }
 

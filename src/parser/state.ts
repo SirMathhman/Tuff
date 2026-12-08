@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import type { Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import { MAX_DEPTH, type DepthBudget } from "../depth.ts";
@@ -97,9 +98,7 @@ export function isOperator(state: ParserState, ...operators: OperatorToken[]): b
 export function consumeOperator(state: ParserState): OperatorToken {
   const token = state.tokens[state.pos++]!;
   // This function is only called after isOperator() confirms the token is an operator.
-  if (token.kind !== "operator") {
-    throw new Error("Internal fault: consumeOperator reached a non-operator token");
-  }
+  assert(token.kind === "operator", "Internal fault: consumeOperator reached a non-operator token");
   return token.operator;
 }
 

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../src/index.ts";
 import { createRuntime } from "../../src/runtime/runtime.ts";
@@ -16,10 +17,10 @@ function carrierMessage(action: () => void): string {
   try {
     action();
   } catch (error) {
-    if (isRuntimeCarrier(error)) return error.diagnostic.message;
-    throw error;
+    assert(isRuntimeCarrier(error), String(error));
+    return error.diagnostic.message;
   }
-  throw new Error("expected a runtime carrier throw");
+  assert.fail("expected a runtime carrier throw");
 }
 
 describe("compiled path parity", () => {
@@ -175,7 +176,7 @@ describe("runtime namespace helpers", () => {
     const rt = createRuntime({}, []);
     const source = [1, 2];
     const copy = rt.copy(source);
-    if (!Array.isArray(copy)) throw new Error("Internal fault: an array copy is not an array");
+    assert(Array.isArray(copy), "Internal fault: an array copy is not an array");
     copy[0] = 99;
     expect(source[0]).toBe(1);
     expect(rt.copy(5)).toBe(5);

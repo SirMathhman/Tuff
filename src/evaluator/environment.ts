@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import type { FunctionDeclNode } from "../parser/ast.ts";
 import { Err, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
@@ -141,9 +142,7 @@ export function isCell(value: Value): value is Cell {
  * @returns The value as a number.
  */
 export function numberValue(value: Value): number {
-  if (typeof value !== "number") {
-    throw new Error("Internal fault: the checker admitted a non-number operand");
-  }
+  assert(typeof value === "number", "Internal fault: the checker admitted a non-number operand");
   return value;
 }
 
@@ -154,9 +153,10 @@ export function numberValue(value: Value): number {
  * @returns The value as an array element.
  */
 export function scalarValue(value: Value): number | boolean | string {
-  if (typeof value !== "number" && typeof value !== "boolean" && typeof value !== "string") {
-    throw new Error("Internal fault: the checker admitted a non-scalar array element");
-  }
+  assert(
+    typeof value === "number" || typeof value === "boolean" || typeof value === "string",
+    "Internal fault: the checker admitted a non-scalar array element",
+  );
   return value;
 }
 
@@ -167,9 +167,10 @@ export function scalarValue(value: Value): number | boolean | string {
  * @returns The value as a field scalar.
  */
 export function fieldValue(value: Value): number | boolean {
-  if (typeof value !== "number" && typeof value !== "boolean") {
-    throw new Error("Internal fault: the checker admitted a non-scalar struct field");
-  }
+  assert(
+    typeof value === "number" || typeof value === "boolean",
+    "Internal fault: the checker admitted a non-scalar struct field",
+  );
   return value;
 }
 
@@ -248,9 +249,7 @@ export function createCallFrame(parent: Environment): Environment {
  */
 export function lookupCell(env: Environment, name: string): Cell {
   const cell = findCell(env, name);
-  if (cell === undefined) {
-    throw new Error(`Internal fault: variable '${name}' has no storage in this scope`);
-  }
+  assert(cell !== undefined, `Internal fault: variable '${name}' has no storage in this scope`);
   return cell;
 }
 

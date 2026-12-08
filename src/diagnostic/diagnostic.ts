@@ -139,5 +139,8 @@ export function isRuntimeCarrier(value: unknown): value is RuntimeCarrier {
  * @returns Never returns; always throws the carrier.
  */
 export function throwRuntimeCarrier(diagnostic: Diagnostic): never {
+  // The one sanctioned throw: unwinding out of generated code to the execution
+  // boundary has no Result-returning alternative.
+  // eslint-disable-next-line no-restricted-syntax
   throw makeRuntimeCarrier(diagnostic);
 }

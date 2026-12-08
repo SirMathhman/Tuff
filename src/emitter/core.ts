@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import type { CheckedProgram } from "../checker/core/ir.ts";
 import type { SourceSpan } from "../diagnostic/diagnostic.ts";
 import type { FunctionDeclNode, IsTypeNode, Sequence, StatementNode } from "../parser/ast.ts";
@@ -151,9 +152,7 @@ export function leaveScope(ctx: EmissionContext): void {
  */
 export function currentScope(ctx: EmissionContext): Map<string, string> {
   const scope = ctx.scopes[ctx.scopes.length - 1];
-  if (scope === undefined) {
-    throw new Error("Internal fault: emission walked with no scope open");
-  }
+  assert(scope !== undefined, "Internal fault: emission walked with no scope open");
   return scope;
 }
 
