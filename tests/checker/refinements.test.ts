@@ -185,4 +185,27 @@ describe("joined conditions with '&'", () => {
       error: { detail: "type.refinement" },
     });
   });
+
+  test("joins conditions on array elements", () => {
+    expect(executeTuff("let a : [I32 > 0 & I32 < 4; 2] = [1, 3]; a[1]")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(executeTuff("let a : [I32 > 0 & I32 < 4; 2] = [1, 4]; a[1]")).toMatchObject({
+      ok: false,
+      error: { detail: "type.refinement" },
+    });
+    expect(executeTuff("let a : [I32 > 0 & U8; 2] = [1, 3]; a[1]")).toMatchObject({
+      ok: false,
+      error: { detail: "type.refinement" },
+    });
+  });
+
+  test("compares joined conditions in any order", () => {
+    expect(
+      executeTuff(
+        "fn id(x : I32 < 4 & I32 > 0) : I32 => x; let f : (I32 > 0 & I32 < 4) => I32 = id; f(2)",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+  });
 });

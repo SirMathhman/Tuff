@@ -85,30 +85,55 @@ function joinTypeNames(
   second: ParsedTypeName,
   span: SourceSpan,
 ): Result<ParsedTypeName, Diagnostic> {
-  if (!sameShape(first, second)) {
-    return Err(
-      codedDiagnostic(
-        "type.refinement",
-        "'&' joins two different types",
-        "conditions joined with '&' all describe one value, so both sides must name the same type",
-        "write the same type on both sides, e.g. 'I32 > 0 & I32 < 4'",
-        span,
-      ),
-    );
-  }
+  if (!sameShape(first, second)) return Err(joinMismatchError(span));
   return Ok(mergeTypeNames(first, second));
+}
+
+/**
+ * Builds the diagnostic for '&' written between two types that differ.
+ * @param span - Where the '&' joins the two types.
+ * @returns The diagnostic.
+ */
+function joinMismatchError(span: SourceSpan): Diagnostic {
+  return codedDiagnostic(
+    "type.refinement",
+    "'&' joins two different types",
+    "conditions joined with '&' all describe one value, so both sides must name the same type",
+    "write the same type on both sides, e.g. 'I32 > 0 & I32 < 4'",
+    span,
+  );
 }
 
 /**
  * Tests whether two annotations have the same type, ignoring their conditions.
  * @param a - One annotation.
  * @param b - The other.
- * @returns True when pointers, base name, array shape and nested parts match.
+ * @returns True when the base name, levels, and nested parts all match.
  */
 function sameShape(a: ParsedTypeName, b: ParsedTypeName): boolean {
-  if (a.name !== b.name || a.pointers.length !== b.pointers.length) return false;
+  return a.name === b.name && sameLevels(a, b) && sameNestedParts(a, b);
+}
+
+/**
+ * Tests whether two annotations have the same pointer levels and array shape.
+ * @param a - One annotation.
+ * @param b - The other.
+ * @returns True when every level's mutability, the length, and the handle flag match.
+ */
+function sameLevels(a: ParsedTypeName, b: ParsedTypeName): boolean {
+  if (a.pointers.length !== b.pointers.length) return false;
   if (a.pointers.some((level, i) => level.mutable !== b.pointers[i]!.mutable)) return false;
-  if (a.array?.length !== b.array?.length || a.array?.handle !== b.array?.handle) return false;
+  return a.array?.length === b.array?.length && a.array?.handle === b.array?.handle;
+}
+
+/**
+ * Tests whether two annotations have the same slice element, tuple elements,
+ * and function parameters and result, each compared as a whole annotation.
+ * @param a - One annotation.
+ * @param b - The other.
+ * @returns True when the nested parts have the same shape.
+ */
+function sameNestedParts(a: ParsedTypeName, b: ParsedTypeName): boolean {
   if ((a.slice === undefined) !== (b.slice === undefined)) return false;
   if (a.slice && b.slice && !sameShape(a.slice, b.slice)) return false;
   if (a.tuple?.length !== b.tuple?.length) return false;
@@ -294,9 +319,7 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
   if (!element.ok) return element;
   const name = element.value.name;
   const handle = element.value.handle;
-  const conditionedElement = handle
-    ? Ok<ParsedTypeName>({ pointers: [], name })
-    : parseCondition(state, { pointers: [], name });
+  const conditionedElement = parseElementConditions(state, element.value);
   if (!conditionedElement.ok) return conditionedElement;
   const { refinements } = conditionedElement.value;
   const separator = peek(state);
@@ -345,6 +368,43 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
     name,
     refinements,
     array: { length: lengthToken.value, ...(handle ? { handle: true } : {}) },
+  });
+}
+
+/**
+ * Parses the conditions on an array's element, which may be joined with '&' as
+ * in '[I32 > 0 & I32 < 4; 2]'. Each joined element must name the same type as
+ * the first, and a string handle element takes no conditions.
+ * @param state - The parser state, positioned just after the first element.
+ * @param first - The first element, already parsed.
+ * @returns The element annotation carrying every condition, or a diagnostic.
+ */
+function parseElementConditions(
+  state: ParserState,
+  first: ArrayElement,
+): Result<ParsedTypeName, Diagnostic> {
+  const refinements: Refinement[] = [];
+  let element = first;
+  for (;;) {
+    if (!element.handle) {
+      const conditioned = parseCondition(state, { pointers: [], name: element.name });
+      if (!conditioned.ok) return conditioned;
+      refinements.push(...(conditioned.value.refinements ?? []));
+    }
+    if (peek(state)?.kind !== "ampersand") break;
+    const amp = state.pos;
+    state.pos++;
+    const next = parseArrayElement(state);
+    if (!next.ok) return next;
+    if (next.value.name !== first.name || next.value.handle !== first.handle) {
+      return Err(joinMismatchError(spanFrom(state, amp)));
+    }
+    element = next.value;
+  }
+  return Ok({
+    pointers: [],
+    name: first.name,
+    refinements: refinements.length > 0 ? refinements : undefined,
   });
 }
 

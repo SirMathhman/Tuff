@@ -369,13 +369,31 @@ export function conditionsOf(type: Type): readonly Refinement[] {
 
 /**
  * Puts written conditions on a declared place's type. A condition on a type
- * that is not an integer is left off, for the caller to reject.
+ * that is not an integer is left off, for the caller to reject. The list is
+ * kept in one order without repeats, so the same conditions always compare equal
+ * whatever order they were joined in.
  * @param type - The declared type.
  * @param refinements - The written conditions, if any.
  * @returns The place's type.
  */
 export function conditioned(type: Type, refinements: readonly Refinement[] | undefined): Type {
-  return refinements?.length && isIntegerScalar(type) ? { ...type, refinements } : type;
+  if (!refinements?.length || !isIntegerScalar(type)) return type;
+  return { ...type, refinements: canonicalConditions(refinements) };
+}
+
+/**
+ * Sorts conditions by their text and drops exact repeats.
+ * @param refinements - The conditions, in any order.
+ * @returns The conditions in canonical order, each once.
+ */
+function canonicalConditions(refinements: readonly Refinement[]): Refinement[] {
+  const byText = new Map<string, Refinement>();
+  for (const refinement of refinements) {
+    const text = `${refinement.operator} ${refinement.value}`;
+    if (!byText.has(text)) byText.set(text, refinement);
+  }
+  const texts = [...byText.keys()].sort();
+  return texts.map((text) => byText.get(text)!);
 }
 
 /**
