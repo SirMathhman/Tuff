@@ -37,6 +37,7 @@ export type DiagnosticDetail =
   | "type.arrayLengthMismatch"
   | "type.structUnsupported"
   | "type.tupleUnsupported"
+  | "type.paramUnsupported"
   | "type.tupleLengthMismatch"
   | "type.lifetimeUnrelated"
   | "type.valuePosition"

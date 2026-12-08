@@ -111,4 +111,17 @@ describe("generic function errors", () => {
     if (via.ok) return;
     expect(via.error.message).toContain("Cannot supply type arguments");
   });
+
+  test("equality on type parameters is rejected", () => {
+    const same = executeTuff("fn f<T>(x : T, y : T) => x == y; f<I32>(1, 2)");
+    expect(same.ok).toBe(false);
+    const different = executeTuff("fn f<T>(x : T, y : T) => x != y; f<I32>(1, 2)");
+    expect(different.ok).toBe(false);
+    // Struct comparison is a static error directly; the generic path must not
+    // compile it to an identity comparison the language refuses to define.
+    const viaStruct = executeTuff(
+      "fn f<T>(x : T, y : T) => x == y; struct P { mut x : I32 } let p = P { x : 1 }; f<P>(p, p)",
+    );
+    expect(viaStruct.ok).toBe(false);
+  });
 });

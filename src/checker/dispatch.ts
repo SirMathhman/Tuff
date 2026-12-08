@@ -46,6 +46,7 @@ import {
   hasInferred,
   isComparablePair,
   isStringHandle,
+  isTypeParam,
   sameType,
   typeName,
   UNIT,
@@ -67,7 +68,7 @@ import { checkSequence, checkTransfer, checkWhile } from "./statements/flow.ts";
 
 import { checkIsType } from "./expressions/is-types.ts";
 
-import { checkCall } from "./declarations/functions.ts";
+import { checkCall } from "./declarations/calls.ts";
 import {
   checkArrayLiteral,
   checkIndexAssign,
@@ -89,15 +90,15 @@ import { deferInference, fail, failCoded, type Checked, type PlaceValue } from "
 import {
   adoptable,
   checkAdopted,
-  checkBinaryPair,
   checkLiteral,
-  checkNegation,
   collectDemands,
   defaultWidth,
   incompatibleWidths,
+  peekPlaceType,
   type LiteralCore,
 } from "./expressions/literals.ts";
 import { checkDeclaration } from "./declarations/variables.ts";
+import { adoptCompoundOperand, checkBinaryPair, checkNegation } from "./expressions/arithmetic.ts";
 
 /** The core checker callbacks handed to the literal and array machinery. */
 export const literalCore: LiteralCore = {
@@ -106,6 +107,8 @@ export const literalCore: LiteralCore = {
   checkPlace,
   checkComposite,
   checkExpecting: (context, node, width) => checkExpecting(literalCore, context, node, width),
+  adoptCompound: (context, node, target) =>
+    adoptCompoundOperand(literalCore, context, node, target),
 };
 
 /**
@@ -372,6 +375,24 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
 
   if (ARITHMETIC_OPERATORS.includes(operator)) {
     return checkBinaryPair(literalCore, context, node, first ?? defaultWidth(node));
+  }
+
+  // Equality on a type parameter is rejected like every other operation on a
+  // parameter-typed value: the strict rule allows none, and letting same-param
+  // pairs through would compile struct comparisons the language refuses.
+  if (operator === "==" || operator === "!=") {
+    for (const side of [node.left, node.right]) {
+      const found = peekPlaceType(context, side);
+      if (found !== undefined && isTypeParam(found)) {
+        return failCoded(
+          "type.paramUnsupported",
+          "A comparison of type parameters is not defined",
+          "a type parameter names no concrete type, and the strict rule rejects every operation on a parameter-typed value",
+          "compare the instantiated values at the call site, where every type is concrete",
+          span,
+        );
+      }
+    }
   }
 
   const checkSide = (side: AstNode): Checked =>

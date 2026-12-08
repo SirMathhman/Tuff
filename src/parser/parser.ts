@@ -24,7 +24,7 @@ import {
   type ParserState,
 } from "./state.ts";
 import { parseMatch } from "./match.ts";
-import { parseCallArguments, parseFunction } from "./function.ts";
+import { parseCallArguments, parseFunction, scanTypeArgs } from "./function.ts";
 import { parseExpressionOrAssignment } from "./assignment.ts";
 import { parseArrayLiteral } from "./arrays.ts";
 import { parseTupleLiteralTail } from "./tuples.ts";
@@ -179,36 +179,6 @@ function parseIdentifierPrimary(
   const args = parseCallArguments(state);
   if (!args.ok) return args;
   return Ok({ kind: "call", callee: name, args: args.value, span: spanFrom(state, first) });
-}
-
-/**
- * Scans the type-argument list of a generic call: '<' name (',' name)* '>'
- * followed by '('. Nothing is consumed unless the whole shape matches, so a
- * '<' that opens a comparison or any other construct falls through untouched.
- * @param state - The parser state, positioned after the callee name.
- * @returns The type-argument names, or undefined when no generic call starts here.
- */
-function scanTypeArgs(state: ParserState): string[] | undefined {
-  const open = peek(state);
-  if (!open || open.kind !== "operator" || open.operator !== "<") return undefined;
-  const names: string[] = [];
-  let p = state.pos + 1;
-  for (;;) {
-    const token = state.tokens[p];
-    if (!token || token.kind !== "identifier") return undefined;
-    names.push(token.name);
-    p++;
-    if (state.tokens[p]?.kind === "comma") {
-      p++;
-      continue;
-    }
-    break;
-  }
-  const close = state.tokens[p];
-  if (!close || close.kind !== "operator" || close.operator !== ">") return undefined;
-  if (state.tokens[p + 1]?.kind !== "leftParen") return undefined;
-  state.pos = p + 1; // sit on '(' so parseCallArguments consumes it
-  return names;
 }
 
 /**

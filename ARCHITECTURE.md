@@ -140,6 +140,14 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - Only caller-derived references and slices may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference and slice arguments share the caller's storage, so writes through them reach the caller.
 - Calls execute as frames nested inside the caller. There is no call-depth cap: runaway recursion runs until the host's stack runs out.
 
+### Generic functions
+
+- `fn name<T, U>(...)` declares type parameters scoped over the whole signature and body: any annotation may name one, pointer levels and slice elements included. A parameter name must be fresh — base, struct, and alias names are already taken — and duplicates are errors.
+- Every call names every type argument: `name<I32, F64>(...)`. Nothing is inferred, and arity is checked both ways. A bare call is lawful only for recursion, which defaults to the function's own parameters. A non-generic callee, and a call through a stored function value, rejects type arguments.
+- The body is checked once per signature as a symbolic region: a parameter stands as a symbolic kind, and each call site substitutes the type arguments it writes — resolved through the shared annotation leaf — into the parameter and result types. One lowered region serves every instantiation.
+- The body is strict: an operation on a parameter-typed value is rejected, because a parameter names no width and no proof can hold. Bodies are limited to identity, copy, return, passing, indexing, and field access. No condition stands on a parameter.
+- Type arguments are bare type names only — base names, widths, struct names, alias names expanded — never pointer, array, or tuple shapes. `is` tests reject a parameter name exactly as they reject a struct name.
+
 ### Function values
 
 - A bare function name denotes the function itself, a value of its own signature type; using it as a value needs no annotation.

@@ -402,21 +402,39 @@ export function sameType(a: Type, b: Type): boolean {
     case "param":
       return b.kind === "param" && a.name === b.name;
     case "tuple":
-      return (
-        b.kind === "tuple" &&
-        a.elements.length === b.elements.length &&
-        a.elements.every((element, i) => samePart(element, b.elements[i]!))
-      );
+      return b.kind === "tuple" && sameTuple(a, b);
     case "fn":
-      return (
-        b.kind === "fn" &&
-        a.params.length === b.params.length &&
-        a.params.every((param, i) => samePart(param, b.params[i]!)) &&
-        samePart(a.ret, b.ret)
-      );
+      return b.kind === "fn" && sameFn(a, b);
     default:
       return true;
   }
+}
+
+/**
+ * Compares two function value types: every parameter and the result, in order.
+ * @param a - The first function type.
+ * @param b - The second function type.
+ * @returns True when both hold the same parameter and result types.
+ */
+function sameFn(a: FnType, b: FnType): boolean {
+  return (
+    a.params.length === b.params.length &&
+    a.params.every((param, i) => samePart(param, b.params[i]!)) &&
+    samePart(a.ret, b.ret)
+  );
+}
+
+/**
+ * Compares two tuple types element by element, in written order.
+ * @param a - The first tuple type.
+ * @param b - The second tuple type.
+ * @returns True when both hold the same element types in the same order.
+ */
+function sameTuple(a: TupleType, b: TupleType): boolean {
+  return (
+    a.elements.length === b.elements.length &&
+    a.elements.every((element, i) => samePart(element, b.elements[i]!))
+  );
 }
 
 /**
