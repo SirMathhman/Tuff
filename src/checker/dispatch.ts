@@ -45,7 +45,6 @@ import {
   hasInferred,
   isComparablePair,
   isStringHandle,
-  DEFAULT_INTEGER,
   sameType,
   typeName,
   UNIT,
@@ -93,6 +92,7 @@ import {
   checkLiteral,
   checkNegation,
   collectDemands,
+  defaultWidth,
   incompatibleWidths,
   type LiteralCore,
 } from "./expressions/literals.ts";
@@ -356,9 +356,10 @@ function unsupportedCompare(
 /**
  * Checks a binary expression. Arithmetic operands share one numeric type: an
  * explicit width from any operand is adopted by unsuffixed literals anywhere
- * in the operation, and constant pairs fold through checkBinaryPair's
- * zero-divisor and narrow-overflow checks. Comparisons inspect their operands
- * without moving them.
+ * in the operation, width-less float-form syntax computes in the default
+ * float, and constant pairs fold through checkBinaryPair's zero-divisor and
+ * narrow-overflow checks. Comparisons inspect their operands without moving
+ * them.
  * @param context - The checking context.
  * @param node - The binary node.
  * @returns The value or a diagnostic.
@@ -369,7 +370,7 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   if (first !== undefined && second !== undefined) return incompatibleWidths(first, second, span);
 
   if (ARITHMETIC_OPERATORS.includes(operator)) {
-    return checkBinaryPair(literalCore, context, node, first ?? DEFAULT_INTEGER);
+    return checkBinaryPair(literalCore, context, node, first ?? defaultWidth(node));
   }
 
   const checkSide = (side: AstNode): Checked =>

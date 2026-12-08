@@ -28,7 +28,9 @@ import {
   FLOAT_TYPES,
   hasInferred,
   INTEGER_TYPES,
+  isFloatScalar,
   isNarrowInteger,
+  isNumeric,
   isStringHandle,
   narrowRange,
   STRING_HANDLE,
@@ -108,13 +110,13 @@ function tupleElementType(context: CheckContext, node: TupleAccessNode): Type | 
 }
 
 /**
- * Finds the narrow integer type an expression subtree explicitly demands:
- * suffixed literals declare it directly, reads of narrow-typed places carry
- * it along, and a call whose callee resolves to a narrow result demands it
- * the same way.
+ * Finds the numeric width an expression subtree explicitly demands: suffixed
+ * literals declare it directly, reads of numeric-typed places carry it along,
+ * and a call whose callee resolves to a numeric result demands it the same
+ * way.
  * @param context - The checking context.
  * @param node - The expression subtree to scan.
- * @returns The demanded narrow integer type, or undefined.
+ * @returns The demanded numeric width, or undefined.
  */
 export function numericDemand(context: CheckContext, node: AstNode): Type | undefined {
   const found = demandedPlace(context, node);
@@ -185,12 +187,13 @@ export function valueDemand(context: CheckContext, node: StatementNode): Type | 
 }
 
 /**
- * Finds the narrow integer type a call demands through its result: the callee
+ * Finds the numeric width a call demands through its result: the callee
  * resolves like a call site does, a variable in scope shadowing the function
- * table, and the resolved result's width is the demand when it is narrow.
+ * table, and the resolved result's width is the demand when it is an integer
+ * width or a float.
  * @param context - The checking context.
  * @param node - The call expression.
- * @returns The demanded narrow integer type, or undefined.
+ * @returns The demanded numeric width, or undefined.
  */
 function callDemand(context: CheckContext, node: CallNode): Type | undefined {
   let ret: Type | undefined;
@@ -206,40 +209,40 @@ function callDemand(context: CheckContext, node: CallNode): Type | undefined {
     scope = scope.parent;
   }
   if (!variableFound) ret = context.declarations.functions.get(node.callee)?.ret;
-  return ret !== undefined && isNarrowInteger(ret) ? ret : undefined;
+  return ret !== undefined && isNumeric(ret) ? ret : undefined;
 }
 
 /**
- * Finds the narrow integer type an index read demands: the element type of
- * the array or slice being indexed, when it is narrow.
+ * Finds the numeric width an index read demands: the element type of the
+ * array or slice being indexed, when it is an integer width or a float.
  * @param context - The checking context.
  * @param node - The index expression.
- * @returns The demanded narrow integer type, or undefined.
+ * @returns The demanded numeric width, or undefined.
  */
 function indexDemand(context: CheckContext, node: IndexNode): Type | undefined {
   const found = peekPlaceType(context, node.target);
   const element = found?.kind === "array" || found?.kind === "slice" ? found.element : undefined;
-  return element !== undefined && isNarrowInteger(element) ? element : undefined;
+  return element !== undefined && isNumeric(element) ? element : undefined;
 }
 
 /**
- * Finds the narrow integer type a tuple element read demands: the element's
- * own type through the whole access chain, when it is narrow.
+ * Finds the numeric width a tuple element read demands: the element's own
+ * type through the whole access chain, when it is an integer width or a float.
  * @param context - The checking context.
  * @param node - The tuple access expression.
- * @returns The demanded narrow integer type, or undefined.
+ * @returns The demanded numeric width, or undefined.
  */
 function tupleDemand(context: CheckContext, node: TupleAccessNode): Type | undefined {
   const element = tupleElementType(context, node);
-  return element !== undefined && isNarrowInteger(element) ? element : undefined;
+  return element !== undefined && isNumeric(element) ? element : undefined;
 }
 
 /**
- * Finds the narrow integer type a struct field read demands: the field's
- * declared type, when it is narrow.
+ * Finds the numeric width a struct field read demands: the field's declared
+ * type, when it is an integer width or a float.
  * @param context - The checking context.
  * @param node - The field access expression.
- * @returns The demanded narrow integer type, or undefined.
+ * @returns The demanded numeric width, or undefined.
  */
 function fieldDemand(context: CheckContext, node: FieldAccessNode): Type | undefined {
   const found =
@@ -249,23 +252,23 @@ function fieldDemand(context: CheckContext, node: FieldAccessNode): Type | undef
   }
   if (found?.kind !== "struct") return undefined;
   const field = context.declarations.structs.get(found.name)?.fields.get(node.field);
-  return field !== undefined && isNarrowInteger(field.type) ? field.type : undefined;
+  return field !== undefined && isNumeric(field.type) ? field.type : undefined;
 }
 
 /**
- * Finds the narrow integer type a read of storage demands: the place's own
- * type when it is narrow, the element or field type when it is a read through
- * an array, slice, tuple, or struct, and nothing otherwise.
+ * Finds the numeric width a read of storage demands: the place's own type
+ * when it is an integer width or a float, the element or field type when it
+ * is a read through an array, slice, tuple, or struct, and nothing otherwise.
  * @param context - The checking context.
  * @param node - The expression to scan.
- * @returns The demanded narrow integer type, or undefined.
+ * @returns The demanded numeric width, or undefined.
  */
 function placeDemand(context: CheckContext, node: AstNode): Type | undefined {
   switch (node.kind) {
     case "variableRef":
     case "deref": {
       const found = peekPlaceType(context, node);
-      return found !== undefined && isNarrowInteger(found) ? found : undefined;
+      return found !== undefined && isNumeric(found) ? found : undefined;
     }
     case "index":
       return indexDemand(context, node);
@@ -279,7 +282,7 @@ function placeDemand(context: CheckContext, node: AstNode): Type | undefined {
 }
 
 /**
- * Collects the distinct narrow integer types demanded across an operation's
+ * Collects the distinct numeric widths demanded across an operation's
  * operands. More than one distinct demand means they cannot share a width.
  * @param context - The checking context.
  * @param sides - The operand expressions to scan.
@@ -308,9 +311,9 @@ export function incompatibleWidths(
 ): Result<never, Diagnostic> {
   return failCoded(
     "type.widthConflict",
-    `Operands demand different integer widths (${typeName(first)} and ${typeName(second)})`,
-    "one expression cannot mix two suffixed integer types",
-    "suffix every literal with one width, or drop the suffixes to use the default 'I32'",
+    `Operands demand different numeric widths (${typeName(first)} and ${typeName(second)})`,
+    "one expression cannot mix two suffixed numeric types, integer or float",
+    "suffix every literal with one width, or drop the suffixes to let them share one width",
     span,
   );
 }
@@ -327,6 +330,41 @@ export function adoptable(node: AstNode): boolean {
     node.kind === "unary" ||
     (node.kind === "binary" && ARITHMETIC_OPERATORS.includes(node.operator))
   );
+}
+
+/**
+ * Tests whether pure numeric syntax contains an unsuffixed float-form
+ * literal, so a width-less operation or negation defaults to the float family
+ * rather than the integer one.
+ * @param node - The expression to scan.
+ * @returns True when a fractional literal stands unsuffixed anywhere in the
+ * literals, negations, and arithmetic binaries beneath it.
+ */
+export function hasFloatLiteral(node: AstNode): boolean {
+  switch (node.kind) {
+    case "literal":
+      return node.isFloat === true && node.suffix === undefined;
+    case "unary":
+      return hasFloatLiteral(node.operand);
+    case "binary":
+      return (
+        ARITHMETIC_OPERATORS.includes(node.operator) &&
+        (hasFloatLiteral(node.left) || hasFloatLiteral(node.right))
+      );
+    default:
+      return false;
+  }
+}
+
+/**
+ * Finds the default numeric width of width-less pure numeric syntax: the
+ * float default when an unsuffixed float-form literal stands anywhere in it,
+ * the integer default otherwise.
+ * @param node - The expression to scan.
+ * @returns 'F64' or 'I32', the width unsuffixed literals take with no demand.
+ */
+export function defaultWidth(node: AstNode): Type {
+  return hasFloatLiteral(node) ? DEFAULT_FLOAT : DEFAULT_INTEGER;
 }
 
 /**
@@ -380,8 +418,15 @@ function adoptOperand(
   role: string,
 ): Result<Value, Diagnostic> {
   if (node.kind === "literal" && node.suffix === undefined) {
-    if (!Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
-    return Ok({ type: target, range: point(node.value) });
+    // A float-form literal enters only float widths; an integer-form literal
+    // adopts any numeric width, which is what makes '13.0F64 + 1' lawful.
+    if (node.isFloat === true && !isFloatScalar(target)) {
+      return floatIntoIntegerWidth(role, target, node.span);
+    }
+    if (node.isFloat !== true && !Number.isSafeInteger(node.value)) return unsafeLiteral(node.span);
+    // Floats carry no integer range: only an integer width bounds a value.
+    const range = isFloatScalar(target) ? undefined : point(node.value);
+    return Ok({ type: target, range });
   }
   if (
     node.kind === "unary" ||
@@ -418,6 +463,29 @@ function adoptOperand(
     `it must be ${typeName(target)}`,
     `use a ${typeName(target)} expression`,
     node.span,
+  );
+}
+
+/**
+ * Builds the diagnostic for a float-form literal entering an integer width:
+ * the strict mixing rule lets an integer-form literal adopt any numeric
+ * width, but a float-form literal only ever adopts a float width.
+ * @param role - What the operand is used as, for diagnostics.
+ * @param target - The integer width the literal cannot enter.
+ * @param span - Where the literal is written.
+ * @returns A failed result.
+ */
+function floatIntoIntegerWidth(
+  role: string,
+  target: Type,
+  span: SourceSpan,
+): Result<never, Diagnostic> {
+  return failCoded(
+    "type.widthConflict",
+    `${role} is a float literal, which cannot enter the integer width ${typeName(target)}`,
+    "a float-form literal only adopts a float width, while an integer-form literal adopts any numeric width",
+    "compute in a float width such as 'F64', or write the operand as an integer",
+    span,
   );
 }
 
@@ -593,9 +661,10 @@ export function checkBinaryPair(
 }
 
 /**
- * Checks a value written into a place of a known type. A narrow integer target
- * lets unsuffixed literals adopt it; every other target keeps the strict rule
- * that a variable's type never changes.
+ * Checks a value written into a place of a known type. A numeric width
+ * target — an integer width or a float — lets unsuffixed literals adopt it;
+ * every other target keeps the strict rule that a variable's type never
+ * changes.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The value expression.
@@ -610,7 +679,7 @@ export function checkAssigned(
   target: Type,
   role: string,
 ): Result<Value, Diagnostic> {
-  if (!isNarrowInteger(target)) {
+  if (!isNumeric(target)) {
     const composite = core.checkComposite(context, node, target, role);
     return composite ?? core.expectType(context, node, target, role);
   }
@@ -681,7 +750,8 @@ export function checkLiteral(node: LiteralNode): Checked {
 /**
  * Checks unary negation. Negation folds into a directly suffixed literal, so
  * '-128I8' checks the negated value against the width; otherwise the operand
- * adopts the width it demands, defaulting to 'I32'.
+ * adopts the width it demands, defaulting to the float default when the
+ * operand is float-form and 'I32' otherwise.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The negation node.
@@ -690,7 +760,7 @@ export function checkLiteral(node: LiteralNode): Checked {
 export function checkNegation(core: LiteralCore, context: CheckContext, node: UnaryNode): Checked {
   const folded = negatedSuffixedLiteral(node);
   if (folded !== undefined) return folded;
-  const target = numericDemand(context, node.operand) ?? DEFAULT_INTEGER;
+  const target = numericDemand(context, node.operand) ?? defaultWidth(node.operand);
   const checked = checkAdopted(core, context, node, target, "Cannot negate: operand");
   return checked.ok ? Ok({ type: target }) : checked;
 }

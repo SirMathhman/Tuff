@@ -6,7 +6,7 @@ import type { CheckContext } from "../core/context.ts";
 import type { Checked } from "../core/shared.ts";
 import {
   BOOL,
-  isNumeric,
+  isNarrowInteger,
   scalarForName,
   sameType,
   STRING_HANDLE,
@@ -15,13 +15,14 @@ import {
 
 /**
  * Tests whether a scalar type is the one a base name denotes; 'Int' is the
- * supertype of every integer width.
+ * supertype of every integer width, and the floats match only their own
+ * names.
  * @param type - The scalar type.
  * @param name - The base type name.
  * @returns True when the name covers the type.
  */
 function isNamed(type: Type, name: BaseTypeName): boolean {
-  return name === "Int" ? isNumeric(type) : type.kind === scalarForName(name);
+  return name === "Int" ? isNarrowInteger(type) : type.kind === scalarForName(name);
 }
 
 /**
