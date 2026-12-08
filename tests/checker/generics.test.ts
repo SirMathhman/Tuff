@@ -308,3 +308,141 @@ describe("generic alias gates at declaration positions", () => {
     expect(field.error.message).toContain("supply 1 type argument");
   });
 });
+
+describe("generic structs", () => {
+  test("instantiations read and write their fields", () => {
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut first : T, mut second : T } let p = Pair<I32> { first : 1, second : 2 }; p.first",
+      ),
+    ).toEqual({ ok: true, value: 1 });
+    expect(
+      executeTuff("struct Box<T> { mut x : T } let mut b = Box<I32> { x : 1 }; b.x = 7; b.x"),
+    ).toEqual({ ok: true, value: 7 });
+  });
+
+  test("several parameters and float fields instantiate", () => {
+    expect(
+      executeTuff(
+        "struct Both<T, U> { mut x : T, mut y : U } let b = Both<I32, F64> { x : 1, y : 2.5 }; b.y",
+      ),
+    ).toEqual({ ok: true, value: 2.5 });
+  });
+
+  test("a struct value copies on assignment", () => {
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut x : T } let a = Pair<I32> { x : 1 }; let mut b = a; b.x = 9; a.x",
+      ),
+    ).toEqual({ ok: true, value: 1 });
+  });
+
+  test("instantiations flow through return, match, and tuple positions", () => {
+    expect(
+      executeTuff("struct Pair<T> { mut x : T } fn mk() => Pair<I32> { x : 3 }; mk().x"),
+    ).toEqual({ ok: true, value: 3 });
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut x : T } fn f(n : I32) : I32 => { let p = match (n) { case 1 => Pair<I32> { x : 10 }; case _ => Pair<I32> { x : 20 }; }; p.x }; f(1)",
+      ),
+    ).toEqual({ ok: true, value: 10 });
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut x : T } let t : (Pair<I32>, I32) = (Pair<I32> { x : 1 }, 2); t.0.x",
+      ),
+    ).toEqual({ ok: true, value: 1 });
+  });
+
+  test("arguments name aliases, and annotations instantiate", () => {
+    expect(
+      executeTuff(
+        "type Count = I32; struct Pair<T> { mut x : T } let p = Pair<Count> { x : 7 }; p.x",
+      ),
+    ).toEqual({ ok: true, value: 7 });
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut x : T } type P<T> = Pair<T>; let p : P<I32> = Pair<I32> { x : 6 }; p.x",
+      ),
+    ).toEqual({ ok: true, value: 6 });
+    expect(
+      executeTuff("struct Pair<T> { mut x : T } let p : Pair<I32> = Pair<I32> { x : 4 }; p.x"),
+    ).toEqual({ ok: true, value: 4 });
+  });
+});
+
+describe("generic struct errors", () => {
+  test("a bare literal must name its type arguments", () => {
+    const bare = executeTuff("struct Pair<T> { mut x : T } let p = Pair { x : 1 }; p.x");
+    expect(bare.ok).toBe(false);
+    if (bare.ok) return;
+    expect(bare.error.message).toContain("generic");
+    expect(bare.error.message).toContain("supply 1 type argument");
+    const annotation = executeTuff(
+      "struct Pair<T> { mut x : T } let p : Pair = Pair<I32> { x : 1 }; p.x",
+    );
+    expect(annotation.ok).toBe(false);
+    if (annotation.ok) return;
+    expect(annotation.error.message).toContain("supply 1 type argument");
+  });
+
+  test("a use names every type argument exactly once", () => {
+    const few = executeTuff("struct Both<T, U> { mut x : T } let b = Both<I32> { x : 1 }; b.x");
+    expect(few.ok).toBe(false);
+    if (few.ok) return;
+    expect(few.error.message).toContain("expects 2 type arguments, got 1");
+  });
+
+  test("a struct argument cannot instantiate a field", () => {
+    const result = executeTuff(
+      "struct Inner { mut x : I32 } struct Outer<T> { mut y : T } let o = Outer<Inner> { y : Inner { x : 5 } }; o.y.x",
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("cannot be instantiated with struct 'Inner'");
+  });
+
+  test("type arguments on a plain struct are rejected", () => {
+    const annotation = executeTuff(
+      "struct Plain { mut x : I32 } let p : Plain<I32> = Plain { x : 1 }; p.x",
+    );
+    expect(annotation.ok).toBe(false);
+    if (annotation.ok) return;
+    expect(annotation.error.message).toContain("'Plain' takes no type arguments");
+    const literal = executeTuff("struct Plain { mut x : I32 } let p = Plain<I32> { x : 1 }; p.x");
+    expect(literal.ok).toBe(false);
+    if (literal.ok) return;
+    expect(literal.error.message).toContain("'Plain' takes no type arguments");
+  });
+
+  test("a generic struct cannot cross the call boundary directly", () => {
+    const result = executeTuff("struct Pair<T> { mut x : T } fn f(p : Pair<I32>) => 1");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("cannot mention struct 'Pair'");
+  });
+
+  test("instantiations of different arguments are different types", () => {
+    const mismatch = executeTuff(
+      "struct Pair<T> { mut x : T } let a = Pair<I32> { x : 1 }; let b : Pair<F64> = a; b.x",
+    );
+    expect(mismatch.ok).toBe(false);
+    if (mismatch.ok) return;
+    expect(mismatch.error.message).toContain("Pair<I32>");
+    expect(mismatch.error.message).toContain("Pair<F64>");
+  });
+
+  test("literal diagnostics quote the written instantiation", () => {
+    const unknown = executeTuff(
+      "struct Pair<T> { mut x : T, mut y : T } let p = Pair<I32> { z : 1 }; p.x",
+    );
+    expect(unknown.ok).toBe(false);
+    if (unknown.ok) return;
+    expect(unknown.error.message).toContain("inside 'Pair<I32> { ... }'");
+    const missing = executeTuff(
+      "struct Pair<T> { mut x : T, mut y : T } let p = Pair<I32> { x : 1 }; p.x",
+    );
+    expect(missing.ok).toBe(false);
+    if (missing.ok) return;
+    expect(missing.error.message).toContain("inside 'Pair<I32> { ... }'");
+  });
+});

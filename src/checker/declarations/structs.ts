@@ -197,9 +197,18 @@ export function checkStructLiteral(
   }
   // A generic struct is instantiated explicitly: every parameter is named,
   // each argument resolves like a whole annotation, and the entries adopt the
-  // field types the arguments substitute into.
+  // field types the arguments substitute into. A plain struct takes none.
   const declared = sig.node.typeParams ?? [];
   let typeArgs: Type[] | undefined;
+  if (declared.length === 0 && node.typeArgs !== undefined) {
+    return failCoded(
+      "type.arityMismatch",
+      `'${node.name}' takes no type arguments`,
+      `type arguments instantiate a generic name's type parameters, and '${node.name}' declares none`,
+      "drop the '<...>' — only a generic struct declares type parameters",
+      node.span,
+    );
+  }
   if (declared.length > 0) {
     const writtenArgs = node.typeArgs;
     if (writtenArgs === undefined) {
