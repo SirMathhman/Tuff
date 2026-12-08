@@ -3,6 +3,8 @@ import { diagnostic, type Diagnostic, type SourceSpan } from "../../diagnostic/d
 import type {
   ArrayLiteralNode,
   AstNode,
+  BinaryNode,
+  CompoundAssignNode,
   FunctionDeclNode,
   IsTypeNode,
   Refinement,
@@ -144,6 +146,10 @@ export interface CheckContext {
   /** The field-read bases whose value is a string, whose '.length' counts
    * code points. */
   stringBases: Set<AstNode>;
+  /** The division sites that compute in float width — a float-typed binary
+   * or compound assignment, keyed by their node: both execution strategies
+   * consult it, since runtime values carry no types. */
+  floatDivision: Set<BinaryNode | CompoundAssignNode>;
   /** Index of the block receiving instructions. */
   current: number;
   /** The innermost scope. */
@@ -164,6 +170,7 @@ export function createContext(): CheckContext {
     folded: new Map(),
     borrowedBases: new Set(),
     stringBases: new Set(),
+    floatDivision: new Set(),
     current: 0,
     scope: { names: new Map(), locals: [] },
     declarations: {

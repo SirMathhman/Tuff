@@ -10,6 +10,7 @@ import type {
   VariableRefNode,
 } from "../parser/ast.ts";
 import {
+  emitArith,
   emitSequence,
   enterScope,
   fresh,
@@ -104,7 +105,7 @@ function emitStructuralValue(node: StatementNode, ctx: EmissionContext): string 
 /**
  * Emits a binary node: equality compares with JavaScript identity, ordering
  * compares the numbers directly, and arithmetic goes through the shared
- * runtime helper.
+ * runtime helper, which carries the float flag at a recorded division site.
  * @param node - The binary node to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript expression producing the comparison or result.
@@ -126,7 +127,7 @@ function emitBinary(node: BinaryNode, ctx: EmissionContext): string {
     case ">=":
       return `(${left} >= ${right})`;
     default:
-      return `$rt.values.arith(${JSON.stringify(node.operator)}, ${left}, ${right})`;
+      return emitArith(node.operator, left, right, ctx.floatDivision.has(node));
   }
 }
 

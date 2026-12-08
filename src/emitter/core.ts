@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import type { CheckedProgram } from "../checker/core/ir.ts";
 import type {
+  ArithmeticOperator,
   AstNode,
+  BinaryNode,
+  CompoundAssignNode,
   FunctionDeclNode,
   IsTypeNode,
   Sequence,
@@ -68,6 +71,10 @@ export interface EmissionContext {
   borrowedBases: ReadonlySet<AstNode>;
   /** The field-read bases whose value is a string, keyed by their syntax node. */
   stringBases: ReadonlySet<AstNode>;
+  /** The division sites that compute in float width — a float-typed binary
+   * or compound assignment, keyed by their syntax node: their arithmetic call
+   * carries the float flag. */
+  floatDivision: ReadonlySet<BinaryNode | CompoundAssignNode>;
   /** The shared fresh-name counter behind every generated binding. */
   counter: number;
   /** How many JavaScript loops are currently open in the emission. */
@@ -92,6 +99,7 @@ export function createEmissionContext(checked: CheckedProgram): EmissionContext 
     functions: checked.functions,
     borrowedBases: checked.borrowedBases,
     stringBases: checked.stringBases,
+    floatDivision: checked.floatDivision,
     counter: 0,
     loopDepth: 0,
     iifeBases: [],
@@ -202,4 +210,23 @@ export function functionBinding(name: string): string {
  */
 export function parameterBinding(name: string): string {
   return `$p_${name}`;
+}
+
+/**
+ * Emits one call to the shared arithmetic runtime helper, appending the float
+ * flag when the checker recorded the site as float division, so the quotient
+ * keeps its fraction instead of truncating.
+ * @param operator - The arithmetic operator.
+ * @param left - The emitted left operand.
+ * @param right - The emitted right operand.
+ * @param floats - Whether the site computes in float width.
+ * @returns The JavaScript expression performing the operation.
+ */
+export function emitArith(
+  operator: ArithmeticOperator,
+  left: string,
+  right: string,
+  floats: boolean,
+): string {
+  return `$rt.values.arith(${JSON.stringify(operator)}, ${left}, ${right}${floats ? ", true" : ""})`;
 }

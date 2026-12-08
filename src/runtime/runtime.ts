@@ -21,8 +21,8 @@ export interface RuntimeValues {
   cell: (value: Value) => Cell;
   /** Builds a tagged struct record from one entry per declared field. */
   struct: (entries: Record<string, number | boolean>) => Value;
-  /** Applies an arithmetic operator. */
-  arith: (operator: ArithmeticOperator, left: number, right: number) => number;
+  /** Applies an arithmetic operator, flagging a recorded float-division site. */
+  arith: (operator: ArithmeticOperator, left: number, right: number, floats?: boolean) => number;
   /** The 'break' unwinding marker, so a value position can carry it as a value. */
   breakSignal: typeof breakSignal;
   /** The 'continue' unwinding marker, so a value position can carry it as a value. */

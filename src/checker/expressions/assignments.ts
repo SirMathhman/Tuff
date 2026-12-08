@@ -10,7 +10,15 @@ import type {
 import { emit, lookup } from "../core/context.ts";
 import type { CheckContext, Range, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
-import { DEFAULT_INTEGER, UNIT, bare, conditionsOf, isNumeric, typeName } from "../core/types.ts";
+import {
+  DEFAULT_INTEGER,
+  UNIT,
+  bare,
+  conditionsOf,
+  isFloatScalar,
+  isNumeric,
+  typeName,
+} from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
 import {
   forget,
@@ -118,7 +126,9 @@ function rejectRefinedUpdate(
 }
 
 /**
- * Checks a compound assignment to a variable or through a reference.
+ * Checks a compound assignment to a variable or through a reference. A float
+ * place's division records its site as a runtime fact for both execution
+ * strategies, since a truncating quotient would diverge between them.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The compound assignment.
@@ -133,6 +143,9 @@ export function checkCompoundAssign(
   if (!checked.ok) return checked;
   const { operator, target, value, span } = node;
   const variable = target.kind === "variableRef" ? lookup(context, target.name, span) : undefined;
+  // A float place's division keeps its fraction: record the site for both
+  // execution strategies, since runtime values carry no types.
+  if (operator === "/" && isFloatScalar(checked.value.type)) context.floatDivision.add(node);
   // The divisor is proven after the value, whose evaluation may undo a guard.
   if (operator === "/" || operator === "%") {
     const unproven = rejectUnprovenDivisor(context, operator, value, span, checked.value.range);

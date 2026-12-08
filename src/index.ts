@@ -160,6 +160,7 @@ function interpretTuff(
       front.value.checked.folded,
       front.value.checked.functions,
       argv,
+      front.value.checked.floatDivision,
     ),
   );
 }

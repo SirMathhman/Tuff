@@ -66,7 +66,9 @@ const arrayCore: ArrayEvalCore = { evalPlace, evaluate };
 const tupleCore: TupleEvalCore = { evalPlace, evaluate };
 
 /**
- * Evaluates a binary expression. References compare by target.
+ * Evaluates a binary expression. References compare by target, and a
+ * division the checker recorded as float width keeps its quotient's fraction
+ * instead of truncating it.
  * @param node - The binary node.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
@@ -97,7 +99,9 @@ function evalBinary(
     case ">=":
       return Ok(numberValue(a) >= numberValue(b));
     default:
-      return Ok(arithmetic(node.operator, numberValue(a), numberValue(b)));
+      return Ok(
+        arithmetic(node.operator, numberValue(a), numberValue(b), env.floatDivision?.has(node)),
+      );
   }
 }
 
@@ -301,7 +305,8 @@ function evalPlace(
 /**
  * Evaluates a compound assignment, updating a variable, reference path, or
  * indexed element in place. The right side runs first, matching the checker's
- * order of evaluation.
+ * order of evaluation, and a division the checker recorded as float width
+ * keeps its quotient's fraction instead of truncating it.
  * @param node - The compound assignment.
  * @param value - The already-evaluated right-side value.
  * @param env - Variable bindings.
@@ -316,7 +321,8 @@ function evalCompoundAssign(
 ): Evaluated {
   const { operator } = node;
   const written = numberValue(value);
-  const combine = (base: number): number => arithmetic(operator, base, written);
+  const combine = (base: number): number =>
+    arithmetic(operator, base, written, env.floatDivision?.has(node));
   if (node.target.kind === "index") {
     const slot = evalIndexedSlot(arrayCore, node.target, env, folded);
     if (!slot.ok) return slot;
@@ -582,6 +588,9 @@ function evaluate(
  * @param functions - The checker's declared functions, keyed by name.
  * @param argv - The program's argument list, led by the placeholder program
  * name; seeded as the builtin 'args' variable.
+ * @param floatDivision - The checker's float-division sites, shared by
+ * reference with every environment so a recorded division computes its
+ * quotient without truncation.
  * @returns The exit code or a runtime diagnostic.
  */
 export function evaluateProgram(
@@ -589,6 +598,7 @@ export function evaluateProgram(
   folded: ReadonlyMap<IsTypeNode, boolean>,
   functions: ReadonlyMap<string, FunctionDeclNode>,
   argv: readonly string[],
+  floatDivision: ReadonlySet<BinaryNode | CompoundAssignNode>,
 ): Result<number, Diagnostic> {
   const root = createEnvironment();
   root.functions = new Map(functions);
@@ -597,6 +607,7 @@ export function evaluateProgram(
   // map, so a declaration shadows a builtin only within its own scope, and no
   // body ever reaches a caller's bindings.
   root.builtins = new Map([["args", makeCell([...argv])]]);
+  root.floatDivision = floatDivision;
   const result = evalSequence(program, root, folded);
   return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }

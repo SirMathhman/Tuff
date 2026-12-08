@@ -118,3 +118,27 @@ describe("float negative zero", () => {
     expect(Object.is(result.value, -0)).toBe(false);
   });
 });
+
+describe("float division", () => {
+  test("keeps the quotient's fraction", () => {
+    expect(executeTuff("13.0 / 2.0")).toEqual({ ok: true, value: 6.5 });
+    expect(executeTuff("let x = 7.5; x / 2.0")).toEqual({ ok: true, value: 3.75 });
+  });
+
+  test("divides through a function body and a compound assignment", () => {
+    expect(executeTuff("fn half(x : F64) => x / 2.0; half(7.5)")).toEqual({
+      ok: true,
+      value: 3.75,
+    });
+    expect(executeTuff("let mut x = 7.0; x /= 2.0; x")).toEqual({ ok: true, value: 3.5 });
+  });
+
+  test("truncates integer division exactly as before", () => {
+    expect(executeTuff("7 / 2")).toEqual({ ok: true, value: 3 });
+    expect(executeTuff("-7 / 2")).toEqual({ ok: true, value: -3 });
+  });
+
+  test("takes the float remainder", () => {
+    expect(executeTuff("7.5 % 2.0")).toEqual({ ok: true, value: 1.5 });
+  });
+});

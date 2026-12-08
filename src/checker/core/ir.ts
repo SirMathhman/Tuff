@@ -1,5 +1,11 @@
 import type { SourceSpan } from "../../diagnostic/diagnostic.ts";
-import type { AstNode, FunctionDeclNode, IsTypeNode } from "../../parser/ast.ts";
+import type {
+  AstNode,
+  BinaryNode,
+  CompoundAssignNode,
+  FunctionDeclNode,
+  IsTypeNode,
+} from "../../parser/ast.ts";
 
 /**
  * A storage location: a local (variable or temporary), dereferenced zero or more
@@ -111,4 +117,8 @@ export interface CheckedProgram {
   /** The field-read bases whose value is a string, keyed by their node:
    * their '.length' counts code points. */
   stringBases: Set<AstNode>;
+  /** The division sites that compute in float width — a float-typed binary
+   * or compound assignment, keyed by their node: evaluation and emission both
+   * compute their quotients without truncating. */
+  floatDivision: Set<BinaryNode | CompoundAssignNode>;
 }

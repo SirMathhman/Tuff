@@ -632,7 +632,9 @@ function resultRange(
  * type, producing that type as the operation's result. The operands adopt
  * without individual range checks — an operation range-checks its folded
  * result, not its pieces, so '128 - 256' may lawfully yield -128 in I8.
- * Constant operands still fold for the zero-divisor and overflow checks.
+ * Constant operands still fold for the zero-divisor and overflow checks. A
+ * float-typed division records its site as a runtime fact, since a
+ * truncating quotient would diverge between the execution strategies.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The binary node.
@@ -645,6 +647,10 @@ export function checkBinaryPair(
   node: BinaryNode,
   target: Type,
 ): Result<Value, Diagnostic> {
+  // A float-typed division keeps its fraction: record the site so both
+  // execution strategies compute it without truncation, since runtime values
+  // carry no types.
+  if (node.operator === "/" && isFloatScalar(target)) context.floatDivision.add(node);
   const left = adoptOperand(core, context, node.left, target, `Left operand of '${node.operator}'`);
   if (!left.ok) return left;
   const right = adoptOperand(

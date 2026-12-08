@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { FunctionDeclNode } from "../parser/ast.ts";
+import type { BinaryNode, CompoundAssignNode, FunctionDeclNode } from "../parser/ast.ts";
 import { Err, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 
@@ -205,6 +205,10 @@ export interface Environment {
   /** The program's builtins, shared by reference with the root environment;
    * consulted when variable resolution ends at this environment. */
   builtins?: Map<string, Cell>;
+  /** The checker's float-division fact, shared by reference with every
+   * environment: a recorded division site computes its quotient without
+   * truncation in both execution strategies. */
+  floatDivision?: ReadonlySet<BinaryNode | CompoundAssignNode>;
 }
 
 /**
@@ -213,7 +217,7 @@ export interface Environment {
  * @returns A fresh environment with no variables.
  */
 export function createEnvironment(parent?: Environment): Environment {
-  return { variables: new Map(), parent };
+  return { variables: new Map(), parent, floatDivision: parent?.floatDivision };
 }
 
 /**
@@ -233,6 +237,7 @@ export function createCallFrame(parent: Environment): Environment {
     parent,
     frame: true,
     builtins: rootEnv.builtins,
+    floatDivision: rootEnv.floatDivision,
   };
 }
 

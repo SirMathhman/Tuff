@@ -110,5 +110,6 @@ export function typecheck(program: ProgramNode): Result<CheckedProgram, Diagnost
     functions,
     borrowedBases: context.borrowedBases,
     stringBases: context.stringBases,
+    floatDivision: context.floatDivision,
   });
 }
