@@ -11,7 +11,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "bun run lint && bun run format:check && bun run typecheck && bun test",
-    "prepare": "husky"
+    "prepare": "husky",
+    "tuff": "bun run src/cli.ts"
   },
   "lint-staged": {
     "*.{ts,mts,cts}": [
