@@ -72,15 +72,9 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
     const unresolved = rejectUnresolvedInstantiation(context, annotation, node.span, typeParams);
     if (unresolved !== undefined) return unresolved;
   }
-  if (annotations.some((annotation) => annotation.array !== undefined)) {
-    return failCoded(
-      "type.arrayUnsupported",
-      `Function '${node.name}' cannot mention an array in its signature`,
-      "parameters and results cross the call boundary as scalars or references, which arrays are not yet",
-      "pass or return individual elements instead, like 'xs[0]'",
-      node.span,
-    );
-  }
+  // Arrays cross the call boundary: a parameter receives a copy of the
+  // argument's array, and a result copies the body's array out before the
+  // frame drops, so no storage escapes a call.
   if (annotations.some((annotation) => annotation.tuple !== undefined)) {
     return fail(
       `Function '${node.name}' cannot mention a tuple in its signature`,
@@ -385,10 +379,11 @@ export function walkDeclarations(
 }
 
 /**
- * Rejects a body result that cannot cross the call boundary: arrays and tuples
- * are not yet, and a reference or slice whose storage lives in the call's own
- * scope would dangle after the return. A string handle is exempt, since a
- * handle points at no storage and cannot dangle.
+ * Rejects a body result that cannot cross the call boundary: tuples are not
+ * yet, and a reference or slice whose storage lives in the call's own scope
+ * would dangle after the return. An array crosses by value — reading it copies
+ * — so its result never aliases the frame, and a string handle is exempt,
+ * since a handle points at no storage and cannot dangle.
  * @param sig - The signature whose body produced the result.
  * @param type - The body's result type.
  * @param origin - Which frame the result's storage came from, when it has one.
@@ -399,15 +394,6 @@ function rejectBoundaryResult(
   type: Type,
   origin: RefOrigin | undefined,
 ): Result<void, Diagnostic> {
-  if (type.kind === "array") {
-    return failCoded(
-      "type.arrayUnsupported",
-      `Function '${sig.node.name}' cannot return an array`,
-      "a function's result crosses the call boundary as a scalar or reference, which arrays are not yet",
-      "return one element of the array instead, like 'xs[0]'",
-      sig.node.body.span,
-    );
-  }
   if (type.kind === "tuple") {
     return fail(
       `Function '${sig.node.name}' cannot return a tuple`,

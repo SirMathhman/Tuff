@@ -93,7 +93,8 @@ describe("fixed-size arrays bounds and types", () => {
 
   test("rejects arrays on unsupported surfaces with type.arrayUnsupported", () => {
     for (const source of [
-      "fn f(a : [I32; 2]) : I32 => a[0]; f([1, 2])",
+      // An array-returning function is lawful; its result still cannot end a
+      // program, whose result is an exit code.
       "fn f() => { let xs = [1, 2]; xs }; f()",
       "let xs = [1, 2]; xs",
     ]) {
@@ -114,6 +115,77 @@ describe("fixed-size arrays bounds and types", () => {
       expect(compared.error.detail).toBe("type.arrayUnsupported");
       expect(compared.error.message).toContain("Cannot compare [I32; 2]");
     }
+  });
+});
+
+describe("arrays crossing the call boundary", () => {
+  test("passes an array to a parameter and reads its elements", () => {
+    expect(executeTuff("fn f(a : [I32; 2]) : I32 => a[1]; f([7, 8])")).toEqual({
+      ok: true,
+      value: 8,
+    });
+  });
+
+  test("passes a copy, so the callee never reaches the caller's storage", () => {
+    const head = "fn f(a : [I32; 2]) : I32 => { let mut c = a; c[0] = 99; c[0] }; let xs = [1, 2]";
+    // The body writes its own mutable copy and returns it.
+    expect(executeTuff(`${head}; f(xs)`)).toEqual({ ok: true, value: 99 });
+    // The caller's array is untouched by the call.
+    expect(executeTuff(`${head}; f(xs); xs[0]`)).toEqual({ ok: true, value: 1 });
+  });
+
+  test("rejects writing through an array parameter and checks argument shapes", () => {
+    const write = executeTuff("fn f(a : [I32; 2]) : I32 => { a[0] = 1; a[0] }");
+    expect(write.ok).toBe(false);
+    if (!write.ok)
+      expect(write.error.message).toContain(
+        "Cannot assign to an element of immutable variable 'a'",
+      );
+    const length = executeTuff("fn f(a : [I32; 2]) : I32 => a[0]; f([1, 2, 3])");
+    expect(length.ok).toBe(false);
+    if (!length.ok) expect(length.error.detail).toBe("type.arrayLengthMismatch");
+    const width = executeTuff("fn f(a : [I32; 2]) : I32 => a[0]; f([1U8, 2U8])");
+    expect(width.ok).toBe(false);
+    if (!width.ok) expect(width.error.detail).toBe("type.widthConflict");
+    // A call argument is not a demand site: the unannotated literal keeps its
+    // default width, so the conflict surfaces as a mismatch.
+    const inference = executeTuff("fn f(a : [U8; 2]) : U8 => a[0]; let xs = [1, 2]; f(xs)");
+    expect(inference.ok).toBe(false);
+    if (!inference.ok) expect(inference.error.detail).toBe("type.mismatch");
+  });
+
+  test("returns arrays from functions, annotated and inferred", () => {
+    expect(executeTuff("fn f() : [I32; 2] => [5, 6]; f()[1]")).toEqual({ ok: true, value: 6 });
+    expect(executeTuff("fn f() => { let xs = [1, 2]; xs }; f()[0]")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    // A result crosses into another call like any value.
+    expect(
+      executeTuff("fn g(a : [I32; 2]) : I32 => a[1]; fn f() : [I32; 2] => [5, 6]; g(f())"),
+    ).toEqual({ ok: true, value: 6 });
+  });
+
+  test("passes arrays through generic functions and function values", () => {
+    expect(executeTuff("fn f<T>(a : [T; 2]) : T => a[1]; f<I32>([5, 6])")).toEqual({
+      ok: true,
+      value: 6,
+    });
+    expect(executeTuff("fn f() : [I32; 2] => [5, 6]; let g : () => [I32; 2] = f; g()[0]")).toEqual({
+      ok: true,
+      value: 5,
+    });
+    expect(
+      executeTuff(
+        "fn apply(g : ([I32; 2]) => I32, xs : [I32; 2]) : I32 => g(xs); fn id(a : [I32; 2]) : I32 => a[0]; apply(id, [3, 4])",
+      ),
+    ).toEqual({ ok: true, value: 3 });
+  });
+
+  test("passes arrays of string handles", () => {
+    expect(
+      executeTuff('fn f(names : [*Str; 2]) : USize => names.length; f(["ab", "cde"])'),
+    ).toEqual({ ok: true, value: 2 });
   });
 });
 

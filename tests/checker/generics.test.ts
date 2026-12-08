@@ -258,10 +258,10 @@ describe("generic type alias errors", () => {
   });
 
   test("an instantiation obeys the boundary rules it expands to", () => {
-    const array = executeTuff("type Row<T> = [T; 2]; fn f(r : Row<I32>) => 1");
-    expect(array.ok).toBe(false);
-    if (array.ok) return;
-    expect(array.error.message).toContain("cannot mention an array");
+    // An array-naming alias expands to an array parameter, which crosses now.
+    expect(
+      executeTuff("type Row<T> = [T; 2]; fn f(r : Row<I32>) : I32 => r[1]; f([5, 6])"),
+    ).toEqual({ ok: true, value: 6 });
     const tuple = executeTuff("type Pair<T> = (T, T); fn f(p : Pair<I32>) => 1; f((1, 2))");
     expect(tuple.ok).toBe(false);
     if (tuple.ok) return;
