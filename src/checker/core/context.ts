@@ -2,6 +2,7 @@ import { Err, type Result } from "../../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../../diagnostic/diagnostic.ts";
 import type {
   ArrayLiteralNode,
+  AstNode,
   FunctionDeclNode,
   IsTypeNode,
   Refinement,
@@ -138,6 +139,12 @@ export interface CheckContext {
   graph: FlowGraph;
   /** The statically folded 'is' results collected for the checked program. */
   folded: Map<IsTypeNode, boolean>;
+  /** The bases whose storage is a borrowed array's cell, so emission steps
+   * through them once when indexing or reading their length. */
+  borrowedBases: Set<AstNode>;
+  /** The field-read bases whose value is a string, whose '.length' counts
+   * code points. */
+  stringBases: Set<AstNode>;
   /** Index of the block receiving instructions. */
   current: number;
   /** The innermost scope. */
@@ -156,6 +163,8 @@ export function createContext(): CheckContext {
   return {
     graph: { blocks: [{ instructions: [], successors: [] }], names: [] },
     folded: new Map(),
+    borrowedBases: new Set(),
+    stringBases: new Set(),
     current: 0,
     scope: { names: new Map(), locals: [] },
     declarations: {

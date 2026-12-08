@@ -15,7 +15,7 @@ import {
   type SliceType,
   type Type,
 } from "../core/types.ts";
-import { fail, failCoded, type Checked, type PlaceValue } from "../core/shared.ts";
+import { fail, failCoded, isBuiltinArgs, type Checked, type PlaceValue } from "../core/shared.ts";
 import { rejectUnprovenIndex } from "../proofs/indices.ts";
 import {
   checkAdopted,
@@ -52,7 +52,10 @@ export interface IndexedCompound extends IndexedWrite {
 /**
  * Resolves the array or slice an index expression names. The base itself may be
  * any expression, since indexing reads storage rather than moving a value. A
- * slice carries no length, so only arrays bounds-check statically.
+ * slice carries no length, so only arrays bounds-check statically. A slice
+ * base's storage is a borrowed array's cell, so the base is recorded as one
+ * emission steps through; the builtin 'args' is excluded because its storage
+ * is the bare argv array.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The index expression.
@@ -77,6 +80,9 @@ function resolveIndexed(
       "index an array, e.g. 'xs[0]' where 'let xs = [1, 2, 3]' or 'let xs : [I32; 3]'",
       node.span,
     );
+  }
+  if (kind === "slice" && !isBuiltinArgs(context, base.value)) {
+    context.borrowedBases.add(node.target);
   }
   return Ok({ place: base.value, target: base.value.type });
 }

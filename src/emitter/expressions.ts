@@ -18,7 +18,7 @@ import {
   functionBinding,
   type EmissionContext,
 } from "./core.ts";
-import { emitCellForName, emitPlaceCell, emitStored } from "./references.ts";
+import { emitCellForName, emitPlaceCell, emitStorage, emitStored } from "./references.ts";
 
 /**
  * Emits any node in a value position as one JavaScript expression, mirroring
@@ -73,7 +73,12 @@ function emitStructuralValue(node: StatementNode, ctx: EmissionContext): string 
     case "index":
       return emitIndexRead(node, ctx);
     case "fieldAccess":
-      return `$rt.checked.fieldRead(${ctx.core.value(node.target, ctx)}, ${JSON.stringify(node.field)})`;
+      // A string base's '.length' spreads to count code points; every other
+      // base reads the member straight off the storage, which covers struct
+      // fields, array lengths, and stepped slice lengths in one shape.
+      return ctx.stringBases.has(node.target)
+        ? `[...${emitStored(node.target, ctx)}].length`
+        : `${emitStorage(node.target, ctx)}[${JSON.stringify(node.field)}]`;
     case "tupleAccess":
       return `$rt.values.copy(${emitStored(node.target, ctx)}[${node.index}])`;
     case "arrayLiteral":
@@ -121,7 +126,7 @@ function emitBinary(node: BinaryNode, ctx: EmissionContext): string {
     case ">=":
       return `(${left} >= ${right})`;
     default:
-      return `$rt.checked.arith(${JSON.stringify(node.operator)}, ${left}, ${right})`;
+      return `$rt.values.arith(${JSON.stringify(node.operator)}, ${left}, ${right})`;
   }
 }
 
@@ -142,15 +147,15 @@ function emitVariableValue(node: VariableRefNode, ctx: EmissionContext): string 
 }
 
 /**
- * Emits an indexed read. JavaScript evaluates the arguments left to right, so
- * the storage resolves first and the index expression runs next — exactly the
- * evaluator's order.
+ * Emits an indexed read as a direct JavaScript index. JavaScript evaluates
+ * the base before the index, so the storage resolves first and the index
+ * expression runs next — exactly the evaluator's order.
  * @param node - The index expression to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript expression producing the element value.
  */
 function emitIndexRead(node: IndexNode, ctx: EmissionContext): string {
-  return `$rt.checked.indexRead($rt.checked.arrayOf(${emitStored(node.target, ctx)}), ${ctx.core.value(node.index, ctx)})`;
+  return `${emitStorage(node.target, ctx)}[${ctx.core.value(node.index, ctx)}]`;
 }
 
 /**
@@ -214,7 +219,7 @@ function emitMatch(node: MatchNode, ctx: EmissionContext): string {
 function emitCall(node: CallNode, ctx: EmissionContext): string {
   const target = emitCallTarget(node.callee, ctx);
   const args = node.args.map((arg) => ctx.core.value(arg, ctx)).join(", ");
-  return `($rt.checked.call)(${target}, [${args}])`;
+  return `(${target})(${args})`;
 }
 
 /**

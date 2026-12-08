@@ -31,8 +31,9 @@ export function typecheck(program: ProgramNode): Result<CheckedProgram, Diagnost
   collectElementDemands(context, program);
   // The builtin 'args' is an immutable slice of string handles. Its length is
   // a run-time fact — the host leads with the placeholder program name before
-  // the passed arguments — so it carries no static length and its indices
-  // bounds-check at run time like any other slice.
+  // the passed arguments — so it carries no static length, and its indices
+  // need a proving guard like any other slice. Its storage is the bare argv
+  // array rather than a borrowed cell, so indexing it records no stepped base.
   context.declarations.builtinArgs = {
     local: newLocal(context, "args"),
     type: { kind: "slice", mutable: false, element: STRING_HANDLE },
@@ -103,5 +104,11 @@ export function typecheck(program: ProgramNode): Result<CheckedProgram, Diagnost
   }
   const functions = new Map<string, FunctionDeclNode>();
   for (const sig of context.declarations.functions.values()) functions.set(sig.node.name, sig.node);
-  return Ok({ graph: context.graph, folded: context.folded, functions });
+  return Ok({
+    graph: context.graph,
+    folded: context.folded,
+    functions,
+    borrowedBases: context.borrowedBases,
+    stringBases: context.stringBases,
+  });
 }

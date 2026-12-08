@@ -8,7 +8,7 @@ import {
 } from "../../diagnostic/diagnostic.ts";
 import type { Place } from "./ir.ts";
 import type { Type } from "./types.ts";
-import type { Range } from "./context.ts";
+import type { CheckContext, Range } from "./context.ts";
 
 /** Where the storage a reference points into belongs. */
 export type RefOrigin = "caller" | "local";
@@ -39,6 +39,21 @@ export interface PlaceValue {
 
 /** A checked value or a diagnostic. */
 export type Checked = Result<Value, Diagnostic>;
+
+/**
+ * Tests whether a resolved place is the builtin 'args' variable. The storage
+ * the builtin names is the bare argv array, not a borrowed cell, so the
+ * recording sites exclude it from the stepped-base facts; the comparison is
+ * the local id, never the name, because a user declaration shadows the
+ * builtin and resolves to a different local.
+ * @param context - The checking context holding the builtin declaration.
+ * @param place - The resolved base place to test.
+ * @returns True when the place is the builtin 'args'.
+ */
+export function isBuiltinArgs(context: CheckContext, place: PlaceValue): boolean {
+  const args = context.declarations.builtinArgs;
+  return args !== undefined && place.place.local === args.local;
+}
 
 /**
  * Builds a type-error result.

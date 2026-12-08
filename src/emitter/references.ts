@@ -46,3 +46,18 @@ export function emitPlaceCell(node: AstNode, ctx: EmissionContext): string {
 export function emitStored(node: AstNode, ctx: EmissionContext): string {
   return `(${emitPlaceCell(node, ctx)}).value`;
 }
+
+/**
+ * Emits the storage an index or length read acts on: the place's stored
+ * value, stepped through one more borrowed cell when the checker recorded the
+ * base as a slice — the shape whose storage is the borrowed array's cell
+ * itself. The stored expression is always parenthesized, so appending the
+ * step is safe.
+ * @param node - The base expression the read acts on.
+ * @param ctx - The emission context holding the checker's facts.
+ * @returns The JavaScript expression evaluating to the array storage.
+ */
+export function emitStorage(node: AstNode, ctx: EmissionContext): string {
+  const stored = emitStored(node, ctx);
+  return ctx.borrowedBases.has(node) ? `${stored}.value` : stored;
+}

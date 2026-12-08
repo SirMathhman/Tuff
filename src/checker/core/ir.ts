@@ -1,5 +1,5 @@
 import type { SourceSpan } from "../../diagnostic/diagnostic.ts";
-import type { FunctionDeclNode, IsTypeNode } from "../../parser/ast.ts";
+import type { AstNode, FunctionDeclNode, IsTypeNode } from "../../parser/ast.ts";
 
 /**
  * A storage location: a local (variable or temporary), dereferenced zero or more
@@ -102,4 +102,10 @@ export interface CheckedProgram {
   folded: Map<IsTypeNode, boolean>;
   /** Every declared function, keyed by its unique name. */
   functions: ReadonlyMap<string, FunctionDeclNode>;
+  /** The indexed and length-read bases whose storage is a borrowed array's
+   * cell, keyed by their node: emission steps through them once. */
+  borrowedBases: Set<AstNode>;
+  /** The field-read bases whose value is a string, keyed by their node:
+   * their '.length' counts code points. */
+  stringBases: Set<AstNode>;
 }

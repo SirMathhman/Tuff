@@ -30,18 +30,19 @@ export interface TupleEvalCore {
   ) => Evaluated;
 }
 
-/** A tuple storage position validated before use. */
+/** A tuple storage position proven inside the tuple before compilation. */
 interface TupleSlot {
   /** The tuple the Tuff variable holds. */
   tuple: TupleValue;
-  /** The element position, known to be in range. */
+  /** The element position, proven inside the tuple before compilation. */
   position: number;
 }
 
 /**
- * Resolves an element access to its backing tuple and a validated position.
- * The parser writes every index directly and the checker bounds-checks it
- * statically, so a failure here means the two stages disagree.
+ * Resolves an element access to its backing tuple. The parser writes every
+ * index directly and the checker proves it inside the tuple before compilation,
+ * so the position is used without a run-time bounds check; the tuple-ness
+ * check stays, mirroring the array path's.
  * @param core - The injected evaluator callbacks.
  * @param node - The element access naming the storage.
  * @param env - Variable bindings.
@@ -67,18 +68,7 @@ export function evalTupleSlot(
       ),
     );
   }
-  const position = node.index;
-  if (!Number.isSafeInteger(position) || position < 0 || position >= tuple.length) {
-    return Err(
-      diagnostic(
-        `Tuple index ${position} is out of range`,
-        "the checker bounds-checks every written index, so reaching this point means the two stages disagree",
-        "report this as an internal fault",
-        node.span,
-      ),
-    );
-  }
-  return Ok({ tuple, position });
+  return Ok({ tuple, position: node.index });
 }
 
 /**

@@ -27,7 +27,7 @@ import {
   type Type,
 } from "../core/types.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
-import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
+import { fail, isBuiltinArgs, type Checked, type PlaceValue } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import { INTEGER_TYPES } from "../core/types.ts";
 
@@ -350,9 +350,11 @@ function resolveField(
 /**
  * Checks a field read 'pt.x': the base resolves through the shared place path,
  * so every base shape decides its meaning once. A string handle supports only
- * '.length', the count of its Unicode code points as a USize; otherwise the base must
- * hold a struct value with the named field, and reading copies nothing beyond
- * the scalar itself.
+ * '.length', the count of its Unicode code points as a USize; a slice base's
+ * '.length' steps through the borrowed cell its storage holds; otherwise the
+ * base must hold a struct value with the named field, and reading copies
+ * nothing beyond the scalar itself. Each base shape records the storage fact
+ * emission needs.
  * @param core - The core checker callbacks.
  * @param context - The checking context holding the struct registry.
  * @param node - The field access expression.
@@ -372,10 +374,18 @@ export function checkFieldRead(
     // Reading the length is an access to the storage, so a live '&mut' to it
     // conflicts with the read and cannot change the length a guard relied on.
     emit(context, { kind: "access", place: base.value.place, write: false, span: node.span });
+    // A slice base's storage is a borrowed array's cell, so emission steps
+    // through it once; the builtin 'args' stores the bare argv array.
+    if (base.value.type.kind === "slice" && !isBuiltinArgs(context, base.value)) {
+      context.borrowedBases.add(node.target);
+    }
     return Ok({ type: INTEGER_TYPES.USize });
   }
   if (isStringHandle(base.value.type)) {
-    if (node.field === "length") return Ok({ type: INTEGER_TYPES.USize });
+    if (node.field === "length") {
+      context.stringBases.add(node.target);
+      return Ok({ type: INTEGER_TYPES.USize });
+    }
     return fail(
       `String has no member '${node.field}'`,
       "a string value only supports reading 'length', its count of Unicode code points",

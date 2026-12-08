@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../src/index.ts";
 import { createRuntime } from "../../src/runtime/runtime.ts";
-import { isCell, isStructValue, makeCell } from "../../src/evaluator/environment.ts";
+import { isCell, isStructValue } from "../../src/evaluator/environment.ts";
 import { PLUS, TIMES } from "../prelude.ts";
 
 describe("compiled path parity", () => {
@@ -50,6 +50,40 @@ describe("compiled path parity", () => {
     const source = PLUS + "let mut i = 0; while (i < 3) { i = plus(i, 1) }; i";
     expect(executeTuff(source)).toEqual({ ok: true, value: 3 });
   });
+
+  test("reads a slice length through a call-result base", () => {
+    // The call returns the borrowed cell itself, so the recorded base steps
+    // through it once before the length read.
+    expect(
+      executeTuff("fn view(s : *mut [I32]) => s; let mut b = [1, 2]; view(&mut b).length"),
+    ).toEqual({ ok: true, value: 2 });
+  });
+
+  test("reads a slice length through a dereference of a call result", () => {
+    // The demonstrated corner: the call returns a reference to the slice
+    // variable, the dereference lands on the variable's storage, and the
+    // slice base still steps through its borrowed cell.
+    expect(
+      executeTuff(
+        "fn idv(v : **mut [I32]) => v; let mut b = [1, 2]; let s : *mut [I32] = &mut b; (*idv(&s)).length",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+  });
+
+  test("reads the builtin args length without stepping", () => {
+    // The builtin 'args' stores the bare argv array, not a borrowed cell, so
+    // its base is never recorded as stepped; the placeholder program name
+    // leads the list.
+    expect(executeTuff("args.length")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("writes a struct field through a dereference", () => {
+    expect(
+      executeTuff(
+        "struct P { mut x : I32 } let mut pt = P { x : 1 }; let pr = &mut pt; (*pr).x = 2; pt.x",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+  });
 });
 
 describe("runtime namespace helpers", () => {
@@ -59,39 +93,9 @@ describe("runtime namespace helpers", () => {
     expect(rt.args.value).toEqual(["program.exe", "a"]);
   });
 
-  test("runs a call helper over the evaluated arguments", () => {
-    const rt = createRuntime([]);
-    expect(rt.checked.call(() => 5, [])).toBe(5);
-  });
-
   test("delegates arithmetic", () => {
     const rt = createRuntime([]);
-    expect(rt.checked.arith("+", 2, 3)).toBe(5);
-  });
-
-  test("steps a slice through its borrowed cell when resolving an array", () => {
-    const rt = createRuntime([]);
-    expect(rt.checked.arrayOf(makeCell([1, 2]))).toEqual([1, 2]);
-    expect(rt.checked.arrayOf([3])).toEqual([3]);
-  });
-
-  test("reads an element from the resolved storage", () => {
-    const rt = createRuntime([]);
-    expect(rt.checked.indexRead([1, 2], 1)).toBe(2);
-  });
-
-  test("reads string lengths and struct fields", () => {
-    const rt = createRuntime([]);
-    expect(rt.checked.fieldRead("hi", "length")).toBe(2);
-    const record = rt.values.struct({ x: 1 });
-    expect(rt.checked.fieldRead(record, "x")).toBe(1);
-  });
-
-  test("writes struct fields", () => {
-    const rt = createRuntime([]);
-    const record = rt.values.struct({ x: 1 });
-    rt.checked.setField(record, "x", 9);
-    expect(rt.checked.fieldRead(record, "x")).toBe(9);
+    expect(rt.values.arith("+", 2, 3)).toBe(5);
   });
 
   test("builds tagged struct records", () => {

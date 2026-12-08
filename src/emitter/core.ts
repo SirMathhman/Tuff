@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import type { CheckedProgram } from "../checker/core/ir.ts";
-import type { FunctionDeclNode, IsTypeNode, Sequence, StatementNode } from "../parser/ast.ts";
+import type {
+  AstNode,
+  FunctionDeclNode,
+  IsTypeNode,
+  Sequence,
+  StatementNode,
+} from "../parser/ast.ts";
 
 /** A name resolved to one of the emitter's scope bindings. */
 interface LocalResolution {
@@ -57,6 +63,11 @@ export interface EmissionContext {
   folded: ReadonlyMap<IsTypeNode, boolean>;
   /** Every declared function, flat by name, for hoisting and dispatch. */
   functions: ReadonlyMap<string, FunctionDeclNode>;
+  /** The bases whose storage is a borrowed array's cell, so their reads step
+   * through one more storage level, keyed by their syntax node. */
+  borrowedBases: ReadonlySet<AstNode>;
+  /** The field-read bases whose value is a string, keyed by their syntax node. */
+  stringBases: ReadonlySet<AstNode>;
   /** The shared fresh-name counter behind every generated binding. */
   counter: number;
   /** How many JavaScript loops are currently open in the emission. */
@@ -79,6 +90,8 @@ export function createEmissionContext(checked: CheckedProgram): EmissionContext 
     scopes: [new Map()],
     folded: checked.folded,
     functions: checked.functions,
+    borrowedBases: checked.borrowedBases,
+    stringBases: checked.stringBases,
     counter: 0,
     loopDepth: 0,
     iifeBases: [],
