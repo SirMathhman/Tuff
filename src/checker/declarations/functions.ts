@@ -13,7 +13,7 @@ import type {
 import { isBaseTypeName } from "../../type-names.ts";
 import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext, FunctionSignature } from "../core/context.ts";
-import { fail, failCoded, type Checked, type RefOrigin } from "../core/shared.ts";
+import { fail, failCoded, type Checked } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import {
   fnType,
@@ -25,6 +25,7 @@ import {
   typeForAnnotation,
   type Type,
 } from "../core/types.ts";
+import type { RefOrigin } from "../core/ir.ts";
 
 /** A collected declaration node: a function or a struct. */
 export type CollectedDecl = FunctionDeclNode | StructDeclNode;

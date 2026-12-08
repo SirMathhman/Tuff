@@ -8,8 +8,7 @@ import type {
   Refinement,
   StructDeclNode,
 } from "../../parser/ast.ts";
-import type { FlowGraph, Instruction } from "./ir.ts";
-import type { RefOrigin } from "./shared.ts";
+import type { FlowGraph, Instruction, RefOrigin } from "./ir.ts";
 import type { Type } from "./types.ts";
 
 /** A declared variable. */

@@ -6,11 +6,12 @@ import { emit, link, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import { BOOL, hasInferred, joined, sameType, typeName, UNIT, type Type } from "../core/types.ts";
-import { deferInference, fail, type Checked, type RefOrigin, type Value } from "../core/shared.ts";
+import { deferInference, fail, type Checked, type Value } from "../core/shared.ts";
 import { adoptable, checkAdopted, valueDemand, type LiteralCore } from "./literals.ts";
 import { checkMatch } from "./match.ts";
 import { guardFacts } from "../proofs/proofs.ts";
 import { checkSequence } from "../statements/flow.ts";
+import type { RefOrigin } from "../core/ir.ts";
 
 /** The outcome of checking an if branch. */
 interface ArmValue {

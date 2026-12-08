@@ -7,7 +7,7 @@ import type {
   StatementNode,
   StructLiteralNode,
 } from "../parser/ast.ts";
-import type { Cell, Environment, StructValue } from "./environment.ts";
+import type { Cell, Environment, StructValue, Evaluated } from "./environment.ts";
 import {
   fieldValue,
   isCell,
@@ -15,7 +15,6 @@ import {
   makeStructValue,
   rejectUnwindInValue,
 } from "./environment.ts";
-import type { Evaluated } from "./evaluator.ts";
 
 /**
  * The core evaluator callbacks struct evaluation needs, injected so this module

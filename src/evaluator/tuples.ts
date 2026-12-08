@@ -7,9 +7,8 @@ import type {
   TupleAccessNode,
   TupleLiteralNode,
 } from "../parser/ast.ts";
-import type { Cell, Environment, TupleValue } from "./environment.ts";
+import type { Cell, Environment, TupleValue, Evaluated } from "./environment.ts";
 import { copyValue, rejectUnwindInValue } from "./environment.ts";
-import type { Evaluated } from "./evaluator.ts";
 
 /**
  * The core evaluator callbacks tuple evaluation needs, injected so this module

@@ -46,7 +46,7 @@ import {
   rejectUnwindInValue,
   scalarValue,
 } from "./environment.ts";
-import type { Cell, Environment, Value } from "./environment.ts";
+import type { Cell, Environment, Value, Evaluated } from "./environment.ts";
 import { evalArrayLiteral, evalIndexRead, evalIndexedSlot, type ArrayEvalCore } from "./arrays.ts";
 import { evalTupleLiteral, evalTupleRead, evalTupleSlot, type TupleEvalCore } from "./tuples.ts";
 import {
@@ -55,9 +55,6 @@ import {
   evalStructRecord,
   type StructEvalCore,
 } from "./structs.ts";
-
-/** An evaluated value or a runtime diagnostic. */
-export type Evaluated = Result<Value, Diagnostic>;
 
 /** The evaluator callbacks struct evaluation needs; its functions hoist. */
 const structCore: StructEvalCore = { evalPlace, evaluate };

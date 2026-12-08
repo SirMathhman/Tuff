@@ -50,6 +50,9 @@ export type Value =
   | typeof continueSignal
   | undefined;
 
+/** An evaluated value or a runtime diagnostic. */
+export type Evaluated = Result<Value, Diagnostic>;
+
 /**
  * Tests whether a runtime value is the 'break' unwinding marker.
  * @param value - The runtime value to test.

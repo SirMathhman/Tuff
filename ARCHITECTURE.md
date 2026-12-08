@@ -10,7 +10,7 @@ This document describes the architecture Tuff, a statically checked language int
 - **Symbol**: The identity of one declaration. Shadowing makes a new symbol.
 - **Place**: A storage location: a symbol, dereferenced zero or more times, or indexed once. Writes only through `=` reach a place.
 - **Flow graph**: Basic blocks of instructions over places, with explicit borrows, moves, writes and drops.
-- **Diagnostic**: A structured error with a code, what happened, context (source name and span), why, and how to fix it.
+- **Diagnostic**: A structured error with what happened, why, and how to fix it, plus a stage code and, when it locates source, the source name and span.
 - **Host**: The program embedding Tuff. It bounds its own time, memory and stack; the language sets no limits of its own.
 
 ### Types and values
@@ -172,9 +172,9 @@ Source passes through one-way stages. Each consumes only the previous stage's ou
 | Borrow  | `borrow/`  | Acceptance or a diagnostic      |
 | Execute | `runtime/` | Exit code                       |
 
-Lexing precedes parsing and splits into separate files: one turns characters into tokens with spans, and one turns tokens into the AST. No file holds every token kind or every expression form, so the token set and the grammar can each grow without a file outgrowing the size limits.
+Lexing and parsing split into separate files, so tokens and grammar can each grow inside the size limits.
 
-Shared leaves are `result`, `diagnostic`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST; argv reaches the generated code through a runtime namespace the boundary builds per execution. The boundary catch reports a host stack exhaustion or an internal fault as a diagnostic; the interpreter, the generated code, and the checker's constant fold share one arithmetic definition and the copy helper.
+Shared leaves are `result`, `diagnostic`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it shares one front end between the two strategies and cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST and the facts the checker records beside it — folded `is` tests, borrowed-cell bases, and string bases — so generated indexing, field reads, and calls are plain JavaScript; the evaluator derives the steps from the value model, tied by parity tests. argv reaches the generated code through a runtime namespace the boundary builds per execution. The boundary catch reports a host stack exhaustion or internal fault as a diagnostic; the interpreter, generated code, and the checker's constant fold share one arithmetic definition and the copy helper.
 
 ### Module responsibilities
 
@@ -195,7 +195,7 @@ A proofs module beside the type stage owns what guards establish and when a writ
 
 ### Dependency direction
 
-Imports form a directed acyclic graph. Recursion inside one file is fine. When a recursive walk spans several files (expressions, statements, control flow), the dispatcher is passed in through the context rather than imported back.
+Imports form a directed acyclic graph. Recursion inside one file is fine. When a recursive walk spans several files (expressions, statements, control flow), the dispatcher is passed in through the context rather than imported back. A decision several files share lives once — a predicate beside the AST, a fact type in a leaf module — never re-derived per stage.
 
 ### Diagnostics
 
@@ -207,14 +207,14 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ## Potential Problems
 
-- **Lifetime tags**: Only signatures are checked. A body may return a value tagged with one lifetime as another that the signature also carries, because no flow analysis relates tags to borrows.
-- **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce it.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; facts both decide are defined twice — a soundness hole. Define each once. Duplicates: `args` visibility; function values' name fallback.
-- **Stack depth**: Parser, checker and evaluator recurse without a nesting budget; only the host can bound the stack.
-- **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
+- **Lifetime tags**: Only signatures are checked; no flow analysis relates tags to borrows, so a body may return one lifetime's value tagged as another the signature carries.
+- **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets reduce it.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; facts both decide are defined twice — a soundness hole. Duplicates: `args` visibility; function values' name fallback; storage stepping — checker-recorded for emission, value-model-derived by the evaluator. Define each once.
+- **Stack depth**: Parser, checker and evaluator recurse without a nesting budget; only the host bounds the stack.
+- **Loan precision**: Loans merge as "may" facts, rejecting some safe programs; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught by borrow dataflow. Merge per-call-site origins.
-- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so two `&mut` references can alias one variable undetected. Until indirect calls reach the flow graph, they cannot return non-handle references.
-- **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected. Unwinding transfers must reach every construct.
+- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so two `&mut` references can alias one variable undetected; until indirect calls reach the graph, they cannot return non-handle references.
+- **Value-construct uniformity**: Every value construct must lower identically; a skipped result-temporary path lets borrows escape undetected, and unwinding transfers must reach every construct.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; a placeholder adopting a demanded shape can still mismatch far from its declaration — report conflicts at their source.
 - **Proof by pattern**: Guards are matched by written shape, so equivalent conditions prove nothing; elements, fields and dereferences cannot be named.
 
@@ -248,7 +248,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 ## Future Work
 
 1. Separate name resolution, typing and lowering.
-2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution, with a pooled string table giving handles real storage.
+2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution, with a pooled string table giving handles real storage. The node-keyed storage facts become instructions there.
 3. Host-side fuel and size budgets, owned by the embedding host rather than the language.
 4. The runner stays one host among many (each owning input resolution, resource bounds, and diagnostic rendering).
 5. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.

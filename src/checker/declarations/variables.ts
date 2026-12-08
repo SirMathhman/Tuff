@@ -2,12 +2,13 @@ import { Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type { VariableDeclNode } from "../../parser/ast.ts";
 import { emit, newLocal, type CheckContext } from "../core/context.ts";
-import { fail, type Checked, type RefOrigin } from "../core/shared.ts";
+import { fail, type Checked } from "../core/shared.ts";
 import { UNIT, conditionsOf, type Type } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import { constantValue } from "../proofs/constants.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { resolveAnnotationType } from "./structs.ts";
+import type { RefOrigin } from "../core/ir.ts";
 
 /**
  * Resolves the type a declaration demands of its initializer, if any.

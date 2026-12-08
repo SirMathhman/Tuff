@@ -12,6 +12,9 @@ export interface Place {
   derefs: number;
 }
 
+/** Where the storage a reference points into belongs. */
+export type RefOrigin = "caller" | "local";
+
 /** Fields shared by every instruction. */
 export interface InstructionBase {
   /** The source range that produced the instruction. */

@@ -7,9 +7,8 @@ import type {
   IsTypeNode,
   StatementNode,
 } from "../parser/ast.ts";
-import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
+import type { ArrayValue, Cell, Environment, Value, Evaluated } from "./environment.ts";
 import { isCell, numberValue, rejectUnwindInValue, scalarValue } from "./environment.ts";
-import type { Evaluated } from "./evaluator.ts";
 
 /**
  * The core evaluator callbacks array evaluation needs, injected so this module

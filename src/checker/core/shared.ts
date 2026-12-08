@@ -6,12 +6,9 @@ import {
   type DiagnosticDetail,
   type SourceSpan,
 } from "../../diagnostic/diagnostic.ts";
-import type { Place } from "./ir.ts";
+import type { Place, RefOrigin } from "./ir.ts";
 import type { Type } from "./types.ts";
 import type { CheckContext, Range } from "./context.ts";
-
-/** Where the storage a reference points into belongs. */
-export type RefOrigin = "caller" | "local";
 
 /** The outcome of checking a value. */
 export interface Value {
