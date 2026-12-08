@@ -350,3 +350,35 @@ export function isMaxQuotient(
   const max = narrowRange(type)?.[1];
   return constantValue(context, dividend) === max && knownPositive(context, value);
 }
+
+/**
+ * Rejects a signed division that could be 'MIN / -1', the one quotient outside
+ * its width. The divisor must be known not to be -1, or the dividend not to be
+ * the minimum.
+ * @param context - The checking context.
+ * @param division - The division's operands, width and position.
+ * @returns The diagnostic, or undefined when the quotient fits.
+ */
+export function rejectQuotientOverflow(
+  context: CheckContext,
+  division: Omit<Overflowable, "op">,
+): Result<never, Diagnostic> | undefined {
+  const { left, right, type, span } = division;
+  const min = narrowRange(type)?.[0];
+  if (min === undefined || min === 0 || right === undefined) return undefined;
+  const divisor = operand(context, right);
+  const constant = constantValue(context, right);
+  if (constant !== undefined && constant !== -1) return undefined;
+  if (divisor !== undefined && (knownFloor(context, divisor) ?? -1) >= 0) return undefined;
+  const dividend = operand(context, left);
+  if (typeof dividend === "number" && dividend !== min) return undefined;
+  if (dividend !== undefined && holds(context, { op: "neg", left: dividend })) return undefined;
+  const name = typeName(type);
+  return failCoded(
+    "type.overflow",
+    `Overflow of ${name} is not ruled out for '/'`,
+    `'min<${name}>() / -1' does not fit, and neither operand is proven to avoid it`,
+    `guard it with 'if (b >= 0)' for the divisor 'b', or 'if (a != min<${name}>())' for the dividend 'a'`,
+    span,
+  );
+}

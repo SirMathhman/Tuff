@@ -97,4 +97,23 @@ describe("overflow proofs stay sound", () => {
       expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.overflow" } });
     }
   });
+
+  test("rules out the one signed quotient that overflows", () => {
+    const rejected = [
+      "fn f(a : I32) : I32 => a / -1; f(min<I32>())",
+      "fn f(a : I8, b : I8) : I8 => if (b != 0) a / b else a; f(-128, -1)",
+      "fn f(a : I32) => { let mut x = a; x /= -1; x }; f(1)",
+    ];
+    for (const source of rejected) {
+      expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.overflow" } });
+    }
+    const accepted = [
+      "fn f(a : I32) : I32 => if (a != min<I32>()) a / -1 else 0; f(-4)",
+      "fn f(a : I32, b : I32) : I32 => if (b != 0) { if (b >= 0) a / b else 0 } else 0; f(8, 2)",
+      "fn f(a : I32) : I32 => a / 2; f(8)",
+    ];
+    for (const source of accepted) {
+      expect(executeTuff(source)).toEqual({ ok: true, value: 4 });
+    }
+  });
 });

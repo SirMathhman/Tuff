@@ -11,7 +11,12 @@ import type { CheckContext, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
 import { DEFAULT_INTEGER, UNIT, isNumeric, typeName } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
-import { forget, rejectUnprovenDivisor, rejectUnprovenOverflow } from "../proofs/proofs.ts";
+import {
+  forget,
+  rejectUnprovenDivisor,
+  rejectQuotientOverflow,
+  rejectUnprovenOverflow,
+} from "../proofs/proofs.ts";
 import { checkIndexCompoundAssign } from "./arrays.ts";
 import { checkTupleCompoundAssign } from "./tuples.ts";
 import { checkFieldCompoundAssign } from "../declarations/structs.ts";
@@ -98,16 +103,14 @@ export function checkCompoundAssign(
   if (!checked.ok) return checked;
   const { operator, target, value, span } = node;
   const variable = target.kind === "variableRef" ? lookup(context, target.name, span) : undefined;
-  if (operator !== "/" && operator !== "%") {
+  if (operator !== "%") {
     // Only a variable can be named by a guard, so other places are never proven.
     const type = variable?.ok ? variable.value.type : DEFAULT_INTEGER;
-    const unproven = rejectUnprovenOverflow(context, {
-      op: operator,
-      left: target,
-      right: value,
-      type,
-      span,
-    });
+    const operation = { left: target, right: value, type, span };
+    const unproven =
+      operator === "/"
+        ? rejectQuotientOverflow(context, operation)
+        : rejectUnprovenOverflow(context, { ...operation, op: operator });
     if (unproven !== undefined) return unproven;
   }
   if (variable?.ok) forget(context, variable.value);

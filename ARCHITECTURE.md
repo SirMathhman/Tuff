@@ -39,7 +39,7 @@ No checked program divides by zero or leaves a width. `/`, `%`, `+`, `-`, `*`, n
 - `a <= max<T>() / b` for `a * b`, with `a` not negative and `b` positive.
 - `a != min<T>()` for `-a`.
 
-Not negative means a constant, an unsigned type, or a `b >= 0` guard. A guard names variables and constants only; it holds until a named variable is assigned or mutably borrowed, and a loop drops it for every variable the loop writes. Signed `min / -1` leaves the width, so division must exclude it too. The type stage alone decides proofs; runtime checks are defensive assertions.
+Not negative means a constant, an unsigned type, or a `b >= 0` guard. A guard names variables and constants only; it holds until a named variable is assigned or mutably borrowed, and a loop drops it for every variable the loop writes. Signed `min / -1` leaves the width, so signed `a / b` also needs `b` not negative or a constant other than -1, or `a != min<T>()`. The type stage alone decides proofs; runtime checks are defensive assertions.
 
 ### Expected widths
 

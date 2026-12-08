@@ -17,7 +17,12 @@ import type {
 import type { CheckContext, Scope } from "../core/context.ts";
 import { applyArithmetic } from "../../runtime/arithmetic.ts";
 import { ARITHMETIC_OPERATORS, constantValue } from "../proofs/constants.ts";
-import { isMaxQuotient, rejectUnprovenDivisor, rejectUnprovenOverflow } from "../proofs/proofs.ts";
+import {
+  isMaxQuotient,
+  rejectUnprovenDivisor,
+  rejectQuotientOverflow,
+  rejectUnprovenOverflow,
+} from "../proofs/proofs.ts";
 import {
   hasInferred,
   INTEGER_TYPES,
@@ -463,8 +468,16 @@ function rejectFoldedFaults(
   if (range === undefined) return undefined;
   const outside = rejectConstantResult(context, node, operator, target, range);
   if (outside !== undefined) return outside;
-  if (operator === "/" || operator === "%") return undefined;
   const { span } = node;
+  if (operator === "%") return undefined;
+  if (operator === "/") {
+    return rejectQuotientOverflow(context, {
+      left: node.left,
+      right: node.right,
+      type: target,
+      span,
+    });
+  }
   return rejectUnprovenOverflow(context, {
     op: operator,
     left: node.left,
