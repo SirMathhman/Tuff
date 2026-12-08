@@ -145,7 +145,7 @@ Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name tab
 
 A member read is checked from the base's static type through one place resolver, never from syntax. Every stage dispatching on a read consults that resolver, so a base shape cannot split stages.
 
-The command-line runner is the reference host: it resolves a program from `--eval`, a file, or piped standard input, forwards post-program arguments to builtin `args`, prints the result or diagnostic, and maps failure to an exit code. Every host owns that boundary, and no stage imports one.
+The command-line runner is the reference host: it resolves a program from `--eval`, a file, or piped standard input, forwards arguments to builtin `args`, prints the result or a located diagnostic, and maps failure to an exit code. Every host owns that boundary, and no stage imports one.
 
 ### Dependency direction
 
@@ -153,7 +153,7 @@ Imports form a directed acyclic graph. Recursion inside one file is fine. When a
 
 ### Diagnostics
 
-One module defines the diagnostic codes and one constructor per code, requiring context, reason and fix. A formatter turns spans into line and column with a source excerpt. Callers branch on codes, never on message text.
+One module defines the diagnostic codes and one constructor per code, requiring context, reason and fix. The formatter in `src/diagnostic/format.ts` turns spans into line and column with a source excerpt. Callers branch on codes, never on message text.
 
 ### Tooling and tests
 
@@ -205,11 +205,10 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 
 1. Separate name resolution, typing and lowering.
 2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution, with a pooled string table giving handles real storage.
-3. A formatter rendering spans into line and column with a source excerpt.
-4. Host fuel and size budgets.
-5. The runner becomes a reference host: every budget is wired through its options, and the runner stays one host among many (each owning input resolution, budgets, and diagnostic rendering).
-6. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.
-7. `for`, expressed as flow-graph edges.
-8. Composites crossing boundaries — arrays, structs, and tuples (slices already cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
-9. A language reference stating the rules under Definitions with examples.
-10. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.
+3. Host fuel and size budgets.
+4. The runner becomes a reference host: every budget is wired through its options, and the runner stays one host among many (each owning input resolution, budgets, and diagnostic rendering).
+5. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.
+6. `for`, expressed as flow-graph edges.
+7. Composites crossing boundaries — arrays, structs, and tuples (slices already cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
+8. A language reference stating the rules under Definitions with examples.
+9. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.

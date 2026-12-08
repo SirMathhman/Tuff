@@ -142,17 +142,83 @@ export function errorAtCurrent(
   return diagnostic(what, why, fix, currentSpan(state));
 }
 
+/** The spelling of each token kind whose text is fixed by the language. */
+type FixedTokenKind = Exclude<
+  Token["kind"],
+  "number" | "operator" | "compoundAssign" | "boolean" | "char" | "string" | "identifier"
+>;
+
+/** The source spelling of each fixed-text token kind, keyed so the compiler checks coverage. */
+const FIXED_TOKEN_TEXT: Record<FixedTokenKind, string> = {
+  leftParen: "(",
+  rightParen: ")",
+  leftBrace: "{",
+  rightBrace: "}",
+  let: "let",
+  mut: "mut",
+  if: "if",
+  else: "else",
+  while: "while",
+  break: "break",
+  continue: "continue",
+  match: "match",
+  case: "case",
+  is: "is",
+  arrow: "=>",
+  wildcard: "_",
+  assign: "=",
+  semicolon: ";",
+  ampersand: "&",
+  colon: ":",
+  comma: ",",
+  fn: "fn",
+  leftBracket: "[",
+  rightBracket: "]",
+  struct: "struct",
+  dot: ".",
+};
+
 /**
- * Creates a diagnostic error for an unexpected token.
+ * Names a token the way the source spells it, so a diagnostic can say which
+ * token was found rather than only its kind.
+ * @param token - The token to describe.
+ * @returns A short description such as "identifier 'get'" or "'('".
+ */
+export function describeToken(token: Token): string {
+  switch (token.kind) {
+    case "identifier":
+      return `identifier '${token.name}'`;
+    case "number":
+      return `number ${token.value}`;
+    case "operator":
+      return `operator '${token.operator}'`;
+    case "compoundAssign":
+      return `'${token.operator}='`;
+    case "boolean":
+      return `boolean ${token.value}`;
+    case "char":
+      return "character literal";
+    case "string":
+      return "string literal";
+    default:
+      return `'${FIXED_TOKEN_TEXT[token.kind]}'`;
+  }
+}
+
+/**
+ * Creates a diagnostic error for an unexpected token, naming the token found.
  * @param state - The parser state.
  * @returns A diagnostic error.
  */
 export function unexpectedTokenError(state: ParserState): Diagnostic {
+  const token = peek(state);
   return errorAtCurrent(
     state,
     "Unexpected token",
-    `a '${peek(state)?.kind ?? "end of input"}' token cannot appear here`,
-    "check for a missing ';' or operator before it",
+    token === undefined
+      ? "the input ended where a token was expected"
+      : `${describeToken(token)} cannot appear here`,
+    "separate statements with ';' (only a block, if, while or struct ending in '}' may omit it)",
   );
 }
 

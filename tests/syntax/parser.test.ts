@@ -119,4 +119,15 @@ describe("parse separators and diagnostics", () => {
     const program = parse(tokens.value, createDepthBudget());
     expect(program.ok).toBe(false);
   });
+
+  test("names the unexpected token the source spells", () => {
+    const tokens = tokenize("fn get() => {\n  100\n}\n\nget()");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value, createDepthBudget());
+    expect(program.ok).toBe(false);
+    if (program.ok) return;
+    expect(program.error.why).toBe("identifier 'get' cannot appear here");
+    expect(program.error.span).toEqual({ start: 23, end: 26 });
+  });
 });

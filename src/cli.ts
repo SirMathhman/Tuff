@@ -2,6 +2,7 @@ import { Err, Ok, type Result } from "./result.ts";
 import type { Diagnostic } from "./diagnostic/diagnostic.ts";
 import { executeTuff } from "./index.ts";
 import { compileToModule } from "./compile.ts";
+import { formatLocation } from "./diagnostic/format.ts";
 
 /** The help text the CLI prints for --help and for usage errors. */
 const USAGE = `Usage: bun run tuff [--eval <source>] [file] [args...]
@@ -25,10 +26,12 @@ placeholder program name; an argument may not start with '--'.
 On success the result prints to stdout and the exit code is 0; on failure
 the diagnostic prints to stderr and the exit code is 1.`;
 
-/** A resolved program: its source text and the arguments forwarded to it. */
+/** A resolved program: its source text, the name shown in diagnostics, and the arguments forwarded to it. */
 interface ProgramInput {
   /** The program's source text. */
   source: string;
+  /** The name locating diagnostics: the file path, '<eval>', or '<stdin>'. */
+  name: string;
   /** The arguments forwarded to the program's builtin 'args' array, in order. */
   args: string[];
 }
@@ -85,13 +88,17 @@ async function readSource(argv: readonly string[]): Promise<Result<ProgramInput,
     }
     // Every other argument is forwarded to the program, in order.
     const args = argv.filter((_, index) => index !== evalIndex && index !== evalIndex + 1);
-    return Ok({ source: snippet, args });
+    return Ok({ source: snippet, name: "<eval>", args });
   }
   const fileIndex = argv.findIndex((arg) => !arg.startsWith("-"));
   const file = fileIndex === -1 ? undefined : argv[fileIndex];
   if (file !== undefined) {
     try {
-      return Ok({ source: await Bun.file(file).text(), args: argv.slice(fileIndex + 1) });
+      return Ok({
+        source: await Bun.file(file).text(),
+        name: file,
+        args: argv.slice(fileIndex + 1),
+      });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return Err(
@@ -122,7 +129,7 @@ async function readSource(argv: readonly string[]): Promise<Result<ProgramInput,
       ),
     );
   }
-  return Ok({ source, args: [] });
+  return Ok({ source, name: "<stdin>", args: [] });
 }
 
 /**
@@ -181,7 +188,7 @@ async function compileCommand(argv: readonly string[]): Promise<number> {
   }
   const bundle = await compileToModule(source);
   if (!bundle.ok) {
-    printDiagnostic(bundle.error);
+    printDiagnostic(bundle.error, source, file);
     return 1;
   }
   try {
@@ -202,16 +209,18 @@ async function compileCommand(argv: readonly string[]): Promise<number> {
 }
 
 /**
- * Prints a diagnostic to stderr in parts: what, why, fix, and the span when
- * the diagnostic locates source.
+ * Prints a diagnostic to stderr in parts: what, why, fix, and, when the
+ * diagnostic locates source, the file, line and column with a caret excerpt.
  * @param diagnostic - The diagnostic to print.
+ * @param source - The source the diagnostic's span indexes, when it has one.
+ * @param name - The source's name shown in the location line.
  */
-function printDiagnostic(diagnostic: Diagnostic): void {
+function printDiagnostic(diagnostic: Diagnostic, source?: string, name?: string): void {
   console.error(diagnostic.what);
   console.error(`  why: ${diagnostic.why}`);
   console.error(`  fix: ${diagnostic.fix}`);
-  if (diagnostic.span !== undefined) {
-    console.error(`  at ${diagnostic.span.start}..${diagnostic.span.end}`);
+  if (diagnostic.span !== undefined && source !== undefined && name !== undefined) {
+    console.error(formatLocation(source, diagnostic.span, name));
   }
 }
 
@@ -234,7 +243,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   const result = executeTuff(input.value.source, {}, input.value.args);
   if (!result.ok) {
-    printDiagnostic(result.error);
+    printDiagnostic(result.error, input.value.source, input.value.name);
     return 1;
   }
   console.log(result.value);
