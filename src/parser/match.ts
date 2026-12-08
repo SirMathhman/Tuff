@@ -1,15 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit } from "../depth.ts";
 import type { MatchArmNode, MatchNode, PatternNode } from "./ast.ts";
-import {
-  endOfInputError,
-  errorAtCurrent,
-  peek,
-  spanFrom,
-  tooDeepError,
-  type ParserState,
-} from "./state.ts";
+import { endOfInputError, errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 
 /**
  * Parses a match pattern: a number or boolean literal, or the '_' wildcard.
@@ -108,13 +100,11 @@ export function parseMatchArm(state: ParserState): Result<MatchArmNode, Diagnost
  * @returns The parsed match node or a diagnostic error.
  */
 export function parseMatch(state: ParserState): Result<MatchNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const first = state.pos;
   state.pos++; // consume 'match'
 
   const openParen = peek(state);
   if (!openParen || openParen.kind !== "leftParen") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -128,13 +118,11 @@ export function parseMatch(state: ParserState): Result<MatchNode, Diagnostic> {
 
   const scrutinee = state.dispatch.expression(state);
   if (!scrutinee.ok) {
-    depthExit(state.budget);
     return scrutinee;
   }
 
   const closeParen = peek(state);
   if (!closeParen || closeParen.kind !== "rightParen") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -148,7 +136,6 @@ export function parseMatch(state: ParserState): Result<MatchNode, Diagnostic> {
 
   const openBrace = peek(state);
   if (!openBrace || openBrace.kind !== "leftBrace") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -164,7 +151,6 @@ export function parseMatch(state: ParserState): Result<MatchNode, Diagnostic> {
   while (peek(state)?.kind === "case") {
     const arm = parseMatchArm(state);
     if (!arm.ok) {
-      depthExit(state.budget);
       return arm;
     }
     arms.push(arm.value);
@@ -172,13 +158,11 @@ export function parseMatch(state: ParserState): Result<MatchNode, Diagnostic> {
 
   const closeBrace = peek(state);
   if (!closeBrace || closeBrace.kind !== "rightBrace") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(state, "Expected '}' to close the match", "a '{' is still open", "add '}'"),
     );
   }
   state.pos++;
-  depthExit(state.budget);
 
   if (arms.length === 0) {
     return Err(

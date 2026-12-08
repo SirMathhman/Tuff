@@ -1,6 +1,5 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
 import type { Token } from "./tokens.ts";
 import type {
   AstNode,
@@ -18,7 +17,6 @@ import {
   errorAtCurrent,
   peek,
   spanFrom,
-  tooDeepError,
   unexpectedTokenError,
   type ParseDispatch,
   type ParserState,
@@ -34,12 +32,11 @@ import { parseComparison } from "./operators.ts";
 /**
  * Parses a token stream into a program AST.
  * @param tokens - The tokens to parse.
- * @param budget - Depth budget for tracking recursion.
  * @returns The parsed program or a diagnostic error.
  */
-export function parse(tokens: Token[], budget: DepthBudget): Result<ProgramNode, Diagnostic> {
+export function parse(tokens: Token[]): Result<ProgramNode, Diagnostic> {
   const dispatch: ParseDispatch = { expression: parseExpression, primary: parsePrimary };
-  const state = createParserState(tokens, budget, dispatch);
+  const state = createParserState(tokens, dispatch);
   const sequence = parseSequence(state, false);
   if (!sequence.ok) return sequence;
   return Ok({ kind: "program", ...sequence.value, span: spanFrom(state, 0) });
@@ -120,9 +117,7 @@ function parseIfTail(state: ParserState): Result<StatementNode | undefined, Diag
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const result = parseComparison(state);
-  depthExit(state.budget);
   return result;
 }
 
@@ -219,7 +214,6 @@ function parsePrimaryCore(state: ParserState): Result<AstNode, Diagnostic> {
  * @returns The parsed group's expression or tuple node, or a diagnostic error.
  */
 function parseParenGroup(state: ParserState): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const first = state.pos;
   state.pos++;
   const expr = parseExpression(state);
@@ -227,10 +221,8 @@ function parseParenGroup(state: ParserState): Result<AstNode, Diagnostic> {
   // tuple literal; a group of one expression stays a parenthesized group.
   if (expr.ok && peek(state)?.kind === "comma") {
     const tuple = parseTupleLiteralTail(state, first, expr.value);
-    depthExit(state.budget);
     return tuple;
   }
-  depthExit(state.budget);
   if (!expr.ok) return expr;
   const closing = peek(state);
   if (!closing || closing.kind !== "rightParen") {
@@ -271,7 +263,6 @@ function parseIfValue(state: ParserState): Result<AstNode, Diagnostic> {
  * @returns The parsed if node or a diagnostic error.
  */
 function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const first = state.pos;
 
   // Consume 'if' keyword
@@ -280,7 +271,6 @@ function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
   // Expect '('
   const openParen = peek(state);
   if (!openParen || openParen.kind !== "leftParen") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -295,14 +285,12 @@ function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
   // Parse condition
   const condition = parseExpression(state);
   if (!condition.ok) {
-    depthExit(state.budget);
     return condition;
   }
 
   // Expect ')'
   const closeParen = peek(state);
   if (!closeParen || closeParen.kind !== "rightParen") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -317,19 +305,16 @@ function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
   // Parse consequent - can be any statement, expression, or block
   const consequent = parseBranch(state);
   if (!consequent.ok) {
-    depthExit(state.budget);
     return consequent;
   }
 
   // 'else' is optional: without it, this is an if statement (no value)
   const tail = parseIfTail(state);
   if (!tail.ok) {
-    depthExit(state.budget);
     return tail;
   }
   const alternate = tail.value;
 
-  depthExit(state.budget);
   if (
     alternate !== undefined &&
     !(isExpressionNode(consequent.value) && isExpressionNode(alternate))
@@ -359,8 +344,6 @@ function parseIf(state: ParserState): Result<IfNode, Diagnostic> {
  * @returns The parsed while node or a diagnostic error.
  */
 function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
-
   // Consume 'while' keyword
   const first = state.pos;
   state.pos++;
@@ -368,7 +351,6 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
   // Expect '('
   const openParen = peek(state);
   if (!openParen || openParen.kind !== "leftParen") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -383,14 +365,12 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
   // Parse condition
   const condition = parseExpression(state);
   if (!condition.ok) {
-    depthExit(state.budget);
     return condition;
   }
 
   // Expect ')'
   const closeParen = peek(state);
   if (!closeParen || closeParen.kind !== "rightParen") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -404,7 +384,6 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
 
   // Parse body - can be any statement or block
   const body = parseBranch(state);
-  depthExit(state.budget);
   if (!body.ok) return body;
 
   return Ok({
@@ -483,11 +462,9 @@ function parseBranch(state: ParserState): Result<StatementNode, Diagnostic> {
  * @returns The parsed block node or a diagnostic error.
  */
 function parseBlock(state: ParserState): Result<BlockNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const first = state.pos;
   state.pos++;
   const sequence = parseSequence(state, true);
-  depthExit(state.budget);
   if (!sequence.ok) return sequence;
 
   if (peek(state)?.kind !== "rightBrace") {

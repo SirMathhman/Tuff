@@ -1,7 +1,6 @@
 import { Err, Ok, type Result } from "../result.ts";
 import { codedDiagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import { BASE_TYPE_NAMES, INTEGER_RANGES, isIntegerTypeName } from "../type-names.ts";
-import { depthEnter, depthExit } from "../depth.ts";
 import type {
   ArrayShape,
   AstNode,
@@ -16,7 +15,6 @@ import {
   isOperator,
   peek,
   spanFrom,
-  tooDeepError,
   type ParserState,
 } from "./state.ts";
 
@@ -41,12 +39,9 @@ export interface ParsedTypeName {
 /**
  * Parses a type name written after 'is' or a declaration's ':': a chain of
  * '*' / '*mut' pointer levels, then a base name from the shared table, or a
- * slice's '[element]' when a bracket follows the chain. Each
- * pointer level holds one unit of the shared nesting budget for as long as the
- * chain is open, so an unbounded run of '*' is rejected instead of overflowing
- * the stack in later stages. When allowStructNames is set, a bare name may also
- * be a struct declared anywhere in the program; pointer levels and array
- * elements still require a base name.
+ * slice's '[element]' when a bracket follows the chain. When
+ * allowStructNames is set, a bare name may also be a struct declared anywhere
+ * in the program; pointer levels and array elements still require a base name.
  * @param state - The parser state.
  * @param allowStructNames - Whether a bare name may be a declared struct name.
  * @returns The pointer levels and type name, or a diagnostic error.
@@ -183,18 +178,11 @@ function parseSingleTypeName(
   // paren and a tuple otherwise; each element parses like this whole
   // annotation, so both nest and hold any element type.
   if (peek(state)?.kind === "leftParen") return parseParenName(state, allowStructNames);
-  const chain = parsePointerChain(state);
-  if (!chain.ok) return chain;
-  const { pointers, opened } = chain.value;
-  // Budget units held open, one per parsed level, released on every exit path.
-  const releaseBudget = (): void => {
-    for (let i = 0; i < opened; i++) depthExit(state.budget);
-  };
+  const pointers = parsePointerChain(state);
   if (peek(state)?.kind === "leftParen") {
     // Pointer levels followed by a group point at the group's scalar, as in
-    // '*mut (I32 > 0 & I32 < 4)'. The group is parsed with its own budget unit.
+    // '*mut (I32 > 0 & I32 < 4)'.
     const group = parseParenName(state, allowStructNames);
-    releaseBudget();
     if (!group.ok) return group;
     return pointedGroup(state, pointers, group.value);
   }
@@ -202,13 +190,10 @@ function parseSingleTypeName(
     // Pointer levels followed by '[element]' name a slice: the innermost
     // level sets the slice's mutability and outer levels wrap it in refs.
     const slice = parseSliceElement(state, allowStructNames);
-    releaseBudget();
     if (!slice.ok) return slice;
     return Ok({ pointers, name: "", slice: slice.value });
   }
-  const base = parseBaseName(state, allowStructNames, pointers);
-  releaseBudget();
-  return base;
+  return parseBaseName(state, allowStructNames, pointers);
 }
 
 /**
@@ -239,32 +224,15 @@ function pointedGroup(
   return Ok({ ...group, pointers: [...pointers, ...group.pointers] });
 }
 
-/** The pointer levels parsed before a base name or bracket shape, and the budget units they hold. */
-interface PointerChain {
-  /** The pointer levels written, outermost first. */
-  pointers: TypePointerLevel[];
-  /** Budget units the chain holds open; the caller releases them on every exit path. */
-  opened: number;
-}
-
 /**
  * Parses the run of '*' / '*mut' levels written before a base name or bracket
- * shape. Each level holds one unit of the shared nesting budget for as long as
- * the run is open, so an unbounded run of '*' is rejected instead of overflowing
- * the stack in later stages. A rejected run releases the units it already
- * opened; an accepted one leaves them to the caller.
+ * shape, outermost first.
  * @param state - The parser state.
- * @returns The parsed levels and the budget units they hold, or a diagnostic.
+ * @returns The parsed pointer levels.
  */
-function parsePointerChain(state: ParserState): Result<PointerChain, Diagnostic> {
+function parsePointerChain(state: ParserState): TypePointerLevel[] {
   const pointers: TypePointerLevel[] = [];
-  let opened = 0;
   while (isOperator(state, "*")) {
-    if (!depthEnter(state.budget)) {
-      for (let i = 0; i < opened; i++) depthExit(state.budget);
-      return Err(tooDeepError(state));
-    }
-    opened++;
     state.pos++;
     let mutable = false;
     if (peek(state)?.kind === "mut") {
@@ -273,7 +241,7 @@ function parsePointerChain(state: ParserState): Result<PointerChain, Diagnostic>
     }
     pointers.push({ mutable });
   }
-  return Ok({ pointers, opened });
+  return pointers;
 }
 
 /**
@@ -345,7 +313,7 @@ function parseSliceElement(
  * Parses an array type name: '[' element ';' length ']', where the element is
  * a scalar base name or an immutable string handle '*Str', and the length
  * counts the elements. The shape is flat — one element and a positive literal
- * length — so it parses in one pass with no recursion and no budget unit.
+ * length — so it parses in one pass with no recursion.
  * @param state - The parser state, positioned at '['.
  * @returns The array annotation, or a diagnostic error.
  */
@@ -514,10 +482,8 @@ function parseArrayElement(state: ParserState): Result<ArrayElement, Diagnostic>
  * type after '=>' the result — a tuple when it holds two or more elements, and
  * otherwise the single element it groups, as in '(I32 > 0 & I32 < 4)'. An empty group '()' can
  * only open a zero-parameter function type. Each element parses like a whole
- * annotation, so groups nest freely. One unit of the shared nesting budget is
- * held for the whole open paren, so a deeply nested group is rejected instead
- * of overflowing the stack in later stages. A trailing comma is rejected, since
- * a tuple counts its elements.
+ * annotation, so groups nest freely. A trailing comma is rejected, since a
+ * tuple counts its elements.
  * @param state - The parser state, positioned at '('.
  * @param allowStructNames - Whether an element name may be a declared struct name.
  * @returns The function or tuple annotation, or a diagnostic error.
@@ -526,12 +492,10 @@ function parseParenName(
   state: ParserState,
   allowStructNames: boolean,
 ): Result<ParsedTypeName, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   state.pos++; // consume '('
   // An empty group can only be the parameter list of a zero-parameter type.
   if (peek(state)?.kind === "rightParen") {
     state.pos++;
-    depthExit(state.budget);
     if (peek(state)?.kind !== "arrow") {
       return Err(
         errorAtCurrent(
@@ -551,7 +515,6 @@ function parseParenName(
   for (;;) {
     const element = parseTypeName(state, allowStructNames);
     if (!element.ok) {
-      depthExit(state.budget);
       return element;
     }
     elements.push(element.value);
@@ -559,7 +522,6 @@ function parseParenName(
     state.pos++;
   }
   if (peek(state)?.kind !== "rightParen") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -570,7 +532,6 @@ function parseParenName(
     );
   }
   state.pos++;
-  depthExit(state.budget);
   // '=>' after the closing paren makes the group a function type; the elements
   // are its parameters and the parsed type after '=>' its result.
   if (peek(state)?.kind === "arrow") {

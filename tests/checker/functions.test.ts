@@ -37,17 +37,6 @@ describe("functions end to end", () => {
     expect(executeTuff(`${fact}; fact(5)`)).toEqual({ ok: true, value: 120 });
   });
 
-  test("caps runaway recursion with a diagnostic", () => {
-    const boom = PLUS + "fn boom(n : I32) : I32 => boom(plus(n, 1)); boom(0)";
-    const capped = executeTuff(boom, { maxCallDepth: 16 });
-    expect(capped.ok).toBe(false);
-    if (!capped.ok) {
-      expect(capped.error.code).toBe("runtime");
-      expect(capped.error.message).toContain("Call depth exceeded (16)");
-    }
-    expect(executeTuff(boom).ok).toBe(false);
-  });
-
   test("writes through a mutable reference parameter", () => {
     const source =
       PLUS +

@@ -65,80 +65,32 @@ describe("compiled path parity", () => {
     expect(executeTuff('let s = "hi"; let r = &s; *r == "hi"')).toEqual({ ok: true, value: 1 });
   });
 
-  test("runs a loop that stays within the host's iteration cap", () => {
+  test("runs a loop without an iteration cap", () => {
     const source = PLUS + "let mut i = 0; while (i < 3) { i = plus(i, 1) }; i";
-    expect(executeTuff(source, { maxIterations: 3 })).toEqual({ ok: true, value: 3 });
-  });
-
-  test("reports the loop cap with the host's count at zero", () => {
-    const source = PLUS + "let mut i = 0; while (i < 3) { i = plus(i, 1) }; i";
-    const capped = executeTuff(source, { maxIterations: 0 });
-    expect(capped.ok).toBe(false);
-    if (!capped.ok) {
-      expect(capped.error.code).toBe("runtime");
-      expect(capped.error.message).toContain("While loop exceeded maximum iteration count (0)");
-    }
-  });
-
-  test("reports the call-depth cap with the callee text", () => {
-    const source = "fn f(v : I32) : I32 => f(v); f(0)";
-    const deep = executeTuff(source, { maxCallDepth: 1 });
-    expect(deep.ok).toBe(false);
-    if (!deep.ok) {
-      expect(deep.error.code).toBe("runtime");
-      expect(deep.error.message).toContain("Call depth exceeded (1) calling 'f'");
-    }
+    expect(executeTuff(source)).toEqual({ ok: true, value: 3 });
   });
 });
 
 describe("runtime namespace helpers", () => {
-  test("seeds the builtin args cell from argv and defaults the limits", () => {
-    const rt = createRuntime({}, ["program.exe", "a"]);
+  test("seeds the builtin args cell from argv", () => {
+    const rt = createRuntime(["program.exe", "a"]);
     expect(isCell(rt.args)).toBe(true);
     expect(rt.args.value).toEqual(["program.exe", "a"]);
-    expect(rt.limits.maxIterations).toBe(Infinity);
-    expect(rt.limits.maxCallDepth).toBe(512);
-    const limited = createRuntime({ maxIterations: 5, maxCallDepth: 2 }, []);
-    expect(limited.limits.maxIterations).toBe(5);
-    expect(limited.limits.maxCallDepth).toBe(2);
   });
 
-  test("names the host's iteration count in the loop-limit carrier", () => {
-    const rt = createRuntime({ maxIterations: 7 }, []);
-    expect(carrierMessage(() => rt.checked.loopLimit(SPAN))).toContain(
-      "While loop exceeded maximum iteration count (7)",
-    );
-  });
-
-  test("counts call depth and restores it when the call returns", () => {
-    const rt = createRuntime({ maxCallDepth: 2 }, []);
-    expect(rt.checked.call(() => 5, [], "f", SPAN)).toBe(5);
-    expect(rt.limits.depth).toBe(0);
-    expect(rt.checked.call(() => rt.checked.call(() => 6, [], "g", SPAN), [], "f", SPAN)).toBe(6);
-    expect(rt.limits.depth).toBe(0);
-  });
-
-  test("throws the depth carrier naming the callee that exceeded the cap", () => {
-    const rt = createRuntime({ maxCallDepth: 2 }, []);
-    const message = carrierMessage(() =>
-      rt.checked.call(
-        () => rt.checked.call(() => rt.checked.call(() => 7, [], "h", SPAN), [], "g", SPAN),
-        [],
-        "f",
-        SPAN,
-      ),
-    );
-    expect(message).toContain("Call depth exceeded (2) calling 'h'");
+  test("runs a call helper over the evaluated arguments", () => {
+    const rt = createRuntime([]);
+    expect(rt.checked.call(() => 5, [])).toBe(5);
   });
 
   test("delegates arithmetic and carries its diagnostics", () => {
-    const rt = createRuntime({}, []);
+    const rt = createRuntime([]);
     expect(rt.checked.arith("+", 2, 3, SPAN)).toBe(5);
     expect(carrierMessage(() => rt.checked.arith("/", 1, 0, SPAN))).toContain("Division by zero");
   });
 
   test("steps a slice through its borrowed cell when validating an array", () => {
-    const rt = createRuntime({}, []);
+    const rt = createRuntime([]);
     expect(rt.checked.arrayOf(makeCell([1, 2]), SPAN)).toEqual([1, 2]);
     expect(rt.checked.arrayOf([3], SPAN)).toEqual([3]);
     expect(carrierMessage(() => rt.checked.arrayOf(5, SPAN))).toContain(
@@ -147,7 +99,7 @@ describe("runtime namespace helpers", () => {
   });
 
   test("bounds-checks an index read with the shared message", () => {
-    const rt = createRuntime({}, []);
+    const rt = createRuntime([]);
     expect(rt.checked.indexRead([1, 2], 1, SPAN)).toBe(2);
     expect(carrierMessage(() => rt.checked.indexRead([1, 2], 2, SPAN))).toContain(
       "Array index 2 is out of range",
@@ -155,7 +107,7 @@ describe("runtime namespace helpers", () => {
   });
 
   test("reads string lengths and struct fields, carrying the other cases", () => {
-    const rt = createRuntime({}, []);
+    const rt = createRuntime([]);
     expect(rt.checked.fieldRead("hi", "length", SPAN)).toBe(2);
     expect(carrierMessage(() => rt.checked.fieldRead("hi", "count", SPAN))).toContain(
       "String has no member 'count'",
@@ -168,7 +120,7 @@ describe("runtime namespace helpers", () => {
   });
 
   test("writes struct fields and validates the record", () => {
-    const rt = createRuntime({}, []);
+    const rt = createRuntime([]);
     const record = rt.values.struct({ x: 1 });
     rt.checked.setField(record, "x", 9, SPAN);
     expect(rt.checked.fieldRead(record, "x", SPAN)).toBe(9);
@@ -178,13 +130,13 @@ describe("runtime namespace helpers", () => {
   });
 
   test("builds tagged struct records and throws the no-match carrier", () => {
-    const rt = createRuntime({}, []);
+    const rt = createRuntime([]);
     expect(isStructValue(rt.values.struct({ x: 1 }))).toBe(true);
     expect(carrierMessage(() => rt.checked.noMatch(SPAN))).toContain("No match arm applied");
   });
 
   test("copies composites deeply and scalars by identity", () => {
-    const rt = createRuntime({}, []);
+    const rt = createRuntime([]);
     const source = [1, 2];
     const copy = rt.values.copy(source);
     assert(Array.isArray(copy), "Internal fault: an array copy is not an array");

@@ -6,12 +6,11 @@ import {
   type Diagnostic,
   type DiagnosticCode,
 } from "./diagnostic/diagnostic.ts";
-import { createDepthBudget } from "./depth.ts";
 import { tokenize } from "./parser/lexer.ts";
 import { parse } from "./parser/parser.ts";
 import { typecheck } from "./checker/typecheck.ts";
 import { borrowCheck } from "./checker/borrow.ts";
-import { evaluateProgram, type ExecuteOptions } from "./evaluator/evaluator.ts";
+import { evaluateProgram } from "./evaluator/evaluator.ts";
 import { createRuntime } from "./runtime/runtime.ts";
 import { emitProgram } from "./emitter/emitter.ts";
 import type { ProgramNode } from "./parser/ast.ts";
@@ -45,7 +44,6 @@ function tag<T>(code: DiagnosticCode, result: Result<T, Diagnostic>): Result<T, 
  * @returns The parsed program and checked facts, or a diagnostic error.
  */
 function runFrontEnd(tuffSource: string): Result<FrontEnd, Diagnostic> {
-  const budget = createDepthBudget();
   const tokens = tokenize(tuffSource);
   if (!tokens.ok) return tag("syntax", tokens);
   if (tokens.value.length === 0) {
@@ -62,9 +60,9 @@ function runFrontEnd(tuffSource: string): Result<FrontEnd, Diagnostic> {
       ),
     );
   }
-  const program = parse(tokens.value, budget);
+  const program = parse(tokens.value);
   if (!program.ok) return tag("syntax", program);
-  const checked = typecheck(program.value, budget);
+  const checked = typecheck(program.value);
   if (!checked.ok) return tag("type", checked);
   const borrows = borrowCheck(checked.value.graph);
   if (!borrows.ok) return tag("borrow", borrows);
@@ -75,19 +73,14 @@ function runFrontEnd(tuffSource: string): Result<FrontEnd, Diagnostic> {
  * Tokenizes, parses, checks, evaluates, and compiles a Tuff source string,
  * requiring the interpreter and the compiler to agree on the result.
  * @param tuffSource - The Tuff source code to execute.
- * @param options - Optional host limits.
  * @param args - Optional arguments passed to the program.
  * @returns The evaluation result containing either a numeric value or a diagnostic error.
  */
-export function executeTuff(
-  tuffSource: string,
-  options: ExecuteOptions = {},
-  args: string[] = [],
-): Result<number, Diagnostic> {
-  const interpretResult = interpretTuff(tuffSource, options, args);
+export function executeTuff(tuffSource: string, args: string[] = []): Result<number, Diagnostic> {
+  const interpretResult = interpretTuff(tuffSource, args);
   if (!interpretResult.ok) return interpretResult;
 
-  const compiledResult = compileAndExecute(tuffSource, args, options);
+  const compiledResult = compileAndExecute(tuffSource, args);
   if (!compiledResult.ok) return compiledResult;
 
   if (interpretResult.value !== compiledResult.value) {
@@ -109,13 +102,11 @@ export function executeTuff(
  * Tokenizes, parses, checks, and evaluates a Tuff source string via the
  * interpreter, without compiling it.
  * @param tuffSource - The Tuff source code to execute.
- * @param options - Optional host limits.
  * @param args - Optional arguments passed to the program.
  * @returns The evaluation result containing either a numeric value or a diagnostic error.
  */
 function interpretTuff(
   tuffSource: string,
-  options: ExecuteOptions = {},
   args: readonly string[] = [],
 ): Result<number, Diagnostic> {
   const front = runFrontEnd(tuffSource);
@@ -127,7 +118,6 @@ function interpretTuff(
     "runtime",
     evaluateProgram(
       front.value.program,
-      options,
       front.value.checked.folded,
       front.value.checked.functions,
       argv,
@@ -157,20 +147,15 @@ export function compileTuffToJS(tuffSource: string): Result<string, Diagnostic> 
  * becomes an internal-fault diagnostic.
  * @param tuffSource - The Tuff source code to compile and execute.
  * @param args - Optional arguments passed to the program.
- * @param options - Optional host limits applied to the compiled run.
  * @returns The compiled program's result, or a diagnostic error.
  */
-function compileAndExecute(
-  tuffSource: string,
-  args: string[] = [],
-  options: ExecuteOptions = {},
-): Result<number, Diagnostic> {
+function compileAndExecute(tuffSource: string, args: string[] = []): Result<number, Diagnostic> {
   const compiledJS = compileTuffToJS(tuffSource);
   if (!compiledJS.ok) {
     return compiledJS;
   }
 
-  const runtime = createRuntime(options, [PROGRAM_NAME, ...args]);
+  const runtime = createRuntime([PROGRAM_NAME, ...args]);
   let value: unknown;
   try {
     const process = {

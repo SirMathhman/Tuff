@@ -1,6 +1,5 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit } from "../depth.ts";
 import type { AstNode } from "./ast.ts";
 import { isBaseTypeName } from "../type-names.ts";
 import type { OperatorToken } from "./tokens.ts";
@@ -11,7 +10,6 @@ import {
   peek,
   peekOperator,
   spanFrom,
-  tooDeepError,
   type ParserState,
 } from "./state.ts";
 import { parseTypeName, type ParsedTypeName } from "./typename.ts";
@@ -66,10 +64,8 @@ function parseAdditive(state: ParserState): Result<AstNode, Diagnostic> {
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   let left = parseUnary(state);
   if (!left.ok) {
-    depthExit(state.budget);
     return left;
   }
   // Since parseUnary already handles prefix "*", any "*" seen here is infix multiplication.
@@ -77,12 +73,10 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
     const op = consumeOperator(state);
     const right = parseUnary(state);
     if (!right.ok) {
-      depthExit(state.budget);
       return right;
     }
     left = Ok(binaryNode(op, left.value, right.value));
   }
-  depthExit(state.budget);
   return left;
 }
 
@@ -244,10 +238,8 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
 function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
   const first = state.pos;
   if (peekOperator(state) === "-") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     state.pos++;
     const operand = parseUnary(state);
-    depthExit(state.budget);
     if (!operand.ok) return operand;
     return Ok({
       kind: "unary",
@@ -261,17 +253,14 @@ function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
 
   // Check for dereference operator: * unary
   if (token?.kind === "operator" && token.operator === "*") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     state.pos++;
     const operand = parseUnary(state);
-    depthExit(state.budget);
     if (!operand.ok) return operand;
     return Ok({ kind: "deref", operand: operand.value, span: spanFrom(state, first) });
   }
 
   // Check for reference operator: & identifier or & mut identifier
   if (token?.kind === "ampersand") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     state.pos++;
     // Check if followed by 'mut' keyword
     let mutable = false;
@@ -282,7 +271,6 @@ function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
     }
     const nameToken = peek(state);
     if (!nameToken || nameToken.kind !== "identifier") {
-      depthExit(state.budget);
       return Err(
         errorAtCurrent(
           state,
@@ -293,7 +281,6 @@ function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
       );
     }
     state.pos++;
-    depthExit(state.budget);
     return Ok({ kind: "ref", mutable, name: nameToken.name, span: spanFrom(state, first) });
   }
 

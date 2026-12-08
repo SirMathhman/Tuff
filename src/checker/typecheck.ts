@@ -1,6 +1,5 @@
 import { Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { type DepthBudget } from "../depth.ts";
 import type { FunctionDeclNode, ProgramNode } from "../parser/ast.ts";
 import { createContext, newLocal } from "./core/context.ts";
 import type { CheckedProgram } from "./core/ir.ts";
@@ -19,14 +18,10 @@ import { checkNode, literalCore } from "./dispatch.ts";
  * bodies are collected and lowered into their own graph regions first, so
  * calls resolve in any order and recursion reuses the existing region.
  * @param program - The parsed program.
- * @param budget - Depth budget for tracking recursion.
  * @returns The checked program or the first type error.
  */
-export function typecheck(
-  program: ProgramNode,
-  budget: DepthBudget,
-): Result<CheckedProgram, Diagnostic> {
-  const context = createContext(budget);
+export function typecheck(program: ProgramNode): Result<CheckedProgram, Diagnostic> {
+  const context = createContext();
   const collected = collectFunctions(context, program);
   if (!collected.ok) return collected;
   const structs = collectStructs(context, program);

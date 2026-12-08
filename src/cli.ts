@@ -241,7 +241,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     printDiagnostic(input.error);
     return 1;
   }
-  const result = executeTuff(input.value.source, {}, input.value.args);
+  const result = executeTuff(input.value.source, input.value.args);
   if (!result.ok) {
     printDiagnostic(result.error, input.value.source, input.value.name);
     return 1;

@@ -1,8 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit } from "../depth.ts";
 import type { AstNode } from "./ast.ts";
-import { errorAtCurrent, peek, spanFrom, tooDeepError, type ParserState } from "./state.ts";
+import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 
 /**
  * Wraps an expression in index nodes for each '[' index ']' chain written after it.
@@ -13,16 +12,13 @@ import { errorAtCurrent, peek, spanFrom, tooDeepError, type ParserState } from "
 export function parseIndexTail(state: ParserState, target: AstNode): Result<AstNode, Diagnostic> {
   let node = target;
   while (peek(state)?.kind === "leftBracket") {
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     const first = state.pos;
     state.pos++;
     const index = state.dispatch.expression(state);
     if (!index.ok) {
-      depthExit(state.budget);
       return index;
     }
     if (peek(state)?.kind !== "rightBracket") {
-      depthExit(state.budget);
       return Err(
         errorAtCurrent(
           state,
@@ -33,7 +29,6 @@ export function parseIndexTail(state: ParserState, target: AstNode): Result<AstN
       );
     }
     state.pos++;
-    depthExit(state.budget);
     node = { kind: "index", target: node, index: index.value, span: spanFrom(state, first) };
   }
   return Ok(node);
@@ -46,11 +41,9 @@ export function parseIndexTail(state: ParserState, target: AstNode): Result<AstN
  * @returns The parsed array literal or a diagnostic error.
  */
 export function parseArrayLiteral(state: ParserState): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const first = state.pos;
   state.pos++; // consume '['
   if (peek(state)?.kind === "rightBracket") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -64,7 +57,6 @@ export function parseArrayLiteral(state: ParserState): Result<AstNode, Diagnosti
   for (;;) {
     const element = state.dispatch.expression(state);
     if (!element.ok) {
-      depthExit(state.budget);
       return element;
     }
     elements.push(element.value);
@@ -72,7 +64,6 @@ export function parseArrayLiteral(state: ParserState): Result<AstNode, Diagnosti
     state.pos++;
   }
   if (peek(state)?.kind !== "rightBracket") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -83,6 +74,5 @@ export function parseArrayLiteral(state: ParserState): Result<AstNode, Diagnosti
     );
   }
   state.pos++;
-  depthExit(state.budget);
   return Ok({ kind: "arrayLiteral", elements, span: spanFrom(state, first) });
 }

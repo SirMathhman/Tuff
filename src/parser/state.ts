@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import type { Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
-import { MAX_DEPTH, type DepthBudget } from "../depth.ts";
 import type { OperatorToken, Token } from "./tokens.ts";
 import type { AstNode } from "./ast.ts";
 
@@ -19,8 +18,6 @@ export interface ParserState {
   pos: number;
   /** The tokens to parse. */
   tokens: Token[];
-  /** The depth budget for tracking recursion. */
-  budget: DepthBudget;
   /** Recursive entry points provided by the core parser. */
   dispatch: ParseDispatch;
   /** Every struct name declared anywhere in the program, so annotations can accept them. */
@@ -49,19 +46,13 @@ function collectStructNames(tokens: Token[]): Set<string> {
 /**
  * Creates a new parser state.
  * @param tokens - The tokens to parse.
- * @param budget - Depth budget for tracking recursion.
  * @param dispatch - The recursive parse entry points.
  * @returns A fresh parser state.
  */
-export function createParserState(
-  tokens: Token[],
-  budget: DepthBudget,
-  dispatch: ParseDispatch,
-): ParserState {
+export function createParserState(tokens: Token[], dispatch: ParseDispatch): ParserState {
   return {
     pos: 0,
     tokens,
-    budget,
     dispatch,
     structNames: collectStructNames(tokens),
     testingType: false,
@@ -242,19 +233,5 @@ export function endOfInputError(state: ParserState): Diagnostic {
     "Unexpected end of input",
     "the last construct is incomplete",
     "finish the expression or statement",
-  );
-}
-
-/**
- * Creates a diagnostic error for exceeding the depth limit.
- * @param state - The parser state.
- * @returns A diagnostic error.
- */
-export function tooDeepError(state: ParserState): Diagnostic {
-  return errorAtCurrent(
-    state,
-    `Expression nesting too deep (max ${MAX_DEPTH})`,
-    "deeper trees could overflow the interpreter's stack",
-    "split the expression using 'let' bindings",
   );
 }

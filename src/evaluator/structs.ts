@@ -15,7 +15,7 @@ import {
   makeStructValue,
   rejectUnwindInValue,
 } from "./environment.ts";
-import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
+import type { Evaluated } from "./evaluator.ts";
 
 /**
  * The core evaluator callbacks struct evaluation needs, injected so this module
@@ -25,14 +25,12 @@ export interface StructEvalCore {
   /** Resolves a place expression to the cell it names. */
   evalPlace: (
     node: AstNode,
-    options: ExecuteOptions,
     env: Environment,
     folded: ReadonlyMap<IsTypeNode, boolean>,
   ) => Result<Cell, Diagnostic>;
   /** Evaluates any statement node under the main evaluator. */
   evaluate: (
     node: StatementNode,
-    options: ExecuteOptions,
     env: Environment,
     folded: ReadonlyMap<IsTypeNode, boolean>,
   ) => Evaluated;
@@ -43,7 +41,6 @@ export interface StructEvalCore {
  * the same record, so mutating a field updates the variable's own storage.
  * @param core - The injected evaluator callbacks.
  * @param node - The field access expression.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The struct record, or a runtime diagnostic.
@@ -51,11 +48,10 @@ export interface StructEvalCore {
 export function evalStructRecord(
   core: StructEvalCore,
   node: FieldAccessNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Result<StructValue, Diagnostic> {
-  const cell = core.evalPlace(node.target, options, env, folded);
+  const cell = core.evalPlace(node.target, env, folded);
   if (!cell.ok) return Err(cell.error);
   const value = cell.value.value;
   if (!isStructValue(value)) {
@@ -76,7 +72,6 @@ export function evalStructRecord(
  * per written value.
  * @param core - The injected evaluator callbacks.
  * @param node - The struct literal.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The new struct value, or a runtime diagnostic.
@@ -84,14 +79,13 @@ export function evalStructRecord(
 export function evalStructLiteral(
   core: StructEvalCore,
   node: StructLiteralNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
   const fields = makeStructValue();
   for (const entry of node.entries) {
     // An entry is a value position: the checker rejects a break or continue there.
-    const value = rejectUnwindInValue(core.evaluate(entry.value, options, env, folded), node.span);
+    const value = rejectUnwindInValue(core.evaluate(entry.value, env, folded), node.span);
     if (!value.ok) return value;
     // The checker guarantees every entry is a declared scalar field.
     fields[entry.name] = fieldValue(value.value);
@@ -105,7 +99,6 @@ export function evalStructLiteral(
  * named field.
  * @param core - The injected evaluator callbacks.
  * @param node - The field access expression.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The field's scalar value, or a runtime diagnostic.
@@ -113,11 +106,10 @@ export function evalStructLiteral(
 export function evalFieldRead(
   core: StructEvalCore,
   node: FieldAccessNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const base = core.evaluate(node.target, options, env, folded);
+  const base = core.evaluate(node.target, env, folded);
   if (!base.ok) return base;
   if (typeof base.value === "string") {
     if (node.field !== "length") {

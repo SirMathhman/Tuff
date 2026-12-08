@@ -391,7 +391,6 @@ export function lowerFunction(
 
   const outerCurrent = context.current;
   const outerScope = context.scope;
-  const outerBudget = context.budget;
   // A body's 'break' and 'continue' statements target only loops inside that
   // body, so the caller's enclosing loops are hidden while the body lowers,
   // and a value position from an enclosing construct does not leak into the body.
@@ -401,15 +400,11 @@ export function lowerFunction(
     context.current = outerCurrent;
     context.scope = outerScope;
     context.position.fnDepth--;
-    context.budget = outerBudget;
     context.position.loops = outerLoops;
     context.position.valuePosition = outerValuePosition;
   };
   context.position.loops = [];
   context.position.valuePosition = false;
-  // A lowering chain descends through one body per linked function, so it
-  // runs against the dedicated chain budget rather than expression nesting.
-  context.budget = context.callBudget;
   context.current = entry;
   // The body sees its parameters and the flat function namespace only: a
   // recursive call re-enters this same region, so there is no single outer

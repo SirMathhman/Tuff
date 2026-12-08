@@ -22,17 +22,7 @@ No index fails at run time: every index must be proven inside its array or slice
 | 5   | Unguarded slice          | `let a = [1, 2]; let s : *[I32] = &a; let i : USize = 2; s[i]` | `Index is not proven inside the array or slice` |
 | 6   | Missing program argument | `args[5].length`                                               | `Index is not proven inside the array or slice` |
 
-## Call depth
-
-| #   | Case                | Source                                                                                        | stderr starts with                      |
-| --- | ------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------- |
-| 7   | Direct recursion    | `fn f(v : I32) : I32 => f(v); f(0)`                                                           | `Call depth exceeded (512) calling 'f'` |
-| 8   | Mutual recursion    | `fn a(v : I32) : I32 => b(v); fn b(v : I32) : I32 => a(v); a(0)`                              | `Call depth exceeded (512) calling 'a'` |
-| 9   | Just over the limit | `fn f(v : I32) : I32 => { if (v > 1) { if (v >= min<I32>() + 1) { f(v - 1); } }; v }; f(513)` | `Call depth exceeded (512) calling 'f'` |
-
-Boundary check: the program in case 9 with `f(512)` succeeds and prints `512`.
-
 ## Errors a compiled program cannot trigger
 
-- **Loop iteration limit:** `src/compile.ts` builds the runtime with no options, so there is no iteration cap and an infinite loop hangs.
+- **Unbounded work:** there is no call-depth cap and no iteration limit, so runaway recursion and infinite loops run until the host's stack or time runs out. Bounding them belongs to the host, not the language.
 - **Internal faults:** non-array indexing, non-struct field access, unknown string member, non-scalar field write and "No match arm applied" should all be blocked by the type checker. `tests/runtime/compiled.test.ts` covers most of them by calling the runtime helpers directly.

@@ -19,7 +19,7 @@ const RUNTIME_MODULE = fileURLToPath(new URL("./runtime/runtime.ts", import.meta
 function programSource(body: string): string {
   return [
     `import { createRuntime } from ${JSON.stringify(RUNTIME_MODULE)};`,
-    `const $rt = createRuntime({}, ["program.exe", ...process.argv.slice(2)]);`,
+    `const $rt = createRuntime(["program.exe", ...process.argv.slice(2)]);`,
     `function $main(process) {`,
     body,
     `}`,

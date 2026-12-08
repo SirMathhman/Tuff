@@ -4,8 +4,6 @@ import { evaluatedRange } from "./proofs/ranges.ts";
 import { ARITHMETIC_OPERATORS } from "./proofs/constants.ts";
 import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 
-import { depthEnter, depthExit } from "../depth.ts";
-
 import type {
   ArrayLiteralNode,
   AssignNode,
@@ -104,7 +102,6 @@ export const literalCore: LiteralCore = {
   checkNode,
   expectType,
   checkPlace,
-  tooDeep,
   checkComposite,
   checkExpecting: (context, node, width) => checkExpecting(literalCore, context, node, width),
 };
@@ -206,9 +203,7 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
     });
   }
 
-  if (!depthEnter(context.budget)) return tooDeep(node.span, context.budget.max);
   const operand = checkPlace(context, node.operand);
-  depthExit(context.budget);
   if (!operand.ok) return operand;
   const { type, place, writable, origin } = operand.value;
   if (type.kind === "slice") {
@@ -409,21 +404,6 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
 }
 
 /**
- * Builds the nesting-limit diagnostic.
- * @param span - Where the limit was exceeded.
- * @param max - The limit the violated budget enforces.
- * @returns A failed result.
- */
-function tooDeep(span: SourceSpan, max: number): Result<never, Diagnostic> {
-  return fail(
-    `Nesting too deep (max ${max})`,
-    "deeper trees or longer call chains could overflow the interpreter's stack",
-    "split the expression using 'let' bindings, or shorten the function call chain",
-    span,
-  );
-}
-
-/**
  * The expression kinds dispatched by checkValueExpression: every statement kind
  * that dispatch handles directly is excluded from this union.
  */
@@ -574,22 +554,17 @@ function dispatchExpression(
 }
 
 /**
- * Checks a node while enforcing the nesting limit.
+ * Checks a node and records its proven range.
  * @param context - The checking context.
  * @param node - The node to check.
  * @returns The value or a diagnostic.
  */
 export function checkNode(context: CheckContext, node: StatementNode): Checked {
-  if (!depthEnter(context.budget)) {
-    depthExit(context.budget);
-    return tooDeep(node.span, context.budget.max);
-  }
   const result = dispatch(context, node);
   if (result.ok) {
     // A value read from a conditioned place is not itself conditioned.
     result.value.range ??= evaluatedRange(context, node, result.value.type);
     if (conditionsOf(result.value.type).length > 0) result.value.type = bare(result.value.type);
   }
-  depthExit(context.budget);
   return result;
 }

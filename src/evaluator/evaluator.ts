@@ -55,17 +55,6 @@ import {
   type StructEvalCore,
 } from "./structs.ts";
 
-/** Limits a host may impose on execution. */
-export interface ExecuteOptions {
-  /** Maximum iterations of any single loop. Unlimited when omitted. */
-  maxIterations?: number;
-  /** Maximum nested calls in flight. Defaults to {@link DEFAULT_MAX_CALL_DEPTH}. */
-  maxCallDepth?: number;
-}
-
-/** The call depth allowed when the host sets no limit of its own. */
-export const DEFAULT_MAX_CALL_DEPTH = 512;
-
 /** An evaluated value or a runtime diagnostic. */
 export type Evaluated = Result<Value, Diagnostic>;
 
@@ -81,20 +70,18 @@ const tupleCore: TupleEvalCore = { evalPlace, evaluate };
 /**
  * Evaluates a binary expression. References compare by target.
  * @param node - The binary node.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The result or a runtime diagnostic.
  */
 function evalBinary(
   node: BinaryNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const left = evaluate(node.left, options, env, folded);
+  const left = evaluate(node.left, env, folded);
   if (!left.ok) return left;
-  const right = evaluate(node.right, options, env, folded);
+  const right = evaluate(node.right, env, folded);
   if (!right.ok) return right;
   const a = left.value;
   const b = right.value;
@@ -132,24 +119,22 @@ function patternMatches(pattern: PatternNode, value: Value): boolean {
  * Evaluates a match expression: the first arm whose pattern matches wins.
  * Exhaustiveness is checked statically, so a match always finds an arm.
  * @param node - The match node.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The matched arm's value, or a runtime diagnostic.
  */
 function evalMatch(
   node: MatchNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const scrutinee = evaluate(node.scrutinee, options, env, folded);
+  const scrutinee = evaluate(node.scrutinee, env, folded);
   if (!scrutinee.ok) return scrutinee;
   for (const arm of node.arms) {
     if (patternMatches(arm.pattern, scrutinee.value)) {
       // An arm body is a value position: the checker rejects a break or
       // continue there.
-      return rejectUnwindInValue(evaluate(arm.body, options, env, folded), node.span);
+      return rejectUnwindInValue(evaluate(arm.body, env, folded), node.span);
     }
   }
   // Unreachable: the checker requires an exhaustive match.
@@ -169,18 +154,16 @@ function evalMatch(
  * from '&mut T'. The operand is still evaluated so its runtime behaviour, such
  * as division by zero, is preserved.
  * @param node - The is-type node.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results from the checker.
  * @returns The folded boolean result, or a runtime diagnostic from the operand.
  */
 function evalIsType(
   node: IsTypeNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const operand = evaluate(node.operand, options, env, folded);
+  const operand = evaluate(node.operand, env, folded);
   if (!operand.ok) return operand;
   return Ok(folded.get(node) === true);
 }
@@ -188,33 +171,20 @@ function evalIsType(
 /**
  * Evaluates a while loop.
  * @param node - The while node.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns No value, or a runtime diagnostic.
  */
 function evalWhile(
   node: WhileNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const limit = options.maxIterations ?? Infinity;
-  for (let iterations = 0; ; iterations++) {
-    const condition = evaluate(node.condition, options, env, folded);
+  for (;;) {
+    const condition = evaluate(node.condition, env, folded);
     if (!condition.ok) return condition;
     if (!condition.value) return Ok(undefined);
-    if (iterations >= limit) {
-      return Err(
-        diagnostic(
-          `While loop exceeded maximum iteration count (${limit})`,
-          "the host limits loop iterations",
-          "make the loop terminate sooner or raise maxIterations",
-          node.span,
-        ),
-      );
-    }
-    const body = evaluate(node.body, options, env, folded);
+    const body = evaluate(node.body, env, folded);
     if (!body.ok) return body;
     // A 'break' in the body unwinds to here, ending the loop.
     if (isBreakSignal(body.value)) return Ok(undefined);
@@ -225,19 +195,16 @@ function evalWhile(
 
 /**
  * Evaluates a call: the arguments run in the caller's environment, then the
- * body runs in a frame nested lexically inside the caller, one level deeper.
- * The host's call-depth cap turns runaway recursion into a diagnostic instead
- * of exhausting the JavaScript stack. A reference argument evaluates to the
- * caller's cell, so the callee reads and writes the original storage.
+ * body runs in a frame nested lexically inside the caller. A reference
+ * argument evaluates to the caller's cell, so the callee reads and writes
+ * the original storage.
  * @param node - The call expression.
- * @param options - Host limits.
  * @param env - The caller's bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The body's tail value, or a runtime diagnostic.
  */
 function evalCall(
   node: CallNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
@@ -262,48 +229,35 @@ function evalCall(
     );
   const args: Value[] = [];
   for (const arg of node.args) {
-    const value = rejectUnwindInValue(evaluate(arg, options, env, folded), node.span);
+    const value = rejectUnwindInValue(evaluate(arg, env, folded), node.span);
     if (!value.ok) return value;
     args.push(value.value);
   }
-  const limit = options.maxCallDepth ?? DEFAULT_MAX_CALL_DEPTH;
   const frame = createCallFrame(env);
-  if (frame.depth > limit) {
-    return Err(
-      diagnostic(
-        `Call depth exceeded (${limit}) calling '${node.callee}'`,
-        "calls nest deeper than the host's maxCallDepth allows, which keeps runaway recursion from exhausting the host stack",
-        "make the recursion terminate sooner, or raise maxCallDepth",
-        node.span,
-      ),
-    );
-  }
   decl.params.forEach((param, index) => {
     frame.variables.set(param.name, makeCell(args[index]));
   });
   // A call's result is a value: an unwinding signal past this point is an
   // internal fault, because a call boundary never carries one outward.
-  return rejectUnwindInValue(evaluate(decl.body, options, frame, folded), node.span);
+  return rejectUnwindInValue(evaluate(decl.body, frame, folded), node.span);
 }
 
 /**
  * Evaluates the statements of a program or block in a new scope.
  * @param node - The sequence.
- * @param options - Host limits.
  * @param env - The enclosing bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The tail value, or no value.
  */
 function evalSequence(
   node: Sequence,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
   const scope = createEnvironment(env);
   let last: Value;
   for (const statement of node.body) {
-    const result = evaluate(statement, options, scope, folded);
+    const result = evaluate(statement, scope, folded);
     if (!result.ok) return result;
     // A 'break' or 'continue' unwinds through enclosing sequences toward its loop.
     if (isBreakSignal(result.value) || isContinueSignal(result.value)) return result;
@@ -315,14 +269,12 @@ function evalSequence(
 /**
  * Finds the cell named by a variable or by a dereference of a reference value.
  * @param node - The place expression.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The cell or a runtime diagnostic.
  */
 function evalPlace(
   node: AstNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Result<Cell, Diagnostic> {
@@ -330,10 +282,10 @@ function evalPlace(
   if (node.kind !== "deref") {
     // A non-place expression already evaluated to its value, so wrap it as the
     // temporary storage the place protocol expects.
-    const value = evaluate(node, options, env, folded);
+    const value = evaluate(node, env, folded);
     return value.ok ? Ok(makeCell(value.value)) : value;
   }
-  const operand = evalPlace(node.operand, options, env, folded);
+  const operand = evalPlace(node.operand, env, folded);
   if (!operand.ok) return operand;
   // A variable or dereference names a cell holding the reference; other
   // expressions already evaluate to the referenced cell.
@@ -350,7 +302,6 @@ function evalPlace(
  * order of evaluation.
  * @param node - The compound assignment.
  * @param value - The already-evaluated right-side value.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns No value, or a runtime diagnostic.
@@ -358,7 +309,6 @@ function evalPlace(
 function evalCompoundAssign(
   node: CompoundAssignNode,
   value: Value,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
@@ -367,7 +317,7 @@ function evalCompoundAssign(
   const combine = (base: number): Result<number, Diagnostic> =>
     arithmetic(operator, base, written, span);
   if (node.target.kind === "index") {
-    const slot = evalIndexedSlot(arrayCore, node.target, options, env, folded);
+    const slot = evalIndexedSlot(arrayCore, node.target, env, folded);
     if (!slot.ok) return slot;
     const result = combine(numberValue(slot.value.array[slot.value.position]));
     if (!result.ok) return result;
@@ -375,7 +325,7 @@ function evalCompoundAssign(
     return Ok(undefined);
   }
   if (node.target.kind === "fieldAccess") {
-    const fields = evalStructRecord(structCore, node.target, options, env, folded);
+    const fields = evalStructRecord(structCore, node.target, env, folded);
     if (!fields.ok) return fields;
     const result = combine(numberValue(fields.value[node.target.field]));
     if (!result.ok) return result;
@@ -383,14 +333,14 @@ function evalCompoundAssign(
     return Ok(undefined);
   }
   if (node.target.kind === "tupleAccess") {
-    const slot = evalTupleSlot(tupleCore, node.target, options, env, folded);
+    const slot = evalTupleSlot(tupleCore, node.target, env, folded);
     if (!slot.ok) return slot;
     const result = combine(numberValue(slot.value.tuple[slot.value.position]));
     if (!result.ok) return result;
     slot.value.tuple[slot.value.position] = result.value;
     return Ok(undefined);
   }
-  const cell = evalPlace(node.target, options, env, folded);
+  const cell = evalPlace(node.target, env, folded);
   if (!cell.ok) return cell;
   const result = combine(numberValue(cell.value.value));
   if (!result.ok) return result;
@@ -401,7 +351,6 @@ function evalCompoundAssign(
 /**
  * Evaluates the value of an expression, then stores it.
  * @param source - The value expression.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @param store - Receives the value.
@@ -409,12 +358,11 @@ function evalCompoundAssign(
  */
 function evalStore(
   source: AstNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
   store: (value: Value) => Evaluated,
 ): Evaluated {
-  const value = evaluate(source, options, env, folded);
+  const value = evaluate(source, env, folded);
   return value.ok ? store(value.value) : value;
 }
 
@@ -447,14 +395,12 @@ type ValueNode = Exclude<
  * Evaluates a checked expression or array statement: the leaves, arithmetic,
  * branches, and the array literal, read, and write forms.
  * @param node - The node.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The value or a runtime diagnostic.
  */
 function evaluateValueNode(
   node: ValueNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
@@ -466,41 +412,41 @@ function evaluateValueNode(
     case "stringLiteral":
       return Ok(node.value);
     case "unary":
-      return evalStore(node.operand, options, env, folded, (value) => Ok(0 - numberValue(value)));
+      return evalStore(node.operand, env, folded, (value) => Ok(0 - numberValue(value)));
     case "binary":
-      return evalBinary(node, options, env, folded);
+      return evalBinary(node, env, folded);
     case "if":
-      return evalStore(node.condition, options, env, folded, (condition) => {
+      return evalStore(node.condition, env, folded, (condition) => {
         const branch = condition ? node.consequent : node.alternate;
-        const result = branch ? evaluate(branch, options, env, folded) : Ok(undefined);
+        const result = branch ? evaluate(branch, env, folded) : Ok(undefined);
         if (!result.ok) return result;
         // A 'break' or 'continue' in the taken branch unwinds even without an 'else'.
         if (isBreakSignal(result.value) || isContinueSignal(result.value)) return result;
         return node.alternate === undefined ? Ok(undefined) : result;
       });
     case "arrayLiteral":
-      return evalArrayLiteral(arrayCore, node, options, env, folded);
+      return evalArrayLiteral(arrayCore, node, env, folded);
     case "structLiteral":
-      return evalStructLiteral(structCore, node, options, env, folded);
+      return evalStructLiteral(structCore, node, env, folded);
     case "fieldAccess":
-      return evalFieldRead(structCore, node, options, env, folded);
+      return evalFieldRead(structCore, node, env, folded);
     case "index":
-      return evalIndexRead(arrayCore, node, options, env, folded);
+      return evalIndexRead(arrayCore, node, env, folded);
     case "indexAssign":
-      return evalStore(node.value, options, env, folded, (written) => {
-        const slot = evalIndexedSlot(arrayCore, node.target, options, env, folded);
+      return evalStore(node.value, env, folded, (written) => {
+        const slot = evalIndexedSlot(arrayCore, node.target, env, folded);
         if (!slot.ok) return slot;
         // The checker guarantees the stored value matches the element type.
         slot.value.array[slot.value.position] = scalarValue(written);
         return Ok(undefined);
       });
     case "tupleLiteral":
-      return evalTupleLiteral(tupleCore, node, options, env, folded);
+      return evalTupleLiteral(tupleCore, node, env, folded);
     case "tupleAccess":
-      return evalTupleRead(tupleCore, node, options, env, folded);
+      return evalTupleRead(tupleCore, node, env, folded);
     case "tupleAssign":
-      return evalStore(node.value, options, env, folded, (written) => {
-        const slot = evalTupleSlot(tupleCore, node.target, options, env, folded);
+      return evalStore(node.value, env, folded, (written) => {
+        const slot = evalTupleSlot(tupleCore, node.target, env, folded);
         if (!slot.ok) return slot;
         // The checker guarantees the stored value matches the element type.
         slot.value.tuple[slot.value.position] = written;
@@ -544,32 +490,28 @@ function evalVariableRef(env: Environment, node: VariableRefNode): Evaluated {
 /**
  * Reads a dereference: the place the operand names yields its stored value.
  * @param node - The dereference node.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The stored value or a runtime diagnostic.
  */
 function evalDerefRead(
   node: DerefNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const cell = evalPlace(node, options, env, folded);
+  const cell = evalPlace(node, env, folded);
   return cell.ok ? Ok(cell.value.value) : cell;
 }
 
 /**
  * Evaluates a checked statement or expression.
  * @param node - The node.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The value or a runtime diagnostic.
  */
 function evaluate(
   node: StatementNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
@@ -579,45 +521,45 @@ function evaluate(
     case "ref":
       return Ok(lookupCell(env, node.name));
     case "deref":
-      return evalDerefRead(node, options, env, folded);
+      return evalDerefRead(node, env, folded);
     case "while":
-      return evalWhile(node, options, env, folded);
+      return evalWhile(node, env, folded);
     case "break":
       return Ok(breakSignal);
     case "continue":
       return Ok(continueSignal);
     case "match":
-      return evalMatch(node, options, env, folded);
+      return evalMatch(node, env, folded);
     case "isType":
-      return evalIsType(node, options, env, folded);
+      return evalIsType(node, env, folded);
     case "call":
-      return evalCall(node, options, env, folded);
+      return evalCall(node, env, folded);
     case "block":
-      return evalSequence(node, options, env, folded);
+      return evalSequence(node, env, folded);
     case "variableDecl":
-      return evalStore(node.init, options, env, folded, (value) => {
+      return evalStore(node.init, env, folded, (value) => {
         env.variables.set(node.name, makeCell(value));
         return Ok(undefined);
       });
     case "assign":
-      return evalStore(node.value, options, env, folded, (value) => {
+      return evalStore(node.value, env, folded, (value) => {
         lookupCell(env, node.name).value = value;
         return Ok(undefined);
       });
     case "compoundAssign":
-      return evalStore(node.value, options, env, folded, (value) =>
-        evalCompoundAssign(node, value, options, env, folded),
+      return evalStore(node.value, env, folded, (value) =>
+        evalCompoundAssign(node, value, env, folded),
       );
     case "derefAssign":
-      return evalStore(node.value, options, env, folded, (value) => {
-        const cell = evalPlace(node.target, options, env, folded);
+      return evalStore(node.value, env, folded, (value) => {
+        const cell = evalPlace(node.target, env, folded);
         if (!cell.ok) return cell;
         cell.value.value = value;
         return Ok(undefined);
       });
     case "fieldAssign":
-      return evalStore(node.value, options, env, folded, (written) => {
-        const fields = evalStructRecord(structCore, node.target, options, env, folded);
+      return evalStore(node.value, env, folded, (written) => {
+        const fields = evalStructRecord(structCore, node.target, env, folded);
         if (!fields.ok) return fields;
         // The checker guarantees the field exists and the value matches it.
         fields.value[node.target.field] = fieldValue(written);
@@ -632,14 +574,13 @@ function evaluate(
       // checking begins; executing one binds nothing.
       return Ok(undefined);
     default:
-      return evaluateValueNode(node, options, env, folded);
+      return evaluateValueNode(node, env, folded);
   }
 }
 
 /**
  * Evaluates a type- and borrow-checked program to its exit code.
  * @param program - The program.
- * @param options - Host limits.
  * @param folded - The checker's statically folded 'is' results.
  * @param functions - The checker's declared functions, keyed by name.
  * @param argv - The program's argument list, led by the placeholder program
@@ -648,7 +589,6 @@ function evaluate(
  */
 export function evaluateProgram(
   program: ProgramNode,
-  options: ExecuteOptions,
   folded: ReadonlyMap<IsTypeNode, boolean>,
   functions: ReadonlyMap<string, FunctionDeclNode>,
   argv: readonly string[],
@@ -660,6 +600,6 @@ export function evaluateProgram(
   // map, so a declaration shadows a builtin only within its own scope, and no
   // body ever reaches a caller's bindings.
   root.builtins = new Map([["args", makeCell([...argv])]]);
-  const result = evalSequence(program, options, root, folded);
+  const result = evalSequence(program, root, folded);
   return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }

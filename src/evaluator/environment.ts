@@ -198,8 +198,6 @@ export interface Environment {
   variables: Map<string, Cell>;
   /** Parent environment for nested scopes. */
   parent?: Environment;
-  /** How many calls are in flight to reach this environment. */
-  depth: number;
   /** Declared functions, carried by the root environment only. */
   functions?: Map<string, FunctionDeclNode>;
   /** Whether this environment is a function body's call frame: variable
@@ -213,10 +211,10 @@ export interface Environment {
 /**
  * Creates a new empty environment.
  * @param parent - Optional parent environment for nested scopes.
- * @returns A fresh environment with no variables at its parent's call depth.
+ * @returns A fresh environment with no variables.
  */
 export function createEnvironment(parent?: Environment): Environment {
-  return { variables: new Map(), parent, depth: parent?.depth ?? 0 };
+  return { variables: new Map(), parent };
 }
 
 /**
@@ -234,7 +232,6 @@ export function createCallFrame(parent: Environment): Environment {
   return {
     variables: new Map(),
     parent,
-    depth: parent.depth + 1,
     frame: true,
     builtins: rootEnv.builtins,
   };

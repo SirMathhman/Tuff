@@ -8,8 +8,8 @@ describe("the builtin args slice", () => {
   });
 
   test("the slice shape does not depend on how many arguments were passed", () => {
-    expect(executeTuff("args is *[*Str]", {}, ["a"])).toEqual({ ok: true, value: 1 });
-    expect(executeTuff("args is *[*Str]", {}, ["a", "b"])).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("args is *[*Str]", ["a"])).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("args is *[*Str]", ["a", "b"])).toEqual({ ok: true, value: 1 });
   });
 
   test("rejects a literal index past the arguments unless a guard proves it", () => {
@@ -26,15 +26,13 @@ describe("the builtin args slice", () => {
     const guard = "let k : USize = 0; if (k < args.length) args[k].length else k";
     expect(executeTuff(guard)).toEqual({ ok: true, value: 11 });
     expect(
-      executeTuff("let k : USize = 1; if (k < args.length) args[k].length else k", {}, ["hi"]),
+      executeTuff("let k : USize = 1; if (k < args.length) args[k].length else k", ["hi"]),
     ).toEqual({ ok: true, value: 2 });
   });
 
   test("compares an argument with a string literal by content", () => {
     expect(
-      executeTuff('let k : USize = 1; if (k < args.length) args[k] == "foo" else false', {}, [
-        "foo",
-      ]),
+      executeTuff('let k : USize = 1; if (k < args.length) args[k] == "foo" else false', ["foo"]),
     ).toEqual({ ok: true, value: 1 });
   });
 
@@ -42,7 +40,6 @@ describe("the builtin args slice", () => {
     expect(
       executeTuff(
         'fn first() : *Str => { let k : USize = 0; if (k < args.length) args[k] else "" }; first().length',
-        {},
         ["x"],
       ),
     ).toEqual({
@@ -52,7 +49,6 @@ describe("the builtin args slice", () => {
     expect(
       executeTuff(
         "fn n() => { let k : USize = 1; if (k < args.length) args[k].length else k }; n()",
-        {},
         ["hi"],
       ),
     ).toEqual({

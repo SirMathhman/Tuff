@@ -1,6 +1,5 @@
 import { Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
-import { createDepthBudget } from "../../depth.ts";
 import {
   createContext,
   type FunctionSignature,
@@ -52,7 +51,7 @@ export function inferReturnTypes(
 ): Result<void, Diagnostic> {
   const pending = signatures.filter((sig) => sig.ret === undefined);
   if (pending.length === 0) return Ok(undefined);
-  const probe = createContext(createDepthBudget());
+  const probe = createContext();
   probe.position.inferring = true;
   // The probe graph is discarded, so the builtin's local id may name the real
   // graph's local; instructions built against it never reach a checked program.

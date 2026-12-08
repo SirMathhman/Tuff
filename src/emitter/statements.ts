@@ -307,29 +307,18 @@ function emitBlockStatement(node: BlockNode, ctx: EmissionContext): string {
 }
 
 /**
- * Emits a while loop with its iteration counter: the cap is checked after the
- * condition is true and before the body runs, mirroring the evaluator's
- * order, and the counter increments once per body entry.
+ * Emits a while loop: the condition runs, then the body, mirroring the
+ * evaluator's order.
  * @param node - The loop to emit.
  * @param ctx - The emission context.
- * @returns The JavaScript block declaring and running the loop.
+ * @returns The JavaScript block running the loop.
  */
 function emitWhile(node: WhileNode, ctx: EmissionContext): string {
-  const counter = fresh(ctx, "it");
   const condition = ctx.core.value(node.condition, ctx);
   ctx.loopDepth += 1;
   const body = ctx.core.statement(node.body, ctx);
   ctx.loopDepth -= 1;
-  return [
-    "{",
-    `let ${counter} = 0;`,
-    `while (${condition}) {`,
-    `if (${counter} >= $rt.limits.maxIterations) $rt.checked.loopLimit(${spanLiteral(node.span)});`,
-    `${counter} += 1;`,
-    body,
-    "}",
-    "}",
-  ].join("\n");
+  return `{\nwhile (${condition}) {\n${body}\n}\n}`;
 }
 
 /**

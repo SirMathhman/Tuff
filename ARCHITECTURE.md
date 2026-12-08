@@ -11,7 +11,7 @@ This document describes the architecture Tuff, a statically checked language int
 - **Place**: A storage location: a symbol, dereferenced zero or more times, or indexed once. Writes only through `=` reach a place.
 - **Flow graph**: Basic blocks of instructions over places, with explicit borrows, moves, writes and drops.
 - **Diagnostic**: A structured error with a code, what happened, context (source name and span), why, and how to fix it.
-- **Host**: The program embedding Tuff. It owns resource limits.
+- **Host**: The program embedding Tuff. It bounds its own time, memory and stack; the language sets no limits of its own.
 
 ### Types and values
 
@@ -122,7 +122,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - A body sees only its parameters, the builtins, and other functions. It captures no surrounding locals, because a recursive call re-enters one lowered region that has no single outer scope.
 - Each argument adopts its parameter's demanded width like a `let` initializer, and arity must match exactly.
 - Only caller-derived references and slices may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference and slice arguments share the caller's storage, so writes through them reach the caller.
-- Calls execute as frames nested inside the caller. A host call-depth cap (default 512) turns runaway recursion into a runtime diagnostic, never a stack overflow.
+- Calls execute as frames nested inside the caller. There is no call-depth cap: runaway recursion runs until the host's stack runs out.
 
 ### Function values
 
@@ -154,7 +154,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - Every program that passes checking runs without type, name, or reference errors. Only host limits can fail at run time, since every index is proven first.
 - Each fact is decided once. Later stages consume it and never re-derive it. A fact travels in the stage's own output — a checked-value record, a flow-graph instruction, a lowered node — not as a field written back onto the AST.
 - Work and memory for every stage are bounded by a stated function of source size.
-- The language has no loop cap. Limits belong to the host.
+- The language has no loop cap and no call-depth cap. Limits belong to the host.
 
 ## Structure
 
@@ -172,7 +172,7 @@ Source passes through one-way stages. Each consumes only the previous stage's ou
 
 Lexing precedes parsing and splits into separate files: one turns characters into tokens with spans, and one turns tokens into the AST. No file holds every token kind or every expression form, so the token set and the grammar can each grow without a file outgrowing the size limits.
 
-Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST; limits and argv reach the generated code as parameters of a runtime namespace the boundary builds per execution, the boundary catch classifies the namespace's diagnostic-carrier throws as runtime diagnostics, and the interpreter, the generated code, and the checker's constant fold share one arithmetic definition, along with the index-bounds and copy helpers.
+Shared leaves are `result`, `diagnostic`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST; argv reaches the generated code through a runtime namespace the boundary builds per execution, the boundary catch classifies the namespace's diagnostic-carrier throws as runtime diagnostics, and the interpreter, the generated code, and the checker's constant fold share one arithmetic definition, along with the index-bounds and copy helpers.
 
 ### Module responsibilities
 
@@ -205,15 +205,15 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ## Potential Problems
 
-- **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce this.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: `args` visibility, and function values' name fallback and representation.
-- **Stack depth**: Recursive walks need bounded budgets; expression nesting and function lowering have separate limits; each future pass must pick one.
+- **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce it.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; facts both decide are defined twice — a soundness hole. Define each once. Duplicates: `args` visibility; function values' name fallback.
+- **Stack depth**: Parser, checker and evaluator recurse with no nesting budget, so deep input or runaway recursion can exhaust the host's stack; only the host can bound it.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught by borrow dataflow. Merge per-call-site origins.
-- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so two `&mut` references can alias one variable undetected. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
+- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so two `&mut` references can alias one variable undetected. Until indirect calls reach the flow graph, they cannot return non-handle references.
 - **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected. Unwinding transfers must reach every construct the same way.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; a placeholder adopting a demanded shape can still mismatch far from its declaration — report conflicts at their source.
-- **Proof by pattern**: Guards are recognized by their written shape, so equivalent conditions prove nothing, and elements, fields and dereferences cannot be named. Soundness against aliasing rests on borrow analysis, so each of its blind spots is also a proof hole.
+- **Proof by pattern**: Guards are recognized by their written shape, so equivalent conditions prove nothing, and elements, fields and dereferences cannot be named. Soundness against aliasing rests on borrow analysis; each blind spot is also a proof hole.
 
 ## Security Concerns
 
@@ -224,13 +224,10 @@ The builtin `args` is the one path by which a host hands data into a program. It
 Controls the host should have:
 
 - A source-size limit applied before lexing.
-- A single fuel budget covering checking and execution, so nested loops and costly programs stop. A per-loop iteration limit does not do this.
-- Nesting limits for syntax and types.
-- A runtime call-depth cap, so runaway recursion becomes a diagnostic rather than a host-stack overflow.
+- A single fuel budget covering checking and execution, so nested loops and costly programs stop; no per-language limit does this, since the language deliberately sets no loop cap, no call-depth cap and no nesting budget.
 - Bounded memory for analysis.
-- A catch at the public boundary that reports an internal fault as a diagnostic.
 
-Missing today are the size limit, the total budget, the memory bound and the boundary catch. Until they exist, run untrusted programs in a separate process with time and memory limits.
+The boundary catch exists and reports an internal fault as a diagnostic. Missing today are the size limit, the total budget and the memory bound. Until they exist, run untrusted programs in a separate process with time and memory limits.
 
 The compiled path runs generated code through the host's function constructor: the generated code accesses only the runtime namespace and the compiled body, never source text, and its execution must sit behind the boundary catch.
 
@@ -249,8 +246,8 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 
 1. Separate name resolution, typing and lowering.
 2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution, with a pooled string table giving handles real storage.
-3. Host fuel and size budgets.
-4. The runner becomes a reference host: every budget is wired through its options, and the runner stays one host among many (each owning input resolution, budgets, and diagnostic rendering).
+3. Host-side fuel and size budgets, owned by the embedding host rather than the language.
+4. The runner stays one host among many (each owning input resolution, resource bounds, and diagnostic rendering).
 5. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.
 6. `for`, expressed as flow-graph edges.
 7. Composites crossing boundaries — arrays, structs, and tuples (slices already cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.

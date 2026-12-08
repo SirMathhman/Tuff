@@ -12,7 +12,6 @@ import {
 import { applyArithmetic } from "./arithmetic.ts";
 import { checkArrayIndex } from "./indexing.ts";
 import { diagnostic, throwRuntimeCarrier, type SourceSpan } from "../diagnostic/diagnostic.ts";
-import { DEFAULT_MAX_CALL_DEPTH, type ExecuteOptions } from "../evaluator/evaluator.ts";
 import type { ArithmeticOperator } from "../parser/ast.ts";
 
 /** The signature every compiled Tuff function shares in generated code. */
@@ -170,16 +169,6 @@ function noMatch(span: SourceSpan): never {
   );
 }
 
-/** The host's execution limits and the live call depth. */
-export interface RuntimeLimits {
-  /** The maximum iterations one loop may run; Infinity when the host sets none. */
-  maxIterations: number;
-  /** The maximum nested calls in flight; the default when the host sets none. */
-  maxCallDepth: number;
-  /** How many calls are in flight right now. */
-  depth: number;
-}
-
 /** Helpers that build, copy, and mark values. */
 export interface RuntimeValues {
   /** Copies a value so a variable read never shares composite storage. */
@@ -208,13 +197,8 @@ export interface RuntimeChecks {
   fieldRead: (base: Value, field: string, span: SourceSpan) => Value;
   /** Writes a struct field, throwing the carrier when the base is not a struct. */
   setField: (record: Value, field: string, written: Value, span: SourceSpan) => void;
-  /**
-   * Runs one call through the depth counter: arguments have already evaluated
-   * when the cap is checked, mirroring the evaluator's order exactly.
-   */
-  call: (target: CompiledFunction, args: Value[], callee: string, span: SourceSpan) => Value;
-  /** Throws the loop-limit carrier; the host's maxIterations names the count. */
-  loopLimit: (span: SourceSpan) => never;
+  /** Runs one function value over its evaluated arguments. */
+  call: (target: CompiledFunction, args: Value[]) => Value;
   /** Throws the no-match carrier; exhaustive matching makes it unreachable. */
   noMatch: (span: SourceSpan) => never;
 }
@@ -231,8 +215,6 @@ export interface RuntimeNamespace {
   args: Cell;
   /** Every declared function, keyed by its unique name, for dynamic dispatch. */
   functions: Map<string, CompiledFunction>;
-  /** The host's execution limits and the live call depth. */
-  limits: RuntimeLimits;
   /** Helpers that build, copy, and mark values. */
   values: RuntimeValues;
   /** Helpers that throw the carrier on a runtime failure. */
@@ -240,22 +222,16 @@ export interface RuntimeNamespace {
 }
 
 /**
- * Builds the runtime namespace for one execution: the host's limits, the
- * builtin 'args' cell seeded from argv, the empty function table the emitted
- * code fills, and every semantic helper the generated code calls.
- * @param options - The host's execution limits.
+ * Builds the runtime namespace for one execution: the builtin 'args' cell
+ * seeded from argv, the empty function table the emitted code fills, and
+ * every semantic helper the generated code calls.
  * @param argv - The program's argument list, led by the placeholder name.
  * @returns The namespace the generated function receives as '$rt'.
  */
-export function createRuntime(options: ExecuteOptions, argv: readonly string[]): RuntimeNamespace {
+export function createRuntime(argv: readonly string[]): RuntimeNamespace {
   const ns: RuntimeNamespace = {
     args: makeCell([...argv]),
     functions: new Map(),
-    limits: {
-      maxIterations: options.maxIterations ?? Infinity,
-      maxCallDepth: options.maxCallDepth ?? DEFAULT_MAX_CALL_DEPTH,
-      depth: 0,
-    },
     values: {
       copy: copyValue,
       cell: makeCell,
@@ -270,32 +246,7 @@ export function createRuntime(options: ExecuteOptions, argv: readonly string[]):
       indexRead,
       fieldRead,
       setField,
-      call: (target, args, callee, span) => {
-        ns.limits.depth += 1;
-        if (ns.limits.depth > ns.limits.maxCallDepth) {
-          throwRuntimeCarrier(
-            diagnostic(
-              `Call depth exceeded (${ns.limits.maxCallDepth}) calling '${callee}'`,
-              "calls nest deeper than the host's maxCallDepth allows, which keeps runaway recursion from exhausting the host stack",
-              "make the recursion terminate sooner, or raise maxCallDepth",
-              span,
-            ),
-          );
-        }
-        const result = target(...args);
-        ns.limits.depth -= 1;
-        return result;
-      },
-      loopLimit: (span) => {
-        throwRuntimeCarrier(
-          diagnostic(
-            `While loop exceeded maximum iteration count (${ns.limits.maxIterations})`,
-            "the host limits loop iterations",
-            "make the loop terminate sooner or raise maxIterations",
-            span,
-          ),
-        );
-      },
+      call: (target, args) => target(...args),
       noMatch,
     },
   };

@@ -1,8 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit } from "../depth.ts";
 import type { AstNode, StructDeclNode, StructFieldNode, StructLiteralEntry } from "./ast.ts";
-import { errorAtCurrent, peek, spanFrom, tooDeepError, type ParserState } from "./state.ts";
+import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 import { parseTypeName } from "./typename.ts";
 import { parseIndexTail } from "./arrays.ts";
 
@@ -14,12 +13,10 @@ import { parseIndexTail } from "./arrays.ts";
  * @returns The parsed declaration or a diagnostic error.
  */
 export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   const first = state.pos;
   state.pos++; // consume 'struct'
   const nameToken = peek(state);
   if (!nameToken || nameToken.kind !== "identifier") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -31,7 +28,6 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
   }
   state.pos++;
   if (peek(state)?.kind !== "leftBrace") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -47,7 +43,6 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
     for (;;) {
       const field = parseStructField(state);
       if (!field.ok) {
-        depthExit(state.budget);
         return field;
       }
       fields.push(field.value);
@@ -56,7 +51,6 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
     }
   }
   if (peek(state)?.kind !== "rightBrace") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -67,7 +61,6 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
     );
   }
   state.pos++;
-  depthExit(state.budget);
   return Ok({ kind: "structDecl", name: nameToken.name, fields, span: spanFrom(state, first) });
 }
 
@@ -132,7 +125,6 @@ export function parseStructLiteral(
   name: string,
   first: number,
 ): Result<AstNode, Diagnostic> {
-  if (!depthEnter(state.budget)) return Err(tooDeepError(state));
   state.pos++; // consume '{'
   const entries: StructLiteralEntry[] = [];
   if (peek(state)?.kind !== "rightBrace") {
@@ -140,7 +132,6 @@ export function parseStructLiteral(
       const entryFirst = state.pos;
       const nameToken = peek(state);
       if (!nameToken || nameToken.kind !== "identifier") {
-        depthExit(state.budget);
         return Err(
           errorAtCurrent(
             state,
@@ -152,7 +143,6 @@ export function parseStructLiteral(
       }
       state.pos++;
       if (peek(state)?.kind !== "colon") {
-        depthExit(state.budget);
         return Err(
           errorAtCurrent(
             state,
@@ -165,7 +155,6 @@ export function parseStructLiteral(
       state.pos++;
       const value = state.dispatch.expression(state);
       if (!value.ok) {
-        depthExit(state.budget);
         return value;
       }
       entries.push({
@@ -179,7 +168,6 @@ export function parseStructLiteral(
     }
   }
   if (peek(state)?.kind !== "rightBrace") {
-    depthExit(state.budget);
     return Err(
       errorAtCurrent(
         state,
@@ -190,7 +178,6 @@ export function parseStructLiteral(
     );
   }
   state.pos++;
-  depthExit(state.budget);
   return Ok({ kind: "structLiteral", name, entries, span: spanFrom(state, first) });
 }
 
@@ -213,7 +200,6 @@ export function parseMemberTail(state: ParserState, target: AstNode): Result<Ast
       continue;
     }
     if (kind !== "dot") break;
-    if (!depthEnter(state.budget)) return Err(tooDeepError(state));
     const first = state.pos;
     state.pos++; // consume '.'
     const nameToken = peek(state);
@@ -226,12 +212,10 @@ export function parseMemberTail(state: ParserState, target: AstNode): Result<Ast
     ) {
       const index = nameToken.value;
       state.pos++;
-      depthExit(state.budget);
       node = { kind: "tupleAccess", target: node, index, span: spanFrom(state, first) };
       continue;
     }
     if (!nameToken || nameToken.kind !== "identifier") {
-      depthExit(state.budget);
       return Err(
         errorAtCurrent(
           state,
@@ -242,7 +226,6 @@ export function parseMemberTail(state: ParserState, target: AstNode): Result<Ast
       );
     }
     state.pos++;
-    depthExit(state.budget);
     node = {
       kind: "fieldAccess",
       target: node,

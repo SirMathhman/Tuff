@@ -1,6 +1,5 @@
 import { Err, type Result } from "../../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../../diagnostic/diagnostic.ts";
-import { createDepthBudget, MAX_CALL_CHAIN_DEPTH, type DepthBudget } from "../../depth.ts";
 import type {
   ArrayLiteralNode,
   FunctionDeclNode,
@@ -143,10 +142,6 @@ export interface CheckContext {
   current: number;
   /** The innermost scope. */
   scope: Scope;
-  /** Depth budget for tracking recursion. */
-  budget: DepthBudget;
-  /** Depth budget for chains of lowered function bodies. */
-  callBudget: DepthBudget;
   /** Names collected ahead of checking. */
   declarations: CheckDeclarations;
   /** Where in the program the checker currently stands. */
@@ -155,17 +150,14 @@ export interface CheckContext {
 
 /**
  * Creates an empty checking context.
- * @param budget - Depth budget for tracking recursion.
  * @returns A context with a single entry block and root scope.
  */
-export function createContext(budget: DepthBudget): CheckContext {
+export function createContext(): CheckContext {
   return {
     graph: { blocks: [{ instructions: [], successors: [] }], names: [] },
     folded: new Map(),
     current: 0,
     scope: { names: new Map(), locals: [] },
-    budget,
-    callBudget: createDepthBudget(MAX_CALL_CHAIN_DEPTH),
     declarations: {
       functions: new Map(),
       structs: new Map(),

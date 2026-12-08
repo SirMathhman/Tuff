@@ -11,7 +11,6 @@ import { adoptable, checkAdopted, valueDemand, type LiteralCore } from "./litera
 import { checkMatch } from "./match.ts";
 import { guardFacts } from "../proofs/proofs.ts";
 import { checkSequence } from "../statements/flow.ts";
-import { depthEnter, depthExit } from "../../depth.ts";
 
 /** The outcome of checking an if branch. */
 interface ArmValue {
@@ -176,8 +175,6 @@ export function checkExpecting(
       ? checkAdopted(core, context, node, width, "Value")
       : core.checkNode(context, node);
   }
-  // This replaces the checkNode call, so it tracks the depth budget itself.
-  if (!depthEnter(context.budget)) return core.tooDeep(node.span, context.budget.max);
   let value: Checked;
   if (node.kind === "if") value = checkIf(context, node, core, width);
   else if (node.kind === "match") value = checkMatch(context, node, core, width);
@@ -189,6 +186,5 @@ export function checkExpecting(
         : core.checkNode(inner, statement),
     );
   }
-  depthExit(context.budget);
   return value;
 }

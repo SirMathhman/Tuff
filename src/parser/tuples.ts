@@ -5,10 +5,8 @@ import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 
 /**
  * Parses the remainder of a tuple literal: '(first, second, ...)'. The caller
- * parsed the first element and holds one unit of the shared nesting budget
- * open across the whole parenthesized group, so this tail parses the remaining
- * elements under that budget and a tuple cannot overflow the stack. At least
- * two elements are guaranteed: the caller only enters this tail on a ','.
+ * parsed the first element. At least two elements are guaranteed: the caller
+ * only enters this tail on a ','.
  * @param state - The parser state, positioned at the ',' after the first element.
  * @param first - Index of the '(' token, for spans.
  * @param firstElement - The already-parsed first element.

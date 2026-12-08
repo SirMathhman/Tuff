@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, expect, test } from "bun:test";
 import { tokenize } from "../../src/parser/lexer.ts";
 import { parse } from "../../src/parser/parser.ts";
-import { createDepthBudget } from "../../src/depth.ts";
 
 /**
  * Parses source, failing the test when tokenizing or parsing rejects it.
@@ -13,7 +12,7 @@ function parseSource(source: string): ReturnType<typeof parse> {
   const tokens = tokenize(source);
   expect(tokens.ok).toBe(true);
   assert(tokens.ok, "tokenize failed");
-  return parse(tokens.value, createDepthBudget());
+  return parse(tokens.value);
 }
 
 describe("parse functions", () => {

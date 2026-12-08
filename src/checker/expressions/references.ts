@@ -1,22 +1,11 @@
 import { Ok } from "../../result.ts";
 import { forget } from "../proofs/proofs.ts";
-import { MAX_DEPTH } from "../../depth.ts";
 import type { RefNode } from "../../parser/ast.ts";
 import { emit, lookup, newLocal } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
 import { fail, type Checked, type RefOrigin } from "../core/shared.ts";
-import type { Type } from "../core/types.ts";
 
 /**
- * Counts the reference levels of a type.
- * @param type - The type.
- * @returns The number of '&'s.
- */
-function refDepth(type: Type): number {
-  let depth = 0;
-  for (let t = type; t.kind === "ref"; t = t.inner) depth++;
-  return depth;
-}
 
 /**
  * Checks a reference-taking expression.
@@ -61,14 +50,6 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
       `Cannot take a reference to tuple '${node.name}'`,
       "references to tuples are not supported: a tuple is copied when it is read, so a reference would alias storage the language copies",
       `use the tuple directly instead of '&${node.name}'`,
-      node.span,
-    );
-  }
-  if (refDepth(type) >= MAX_DEPTH) {
-    return fail(
-      `Reference type nested too deeply (max ${MAX_DEPTH})`,
-      `'&${node.name}' would add another level of reference`,
-      "reference the underlying variable instead",
       node.span,
     );
   }

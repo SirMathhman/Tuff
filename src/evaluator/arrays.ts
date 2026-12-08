@@ -10,7 +10,7 @@ import type {
 import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
 import { isCell, numberValue, rejectUnwindInValue, scalarValue } from "./environment.ts";
 import { checkArrayIndex } from "../runtime/indexing.ts";
-import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
+import type { Evaluated } from "./evaluator.ts";
 
 /**
  * The core evaluator callbacks array evaluation needs, injected so this module
@@ -20,14 +20,12 @@ export interface ArrayEvalCore {
   /** Resolves a place expression to the cell it names. */
   evalPlace: (
     node: AstNode,
-    options: ExecuteOptions,
     env: Environment,
     folded: ReadonlyMap<IsTypeNode, boolean>,
   ) => Result<Cell, Diagnostic>;
   /** Evaluates any statement node under the main evaluator. */
   evaluate: (
     node: StatementNode,
-    options: ExecuteOptions,
     env: Environment,
     folded: ReadonlyMap<IsTypeNode, boolean>,
   ) => Evaluated;
@@ -49,7 +47,6 @@ interface IndexedSlot {
  * mirroring the overflow and division-by-zero checks.
  * @param core - The injected evaluator callbacks.
  * @param node - The index expression naming the storage.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The slot or a runtime diagnostic.
@@ -57,11 +54,10 @@ interface IndexedSlot {
 export function evalIndexedSlot(
   core: ArrayEvalCore,
   node: IndexNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Result<IndexedSlot, Diagnostic> {
-  const cell = core.evalPlace(node.target, options, env, folded);
+  const cell = core.evalPlace(node.target, env, folded);
   if (!cell.ok) return cell;
   const stored = cell.value.value;
   // A slice local holds the borrowed array's cell itself, so indexing a slice
@@ -77,7 +73,7 @@ export function evalIndexedSlot(
       ),
     );
   }
-  const index = core.evaluate(node.index, options, env, folded);
+  const index = core.evaluate(node.index, env, folded);
   if (!index.ok) return index;
   const position = numberValue(index.value);
   const checked = checkArrayIndex(array.length, position, node.span);
@@ -90,7 +86,6 @@ export function evalIndexedSlot(
  * element per written value.
  * @param core - The injected evaluator callbacks.
  * @param node - The array literal.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The new array value, or a runtime diagnostic.
@@ -98,13 +93,12 @@ export function evalIndexedSlot(
 export function evalArrayLiteral(
   core: ArrayEvalCore,
   node: ArrayLiteralNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
   const elements: ArrayValue = [];
   for (const element of node.elements) {
-    const value = rejectUnwindInValue(core.evaluate(element, options, env, folded), node.span);
+    const value = rejectUnwindInValue(core.evaluate(element, env, folded), node.span);
     if (!value.ok) return value;
     // The checker guarantees every element is a scalar or a string handle.
     elements.push(scalarValue(value.value));
@@ -116,7 +110,6 @@ export function evalArrayLiteral(
  * Evaluates the indexed read 'xs[i]' against live storage.
  * @param core - The injected evaluator callbacks.
  * @param node - The index expression.
- * @param options - Host limits.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
  * @returns The element value, or a runtime diagnostic.
@@ -124,10 +117,9 @@ export function evalArrayLiteral(
 export function evalIndexRead(
   core: ArrayEvalCore,
   node: IndexNode,
-  options: ExecuteOptions,
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const slot = evalIndexedSlot(core, node, options, env, folded);
+  const slot = evalIndexedSlot(core, node, env, folded);
   return slot.ok ? Ok(slot.value.array[slot.value.position]) : slot;
 }

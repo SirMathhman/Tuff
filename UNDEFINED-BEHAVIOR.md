@@ -20,9 +20,10 @@ Tuff aims to fail statically: no stage throws, and every invariant violation bec
 ## Host and resources
 
 - No source-size limit applies before lexing, so a large program consumes the host's memory during parsing.
-- No single fuel budget covers checking and execution, so nested loops can run forever; the language deliberately has no loop cap, so only a host limit can bound one.
-- No memory bound exists for analysis, and no catch at the public boundary reports an internal fault as a diagnostic.
-- Until these exist, run untrusted programs in a separate process with time and memory limits. The call-depth cap (default 512) already turns runaway recursion into a runtime diagnostic.
+- No single fuel budget covers checking and execution, so nested loops can run forever; the language deliberately has no loop cap and no call-depth cap, so only a host limit can bound either.
+- Deeply nested source or unbounded recursion exhausts the host's stack: the parser, checker and evaluator recurse over the source, and no nesting budget rejects deep input first. A host stack overflow propagates as the host's own error.
+- No memory bound exists for analysis; the public boundary catch reports an internal fault as a diagnostic.
+- Until the missing bounds exist, run untrusted programs in a separate process with time and memory limits.
 
 ## Implementation details, not promises
 

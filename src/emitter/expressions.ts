@@ -207,9 +207,9 @@ function emitMatch(node: MatchNode, ctx: EmissionContext): string {
 }
 
 /**
- * Emits a call through the runtime's depth counter. A local or builtin
- * callee holds a function name string and dispatches dynamically through the
- * shared table; a declared name compiles to a direct call.
+ * Emits a call. A local or builtin callee holds a function name string and
+ * dispatches dynamically through the shared table; a declared name compiles
+ * to a direct call.
  * @param node - The call node to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript expression producing the call's result.
@@ -217,7 +217,7 @@ function emitMatch(node: MatchNode, ctx: EmissionContext): string {
 function emitCall(node: CallNode, ctx: EmissionContext): string {
   const target = emitCallTarget(node.callee, ctx);
   const args = node.args.map((arg) => ctx.core.value(arg, ctx)).join(", ");
-  return `$rt.checked.call(${target}, [${args}], ${JSON.stringify(node.callee)}, ${spanLiteral(node.span)})`;
+  return `($rt.checked.call)(${target}, [${args}])`;
 }
 
 /**

@@ -1,6 +1,5 @@
 import { Ok, type Result } from "../../result.ts";
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
-import { depthEnter, depthExit } from "../../depth.ts";
 import { INTEGER_RANGES, type IntegerTypeName } from "../../type-names.ts";
 import type {
   ArithmeticOperator,
@@ -57,8 +56,6 @@ export interface LiteralCore {
   expectType: (context: CheckContext, node: AstNode, expected: Type, role: string) => Checked;
   /** Resolves a variable or dereference expression to the storage it names. */
   checkPlace: (context: CheckContext, node: AstNode) => Result<PlaceValue, Diagnostic>;
-  /** Builds the nesting-limit diagnostic for a violated budget. */
-  tooDeep: (span: SourceSpan, max: number) => Result<never, Diagnostic>;
   /** Checks an array or tuple literal against the same kind of expected type. */
   checkComposite: (
     context: CheckContext,
@@ -391,13 +388,10 @@ function adoptOperand(
       const folded = negatedSuffixedLiteral(node);
       if (folded !== undefined) return folded;
     }
-    // Recursive descent replaces the checkNode call, so it tracks the depth budget itself.
-    if (!depthEnter(context.budget)) return core.tooDeep(node.span, context.budget.max);
     let value =
       node.kind === "unary"
         ? adoptOperand(core, context, node.operand, target, `Operand of '-'`)
         : checkBinaryPair(core, context, node, target);
-    depthExit(context.budget);
     if (value.ok && node.kind === "unary") {
       const { operand, span } = node;
       const leftRange = value.value.range;
