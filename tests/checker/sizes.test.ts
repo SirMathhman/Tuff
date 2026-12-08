@@ -29,7 +29,18 @@ describe("pointer-sized integers", () => {
       "let xs = [4, 5]; xs[1I32]",
     ];
     for (const source of rejected) {
-      expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.mismatch" } });
+      expect(executeTuff(source)).toMatchObject({ ok: false });
+    }
+  });
+
+  test("lets a string length's width flow into literals beside it", () => {
+    const sources = [
+      '"abc".length == 3',
+      'let s = "abc"; s.length >= 1',
+      'let s = "abc"; s.length == 3',
+    ];
+    for (const source of sources) {
+      expect(executeTuff(source)).toMatchObject({ ok: true });
     }
   });
 

@@ -28,7 +28,9 @@ import {
   hasInferred,
   INTEGER_TYPES,
   isNarrowInteger,
+  isStringHandle,
   narrowRange,
+  STRING_HANDLE,
   DEFAULT_INTEGER,
   sameType,
   typeName,
@@ -238,7 +240,11 @@ function tupleDemand(context: CheckContext, node: TupleAccessNode): Type | undef
  * @returns The demanded narrow integer type, or undefined.
  */
 function fieldDemand(context: CheckContext, node: FieldAccessNode): Type | undefined {
-  const found = peekPlaceType(context, node.target);
+  const found =
+    node.target.kind === "stringLiteral" ? STRING_HANDLE : peekPlaceType(context, node.target);
+  if (found !== undefined && isStringHandle(found)) {
+    return node.field === "length" ? INTEGER_TYPES.USize : undefined;
+  }
   if (found?.kind !== "struct") return undefined;
   const field = context.declarations.structs.get(found.name)?.fields.get(node.field);
   return field !== undefined && isNarrowInteger(field.type) ? field.type : undefined;
