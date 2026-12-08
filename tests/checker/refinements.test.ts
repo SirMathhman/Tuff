@@ -201,6 +201,19 @@ describe("joined conditions with '&'", () => {
     });
   });
 
+  test("groups joined conditions in parentheses, including under a pointer", () => {
+    expect(executeTuff("let t : (I32 > 0 & I32 < 4) = 2; t")).toEqual({ ok: true, value: 2 });
+    expect(
+      executeTuff(
+        "let mut x : I32 < 4 & I32 > 0 = 2; fn idr(r : *(I32 > 0 & I32 < 4)) : I32 => *r; idr(&x)",
+      ),
+    ).toEqual({ ok: true, value: 2 });
+    expect(executeTuff("fn f(r : *(I32, U8)) : I32 => 1; 0")).toMatchObject({
+      ok: false,
+      error: { code: "syntax" },
+    });
+  });
+
   test("compares joined conditions in any order", () => {
     expect(
       executeTuff(

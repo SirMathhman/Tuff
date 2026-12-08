@@ -84,13 +84,9 @@ describe("tuple nesting and composite elements", () => {
 });
 
 describe("tuple shape rules and rejected boundaries", () => {
-  test("holds at least two elements and leaves grouping parens alone", () => {
+  test("reads one element in parentheses as that element's type", () => {
     expect(executeTuff("let x = (3); x")).toEqual({ ok: true, value: 3 });
-    const oneElement = executeTuff("let t : (I32) = (3); t");
-    expect(oneElement.ok).toBe(false);
-    if (!oneElement.ok) {
-      expect(oneElement.error.message).toContain("Expected at least two elements");
-    }
+    expect(executeTuff("let t : (I32) = (3); t")).toEqual({ ok: true, value: 3 });
   });
 
   test("bounds-checks element indices statically", () => {

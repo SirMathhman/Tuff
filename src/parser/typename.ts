@@ -190,6 +190,14 @@ function parseSingleTypeName(
   const releaseBudget = (): void => {
     for (let i = 0; i < opened; i++) depthExit(state.budget);
   };
+  if (peek(state)?.kind === "leftParen") {
+    // Pointer levels followed by a group point at the group's scalar, as in
+    // '*mut (I32 > 0 & I32 < 4)'. The group is parsed with its own budget unit.
+    const group = parseParenName(state, allowStructNames);
+    releaseBudget();
+    if (!group.ok) return group;
+    return pointedGroup(state, pointers, group.value);
+  }
   if (peek(state)?.kind === "leftBracket") {
     // Pointer levels followed by '[element]' name a slice: the innermost
     // level sets the slice's mutability and outer levels wrap it in refs.
@@ -201,6 +209,34 @@ function parseSingleTypeName(
   const base = parseBaseName(state, allowStructNames, pointers);
   releaseBudget();
   return base;
+}
+
+/**
+ * Applies the pointer levels written before a parenthesized group to the
+ * group's scalar, so '*mut (I32 > 0)' points at a nonzero I32. Only a scalar
+ * base name may sit under pointers this way; a tuple, function, slice, array,
+ * or struct name is rejected.
+ * @param state - The parser state, positioned after the group.
+ * @param pointers - The pointer levels written before the group, outermost first.
+ * @param group - The parsed group.
+ * @returns The group's scalar under every pointer level, or a diagnostic.
+ */
+function pointedGroup(
+  state: ParserState,
+  pointers: TypePointerLevel[],
+  group: ParsedTypeName,
+): Result<ParsedTypeName, Diagnostic> {
+  if (!isTypeName(group.name) || group.array !== undefined) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected a scalar type inside parentheses after a pointer",
+        "a pointer can only point at a scalar base name, and a group under it cannot hold a tuple, function, slice, array, or struct",
+        "write the scalar inside, e.g. '*mut (I32 > 0)'",
+      ),
+    );
+  }
+  return Ok({ ...group, pointers: [...pointers, ...group.pointers] });
 }
 
 /** The pointer levels parsed before a base name or bracket shape, and the budget units they hold. */
@@ -475,7 +511,8 @@ function parseArrayElement(state: ParserState): Result<ArrayElement, Diagnostic>
 /**
  * Parses a parenthesized type group: an element list closed by ')', which is a
  * function type when '=>' follows — its elements are the parameters and the
- * type after '=>' the result — and a tuple otherwise. An empty group '()' can
+ * type after '=>' the result — a tuple when it holds two or more elements, and
+ * otherwise the single element it groups, as in '(I32 > 0 & I32 < 4)'. An empty group '()' can
  * only open a zero-parameter function type. Each element parses like a whole
  * annotation, so groups nest freely. One unit of the shared nesting budget is
  * held for the whole open paren, so a deeply nested group is rejected instead
@@ -542,16 +579,8 @@ function parseParenName(
     if (!ret.ok) return ret;
     return Ok({ pointers: [], name: "", fn: { params: elements, ret: ret.value } });
   }
-  if (elements.length < 2) {
-    return Err(
-      errorAtCurrent(
-        state,
-        "Expected at least two elements in the tuple type",
-        "a tuple holds at least two elements, so a one-element group is not a tuple",
-        "write a second element, e.g. '(I32, U8)'",
-      ),
-    );
-  }
+  // One element written alone is only a group, so the group is that element's type.
+  if (elements.length === 1) return Ok(elements[0]!);
   return Ok({ pointers: [], name: "", tuple: elements });
 }
 
