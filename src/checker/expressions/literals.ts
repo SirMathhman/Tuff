@@ -17,6 +17,7 @@ import {
   FLOAT_TYPES,
   hasInferred,
   INTEGER_TYPES,
+  instantiateField,
   isFloatScalar,
   isNumeric,
   isStringHandle,
@@ -236,8 +237,14 @@ function fieldDemand(context: CheckContext, node: FieldAccessNode): Type | undef
     return node.field === "length" ? INTEGER_TYPES.USize : undefined;
   }
   if (found?.kind !== "struct") return undefined;
-  const field = context.declarations.structs.get(found.name)?.fields.get(node.field);
-  return field !== undefined && isNumeric(field.type) ? field.type : undefined;
+  const sig = context.declarations.structs.get(found.name);
+  if (sig === undefined) return undefined;
+  const field = sig.fields.get(node.field);
+  if (field === undefined) return undefined;
+  // A generic struct's field demand is its instantiated type: the
+  // struct value's arguments substitute them into the declared type.
+  const instantiated = instantiateField(field.type, sig.node.typeParams ?? [], found.typeArgs);
+  return isNumeric(instantiated) ? instantiated : undefined;
 }
 
 /**

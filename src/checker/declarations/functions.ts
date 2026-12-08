@@ -67,9 +67,9 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   );
   // An instantiation that did not expand — a bare or short alias use, or type
   // arguments on a name that declares none — is rejected here, before any
-  // shape or struct gate can misname it.
+  // shape or struct gate can misname it. The struct gate owns struct names.
   for (const annotation of annotations) {
-    const unresolved = rejectUnresolvedInstantiation(context, annotation, node.span);
+    const unresolved = rejectUnresolvedInstantiation(context, annotation, node.span, typeParams);
     if (unresolved !== undefined) return unresolved;
   }
   if (annotations.some((annotation) => annotation.array !== undefined)) {

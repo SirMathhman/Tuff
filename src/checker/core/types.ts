@@ -68,6 +68,10 @@ export interface StructType {
   kind: "struct";
   /** The struct's declared name. */
   name: string;
+  /** The instantiated type arguments, in the struct's parameter order, when
+   * the value was built from a generic struct; undefined otherwise. A field
+   * read substitutes them into the field's declared type. */
+  typeArgs?: Type[];
 }
 
 /** A type parameter of the function being checked: a symbolic scalar that
@@ -329,7 +333,11 @@ export function typeName(type: Type): string {
   if (type.kind === "tuple") return `(${type.elements.map(typeName).join(", ")})`;
   if (type.kind === "fn")
     return `(${type.params.map(typeName).join(", ")}) => ${typeName(type.ret)}`;
-  if (type.kind === "struct") return type.name;
+  if (type.kind === "struct") {
+    return type.typeArgs === undefined
+      ? type.name
+      : `${type.name}<${type.typeArgs.map(typeName).join(", ")}>`;
+  }
   if (type.kind === "param") return type.name;
   if (type.kind === "unit") return "no value";
   if (type.kind === "infer") return "an inferred type";
@@ -398,7 +406,7 @@ export function sameType(a: Type, b: Type): boolean {
     case "slice":
       return b.kind === "slice" && a.mutable === b.mutable && samePart(a.element, b.element);
     case "struct":
-      return b.kind === "struct" && a.name === b.name;
+      return b.kind === "struct" && a.name === b.name && sameTypeArgs(a.typeArgs, b.typeArgs);
     case "param":
       return b.kind === "param" && a.name === b.name;
     case "tuple":
@@ -422,6 +430,18 @@ function sameFn(a: FnType, b: FnType): boolean {
     a.params.every((param, i) => samePart(param, b.params[i]!)) &&
     samePart(a.ret, b.ret)
   );
+}
+
+/**
+ * Compares two struct instantiations' type arguments: both absent, or equal
+ * one by one in order.
+ * @param a - The first instantiation's arguments, undefined for a plain struct.
+ * @param b - The second instantiation's arguments, undefined for a plain struct.
+ * @returns True when both instantiations hold the same argument types.
+ */
+function sameTypeArgs(a: readonly Type[] | undefined, b: readonly Type[] | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.length === b.length && a.every((t, i) => sameType(t, b[i]!));
 }
 
 /**
@@ -722,4 +742,26 @@ export function substituteType(type: Type, substitutions: ReadonlyMap<string, Ty
       ret: substituteType(type.ret, substitutions),
     };
   return type;
+}
+
+/**
+ * Reads a field's declared type through a struct value's instantiation: the
+ * declared type may stand in the struct's type parameters, and the
+ * instantiation's arguments substitute them. A plain struct's fields carry no
+ * parameters, so the declared type stands as written.
+ * @param fieldType - The field's declared type.
+ * @param params - The struct's declared type-parameter names, in order.
+ * @param args - The instantiation's type arguments, undefined for a plain
+ * struct value.
+ * @returns The field's type at the instantiation.
+ */
+export function instantiateField(
+  fieldType: Type,
+  params: readonly string[],
+  args: readonly Type[] | undefined,
+): Type {
+  if (args === undefined) return fieldType;
+  const substitutions = new Map<string, Type>();
+  params.forEach((name, index) => substitutions.set(name, args[index]!));
+  return substituteType(fieldType, substitutions);
 }

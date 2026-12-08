@@ -6,6 +6,10 @@ import type { CheckContext } from "./context.ts";
 import { expandAliasAnnotation, fnType, sliceType, type Type, typeForAnnotation } from "./types.ts";
 import { fail, failCoded } from "./shared.ts";
 
+/** The empty owned-parameters set: the default for a caller with no
+ * declaration scope of its own. */
+const NO_PARAMS: ReadonlySet<string> = new Set();
+
 /**
  * Resolves the element annotations of a tuple annotation into element types.
  * Each element resolves like a whole annotation, so tuples nest and hold
@@ -87,6 +91,11 @@ export function resolveAnnotationType(
     return Ok(fnType(params, ret.value));
   }
   if (annotation.typeArgs !== undefined) {
+    // A struct name instantiates directly: the arguments become the value's
+    // type arguments, and field reads substitute them into field types.
+    if (context.declarations.structs.has(annotation.name)) {
+      return resolveStructInstantiation(context, annotation.name, annotation.typeArgs, span);
+    }
     const unresolved = rejectUnresolvedInstantiation(context, annotation, span);
     if (unresolved !== undefined) return unresolved;
     // The expansion consumed every parameter: the written arguments substitute
@@ -131,59 +140,142 @@ export function resolveAnnotationType(
       span,
     );
   }
+  const declared = sig.node.typeParams ?? [];
+  if (declared.length > 0) {
+    return failCoded(
+      "type.arityMismatch",
+      `Struct '${annotation.name}' is generic — supply ${declared.length} type argument${declared.length === 1 ? "" : "s"}`,
+      "every use of a generic struct names its type arguments: none are inferred",
+      `write '${annotation.name}<...>' naming one type argument per declared parameter`,
+      span,
+    );
+  }
   return Ok({ kind: "struct", name: annotation.name });
+}
+
+/**
+ * Resolves a generic struct instantiation: the written type arguments must
+ * name every declared parameter exactly once, each resolves like a whole
+ * annotation, and the value carries them so field reads substitute them into
+ * the field's declared type.
+ * @param context - The checking context holding the struct registry.
+ * @param name - The struct's declared name.
+ * @param written - The type-argument names the annotation carries.
+ * @param span - Where the instantiation is used, for diagnostics.
+ * @returns The instantiated struct type or a diagnostic.
+ */
+function resolveStructInstantiation(
+  context: CheckContext,
+  name: string,
+  written: readonly string[],
+  span: SourceSpan,
+): Result<Type, Diagnostic> {
+  const sig = context.declarations.structs.get(name)!;
+  const declared = sig.node.typeParams ?? [];
+  if (declared.length === 0) {
+    return failCoded(
+      "type.arityMismatch",
+      `'${name}' takes no type arguments`,
+      `type arguments instantiate a generic name's type parameters, and '${name}' declares none`,
+      "drop the '<...>' — only a generic struct declares type parameters",
+      span,
+    );
+  }
+  if (written.length !== declared.length) {
+    const expected = declared.length;
+    return failCoded(
+      "type.arityMismatch",
+      `Struct '${name}' expects ${expected} type argument${expected === 1 ? "" : "s"}, got ${written.length}`,
+      "each type parameter needs exactly one type argument",
+      `write '${name}' with ${expected} type argument${expected === 1 ? "" : "s"}`,
+      span,
+    );
+  }
+  const typeArgs: Type[] = [];
+  for (const arg of written) {
+    const resolved = resolveAnnotationType(context, { pointers: [], name: arg }, span);
+    if (!resolved.ok) return resolved;
+    if (resolved.value.kind === "struct") {
+      return failCoded(
+        "type.structUnsupported",
+        `Struct '${name}' cannot be instantiated with struct '${arg}'`,
+        "a field standing in a type parameter would hold another struct, and struct fields hold plain scalar values — the field model does not support nested struct storage yet",
+        "instantiate with a scalar type, or pass and return individual fields instead, like 'pt.x'",
+        span,
+      );
+    }
+    typeArgs.push(resolved.value);
+  }
+  return Ok({ kind: "struct", name, typeArgs });
 }
 
 /**
  * Rejects a declaration annotation whose generic alias use did not expand: a
  * bare or short instantiation of a generic alias, or type arguments written on
- * a name that declares no type parameters — a base type, a type parameter, a
- * struct, or a plain alias. Expansion consumes every fully-instantiated
- * generic alias before this runs, so anything still standing here names the
- * wrong number of arguments, or none at all. The messages match the resolver's,
- * so a signature, a struct field, and a let binding reject the same mistake
- * the same way.
- * @param context - The checking context holding the alias registry.
+ * a name that declares no type parameters — a base type, a type parameter, or
+ * a plain alias, a base name, or the declaration's own type parameters.
+ * Expansion consumes every fully-instantiated generic alias before this runs,
+ * so anything still standing here names the wrong number of arguments, or none
+ * at all. A struct or unknown name passes untouched: the signature's struct
+ * gate or the field's struct gate owns those rejections with the boundary
+ * rule, generic or not. The messages match the resolver's, so a signature, a
+ * struct field, and a let binding reject the same mistake the same way.
+ * @param context - The checking context holding the registries.
  * @param annotation - The expanded annotation to inspect.
  * @param span - Where the annotation is written, for diagnostics.
+ * @param ownedParams - The declaring function's or struct's own type
+ * parameters; the lowering window's are checked in addition.
  * @returns The first diagnostic, or undefined when the annotation stands clean.
  */
 export function rejectUnresolvedInstantiation(
   context: CheckContext,
   annotation: DeclarationAnnotation,
   span: SourceSpan,
+  ownedParams: ReadonlySet<string> = NO_PARAMS,
 ): Result<never, Diagnostic> | undefined {
   const alias = context.declarations.aliases.get(annotation.name);
-  const declared = alias?.typeParams ?? [];
-  if (declared.length === 0) {
-    if (annotation.typeArgs === undefined) return undefined;
-    return failCoded(
-      "type.arityMismatch",
-      `'${annotation.name}' takes no type arguments`,
-      `type arguments instantiate a generic name's type parameters, and '${annotation.name}' declares none`,
-      "drop the '<...>', or name a generic type alias that declares them",
-      span,
-    );
+  if (alias !== undefined) {
+    const declared = alias.typeParams ?? [];
+    if (declared.length > 0) {
+      const written = annotation.typeArgs;
+      const expected = declared.length;
+      if (written === undefined) {
+        return failCoded(
+          "type.arityMismatch",
+          `Type alias '${annotation.name}' is generic — supply ${expected} type argument${expected === 1 ? "" : "s"}`,
+          "every use of a generic type alias names its type arguments: none are inferred",
+          `write '${annotation.name}<...>' naming one type argument per declared parameter`,
+          span,
+        );
+      }
+      if (written.length !== expected) {
+        return failCoded(
+          "type.arityMismatch",
+          `Type alias '${annotation.name}' expects ${expected} type argument${expected === 1 ? "" : "s"}, got ${written.length}`,
+          "each type parameter needs exactly one type argument",
+          `write '${annotation.name}' with ${expected} type argument${expected === 1 ? "" : "s"}`,
+          span,
+        );
+      }
+      return undefined;
+    }
+  } else if (
+    !isBaseTypeName(annotation.name) &&
+    !ownedParams.has(annotation.name) &&
+    !context.position.typeParams.includes(annotation.name)
+  ) {
+    // A struct or unknown name belongs to the caller's own gate: a
+    // signature's struct gate or a field's struct gate rejects those names
+    // with the boundary rule, generic or not — supplying arguments would not
+    // make one acceptable.
+    return undefined;
   }
-  const written = annotation.typeArgs;
-  const expected = declared.length;
-  if (written === undefined) {
-    return failCoded(
-      "type.arityMismatch",
-      `Type alias '${annotation.name}' is generic — supply ${expected} type argument${expected === 1 ? "" : "s"}`,
-      "every use of a generic type alias names its type arguments: none are inferred",
-      `write '${annotation.name}<...>' naming one type argument per declared parameter`,
-      span,
-    );
-  }
-  if (written.length !== expected) {
-    return failCoded(
-      "type.arityMismatch",
-      `Type alias '${annotation.name}' expects ${expected} type argument${expected === 1 ? "" : "s"}, got ${written.length}`,
-      "each type parameter needs exactly one type argument",
-      `write '${annotation.name}' with ${expected} type argument${expected === 1 ? "" : "s"}`,
-      span,
-    );
-  }
-  return undefined;
+  if (annotation.typeArgs === undefined) return undefined;
+  return failCoded(
+    "type.arityMismatch",
+    `'${annotation.name}' takes no type arguments`,
+    `type arguments instantiate a generic name's type parameters, and '${annotation.name}' declares none`,
+    "drop the '<...>', or name a generic type alias that declares them",
+    span,
+  );
 }

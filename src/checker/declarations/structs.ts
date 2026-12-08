@@ -9,22 +9,23 @@ import type {
   StructLiteralNode,
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
-import { rejectUnresolvedInstantiation } from "../core/annotations.ts";
+import { rejectUnresolvedInstantiation, resolveAnnotationType } from "../core/annotations.ts";
 import { emit, type CheckContext, type StructFieldInfo } from "../core/context.ts";
 import { walkDeclarations } from "./functions.ts";
 import {
   bare,
   expandAliasAnnotation,
+  instantiateField,
   isNumeric,
   isStringHandle,
-  scalarForName,
   typeName,
-  conditioned,
+  typeForAnnotation,
   UNIT,
   type StructType,
+  type Type,
 } from "../core/types.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
-import { fail, isBuiltinArgs, type Checked, type PlaceValue } from "../core/shared.ts";
+import { fail, failCoded, isBuiltinArgs, type Checked, type PlaceValue } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import { INTEGER_TYPES } from "../core/types.ts";
 
@@ -99,13 +100,15 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
       node.span,
     );
   }
+  const typeParams = new Set(node.typeParams ?? []);
   const fields = new Map<string, StructFieldInfo>();
   for (const field of node.fields) {
     const written = field.annotation;
     const expanded = expandAliasAnnotation(context.declarations.aliases, written);
     // An instantiation that did not expand is rejected here, before the shape
-    // and struct gates can misname it.
-    const unresolved = rejectUnresolvedInstantiation(context, expanded, field.span);
+    // and struct gates can misname it. The field's struct gate owns struct
+    // names.
+    const unresolved = rejectUnresolvedInstantiation(context, expanded, field.span, typeParams);
     if (unresolved !== undefined) return unresolved;
     if (
       expanded.pointers.length > 0 ||
@@ -120,7 +123,9 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
         field.span,
       );
     }
-    if (!isBaseTypeName(expanded.name)) {
+    // A field may stand in one of the struct's type parameters: it holds
+    // whatever the instantiation's argument names, so the gate passes it.
+    if (!isBaseTypeName(expanded.name) && !typeParams.has(expanded.name)) {
       return fail(
         `Struct '${node.name}' cannot declare field '${field.name}' with struct type '${written.name}'`,
         "a struct field holding another struct would nest storage the field model does not support yet",
@@ -138,10 +143,11 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
     }
     const unsound = rejectAnnotationConditions(expanded);
     if (unsound) return unsound;
-    const scalar = { kind: scalarForName(expanded.name) };
+    // A base name builds its scalar with its conditions; a type parameter
+    // stands as the symbolic kind the instantiation substitutes.
     fields.set(field.name, {
       name: field.name,
-      type: conditioned(scalar, expanded.refinements),
+      type: typeForAnnotation([], expanded.name, undefined, expanded.refinements),
       mutable: field.mutable,
     });
   }
@@ -189,7 +195,53 @@ export function checkStructLiteral(
       node.span,
     );
   }
+  // A generic struct is instantiated explicitly: every parameter is named,
+  // each argument resolves like a whole annotation, and the entries adopt the
+  // field types the arguments substitute into.
+  const declared = sig.node.typeParams ?? [];
+  let typeArgs: Type[] | undefined;
+  if (declared.length > 0) {
+    const writtenArgs = node.typeArgs;
+    if (writtenArgs === undefined) {
+      return failCoded(
+        "type.arityMismatch",
+        `Struct '${node.name}' is generic — supply ${declared.length} type argument${declared.length === 1 ? "" : "s"}`,
+        "every instantiation of a generic struct names its type arguments: none are inferred",
+        `write '${node.name}<...>' before the '{', naming one type argument per declared parameter`,
+        node.span,
+      );
+    }
+    if (writtenArgs.length !== declared.length) {
+      const expected = declared.length;
+      return failCoded(
+        "type.arityMismatch",
+        `Struct '${node.name}' expects ${expected} type argument${expected === 1 ? "" : "s"}, got ${writtenArgs.length}`,
+        "each type parameter needs exactly one type argument",
+        `write '${node.name}' with ${expected} type argument${expected === 1 ? "" : "s"}`,
+        node.span,
+      );
+    }
+    typeArgs = [];
+    for (const arg of writtenArgs) {
+      const resolved = resolveAnnotationType(context, { pointers: [], name: arg }, node.span);
+      if (!resolved.ok) return resolved;
+      if (resolved.value.kind === "struct") {
+        return failCoded(
+          "type.structUnsupported",
+          `Struct '${node.name}' cannot be instantiated with struct '${arg}'`,
+          "a field standing in a type parameter would hold another struct, and struct fields hold plain scalar values — the field model does not support nested struct storage yet",
+          "instantiate with a scalar type, or pass and return individual fields instead, like 'pt.x'",
+          node.span,
+        );
+      }
+      typeArgs.push(resolved.value);
+    }
+  }
   const written = new Set<string>();
+  // Diagnostics quote the literal as written: 'Pair<I32> { ... }' when the
+  // name carries type arguments.
+  const shape =
+    node.typeArgs === undefined ? node.name : `${node.name}<${node.typeArgs.join(", ")}>`;
   for (const entry of node.entries) {
     if (written.has(entry.name)) {
       return fail(
@@ -205,7 +257,7 @@ export function checkStructLiteral(
       return fail(
         `Struct '${node.name}' has no field '${entry.name}'`,
         `its declared fields are ${quotedList([...sig.fields.keys()])}`,
-        `write only its declared fields inside '${node.name} { ... }'`,
+        `write only its declared fields inside '${shape} { ... }'`,
         entry.span,
       );
     }
@@ -213,7 +265,7 @@ export function checkStructLiteral(
       core,
       context,
       entry.value,
-      field.type,
+      instantiateField(field.type, declared, typeArgs),
       `Value written to '${node.name}.${entry.name}'`,
     );
     if (!checked.ok) return checked;
@@ -223,11 +275,16 @@ export function checkStructLiteral(
     return fail(
       `Struct literal for '${node.name}' does not write ${quotedList(missing)}`,
       "a struct value holds every declared field",
-      `add an entry for each missing field inside '${node.name} { ... }'`,
+      `add an entry for each missing field inside '${shape} { ... }'`,
       node.span,
     );
   }
-  return Ok({ type: { kind: "struct", name: node.name } });
+  return Ok({
+    type:
+      typeArgs === undefined
+        ? { kind: "struct", name: node.name }
+        : { kind: "struct", name: node.name, typeArgs },
+  });
 }
 
 /**
@@ -265,7 +322,10 @@ function resolveField(
       node.span,
     );
   }
-  return Ok({ place: base, struct: base.type, field });
+  // A generic struct's fields stand in the struct's type parameters; the
+  // instantiation's arguments substitute them into the field's type.
+  const instantiated = instantiateField(field.type, sig.node.typeParams ?? [], base.type.typeArgs);
+  return Ok({ place: base, struct: base.type, field: { ...field, type: instantiated } });
 }
 
 /**
