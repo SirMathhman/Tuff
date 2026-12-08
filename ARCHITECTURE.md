@@ -15,15 +15,15 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Types and values
 
-- Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
-- Eight integer widths (`I8`–`U64`) are first-class scalars: a suffixed literal declares its width; an unsuffixed one adopts its operation's demand. Mixing widths and out-of-range values are static errors.
+- Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
+- Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths and out-of-range values are static errors.
 - Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero exists.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are static errors.
-- **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies, never aliasing. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
-- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically; a mismatch is false. Annotations share this grammar.
-- Type names come from one shared table every stage consumes: the grammar accepts exactly the names the table defines, plus declared struct names. A name known to one stage but not another is a soundness hole.
-- A program's result is its exit code: `Bool` maps to 0 or 1 and `Char` to its code point; ending without a value exits 0, and references, arrays, structs, and tuples cannot be results.
+- **Arrays**: `[T; N]`: one shared scalar element type, positive length, value semantics — reading copies. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
+- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or `*` / `*mut` pointer levels over one — folding statically; a mismatch is false. Annotations share this grammar; function shapes join annotations only.
+- Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus declared struct names. A name known to one stage but not another is a soundness hole.
+- A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, structs, tuples, and function values cannot be results.
 
 ### Characters
 
@@ -43,7 +43,7 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Structs
 
-- `struct Name { [mut] field : T, ... }` declares a named record of plain scalar fields. References, arrays, tuples, pointers, and nested structs are rejected as fields; duplicate struct names or field names are static errors.
+- `struct Name { [mut] field : T, ... }` declares a named record of plain scalar fields. References, arrays, tuples, pointers, function types, and nested structs are rejected as fields; duplicate struct names or field names are static errors.
 - Declarations enter one flat registry collected before checking begins, so they may appear in any order and inside blocks, like functions. Used as a statement, a declaration has no value.
 - A declared name serves both as an annotation and as a literal prefix: `Point { x : 3, y : 4 }`. A literal must write each declared field exactly once, entries adopt their field's width like assignments, and an unannotated `let` infers its type from the literal's name.
 - Structs have value semantics like arrays: reading copies the record, never aliasing. Writing a field requires `mut` on both the variable (`let mut`) and the field definition.
@@ -53,7 +53,7 @@ This document describes the architecture Tuff, a statically checked language int
 ### Tuples
 
 - `(T, U, ...)` is a fixed-length heterogeneous group of at least two elements; `(3)` stays a parenthesized expression. A read names one element directly — `t.0` — and every index is checked statically against the element count.
-- An element may be any type except a reference: a scalar, an array, a struct, or a nested tuple. An annotation demands widths and unsuffixed literals adopt them recursively at every depth; unannotated, each element infers independently.
+- An element may be any type except a reference: a scalar, an array, a struct, a nested tuple, or a function value. An annotation demands widths and unsuffixed literals adopt them recursively at every depth; unannotated, each element infers independently.
 - Tuples have value semantics like arrays and structs: reading copies element-wise at every nesting depth. Element writes (`t.0 = 5`, `t.0 += 1`) need `mut` on the variable, and compound writes require numeric elements.
 - Surfaces a tuple cannot cross yet — function signatures and returns, references, whole-tuple comparison, and program results — get ordinary rejections, and whole-tuple comparison reports `type.tupleUnsupported`. `is` does not test tuple shapes, and writes reach only the top level: nested element writes wait on element addressing in the flow graph.
 
@@ -77,6 +77,15 @@ This document describes the architecture Tuff, a statically checked language int
 - Each argument adopts its parameter's demanded width like a `let` initializer, and arity must match exactly.
 - Only caller-derived references may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference arguments share the caller's storage, so writes through them reach the caller.
 - Calls execute as frames nested inside the caller. A host call-depth cap (default 512) turns runaway recursion into a runtime diagnostic, never a stack overflow.
+
+### Function values
+
+- A bare function name denotes the function itself, a value of its own signature type; using it as a value needs no annotation.
+- `(T, U) => R` is the function-type annotation: the group's elements are the parameters, the type after `=>` the result, and `() => R` the zero-parameter form. Without `=>` a parenthesized group stays a tuple. The grammar is fully recursive: parameters and results accept any annotation, nested function types included.
+- Function values pass as arguments, return from functions, store in variables, and reassign only among same-typed values; `==` asks whether two values denote the same function. A variable shadows a function name in reads and calls alike.
+- A call through a variable checks arity and argument widths against the stored signature, and the runtime resolves the stored name through the same flat function table every stage shares. A callee is always a plain name, never an index, a field, or another call's result.
+- Signature rules flatten nested function annotations, so arrays, tuples, and structs stay rejected at every depth; width mixing follows the scalar rule, so an `Int`-parameter function never satisfies a `(I32) => I32` annotation.
+- Surfaces a function value cannot cross yet — struct fields, array elements, `is` tests, and program results — report ordinary rejections.
 
 ### Borrowing
 
@@ -137,13 +146,14 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ## Potential Problems
 
-- **Superlinear checking**: Live `&mut` borrows or references spanning many blocks cost quadratic time or memory even with capped nesting; bit sets would reduce this.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; pattern typing lives in the checker, matching in the runtime. Each duplicated definition is a soundness hole: define each fact once, consumed by both. String equality is the newest: `==` on handles compares contents, not addresses.
-- **Stack depth**: Recursive walks need bounded budgets. Expression nesting and function lowering have separate limits; each future recursive pass must pick one.
+- **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce this.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: function values' name fallback and name-string representation.
+- **Stack depth**: Recursive walks need bounded budgets; expression nesting and function lowering have separate limits; each future pass must pick one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
-- **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught later by borrow dataflow. Merge per-call-site origins.
-- **Value-construct uniformity**: Every value construct must lower identically wherever it appears. Skipping the shared result-temporary path lets borrows escape a branch undetected; each needs a borrow test mirroring `if`. Unwinding transfers (`break`, `continue`) must reach every value construct the same way, so a leaked signal becomes a fault.
-- **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; yet a placeholder adopting a demanded shape can mismatch far from the declaration at final lowering. Report conflicts at their source.
+- **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught by borrow dataflow. Merge per-call-site origins.
+- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so borrow analysis sees nothing: two `&mut` references alias one variable — rejected via a name, accepted via a variable. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
+- **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected — each needs a borrow test mirroring `if`. Unwinding transfers must reach every construct the same way.
+- **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; a placeholder adopting a demanded shape can still mismatch far from its declaration — report conflicts at their source.
 - **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255; carry widths into the flow graph and range-check.
 
 ## Security Concerns
@@ -181,7 +191,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 3. A formatter rendering spans into line and column with a source excerpt.
 4. Host fuel and size budgets.
 5. A command-line runner for files and standard input.
-6. First-class function values, if wanted: one signature table shared by every stage that mentions functions.
+6. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.
 7. `for`, expressed as flow-graph edges.
 8. Composites crossing boundaries — arrays, structs, and tuples: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
 9. A language reference stating the rules under Definitions with examples.

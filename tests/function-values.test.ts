@@ -94,3 +94,28 @@ describe("first-class function values end to end", () => {
     if (!field.ok) expect(field.error.message).toContain("cannot declare field 'f' with this type");
   });
 });
+
+describe("architectural review fixes for function values", () => {
+  test("a shadowing variable wins in call position, like in reads", () => {
+    const shadowed = executeTuff("fn add(a : Int) : Int => a; let add = 5; add(1)");
+    expect(shadowed.ok).toBe(false);
+    if (!shadowed.ok)
+      expect(shadowed.error.message).toContain("Cannot call a value of type number");
+    const throughValue = executeTuff(
+      "fn add(a : Int) : Int => a; fn inc(a : Int) : Int => a + 1; let add = inc; add(1)",
+    );
+    expect(throughValue).toEqual({ ok: true, value: 2 });
+  });
+
+  test("rejects a dynamic call returning a reference until indirect calls reach the flow graph", () => {
+    const program = executeTuff(
+      "fn idr(r : *mut Int) : *mut Int => r; fn make() : (*mut Int) => *mut Int => idr; let mut x = 5; let f = make(); let r = f(&mut x); *r",
+    );
+    expect(program.ok).toBe(false);
+    if (!program.ok) expect(program.error.message).toContain("cannot return a reference");
+    const shared = executeTuff(
+      "fn idr(r : *Int) : *Int => r; fn make() : (*Int) => *Int => idr; let mut x = 5; let f = make(); let r = f(&x); let p = &mut x; *p = 9; *r",
+    );
+    expect(shared.ok).toBe(false);
+  });
+});

@@ -281,13 +281,16 @@ function evalCall(
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  let decl = lookupFunction(env, node.callee);
-  if (!decl) {
-    // The callee names a variable holding a function value; the text it
-    // stores is the function's name in the flat namespace.
-    const stored = findCell(env, node.callee)?.value;
-    if (typeof stored === "string") decl = lookupFunction(env, stored);
-  }
+  // A variable in scope shadows a declared function in call position, the
+  // same precedence reads use: the text a function value stores is the
+  // function's name in the flat namespace.
+  const cell = findCell(env, node.callee);
+  const decl =
+    cell !== undefined
+      ? typeof cell.value === "string"
+        ? lookupFunction(env, cell.value)
+        : undefined
+      : lookupFunction(env, node.callee);
   if (!decl)
     return Err(
       diagnostic(

@@ -389,7 +389,8 @@ export function lowerFunction(
  * Checks one call site: the callee must be declared, arity must match, every
  * argument adopts its parameter's demanded width like a 'let' initializer, and
  * control flows into the callee's lowered region and back out on return. When
- * no function carries the callee's name, the call goes through a variable
+ * a variable of the callee's name is in scope — shadowing the function, as in
+ * reads — or no function carries the name, the call goes through the variable
  * holding a function value instead.
  * @param context - The checking context.
  * @param node - The call expression.
@@ -397,6 +398,9 @@ export function lowerFunction(
  * @returns The call's result value or a diagnostic.
  */
 export function checkCall(context: CheckContext, node: CallNode, core: LiteralCore): Checked {
+  // A variable in scope shadows a declared function in call position, the
+  // same precedence reads use: the call goes through the stored value.
+  if (lookup(context, node.callee, node.span).ok) return checkValueCall(context, node, core);
   const sig = context.functions.get(node.callee);
   if (sig === undefined) return checkValueCall(context, node, core);
   const count = sig.paramTypes.length;
@@ -494,6 +498,18 @@ function checkValueCall(context: CheckContext, node: CallNode, core: LiteralCore
       `Argument ${index + 1} of '${node.callee}'`,
     );
     if (!checked.ok) return checked;
+  }
+  // A dynamic call contributes no instruction to the flow graph, so a
+  // reference result would stay live with no loan the borrow check could see.
+  // String handles carry no storage, so they are sound; an inferred result
+  // defers with the rest of inference rather than failing here.
+  if (type.ret.kind === "ref" && !isStringHandle(type.ret)) {
+    return fail(
+      `Call through '${node.callee}' cannot return a reference`,
+      "a dynamic call contributes no instruction to the flow graph, so a reference result would stay live with no loan the borrow check could see",
+      "call the function by its declared name, or return a scalar or string handle",
+      node.span,
+    );
   }
   return Ok({ type: type.ret });
 }
