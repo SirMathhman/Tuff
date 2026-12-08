@@ -100,7 +100,7 @@ describe("overflow proofs stay sound", () => {
   });
 
   test("proves an element's index after the assigned value, as it runs", () => {
-    const start = "let mut d = 10; let mut a = [5, 5]; if (d != 0) { ";
+    const start = "let mut d : USize = 10; let mut a = [5, 5]; if (d != 0) { ";
     for (const op of ["=", "/="]) {
       const source = `${start}a[10 / d - 1] ${op} { d = 0; 1 }; }; 0`;
       expect(executeTuff(source)).toMatchObject({
@@ -109,7 +109,7 @@ describe("overflow proofs stay sound", () => {
       });
     }
     const argument =
-      "fn at(i : I32 > 0) => 0; let mut d = 1; let mut a = [5]; if (d > 0) { a[at(d)] = { d = 0; 1 }; }; 0";
+      "fn at(i : I32 > 0) : USize => 0; let mut d = 1; let mut a = [5]; if (d > 0) { a[at(d)] = { d = 0; 1 }; }; 0";
     expect(executeTuff(argument)).toMatchObject({
       ok: false,
       error: { detail: "type.refinement" },
@@ -120,9 +120,9 @@ describe("overflow proofs stay sound", () => {
     }
     // The borrow graph follows the same order: the write through 'r' precedes the read of 'x'.
     const borrowed =
-      "let mut x = 0; let r = &mut x; let mut a = [5, 5]; a[x] = { *r = 1; 7 }; a[1]";
+      "let mut x : USize = 0; let r = &mut x; let mut a = [5, 5]; a[x] = { *r = 1; 7 }; a[1]";
     expect(executeTuff(borrowed)).toEqual({ ok: true, value: 7 });
-    const live = "let mut x = 0; let mut a = [5]; let r = &mut x; a[x] = 1; *r = 0; 0";
+    const live = "let mut x : USize = 0; let mut a = [5]; let r = &mut x; a[x] = 1; *r = 0; 0";
     expect(executeTuff(live)).toMatchObject({ ok: false });
   });
 

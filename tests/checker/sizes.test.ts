@@ -16,6 +16,23 @@ describe("pointer-sized integers", () => {
     }
   });
 
+  test("types string lengths and indices as USize", () => {
+    expect(executeTuff('let n : USize = "ab".length; n')).toEqual({ ok: true, value: 2 });
+    expect(executeTuff("let xs = [4, 5]; let i : USize = 1; xs[i]")).toEqual({
+      ok: true,
+      value: 5,
+    });
+    expect(executeTuff("let xs = [4, 5]; xs[0]")).toEqual({ ok: true, value: 4 });
+    const rejected = [
+      'let n : I32 = "ab".length; n',
+      "let xs = [4, 5]; let i = 1; xs[i]",
+      "let xs = [4, 5]; xs[1I32]",
+    ];
+    for (const source of rejected) {
+      expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.mismatch" } });
+    }
+  });
+
   test("keeps them distinct from the 64-bit widths and in range", () => {
     expect(executeTuff("let x = 6USize; if (x is U64) 1 else 0")).toEqual({ ok: true, value: 0 });
     const rejected = [

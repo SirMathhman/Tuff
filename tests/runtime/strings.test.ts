@@ -26,7 +26,7 @@ describe("string literals end to end", () => {
     expect(executeTuff('let s = "hi"; s is *Str')).toEqual({ ok: true, value: 1 });
     expect(executeTuff('let s = "hi"; s is *mut Str')).toEqual({ ok: true, value: 0 });
     expect(executeTuff('let mut s = "hi"; s = "yo"; s.length')).toEqual({ ok: true, value: 2 });
-    expect(executeTuff('fn len(s : *Str) : I32 => s.length; len("abc")')).toEqual({
+    expect(executeTuff('fn len(s : *Str) : USize => s.length; len("abc")')).toEqual({
       ok: true,
       value: 3,
     });

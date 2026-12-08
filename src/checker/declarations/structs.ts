@@ -17,7 +17,6 @@ import {
   fnType,
   isNumeric,
   isStringHandle,
-  DEFAULT_INTEGER,
   scalarForName,
   sliceType,
   typeName,
@@ -30,6 +29,7 @@ import {
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
+import { INTEGER_TYPES } from "../core/types.ts";
 
 /** A field access resolved to its struct's field and the place written through. */
 interface FieldTarget {
@@ -350,7 +350,7 @@ function resolveField(
 /**
  * Checks a field read 'pt.x': the base resolves through the shared place path,
  * so every base shape decides its meaning once. A string handle supports only
- * '.length', the count of its Unicode code points; otherwise the base must
+ * '.length', the count of its Unicode code points as a USize; otherwise the base must
  * hold a struct value with the named field, and reading copies nothing beyond
  * the scalar itself.
  * @param core - The core checker callbacks.
@@ -366,7 +366,7 @@ export function checkFieldRead(
   const base = core.checkPlace(context, node.target);
   if (!base.ok) return base;
   if (isStringHandle(base.value.type)) {
-    if (node.field === "length") return Ok({ type: DEFAULT_INTEGER });
+    if (node.field === "length") return Ok({ type: INTEGER_TYPES.USize });
     return fail(
       `String has no member '${node.field}'`,
       "a string value only supports reading 'length', its count of Unicode code points",

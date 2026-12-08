@@ -6,6 +6,7 @@ import type { Place } from "../core/ir.ts";
 import {
   bare,
   DEFAULT_INTEGER,
+  INTEGER_TYPES,
   isNumeric,
   STRING_HANDLE,
   typeName,
@@ -15,7 +16,13 @@ import {
   type Type,
 } from "../core/types.ts";
 import { fail, failCoded, type Checked, type PlaceValue } from "../core/shared.ts";
-import { checkAssigned, collectDemands, incompatibleWidths, type LiteralCore } from "./literals.ts";
+import {
+  checkAdopted,
+  checkAssigned,
+  collectDemands,
+  incompatibleWidths,
+  type LiteralCore,
+} from "./literals.ts";
 
 /** A write target resolved to the array or slice it touches and the place it writes through. */
 interface IndexedTarget {
@@ -239,15 +246,7 @@ function prepareWrite(
  * @returns The index value or a diagnostic.
  */
 function checkIndex(core: LiteralCore, context: CheckContext, node: IndexNode): Checked {
-  const index = core.checkNode(context, node.index);
-  if (!index.ok || isNumeric(index.value.type)) return index;
-  return failCoded(
-    "type.mismatch",
-    `Array index has type ${typeName(index.value.type)}, not a number`,
-    "an index counts positions, so it must be a number",
-    "index with an integer expression",
-    node.index.span,
-  );
+  return checkAdopted(core, context, node.index, INTEGER_TYPES.USize, "Array index");
 }
 
 /**

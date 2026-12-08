@@ -53,7 +53,8 @@ describe("fixed-size arrays end to end", () => {
   test("sums elements with a while loop over live storage", () => {
     const source =
       PLUS +
-      "let mut xs = [1, 2, 3]; let mut i = 0; let mut s = 0; while (i < 3) { s = plus(s, xs[i]); i = plus(i, 1) } s";
+      plusFor("USize") +
+      "let mut xs = [1, 2, 3]; let mut i : USize = 0; let mut s = 0; while (i < 3) { s = plus(s, xs[i]); i = plusUSize(i, 1) } s";
     expect(executeTuff(source)).toEqual({ ok: true, value: 6 });
   });
 
@@ -64,7 +65,7 @@ describe("fixed-size arrays end to end", () => {
       expect(staticFail.error.detail).toBe("type.indexOutOfBounds");
       expect(staticFail.error.message).toContain("out of range for [I32; 3]");
     }
-    const runtimeFail = executeTuff("let xs = [1, 2, 3]; let i = 3; xs[i]");
+    const runtimeFail = executeTuff("let xs = [1, 2, 3]; let i : USize = 3; xs[i]");
     expect(runtimeFail.ok).toBe(false);
     if (!runtimeFail.ok) {
       expect(runtimeFail.error.code).toBe("runtime");
