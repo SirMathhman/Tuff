@@ -1,6 +1,7 @@
 import {
   FLOAT_TYPE_NAMES,
   INTEGER_RANGES,
+  isBaseTypeName,
   isIntegerTypeName,
   SCALAR_FOR_NAME,
   WIDTH_NAMES,
@@ -69,6 +70,15 @@ export interface StructType {
   name: string;
 }
 
+/** A type parameter of the function being checked: a symbolic scalar that
+ * only call sites resolve, by substituting the type arguments they name. */
+export interface ParamType {
+  /** The discriminant tag. */
+  kind: "param";
+  /** The parameter's name as written in the function's '<...>' list. */
+  name: string;
+}
+
 /** The type of a tuple value with heterogeneous element types. */
 export interface TupleType {
   /** The discriminant tag. */
@@ -88,7 +98,8 @@ export interface FnType {
 }
 
 /** A Tuff static type. */
-export type Type = ScalarType | RefType | ArrayType | SliceType | StructType | TupleType | FnType;
+export type Type =
+  ScalarType | RefType | ArrayType | SliceType | StructType | TupleType | FnType | ParamType;
 
 /**
  * Builds the static type of a function value from its parameter and result types.
@@ -188,20 +199,25 @@ export function scalarForName(name: BaseTypeName): ScalarKind {
  * Builds the static type an annotation names: the base name's scalar (or an
  * array of it when a length is written), wrapped in one reference layer per
  * pointer level, outermost first as written. A '*Str' array element denotes
- * the string handle type, not the bare scalar.
+ * the string handle type, not the bare scalar; a type parameter's name stands
+ * as the symbolic kind, resolved only at call sites.
  * @param pointers - The pointer levels written before the base name.
- * @param name - The base type name.
+ * @param name - The base type name, or a type parameter's name.
  * @param array - The declared array shape when the annotation writes '[name; length]'.
  * @param refinements - The conditions written on the base name, if any.
  * @returns The type the annotation declares.
  */
 export function typeForAnnotation(
   pointers: readonly TypePointerLevel[],
-  name: BaseTypeName,
+  name: string,
   array?: ArrayShape,
   refinements?: readonly Refinement[],
 ): Type {
-  const scalar = conditioned({ kind: scalarForName(name) }, refinements);
+  // Conditions never stand on a type parameter: the checks reject them before
+  // resolution ever sees one.
+  const scalar: Type = isBaseTypeName(name)
+    ? conditioned({ kind: scalarForName(name) }, refinements)
+    : { kind: "param", name };
   let type: Type =
     array === undefined
       ? scalar
@@ -242,7 +258,13 @@ export function sliceType(pointers: readonly TypePointerLevel[], element: Type):
  */
 export function isNumeric(type: Type): boolean {
   if (type.kind === "ref" || type.kind === "array" || type.kind === "slice") return false;
-  if (type.kind === "struct" || type.kind === "tuple" || type.kind === "fn") return false;
+  if (
+    type.kind === "struct" ||
+    type.kind === "tuple" ||
+    type.kind === "fn" ||
+    type.kind === "param"
+  )
+    return false;
   return NUMERIC_KINDS.includes(type.kind);
 }
 
@@ -265,6 +287,15 @@ export function isNarrowInteger(type: Type): boolean {
  */
 export function isFloatScalar(type: Type): boolean {
   return type.kind === "f32" || type.kind === "f64";
+}
+
+/**
+ * Tests whether a type is a function's unresolved type parameter.
+ * @param type - The type to test.
+ * @returns True for the symbolic 'param' kind.
+ */
+export function isTypeParam(type: Type): boolean {
+  return type.kind === "param";
 }
 
 /**
@@ -299,6 +330,7 @@ export function typeName(type: Type): string {
   if (type.kind === "fn")
     return `(${type.params.map(typeName).join(", ")}) => ${typeName(type.ret)}`;
   if (type.kind === "struct") return type.name;
+  if (type.kind === "param") return type.name;
   if (type.kind === "unit") return "no value";
   if (type.kind === "infer") return "an inferred type";
   if (type.kind === "char") return "Char";
@@ -367,6 +399,8 @@ export function sameType(a: Type, b: Type): boolean {
       return b.kind === "slice" && a.mutable === b.mutable && samePart(a.element, b.element);
     case "struct":
       return b.kind === "struct" && a.name === b.name;
+    case "param":
+      return b.kind === "param" && a.name === b.name;
     case "tuple":
       return (
         b.kind === "tuple" &&
@@ -575,4 +609,33 @@ function joinConditions(
   if (outer === undefined) return inner;
   if (inner === undefined) return outer;
   return [...outer, ...inner];
+}
+
+/**
+ * Substitutes every type parameter inside a type with the type argument its
+ * name maps to, at any nesting depth: a call site resolves its generic
+ * callee's signature once, and the instantiated types check the arguments and
+ * carry the result. Arity checking pairs every parameter of a generic
+ * signature with a resolved type argument before substitution runs, so every
+ * parameter name the map can meet is in it.
+ * @param type - The symbolic type to instantiate.
+ * @param substitutions - The resolved type arguments, keyed by parameter name.
+ * @returns The instantiated type.
+ */
+export function substituteType(type: Type, substitutions: ReadonlyMap<string, Type>): Type {
+  if (type.kind === "param") return substitutions.get(type.name)!;
+  if (type.kind === "ref") return { ...type, inner: substituteType(type.inner, substitutions) };
+  if (type.kind === "array")
+    return { ...type, element: substituteType(type.element, substitutions) };
+  if (type.kind === "slice")
+    return { ...type, element: substituteType(type.element, substitutions) };
+  if (type.kind === "tuple")
+    return { ...type, elements: type.elements.map((e) => substituteType(e, substitutions)) };
+  if (type.kind === "fn")
+    return {
+      ...type,
+      params: type.params.map((p) => substituteType(p, substitutions)),
+      ret: substituteType(type.ret, substitutions),
+    };
+  return type;
 }

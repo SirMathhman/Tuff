@@ -133,6 +133,12 @@ export interface CheckPosition {
   valuePosition: boolean;
   /** Whether this context runs inside a return-type inference probe. */
   inferring: boolean;
+  /** The type parameters of the function body being lowered, innermost last:
+   * an annotation inside it resolves those names to the symbolic kind. */
+  typeParams: string[];
+  /** The name of the function whose body is being lowered, so a bare call to
+   * it — recursion — defaults to its own type parameters. */
+  lowering?: string;
   /** What enclosing guards prove here, until a write undoes it. */
   facts: Set<Fact>;
 }
@@ -187,6 +193,7 @@ export function createContext(): CheckContext {
       loops: [],
       valuePosition: false,
       inferring: false,
+      typeParams: [],
       facts: new Set(),
     },
   };

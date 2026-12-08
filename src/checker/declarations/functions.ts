@@ -36,7 +36,8 @@ export type CollectedDecl = FunctionDeclNode | StructDeclNode | TypeAliasDeclNod
 /**
  * Declares one function in the flat namespace, rejecting a duplicate name.
  * Every signature annotation is expanded through the alias registry first, so
- * the boundary rules read the type each name names.
+ * the boundary rules read the type each name names; a signature may also name
+ * the function's type parameters, which resolve to the symbolic kind.
  * @param context - The checking context receiving the signature.
  * @param node - The declaration node.
  * @returns Success or the first diagnostic.
@@ -51,6 +52,7 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
+  const typeParams = new Set(node.typeParams ?? []);
   // A signature sees the annotation each name names: an alias is a pure
   // expansion, so the boundary rules read the same whether a name was written
   // directly or through an alias. Collection proved the registry acyclic.
@@ -84,7 +86,9 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   }
   // A slice element must be a scalar or '*Str', as array elements are; a
   // slice annotation itself carries no name, so the loop below skips it.
-  if (annotations.some((a) => a.slice !== undefined && !isSignatureSliceElement(a.slice))) {
+  if (
+    annotations.some((a) => a.slice !== undefined && !isSignatureSliceElement(a.slice, typeParams))
+  ) {
     return fail(
       `Function '${node.name}' cannot mention a slice whose element is not a scalar or '*Str' in its signature`,
       "parameters and results cross the call boundary as scalars or references, and a slice element must be one too, as array elements are",
@@ -94,13 +98,16 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   }
   // A bare struct name parses now that signatures may mention them; a struct
   // value itself cannot cross the call boundary yet, so it is rejected here.
-  // A nested function type carries no name of its own, so it is skipped; its
-  // inner annotations were flattened in and validated by these same checks.
+  // A type parameter is no struct — it stands for whatever a call site
+  // instantiates — so it passes. A nested function type carries no name of
+  // its own, so it is skipped; its inner annotations were flattened in and
+  // validated by these same checks.
   for (const annotation of annotations) {
     if (
       annotation.fn === undefined &&
       annotation.slice === undefined &&
-      !isBaseTypeName(annotation.name)
+      !isBaseTypeName(annotation.name) &&
+      !typeParams.has(annotation.name)
     ) {
       return fail(
         `Function '${node.name}' cannot mention struct '${annotation.name}' in its signature`,
@@ -125,11 +132,11 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
     );
   }
   // The checks above validated every non-function annotation, so signatureType
-  // sees base names only.
+  // sees base names and type parameters only.
   context.declarations.functions.set(node.name, {
     node,
-    paramTypes: params.map((p) => signatureType(p.annotation)),
-    ret: ret === undefined ? undefined : signatureType(ret),
+    paramTypes: params.map((p) => signatureType(p.annotation, typeParams)),
+    ret: ret === undefined ? undefined : signatureType(ret, typeParams),
   });
   return Ok(undefined);
 }
@@ -159,11 +166,16 @@ function unrelatedResultTag(
 
 /**
  * Tests whether a slice annotation's element may cross a call boundary: a
- * scalar base name, or an immutable string handle '*Str' as array elements are.
+ * scalar base name or the function's type parameter, or an immutable string
+ * handle '*Str' as array elements are.
  * @param element - The slice annotation's element.
- * @returns True when the element is a scalar name or '*Str'.
+ * @param params - The function's type-parameter names.
+ * @returns True when the element is a scalar name, a type parameter, or '*Str'.
  */
-function isSignatureSliceElement(element: DeclarationAnnotation): boolean {
+function isSignatureSliceElement(
+  element: DeclarationAnnotation,
+  params: ReadonlySet<string>,
+): boolean {
   if (
     element.array !== undefined ||
     element.tuple !== undefined ||
@@ -171,7 +183,8 @@ function isSignatureSliceElement(element: DeclarationAnnotation): boolean {
     element.slice !== undefined
   )
     return false;
-  if (element.pointers.length === 0) return isBaseTypeName(element.name);
+  if (element.pointers.length === 0)
+    return isBaseTypeName(element.name) || params.has(element.name);
   return element.pointers.length === 1 && !element.pointers[0]!.mutable && element.name === "Str";
 }
 
@@ -197,18 +210,23 @@ function flattenAnnotation(annotation: DeclarationAnnotation): DeclarationAnnota
  * Builds the static type a signature annotation demands. A function type maps
  * to its parameters and result built the same way, and a slice maps to its
  * element built the same way; any other annotation was validated to carry a
- * base name.
+ * base name or one of the function's type parameters.
  * @param annotation - The written annotation.
+ * @param params - The function's type-parameter names, which an annotation
+ * name may stand for.
  * @returns The type the annotation demands.
  */
-function signatureType(annotation: DeclarationAnnotation): Type {
+function signatureType(annotation: DeclarationAnnotation, params: ReadonlySet<string>): Type {
   if (annotation.fn !== undefined) {
-    return fnType(annotation.fn.params.map(signatureType), signatureType(annotation.fn.ret));
+    return fnType(
+      annotation.fn.params.map((p) => signatureType(p, params)),
+      signatureType(annotation.fn.ret, params),
+    );
   }
   if (annotation.slice !== undefined) {
-    return sliceType(annotation.pointers, signatureType(annotation.slice));
+    return sliceType(annotation.pointers, signatureType(annotation.slice, params));
   }
-  if (isBaseTypeName(annotation.name)) {
+  if (isBaseTypeName(annotation.name) || params.has(annotation.name)) {
     const { pointers, name, array, refinements } = annotation;
     return typeForAnnotation(pointers, name, array, refinements);
   }
@@ -447,16 +465,24 @@ export function lowerFunction(
   // and a value position from an enclosing construct does not leak into the body.
   const outerLoops = context.position.loops;
   const outerValuePosition = context.position.valuePosition;
+  const outerTypeParams = context.position.typeParams;
+  const outerLowering = context.position.lowering;
   const restore = (): void => {
     context.current = outerCurrent;
     context.scope = outerScope;
     context.position.fnDepth--;
     context.position.loops = outerLoops;
     context.position.valuePosition = outerValuePosition;
+    context.position.typeParams = outerTypeParams;
+    context.position.lowering = outerLowering;
   };
   context.position.loops = [];
   context.position.valuePosition = false;
   context.current = entry;
+  // A generic body's annotations resolve its type parameters to the symbolic
+  // kind, and a bare call to this function — recursion — defaults to them.
+  context.position.typeParams = sig.node.typeParams ?? [];
+  context.position.lowering = sig.node.name;
   // The body sees its parameters and the flat function namespace only: a
   // recursive call re-enters this same region, so there is no single outer
   // scope whose names a body could resolve to.

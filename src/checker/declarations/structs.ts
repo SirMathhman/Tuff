@@ -206,14 +206,16 @@ function resolveTupleElements(
 
 /**
  * Resolves a declaration annotation to its static type. Base names build their
- * scalar, reference, or array shape as usual; a type alias name resolves the
+ * scalar, reference, or array shape as usual; a type parameter of the function
+ * being lowered stands as the symbolic kind; a type alias name resolves the
  * annotation it names, which may itself name another alias; a pointer chain
  * before '[element]' denotes a slice whose element resolves the same way; a
  * bare struct name denotes the declared struct value; a parenthesized element
  * list denotes a tuple whose elements resolve the same way; a group followed
  * by '=>' denotes a function type whose parameters and result resolve the same
  * way.
- * @param context - The checking context holding the struct and alias registries.
+ * @param context - The checking context holding the struct and alias registries
+ * and the lowering function's type-parameter scope.
  * @param annotation - The written annotation.
  * @param span - Where the annotation is used, for diagnostics.
  * @returns The resolved type or an unknown-type diagnostic.
@@ -245,6 +247,12 @@ export function resolveAnnotationType(
   }
   if (isBaseTypeName(annotation.name)) {
     // A base name never resolves against the struct registry.
+    const { pointers, name, array, refinements } = annotation;
+    return Ok(typeForAnnotation(pointers, name, array, refinements));
+  }
+  if (context.position.typeParams.includes(annotation.name)) {
+    // A type parameter of the function being lowered stands as the symbolic
+    // kind: call sites substitute the type arguments they name.
     const { pointers, name, array, refinements } = annotation;
     return Ok(typeForAnnotation(pointers, name, array, refinements));
   }
