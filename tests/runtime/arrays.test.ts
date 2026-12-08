@@ -187,6 +187,29 @@ describe("arrays crossing the call boundary", () => {
       executeTuff('fn f(names : [*Str; 2]) : USize => names.length; f(["ab", "cde"])'),
     ).toEqual({ ok: true, value: 2 });
   });
+
+  test("keeps the copy boundary sound: a parameter's slice cannot escape, parameters stay immutable", () => {
+    // A slice of the parameter borrows the callee's own copy, so returning
+    // it would dangle; the escape gate rejects it.
+    const escape = executeTuff("fn f(a : [I32; 2]) : *[I32] => &a; let xs = [7, 8]; f(xs)[0]");
+    expect(escape.ok).toBe(false);
+    if (!escape.ok) expect(escape.error.detail).toBe("type.referenceEscape");
+    // Parameters stay immutable like every other parameter: no mutable borrow.
+    const mutBorrow = executeTuff(
+      "fn f(a : [I32; 2]) : I32 => { let mut r = &mut a; r[0] }; f([7, 8])",
+    );
+    expect(mutBorrow.ok).toBe(false);
+    if (!mutBorrow.ok)
+      expect(mutBorrow.error.message).toContain(
+        "Cannot create mutable reference to immutable variable 'a'",
+      );
+    // Within the body, the parameter's slice reads the callee's copy.
+    expect(
+      executeTuff(
+        "fn f(a : [I32; 2]) : I32 => { let s : *[I32] = &a; let i = 0USize; if (i < s.length) { s[i] } else { 0 } }; f([7, 8])",
+      ),
+    ).toEqual({ ok: true, value: 7 });
+  });
 });
 
 describe("array literals and 'is' folds", () => {

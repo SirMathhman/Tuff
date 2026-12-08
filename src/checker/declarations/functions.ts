@@ -78,7 +78,7 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   if (annotations.some((annotation) => annotation.tuple !== undefined)) {
     return fail(
       `Function '${node.name}' cannot mention a tuple in its signature`,
-      "parameters and results cross the call boundary as scalars or references, which tuples are not yet",
+      "parameters and results cross the call boundary as scalars, references, or arrays, which tuples are not yet",
       "pass or return individual elements instead, like 't.0'",
       node.span,
     );
@@ -90,7 +90,7 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   ) {
     return fail(
       `Function '${node.name}' cannot mention a slice whose element is not a scalar or '*Str' in its signature`,
-      "parameters and results cross the call boundary as scalars or references, and a slice element must be one too, as array elements are",
+      "parameters and results cross the call boundary as scalars, references, or arrays, and a slice element must be a scalar or '*Str', as array elements are",
       "use a slice of a scalar or string handle, like '*[I32]' or '*[*Str]'",
       node.span,
     );
@@ -110,7 +110,7 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
     ) {
       return fail(
         `Function '${node.name}' cannot mention struct '${annotation.name}' in its signature`,
-        "parameters and results cross the call boundary as scalars or references, which structs are not yet",
+        "parameters and results cross the call boundary as scalars, references, or arrays, which structs are not yet",
         "pass or return individual fields instead, like 'pt.x'",
         node.span,
       );
@@ -397,7 +397,7 @@ function rejectBoundaryResult(
   if (type.kind === "tuple") {
     return fail(
       `Function '${sig.node.name}' cannot return a tuple`,
-      "a function's result crosses the call boundary as a scalar or reference, which tuples are not yet",
+      "a function's result crosses the call boundary as a scalar, reference, or array, which tuples are not yet",
       "return one element of the tuple instead, like 't.0'",
       sig.node.body.span,
     );
