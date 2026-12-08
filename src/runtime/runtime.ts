@@ -167,34 +167,32 @@ function noMatch(span: SourceSpan): never {
   );
 }
 
-/**
- * The runtime namespace the generated code closes over. Every limit, the
- * builtin 'args' cell, the flat function table, and each semantic helper live
- * here, built once per execution by the compile-and-execute boundary. Genuine
- * Tuff runtime failures throw a branded carrier the boundary recovers as a
- * diagnostic; everything else the generated code does is plain JavaScript.
- */
-export interface RuntimeNamespace {
+/** The host's execution limits and the live call depth. */
+export interface RuntimeLimits {
   /** The maximum iterations one loop may run; Infinity when the host sets none. */
   maxIterations: number;
   /** The maximum nested calls in flight; the default when the host sets none. */
   maxCallDepth: number;
   /** How many calls are in flight right now. */
   depth: number;
-  /** The builtin 'args' cell, seeded from the program's argv. */
-  args: Cell;
-  /** Every declared function, keyed by its unique name, for dynamic dispatch. */
-  functions: Map<string, CompiledFunction>;
-  /** The 'break' unwinding marker, so a value position can carry it as a value. */
-  breakSignal: typeof breakSignal;
-  /** The 'continue' unwinding marker, so a value position can carry it as a value. */
-  continueSignal: typeof continueSignal;
+}
+
+/** Helpers that build, copy, and mark values. */
+export interface RuntimeValues {
   /** Copies a value so a variable read never shares composite storage. */
   copy: (value: Value) => Value;
   /** Wraps a value in a fresh storage cell. */
   cell: (value: Value) => Cell;
   /** Builds a tagged struct record from one entry per declared field. */
   struct: (entries: Record<string, number | boolean>) => Value;
+  /** The 'break' unwinding marker, so a value position can carry it as a value. */
+  breakSignal: typeof breakSignal;
+  /** The 'continue' unwinding marker, so a value position can carry it as a value. */
+  continueSignal: typeof continueSignal;
+}
+
+/** Helpers that throw the carrier on a runtime failure. */
+export interface RuntimeChecks {
   /** Applies an arithmetic operator, throwing the carrier on failure. */
   arith: (operator: ArithmeticOperator, left: number, right: number, span: SourceSpan) => number;
   /** Steps a stored value through one borrowed cell and validates an array. */
@@ -219,6 +217,26 @@ export interface RuntimeNamespace {
 }
 
 /**
+ * The runtime namespace the generated code closes over. Every limit, the
+ * builtin 'args' cell, the flat function table, and each semantic helper live
+ * here, built once per execution by the compile-and-execute boundary. Genuine
+ * Tuff runtime failures throw a branded carrier the boundary recovers as a
+ * diagnostic; everything else the generated code does is plain JavaScript.
+ */
+export interface RuntimeNamespace {
+  /** The builtin 'args' cell, seeded from the program's argv. */
+  args: Cell;
+  /** Every declared function, keyed by its unique name, for dynamic dispatch. */
+  functions: Map<string, CompiledFunction>;
+  /** The host's execution limits and the live call depth. */
+  limits: RuntimeLimits;
+  /** Helpers that build, copy, and mark values. */
+  values: RuntimeValues;
+  /** Helpers that throw the carrier on a runtime failure. */
+  checked: RuntimeChecks;
+}
+
+/**
  * Builds the runtime namespace for one execution: the host's limits, the
  * builtin 'args' cell seeded from argv, the empty function table the emitted
  * code fills, and every semantic helper the generated code calls.
@@ -228,49 +246,55 @@ export interface RuntimeNamespace {
  */
 export function createRuntime(options: ExecuteOptions, argv: readonly string[]): RuntimeNamespace {
   const ns: RuntimeNamespace = {
-    maxIterations: options.maxIterations ?? Infinity,
-    maxCallDepth: options.maxCallDepth ?? DEFAULT_MAX_CALL_DEPTH,
-    depth: 0,
     args: makeCell([...argv]),
     functions: new Map(),
-    breakSignal,
-    continueSignal,
-    copy: copyValue,
-    cell: makeCell,
-    struct: (entries) => Object.assign(makeStructValue(), entries),
-    arith,
-    arrayOf,
-    checkIndex,
-    indexRead,
-    fieldRead,
-    setField,
-    call: (target, args, callee, span) => {
-      ns.depth += 1;
-      if (ns.depth > ns.maxCallDepth) {
+    limits: {
+      maxIterations: options.maxIterations ?? Infinity,
+      maxCallDepth: options.maxCallDepth ?? DEFAULT_MAX_CALL_DEPTH,
+      depth: 0,
+    },
+    values: {
+      copy: copyValue,
+      cell: makeCell,
+      struct: (entries) => Object.assign(makeStructValue(), entries),
+      breakSignal,
+      continueSignal,
+    },
+    checked: {
+      arith,
+      arrayOf,
+      checkIndex,
+      indexRead,
+      fieldRead,
+      setField,
+      call: (target, args, callee, span) => {
+        ns.limits.depth += 1;
+        if (ns.limits.depth > ns.limits.maxCallDepth) {
+          throwRuntimeCarrier(
+            diagnostic(
+              `Call depth exceeded (${ns.limits.maxCallDepth}) calling '${callee}'`,
+              "calls nest deeper than the host's maxCallDepth allows, which keeps runaway recursion from exhausting the host stack",
+              "make the recursion terminate sooner, or raise maxCallDepth",
+              span,
+            ),
+          );
+        }
+        const result = target(...args);
+        ns.limits.depth -= 1;
+        return result;
+      },
+      loopLimit: (span) => {
         throwRuntimeCarrier(
           diagnostic(
-            `Call depth exceeded (${ns.maxCallDepth}) calling '${callee}'`,
-            "calls nest deeper than the host's maxCallDepth allows, which keeps runaway recursion from exhausting the host stack",
-            "make the recursion terminate sooner, or raise maxCallDepth",
+            `While loop exceeded maximum iteration count (${ns.limits.maxIterations})`,
+            "the host limits loop iterations",
+            "make the loop terminate sooner or raise maxIterations",
             span,
           ),
         );
-      }
-      const result = target(...args);
-      ns.depth -= 1;
-      return result;
+      },
+      noMatch,
     },
-    loopLimit: (span) => {
-      throwRuntimeCarrier(
-        diagnostic(
-          `While loop exceeded maximum iteration count (${ns.maxIterations})`,
-          "the host limits loop iterations",
-          "make the loop terminate sooner or raise maxIterations",
-          span,
-        ),
-      );
-    },
-    noMatch,
   };
   return ns;
 }

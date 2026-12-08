@@ -126,7 +126,7 @@ function callDemand(context: CheckContext, node: CallNode): Type | undefined {
     }
     scope = scope.parent;
   }
-  if (!variableFound) ret = context.functions.get(node.callee)?.ret;
+  if (!variableFound) ret = context.declarations.functions.get(node.callee)?.ret;
   return ret !== undefined && isNarrowInteger(ret) ? ret : undefined;
 }
 
@@ -165,7 +165,7 @@ function tupleDemand(context: CheckContext, node: TupleAccessNode): Type | undef
 function fieldDemand(context: CheckContext, node: FieldAccessNode): Type | undefined {
   const found = peekPlaceType(context, node.target);
   if (found?.kind !== "struct") return undefined;
-  const field = context.structs.get(found.name)?.fields.get(node.field);
+  const field = context.declarations.structs.get(found.name)?.fields.get(node.field);
   return field !== undefined && isNarrowInteger(field.type) ? field.type : undefined;
 }
 
@@ -430,7 +430,7 @@ function adoptOperand(
   if (!value.ok || sameType(value.value.type, target)) return value;
   // Inside an inference window a placeholder operand adopts the operation's
   // shared type, so the surrounding structure decides rather than this one.
-  if (context.inferring && hasInferred(value.value.type)) return Ok({ type: target });
+  if (context.position.inferring && hasInferred(value.value.type)) return Ok({ type: target });
   return failCoded(
     "type.mismatch",
     `${role} has type ${typeName(value.value.type)}`,

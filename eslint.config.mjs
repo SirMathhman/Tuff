@@ -62,6 +62,11 @@ export default tseslint.config(
             "'throw' is not allowed. Return a Result for failures, or use assert for internal invariants.",
         },
         {
+          selector: "TSInterfaceBody[body.length>10]",
+          message:
+            "Interfaces may declare at most 10 members. Group related members into their own interface.",
+        },
+        {
           selector: "TSAsExpression",
           message:
             "Type assertions with 'as' are not allowed. Use a type guard, narrowing, or generics instead.",

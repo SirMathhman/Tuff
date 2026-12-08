@@ -29,9 +29,9 @@ export function checkWhile(context: CheckContext, node: WhileNode, core: Literal
   // The loop's jump targets exist before the body is checked, so a 'break' or
   // 'continue' inside the body can link directly to where control resumes.
   const exit = newBlock(context);
-  context.loops.push({ exit, next: head });
+  context.position.loops.push({ exit, next: head });
   const body = core.checkNode(context, node.body);
-  context.loops.pop();
+  context.position.loops.pop();
   if (!body.ok) return body;
   link(context, context.current, head);
 
@@ -53,7 +53,7 @@ export function checkWhile(context: CheckContext, node: WhileNode, core: Literal
  */
 export function checkTransfer(context: CheckContext, node: BreakNode | ContinueNode): Checked {
   const keyword = node.kind;
-  const targets = context.loops.at(-1);
+  const targets = context.position.loops.at(-1);
   if (targets === undefined) {
     return fail(
       `'${keyword}' used outside a loop`,
@@ -64,7 +64,7 @@ export function checkTransfer(context: CheckContext, node: BreakNode | ContinueN
       node.span,
     );
   }
-  if (context.valuePosition) {
+  if (context.position.valuePosition) {
     return failCoded(
       "type.valuePosition",
       `'${keyword}' used where a value is required`,

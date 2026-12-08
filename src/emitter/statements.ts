@@ -81,7 +81,7 @@ function emitVariableDecl(node: VariableDeclNode, ctx: EmissionContext): string 
   const binding = fresh(ctx, "v");
   const init = ctx.core.value(node.init, ctx);
   currentScope(ctx).set(node.name, binding);
-  return `let ${binding} = $rt.cell(${init});`;
+  return `let ${binding} = $rt.values.cell(${init});`;
 }
 
 /**
@@ -122,7 +122,7 @@ function emitCompoundAssign(node: CompoundAssignNode, ctx: EmissionContext): str
   return [
     `const ${temp} = ${rhs};`,
     `const ${place} = ${placeCell};`,
-    `${place}.value = $rt.arith(${JSON.stringify(node.operator)}, ${place}.value, ${temp}, ${spanLiteral(node.span)});`,
+    `${place}.value = $rt.checked.arith(${JSON.stringify(node.operator)}, ${place}.value, ${temp}, ${spanLiteral(node.span)});`,
   ].join("\n");
 }
 
@@ -148,12 +148,12 @@ function emitIndexCompound(
   const index = fresh(ctx, "i");
   const stored = emitStored(target.target, ctx);
   const indexExpr = ctx.core.value(target.index, ctx);
-  const arith = `$rt.arith(${JSON.stringify(node.operator)}, `;
+  const arith = `$rt.checked.arith(${JSON.stringify(node.operator)}, `;
   return [
     `const ${temp} = ${rhs};`,
-    `const ${array} = $rt.arrayOf(${stored}, ${span});`,
+    `const ${array} = $rt.checked.arrayOf(${stored}, ${span});`,
     `const ${index} = ${indexExpr};`,
-    `$rt.checkIndex(${array}.length, ${index}, ${span});`,
+    `$rt.checked.checkIndex(${array}.length, ${index}, ${span});`,
     `${array}[${index}] = ${arith}${array}[${index}], ${temp}, ${spanLiteral(node.span)});`,
   ].join("\n");
 }
@@ -181,7 +181,7 @@ function emitFieldCompound(
   return [
     `const ${temp} = ${rhs};`,
     `const ${record} = ${base};`,
-    `${record}[${field}] = $rt.arith(${JSON.stringify(node.operator)}, ${record}[${field}], ${temp}, ${spanLiteral(node.span)});`,
+    `${record}[${field}] = $rt.checked.arith(${JSON.stringify(node.operator)}, ${record}[${field}], ${temp}, ${spanLiteral(node.span)});`,
   ].join("\n");
 }
 
@@ -207,7 +207,7 @@ function emitTupleCompound(
   return [
     `const ${temp} = ${rhs};`,
     `const ${tuple} = ${base};`,
-    `${tuple}[${target.index}] = $rt.arith(${JSON.stringify(node.operator)}, ${tuple}[${target.index}], ${temp}, ${spanLiteral(node.span)});`,
+    `${tuple}[${target.index}] = $rt.checked.arith(${JSON.stringify(node.operator)}, ${tuple}[${target.index}], ${temp}, ${spanLiteral(node.span)});`,
   ].join("\n");
 }
 
@@ -245,7 +245,7 @@ function emitFieldAssign(node: FieldAssignNode, ctx: EmissionContext): string {
   const base = emitStored(node.target.target, ctx);
   return [
     `const ${temp} = ${value};`,
-    `$rt.setField(${base}, ${JSON.stringify(node.target.field)}, ${temp}, ${spanLiteral(node.target.span)});`,
+    `$rt.checked.setField(${base}, ${JSON.stringify(node.target.field)}, ${temp}, ${spanLiteral(node.target.span)});`,
   ].join("\n");
 }
 
@@ -266,9 +266,9 @@ function emitIndexAssign(node: IndexAssignNode, ctx: EmissionContext): string {
   const indexExpr = ctx.core.value(node.target.index, ctx);
   return [
     `const ${temp} = ${value};`,
-    `const ${array} = $rt.arrayOf(${stored}, ${span});`,
+    `const ${array} = $rt.checked.arrayOf(${stored}, ${span});`,
     `const ${index} = ${indexExpr};`,
-    `$rt.checkIndex(${array}.length, ${index}, ${span});`,
+    `$rt.checked.checkIndex(${array}.length, ${index}, ${span});`,
     `${array}[${index}] = ${temp};`,
   ].join("\n");
 }
@@ -324,7 +324,7 @@ function emitWhile(node: WhileNode, ctx: EmissionContext): string {
     "{",
     `let ${counter} = 0;`,
     `while (${condition}) {`,
-    `if (${counter} >= $rt.maxIterations) $rt.loopLimit(${spanLiteral(node.span)});`,
+    `if (${counter} >= $rt.limits.maxIterations) $rt.checked.loopLimit(${spanLiteral(node.span)});`,
     `${counter} += 1;`,
     body,
     "}",
@@ -363,5 +363,5 @@ function emitSignalStatement(keyword: "break" | "continue", ctx: EmissionContext
   const base = ctx.iifeBases[ctx.iifeBases.length - 1];
   const native = ctx.iifeBases.length === 0 || (base !== undefined && ctx.loopDepth > base);
   const marker = keyword === "break" ? "breakSignal" : "continueSignal";
-  return native ? `${keyword};` : `return $rt.${marker};`;
+  return native ? `${keyword};` : `return $rt.values.${marker};`;
 }

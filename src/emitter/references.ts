@@ -28,11 +28,11 @@ export function emitCellForName(name: string, ctx: EmissionContext): string {
  */
 export function emitPlaceCell(node: AstNode, ctx: EmissionContext): string {
   if (node.kind === "variableRef") return emitCellForName(node.name, ctx);
-  if (node.kind !== "deref") return `$rt.cell(${ctx.core.value(node, ctx)})`;
+  if (node.kind !== "deref") return `$rt.values.cell(${ctx.core.value(node, ctx)})`;
   const operand = node.operand;
   const isPlace = operand.kind === "variableRef" || operand.kind === "deref";
   if (isPlace) return `(${emitPlaceCell(operand, ctx)}).value`;
-  return `$rt.cell(${ctx.core.value(operand, ctx)})`;
+  return `$rt.values.cell(${ctx.core.value(operand, ctx)})`;
 }
 
 /**

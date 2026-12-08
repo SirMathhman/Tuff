@@ -159,5 +159,6 @@ function recordDemand(node: VariableDeclNode, names: Candidates, context: CheckC
  * @param element - The demanded element width.
  */
 function record(context: CheckContext, candidate: ArrayLiteralNode, element: Type): void {
-  if (!context.arrayDemands.has(candidate)) context.arrayDemands.set(candidate, element);
+  if (!context.declarations.arrayDemands.has(candidate))
+    context.declarations.arrayDemands.set(candidate, element);
 }

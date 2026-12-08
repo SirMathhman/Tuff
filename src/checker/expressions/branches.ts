@@ -87,7 +87,7 @@ export function checkIf(context: CheckContext, node: IfNode, core: LiteralCore):
   const firstType = then.value.type;
   const secondType = other.value.type;
   if (
-    context.inferring &&
+    context.position.inferring &&
     !sameType(firstType, secondType) &&
     (hasInferred(firstType) || hasInferred(secondType))
   ) {

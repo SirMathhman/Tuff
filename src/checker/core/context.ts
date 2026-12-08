@@ -81,6 +81,33 @@ export interface LoopTargets {
   next: number;
 }
 
+/** Names collected ahead of checking. */
+export interface CheckDeclarations {
+  /** Declared functions by name, collected before checking. */
+  functions: Map<string, FunctionSignature>;
+  /** Declared structs by name, collected before checking. */
+  structs: Map<string, StructSignature>;
+  /** Element widths a pre-pass collects for unannotated array literals, keyed
+   * by the literal node: a later annotated declaration that reads through the
+   * array demands a narrow width the literal's elements adopt. */
+  arrayDemands: Map<ArrayLiteralNode, Type>;
+  /** The builtin 'args' variable, seeded by the type checker; name lookup falls
+   * back to it after the scope walk, so any declaration shadows it. */
+  builtinArgs?: VariableInfo;
+}
+
+/** Where in the program the checker currently stands. */
+export interface CheckPosition {
+  /** How many function regions enclose the position being checked. */
+  fnDepth: number;
+  /** The transfer targets of each enclosing 'while' in this body, innermost last. */
+  loops: LoopTargets[];
+  /** Whether the position being checked must produce a value, where 'break' and 'continue' are rejected. */
+  valuePosition: boolean;
+  /** Whether this context runs inside a return-type inference probe. */
+  inferring: boolean;
+}
+
 /** Mutable state threaded through type checking and lowering. */
 export interface CheckContext {
   /** The flow graph being built. */
@@ -91,29 +118,14 @@ export interface CheckContext {
   current: number;
   /** The innermost scope. */
   scope: Scope;
-  /** Declared functions by name, collected before checking. */
-  functions: Map<string, FunctionSignature>;
-  /** Declared structs by name, collected before checking. */
-  structs: Map<string, StructSignature>;
-  /** Element widths a pre-pass collects for unannotated array literals, keyed
-   * by the literal node: a later annotated declaration that reads through the
-   * array demands a narrow width the literal's elements adopt. */
-  arrayDemands: Map<ArrayLiteralNode, Type>;
-  /** How many function regions enclose the position being checked. */
-  fnDepth: number;
-  /** The transfer targets of each enclosing 'while' in this body, innermost last. */
-  loops: LoopTargets[];
-  /** Whether the position being checked must produce a value, where 'break' and 'continue' are rejected. */
-  valuePosition: boolean;
   /** Depth budget for tracking recursion. */
   budget: DepthBudget;
   /** Depth budget for chains of lowered function bodies. */
   callBudget: DepthBudget;
-  /** Whether this context runs inside a return-type inference probe. */
-  inferring: boolean;
-  /** The builtin 'args' variable, seeded by the type checker; name lookup falls
-   * back to it after the scope walk, so any declaration shadows it. */
-  builtinArgs?: VariableInfo;
+  /** Names collected ahead of checking. */
+  declarations: CheckDeclarations;
+  /** Where in the program the checker currently stands. */
+  position: CheckPosition;
 }
 
 /**
@@ -127,15 +139,19 @@ export function createContext(budget: DepthBudget): CheckContext {
     folded: new Map(),
     current: 0,
     scope: { names: new Map(), locals: [] },
-    functions: new Map(),
-    structs: new Map(),
-    arrayDemands: new Map(),
-    fnDepth: 0,
-    loops: [],
-    valuePosition: false,
     budget,
     callBudget: createDepthBudget(MAX_CALL_CHAIN_DEPTH),
-    inferring: false,
+    declarations: {
+      functions: new Map(),
+      structs: new Map(),
+      arrayDemands: new Map(),
+    },
+    position: {
+      fnDepth: 0,
+      loops: [],
+      valuePosition: false,
+      inferring: false,
+    },
   };
 }
 
@@ -196,8 +212,8 @@ export function lookup(
   }
   // The builtin 'args' is visible everywhere no declaration shadows it,
   // including inside function bodies, whose scopes start fresh.
-  if (name === "args" && context.builtinArgs !== undefined) {
-    return { ok: true, value: context.builtinArgs };
+  if (name === "args" && context.declarations.builtinArgs !== undefined) {
+    return { ok: true, value: context.declarations.builtinArgs };
   }
   return Err(
     diagnostic(

@@ -55,7 +55,7 @@ function emitFunction(decl: FunctionDeclNode, ctx: EmissionContext): string {
   for (const param of decl.params) {
     const binding = fresh(ctx, "v");
     currentScope(ctx).set(param.name, binding);
-    lines.push(`let ${binding} = $rt.cell(${parameterBinding(param.name)});`);
+    lines.push(`let ${binding} = $rt.values.cell(${parameterBinding(param.name)});`);
   }
   const body = decl.body;
   if (body.kind === "block") {

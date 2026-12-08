@@ -53,14 +53,14 @@ export function inferReturnTypes(
   const pending = signatures.filter((sig) => sig.ret === undefined);
   if (pending.length === 0) return Ok(undefined);
   const probe = createContext(createDepthBudget());
-  probe.inferring = true;
+  probe.position.inferring = true;
   // The probe graph is discarded, so the builtin's local id may name the real
   // graph's local; instructions built against it never reach a checked program.
-  probe.builtinArgs = builtinArgs;
-  probe.arrayDemands = arrayDemands;
-  for (const sig of signatures) probe.functions.set(sig.node.name, sig);
+  probe.declarations.builtinArgs = builtinArgs;
+  probe.declarations.arrayDemands = arrayDemands;
+  for (const sig of signatures) probe.declarations.functions.set(sig.node.name, sig);
   // Bodies may name structs in annotations, so the probe sees the same registry.
-  for (const [name, decl] of structs) probe.structs.set(name, decl);
+  for (const [name, decl] of structs) probe.declarations.structs.set(name, decl);
   let remaining = pending;
   while (remaining.length > 0) {
     const deferred: FunctionSignature[] = [];

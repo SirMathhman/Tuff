@@ -47,7 +47,7 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
       mutable: node.mutable,
       span: node.span,
     });
-    const origin: RefOrigin = context.fnDepth > 0 ? "local" : "caller";
+    const origin: RefOrigin = context.position.fnDepth > 0 ? "local" : "caller";
     return Ok({
       type: { kind: "slice", mutable: node.mutable, element: type.element },
       temp,
@@ -73,7 +73,7 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
   const temp = newLocal(context);
   const { span } = node;
   emit(context, { kind: "borrow", dst: temp, target: local, mutable: node.mutable, span });
-  const origin: RefOrigin = context.fnDepth > 0 ? "local" : "caller";
+  const origin: RefOrigin = context.position.fnDepth > 0 ? "local" : "caller";
   return Ok({
     type: { kind: "ref", mutable: node.mutable, inner: type },
     temp,

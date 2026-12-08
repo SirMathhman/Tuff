@@ -69,7 +69,7 @@ function isExhaustive(arms: MatchArmNode[]): boolean {
  */
 function checkArmPattern(context: CheckContext, arm: MatchArmNode, scrutineeType: Type): Checked {
   const patternCheck = checkPatternType(arm, scrutineeType);
-  if (!patternCheck.ok && context.inferring && hasInferred(scrutineeType)) {
+  if (!patternCheck.ok && context.position.inferring && hasInferred(scrutineeType)) {
     return deferInference();
   }
   return patternCheck;
@@ -94,7 +94,7 @@ function unifyArmType(
   if (sameType(resultType, type)) return Ok(resultType);
   // Inside an inference window a pinned arm absorbs the placeholder; two
   // differing placeholders defer instead of failing.
-  if (context.inferring && (hasInferred(resultType) || hasInferred(type))) {
+  if (context.position.inferring && (hasInferred(resultType) || hasInferred(type))) {
     if (hasInferred(resultType) && hasInferred(type)) return deferInference();
     if (hasInferred(resultType)) return Ok(type);
     return Ok(resultType);
@@ -135,10 +135,10 @@ export function checkMatch(
     if (!patternCheck.ok) return patternCheck;
     // A match is a value construct, so every arm body is a value position
     // where a break is rejected: each arm must produce a value.
-    const outerValuePosition = context.valuePosition;
-    context.valuePosition = true;
+    const outerValuePosition = context.position.valuePosition;
+    context.position.valuePosition = true;
     const body = checkNode(context, arm.body);
-    context.valuePosition = outerValuePosition;
+    context.position.valuePosition = outerValuePosition;
     if (!body.ok) return body;
     const { temp, type, origin } = body.value;
     if (temp !== undefined) {

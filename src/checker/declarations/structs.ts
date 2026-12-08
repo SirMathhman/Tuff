@@ -80,7 +80,7 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
       node.span,
     );
   }
-  const existing = context.structs.get(node.name);
+  const existing = context.declarations.structs.get(node.name);
   if (existing !== undefined) {
     return fail(
       `Struct '${node.name}' is declared twice`,
@@ -126,7 +126,7 @@ function declareStruct(context: CheckContext, node: StructDeclNode): Result<void
       mutable: field.mutable,
     });
   }
-  context.structs.set(node.name, { node, fields });
+  context.declarations.structs.set(node.name, { node, fields });
   return Ok(undefined);
 }
 
@@ -227,7 +227,7 @@ export function resolveAnnotationType(
     const { pointers, name, array } = annotation;
     return Ok(typeForAnnotation(pointers, name, array));
   }
-  const sig = context.structs.get(annotation.name);
+  const sig = context.declarations.structs.get(annotation.name);
   if (sig === undefined) {
     return fail(
       `Unknown type '${annotation.name}'`,
@@ -253,7 +253,7 @@ export function checkStructLiteral(
   context: CheckContext,
   node: StructLiteralNode,
 ): Checked {
-  const sig = context.structs.get(node.name);
+  const sig = context.declarations.structs.get(node.name);
   if (sig === undefined) {
     return fail(
       `Unknown struct '${node.name}'`,
@@ -328,7 +328,7 @@ function resolveField(
       node.span,
     );
   }
-  const sig = context.structs.get(base.type.name)!;
+  const sig = context.declarations.structs.get(base.type.name)!;
   const field = sig.fields.get(node.field);
   if (field === undefined) {
     return fail(

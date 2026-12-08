@@ -38,20 +38,20 @@ export function typecheck(
   // a run-time fact — the host leads with the placeholder program name before
   // the passed arguments — so it carries no static length and its indices
   // bounds-check at run time like any other slice.
-  context.builtinArgs = {
+  context.declarations.builtinArgs = {
     local: newLocal(context, "args"),
     type: { kind: "slice", mutable: false, element: STRING_HANDLE },
     mutable: false,
   };
   const inferred = inferReturnTypes(
-    [...context.functions.values()],
+    [...context.declarations.functions.values()],
     literalCore,
-    context.structs,
-    context.arrayDemands,
-    context.builtinArgs,
+    context.declarations.structs,
+    context.declarations.arrayDemands,
+    context.declarations.builtinArgs,
   );
   if (!inferred.ok) return inferred;
-  for (const sig of context.functions.values()) {
+  for (const sig of context.declarations.functions.values()) {
     const lowered = lowerFunction(context, sig, literalCore);
     if (!lowered.ok) return lowered;
   }
@@ -107,6 +107,6 @@ export function typecheck(
     );
   }
   const functions = new Map<string, FunctionDeclNode>();
-  for (const sig of context.functions.values()) functions.set(sig.node.name, sig.node);
+  for (const sig of context.declarations.functions.values()) functions.set(sig.node.name, sig.node);
   return Ok({ graph: context.graph, folded: context.folded, functions });
 }

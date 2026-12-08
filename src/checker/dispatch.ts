@@ -124,9 +124,9 @@ function expectType(context: CheckContext, node: AstNode, expected: Type, role: 
   if (!value.ok || sameType(value.value.type, expected)) return value;
   // A placeholder value adopts the demanded concrete shape, letting the
   // surrounding structure decide; an inferred expectation defers to a later round.
-  if (context.inferring && hasInferred(value.value.type))
+  if (context.position.inferring && hasInferred(value.value.type))
     return Ok({ ...value.value, type: expected });
-  if (context.inferring && hasInferred(expected)) return deferInference();
+  if (context.position.inferring && hasInferred(expected)) return deferInference();
   return failCoded(
     "type.mismatch",
     `${role} has type ${typeName(value.value.type)}`,
@@ -148,8 +148,8 @@ function expectType(context: CheckContext, node: AstNode, expected: Type, role: 
  * not an unshadowed function.
  */
 function functionValue(context: CheckContext, name: string, span: SourceSpan): Checked | undefined {
-  if (!context.functions.has(name) || lookup(context, name, span).ok) return undefined;
-  const sig = context.functions.get(name)!;
+  if (!context.declarations.functions.has(name) || lookup(context, name, span).ok) return undefined;
+  const sig = context.declarations.functions.get(name)!;
   return Ok({ type: fnType(sig.paramTypes, sig.ret ?? INFERRED) });
 }
 
@@ -198,7 +198,7 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
   }
   if (type.kind !== "ref") {
     // Dereferencing a placeholder defers until inference pins the operand.
-    if (context.inferring && hasInferred(type)) return deferInference();
+    if (context.position.inferring && hasInferred(type)) return deferInference();
     return fail(
       "Cannot dereference a non-reference value",
       `the operand of '*' has type ${typeName(type)}`,
@@ -403,7 +403,7 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
     // The pre-pass recorded a later annotated declaration reading through this
     // array, so the literal adopts the demanded element width like an
     // annotation would; its length still comes from the element count.
-    const demanded = context.arrayDemands.get(node.init);
+    const demanded = context.declarations.arrayDemands.get(node.init);
     if (demanded !== undefined) {
       target = { kind: "array", element: demanded, length: node.init.elements.length };
     }
@@ -430,7 +430,7 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
   const local = newLocal(context, node.name);
   const origin: RefOrigin | undefined =
     type.kind === "ref" || type.kind === "slice"
-      ? (init.value.origin ?? (context.fnDepth > 0 ? "local" : "caller"))
+      ? (init.value.origin ?? (context.position.fnDepth > 0 ? "local" : "caller"))
       : undefined;
   // An immutable variable can never be reassigned, so a constant initializer
   // stays constant and later reads can fold through it.

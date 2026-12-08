@@ -90,96 +90,101 @@ describe("runtime namespace helpers", () => {
     const rt = createRuntime({}, ["program.exe", "a"]);
     expect(isCell(rt.args)).toBe(true);
     expect(rt.args.value).toEqual(["program.exe", "a"]);
-    expect(rt.maxIterations).toBe(Infinity);
-    expect(rt.maxCallDepth).toBe(512);
+    expect(rt.limits.maxIterations).toBe(Infinity);
+    expect(rt.limits.maxCallDepth).toBe(512);
     const limited = createRuntime({ maxIterations: 5, maxCallDepth: 2 }, []);
-    expect(limited.maxIterations).toBe(5);
-    expect(limited.maxCallDepth).toBe(2);
+    expect(limited.limits.maxIterations).toBe(5);
+    expect(limited.limits.maxCallDepth).toBe(2);
   });
 
   test("names the host's iteration count in the loop-limit carrier", () => {
     const rt = createRuntime({ maxIterations: 7 }, []);
-    expect(carrierMessage(() => rt.loopLimit(SPAN))).toContain(
+    expect(carrierMessage(() => rt.checked.loopLimit(SPAN))).toContain(
       "While loop exceeded maximum iteration count (7)",
     );
   });
 
   test("counts call depth and restores it when the call returns", () => {
     const rt = createRuntime({ maxCallDepth: 2 }, []);
-    expect(rt.call(() => 5, [], "f", SPAN)).toBe(5);
-    expect(rt.depth).toBe(0);
-    expect(rt.call(() => rt.call(() => 6, [], "g", SPAN), [], "f", SPAN)).toBe(6);
-    expect(rt.depth).toBe(0);
+    expect(rt.checked.call(() => 5, [], "f", SPAN)).toBe(5);
+    expect(rt.limits.depth).toBe(0);
+    expect(rt.checked.call(() => rt.checked.call(() => 6, [], "g", SPAN), [], "f", SPAN)).toBe(6);
+    expect(rt.limits.depth).toBe(0);
   });
 
   test("throws the depth carrier naming the callee that exceeded the cap", () => {
     const rt = createRuntime({ maxCallDepth: 2 }, []);
     const message = carrierMessage(() =>
-      rt.call(() => rt.call(() => rt.call(() => 7, [], "h", SPAN), [], "g", SPAN), [], "f", SPAN),
+      rt.checked.call(
+        () => rt.checked.call(() => rt.checked.call(() => 7, [], "h", SPAN), [], "g", SPAN),
+        [],
+        "f",
+        SPAN,
+      ),
     );
     expect(message).toContain("Call depth exceeded (2) calling 'h'");
   });
 
   test("delegates arithmetic and carries its diagnostics", () => {
     const rt = createRuntime({}, []);
-    expect(rt.arith("+", 2, 3, SPAN)).toBe(5);
-    expect(carrierMessage(() => rt.arith("/", 1, 0, SPAN))).toContain("Division by zero");
+    expect(rt.checked.arith("+", 2, 3, SPAN)).toBe(5);
+    expect(carrierMessage(() => rt.checked.arith("/", 1, 0, SPAN))).toContain("Division by zero");
   });
 
   test("steps a slice through its borrowed cell when validating an array", () => {
     const rt = createRuntime({}, []);
-    expect(rt.arrayOf(makeCell([1, 2]), SPAN)).toEqual([1, 2]);
-    expect(rt.arrayOf([3], SPAN)).toEqual([3]);
-    expect(carrierMessage(() => rt.arrayOf(5, SPAN))).toContain(
+    expect(rt.checked.arrayOf(makeCell([1, 2]), SPAN)).toEqual([1, 2]);
+    expect(rt.checked.arrayOf([3], SPAN)).toEqual([3]);
+    expect(carrierMessage(() => rt.checked.arrayOf(5, SPAN))).toContain(
       "Indexed a value that is not an array",
     );
   });
 
   test("bounds-checks an index read with the shared message", () => {
     const rt = createRuntime({}, []);
-    expect(rt.indexRead([1, 2], 1, SPAN)).toBe(2);
-    expect(carrierMessage(() => rt.indexRead([1, 2], 2, SPAN))).toContain(
+    expect(rt.checked.indexRead([1, 2], 1, SPAN)).toBe(2);
+    expect(carrierMessage(() => rt.checked.indexRead([1, 2], 2, SPAN))).toContain(
       "Array index 2 is out of range",
     );
   });
 
   test("reads string lengths and struct fields, carrying the other cases", () => {
     const rt = createRuntime({}, []);
-    expect(rt.fieldRead("hi", "length", SPAN)).toBe(2);
-    expect(carrierMessage(() => rt.fieldRead("hi", "count", SPAN))).toContain(
+    expect(rt.checked.fieldRead("hi", "length", SPAN)).toBe(2);
+    expect(carrierMessage(() => rt.checked.fieldRead("hi", "count", SPAN))).toContain(
       "String has no member 'count'",
     );
-    const record = rt.struct({ x: 1 });
-    expect(rt.fieldRead(record, "x", SPAN)).toBe(1);
-    expect(carrierMessage(() => rt.fieldRead(5, "x", SPAN))).toContain(
+    const record = rt.values.struct({ x: 1 });
+    expect(rt.checked.fieldRead(record, "x", SPAN)).toBe(1);
+    expect(carrierMessage(() => rt.checked.fieldRead(5, "x", SPAN))).toContain(
       "Accessed a field of a value that is not a struct",
     );
   });
 
   test("writes struct fields and validates the record", () => {
     const rt = createRuntime({}, []);
-    const record = rt.struct({ x: 1 });
-    rt.setField(record, "x", 9, SPAN);
-    expect(rt.fieldRead(record, "x", SPAN)).toBe(9);
-    expect(carrierMessage(() => rt.setField(5, "x", 9, SPAN))).toContain(
+    const record = rt.values.struct({ x: 1 });
+    rt.checked.setField(record, "x", 9, SPAN);
+    expect(rt.checked.fieldRead(record, "x", SPAN)).toBe(9);
+    expect(carrierMessage(() => rt.checked.setField(5, "x", 9, SPAN))).toContain(
       "Accessed a field of a value that is not a struct",
     );
   });
 
   test("builds tagged struct records and throws the no-match carrier", () => {
     const rt = createRuntime({}, []);
-    expect(isStructValue(rt.struct({ x: 1 }))).toBe(true);
-    expect(carrierMessage(() => rt.noMatch(SPAN))).toContain("No match arm applied");
+    expect(isStructValue(rt.values.struct({ x: 1 }))).toBe(true);
+    expect(carrierMessage(() => rt.checked.noMatch(SPAN))).toContain("No match arm applied");
   });
 
   test("copies composites deeply and scalars by identity", () => {
     const rt = createRuntime({}, []);
     const source = [1, 2];
-    const copy = rt.copy(source);
+    const copy = rt.values.copy(source);
     assert(Array.isArray(copy), "Internal fault: an array copy is not an array");
     copy[0] = 99;
     expect(source[0]).toBe(1);
-    expect(rt.copy(5)).toBe(5);
-    expect(rt.copy("s")).toBe("s");
+    expect(rt.values.copy(5)).toBe(5);
+    expect(rt.values.copy("s")).toBe("s");
   });
 });

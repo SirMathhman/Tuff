@@ -35,7 +35,7 @@ export type CollectedDecl = FunctionDeclNode | StructDeclNode;
  * @returns Success or the duplicate-declaration diagnostic.
  */
 function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<void, Diagnostic> {
-  const existing = context.functions.get(node.name);
+  const existing = context.declarations.functions.get(node.name);
   if (existing !== undefined) {
     return fail(
       `Function '${node.name}' is declared twice`,
@@ -95,7 +95,7 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   }
   // The checks above validated every non-function annotation, so signatureType
   // sees base names only.
-  context.functions.set(node.name, {
+  context.declarations.functions.set(node.name, {
     node,
     paramTypes: node.params.map((p) => signatureType(p.annotation)),
     ret: node.ret === undefined ? undefined : signatureType(node.ret),
@@ -389,18 +389,18 @@ export function lowerFunction(
   // A body's 'break' and 'continue' statements target only loops inside that
   // body, so the caller's enclosing loops are hidden while the body lowers,
   // and a value position from an enclosing construct does not leak into the body.
-  const outerLoops = context.loops;
-  const outerValuePosition = context.valuePosition;
+  const outerLoops = context.position.loops;
+  const outerValuePosition = context.position.valuePosition;
   const restore = (): void => {
     context.current = outerCurrent;
     context.scope = outerScope;
-    context.fnDepth--;
+    context.position.fnDepth--;
     context.budget = outerBudget;
-    context.loops = outerLoops;
-    context.valuePosition = outerValuePosition;
+    context.position.loops = outerLoops;
+    context.position.valuePosition = outerValuePosition;
   };
-  context.loops = [];
-  context.valuePosition = false;
+  context.position.loops = [];
+  context.position.valuePosition = false;
   // A lowering chain descends through one body per linked function, so it
   // runs against the dedicated chain budget rather than expression nesting.
   context.budget = context.callBudget;
@@ -409,7 +409,7 @@ export function lowerFunction(
   // recursive call re-enters this same region, so there is no single outer
   // scope whose names a body could resolve to.
   context.scope = { names: new Map(), locals: [...paramLocals] };
-  context.fnDepth++;
+  context.position.fnDepth++;
   sig.node.params.forEach((param, index) => {
     context.scope.names.set(param.name, {
       local: paramLocals[index]!,
@@ -468,7 +468,7 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
   // A variable in scope shadows a declared function in call position, the
   // same precedence reads use: the call goes through the stored value.
   if (lookup(context, node.callee, node.span).ok) return checkValueCall(context, node, core);
-  const sig = context.functions.get(node.callee);
+  const sig = context.declarations.functions.get(node.callee);
   if (sig === undefined) return checkValueCall(context, node, core);
   const count = sig.paramTypes.length;
   if (node.args.length !== count) {

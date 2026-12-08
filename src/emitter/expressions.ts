@@ -49,9 +49,9 @@ export function emitValue(node: StatementNode, ctx: EmissionContext): string {
     case "deref":
       return `${emitPlaceCell(node, ctx)}.value`;
     case "break":
-      return "$rt.breakSignal";
+      return "$rt.values.breakSignal";
     case "continue":
-      return "$rt.continueSignal";
+      return "$rt.values.continueSignal";
     default:
       return emitStructuralValue(node, ctx);
   }
@@ -72,9 +72,9 @@ function emitStructuralValue(node: StatementNode, ctx: EmissionContext): string 
     case "index":
       return emitIndexRead(node, ctx);
     case "fieldAccess":
-      return `$rt.fieldRead(${ctx.core.value(node.target, ctx)}, ${JSON.stringify(node.field)}, ${spanLiteral(node.span)})`;
+      return `$rt.checked.fieldRead(${ctx.core.value(node.target, ctx)}, ${JSON.stringify(node.field)}, ${spanLiteral(node.span)})`;
     case "tupleAccess":
-      return `$rt.copy(${emitStored(node.target, ctx)}[${node.index}])`;
+      return `$rt.values.copy(${emitStored(node.target, ctx)}[${node.index}])`;
     case "arrayLiteral":
     case "tupleLiteral":
       return `[${node.elements.map((element) => ctx.core.value(element, ctx)).join(", ")}]`;
@@ -120,7 +120,7 @@ function emitBinary(node: BinaryNode, ctx: EmissionContext): string {
     case ">=":
       return `(${left} >= ${right})`;
     default:
-      return `$rt.arith(${JSON.stringify(node.operator)}, ${left}, ${right}, ${spanLiteral(node.span)})`;
+      return `$rt.checked.arith(${JSON.stringify(node.operator)}, ${left}, ${right}, ${spanLiteral(node.span)})`;
   }
 }
 
@@ -134,8 +134,8 @@ function emitBinary(node: BinaryNode, ctx: EmissionContext): string {
  */
 function emitVariableValue(node: VariableRefNode, ctx: EmissionContext): string {
   const resolution = resolve(ctx, node.name);
-  if (resolution.kind === "local") return `$rt.copy(${resolution.binding}.value)`;
-  if (resolution.kind === "builtin") return "$rt.copy($rt.args.value)";
+  if (resolution.kind === "local") return `$rt.values.copy(${resolution.binding}.value)`;
+  if (resolution.kind === "builtin") return "$rt.values.copy($rt.args.value)";
   if (resolution.kind === "function") return JSON.stringify(node.name);
   return node.name;
 }
@@ -150,7 +150,7 @@ function emitVariableValue(node: VariableRefNode, ctx: EmissionContext): string 
  */
 function emitIndexRead(node: IndexNode, ctx: EmissionContext): string {
   const span = spanLiteral(node.span);
-  return `$rt.indexRead($rt.arrayOf(${emitStored(node.target, ctx)}, ${span}), ${ctx.core.value(node.index, ctx)}, ${span})`;
+  return `$rt.checked.indexRead($rt.checked.arrayOf(${emitStored(node.target, ctx)}, ${span}), ${ctx.core.value(node.index, ctx)}, ${span})`;
 }
 
 /**
@@ -164,7 +164,7 @@ function emitStructLiteral(node: StructLiteralNode, ctx: EmissionContext): strin
   const entries = node.entries
     .map((entry) => `${JSON.stringify(entry.name)}: ${ctx.core.value(entry.value, ctx)}`)
     .join(", ");
-  return `$rt.struct({${entries}})`;
+  return `$rt.values.struct({${entries}})`;
 }
 
 /**
@@ -200,7 +200,7 @@ function emitMatch(node: MatchNode, ctx: EmissionContext): string {
         : `(${JSON.stringify(arm.pattern.value)} === ${scrutinee})`;
     lines.push(`if (${test}) return ${ctx.core.value(arm.body, ctx)};`);
   }
-  lines.push(`return $rt.noMatch(${spanLiteral(node.span)});`);
+  lines.push(`return $rt.checked.noMatch(${spanLiteral(node.span)});`);
   return `(() => {\n${lines.join("\n")}\n})()`;
 }
 
@@ -215,7 +215,7 @@ function emitMatch(node: MatchNode, ctx: EmissionContext): string {
 function emitCall(node: CallNode, ctx: EmissionContext): string {
   const target = emitCallTarget(node.callee, ctx);
   const args = node.args.map((arg) => ctx.core.value(arg, ctx)).join(", ");
-  return `$rt.call(${target}, [${args}], ${JSON.stringify(node.callee)}, ${spanLiteral(node.span)})`;
+  return `$rt.checked.call(${target}, [${args}], ${JSON.stringify(node.callee)}, ${spanLiteral(node.span)})`;
 }
 
 /**
