@@ -143,7 +143,7 @@ function interpretTuff(
  * @param tuffSource - The Tuff source code to compile.
  * @returns The JavaScript function body, or a diagnostic error.
  */
-function compileTuffToJS(tuffSource: string): Result<string, Diagnostic> {
+export function compileTuffToJS(tuffSource: string): Result<string, Diagnostic> {
   const front = runFrontEnd(tuffSource);
   if (!front.ok) return front;
   return Ok(emitProgram(front.value.program, front.value.checked));

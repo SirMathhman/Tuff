@@ -1,11 +1,17 @@
 import { Err, Ok, type Result } from "./result.ts";
 import type { Diagnostic } from "./diagnostic/diagnostic.ts";
 import { executeTuff } from "./index.ts";
+import { compileToModule } from "./compile.ts";
 
 /** The help text the CLI prints for --help and for usage errors. */
 const USAGE = `Usage: bun run tuff [--eval <source>] [file] [args...]
 
 Runs a Tuff program and prints its numeric result.
+
+       bun run tuff --compile <file.tuff> [-o <out.js>]
+
+Compiles a Tuff program to a standalone JavaScript file, by default next to
+the source with a .js extension.
 
 Inputs:
   --eval <source>  run the given Tuff source snippet
@@ -120,6 +126,82 @@ async function readSource(argv: readonly string[]): Promise<Result<ProgramInput,
 }
 
 /**
+ * Builds the CLI-shaped diagnostic for a bad --compile invocation.
+ * @param what - What is wrong with the invocation.
+ * @returns The diagnostic.
+ */
+function compileUsageError(what: string): Diagnostic {
+  return cliError(
+    what,
+    "the --compile form takes one Tuff file and an optional -o output",
+    "use: bun run tuff --compile <file.tuff> [-o <out.js>]",
+  );
+}
+
+/**
+ * Compiles one Tuff file to a standalone JavaScript file and reports where it
+ * was written.
+ * @param argv - The arguments after '--compile'.
+ * @returns The process exit code: 0 on success, 1 on failure.
+ */
+async function compileCommand(argv: readonly string[]): Promise<number> {
+  const file = argv[0];
+  if (file === undefined || file.startsWith("-")) {
+    printDiagnostic(compileUsageError("Expected a Tuff file after '--compile'"));
+    return 1;
+  }
+  let out = `${file.replace(/\.[^./\\]*$/, "")}.js`;
+  const rest = argv.slice(1);
+  if (rest.length > 0) {
+    const outValue = rest[1];
+    if (
+      rest.length !== 2 ||
+      rest[0] !== "-o" ||
+      outValue === undefined ||
+      outValue.startsWith("-")
+    ) {
+      printDiagnostic(compileUsageError(`Unexpected arguments after '${file}'`));
+      return 1;
+    }
+    out = outValue;
+  }
+  let source: string;
+  try {
+    source = await Bun.file(file).text();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    printDiagnostic(
+      cliError(
+        `Cannot read '${file}'`,
+        "the file could not be read from disk",
+        `check that the path exists and is readable (${reason})`,
+      ),
+    );
+    return 1;
+  }
+  const bundle = await compileToModule(source);
+  if (!bundle.ok) {
+    printDiagnostic(bundle.error);
+    return 1;
+  }
+  try {
+    await Bun.write(out, bundle.value);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    printDiagnostic(
+      cliError(
+        `Cannot write '${out}'`,
+        "the output file could not be written",
+        `check that the directory exists and is writable (${reason})`,
+      ),
+    );
+    return 1;
+  }
+  console.log(`Compiled '${file}' to '${out}'`);
+  return 0;
+}
+
+/**
  * Prints a diagnostic to stderr in parts: what, why, fix, and the span when
  * the diagnostic locates source.
  * @param diagnostic - The diagnostic to print.
@@ -144,6 +226,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.log(USAGE);
     return 0;
   }
+  if (argv[0] === "--compile") return compileCommand(argv.slice(1));
   const input = await readSource(argv);
   if (!input.ok) {
     printDiagnostic(input.error);
