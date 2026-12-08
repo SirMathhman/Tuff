@@ -107,6 +107,23 @@ export function isStructValue(value: Value): value is StructValue {
 }
 
 /**
+ * Tests whether a runtime value is a storage cell. Reference and slice values
+ * are the cells they point to, so a cell nested inside stored values marks a
+ * view into another variable's storage rather than a value of its own.
+ * @param value - The runtime value.
+ * @returns True when the value is a storage cell.
+ */
+export function isCell(value: Value): value is Cell {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !isStructValue(value) &&
+    "value" in value
+  );
+}
+
+/**
  * Copies a value recursively so a read never shares composite storage: arrays
  * and tuples copy element-wise, struct records copy their field entries, and
  * scalars pass through. Elements are copies already, so nested composites

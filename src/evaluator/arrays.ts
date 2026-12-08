@@ -8,7 +8,7 @@ import type {
   StatementNode,
 } from "../parser/ast.ts";
 import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
-import { rejectUnwindInValue } from "./environment.ts";
+import { isCell, rejectUnwindInValue } from "./environment.ts";
 import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
 
 /**
@@ -42,8 +42,10 @@ interface IndexedSlot {
 
 /**
  * Resolves an indexed write or read to its backing array and a validated
- * position. A computed index that falls outside the array becomes a runtime
- * diagnostic, mirroring the overflow and division-by-zero checks.
+ * position. A slice names its backing array's cell, so the stored value is one
+ * cell deeper than a direct array read and is stepped through when it is one.
+ * A computed index that falls outside the array becomes a runtime diagnostic,
+ * mirroring the overflow and division-by-zero checks.
  * @param core - The injected evaluator callbacks.
  * @param node - The index expression naming the storage.
  * @param options - Host limits.
@@ -60,7 +62,10 @@ export function evalIndexedSlot(
 ): Result<IndexedSlot, Diagnostic> {
   const cell = core.evalPlace(node.target, options, env, folded);
   if (!cell.ok) return cell;
-  const array = cell.value.value;
+  const stored = cell.value.value;
+  // A slice local holds the borrowed array's cell itself, so indexing a slice
+  // steps through one more level of storage than indexing the array directly.
+  const array = isCell(stored) ? stored.value : stored;
   if (!Array.isArray(array)) {
     return Err(
       diagnostic(
