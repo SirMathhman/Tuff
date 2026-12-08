@@ -104,6 +104,7 @@ import {
   checkNegation,
   collectDemands,
   constantValue,
+  constantZeroDivisor,
   incompatibleWidths,
   type LiteralCore,
 } from "./expressions/literals.ts";
@@ -350,13 +351,7 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
 
   if (ARITHMETIC_OPERATORS.includes(operator)) {
     if ((operator === "/" || operator === "%") && constantValue(node.right) === 0) {
-      return failCoded(
-        "type.divisionByZero",
-        operator === "/" ? "Division by zero" : "Modulo by zero",
-        `the right side of '${node.operator}' is the constant 0, so the operation can never run`,
-        "change the divisor to a nonzero value, or guard the operation with 'if (divisor != 0)'",
-        span,
-      );
+      return constantZeroDivisor(operator, span);
     }
     return checkBinaryPair(literalCore, context, node, first ?? NUMBER);
   }

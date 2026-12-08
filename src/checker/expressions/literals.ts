@@ -14,6 +14,7 @@ import type {
   UnaryNode,
 } from "../../parser/ast.ts";
 import type { CheckContext, Scope } from "../core/context.ts";
+import { applyArithmetic } from "../../runtime/arithmetic.ts";
 import {
   hasInferred,
   INTEGER_TYPES,
@@ -245,9 +246,10 @@ export function adoptable(node: AstNode): boolean {
 
 /**
  * Folds an expression whose every leaf is a numeric literal into its constant
- * value: negation and arithmetic combine the folded operands, and anything
- * else — a variable, a call, a non-numeric operator, or a fold leaving the
- * safe-integer range or dividing by a constant zero — yields undefined.
+ * value: negation and arithmetic combine the folded operands through the
+ * runtime's one definition of numeric meaning, and anything else — a
+ * variable, a call, a non-numeric operator, or a fold the runtime rejects
+ * (overflow, a zero divisor) — yields undefined.
  * @param node - The expression to fold.
  * @returns The constant value, or undefined when it is not constant.
  */
@@ -272,20 +274,32 @@ export function constantValue(node: AstNode): number | undefined {
       const left = constantValue(node.left);
       const right = constantValue(node.right);
       if (left === undefined || right === undefined) return undefined;
-      if (right === 0 && (operator === "/" || operator === "%")) return undefined;
-      const operations = {
-        "+": () => left + right,
-        "-": () => left - right,
-        "*": () => left * right,
-        "/": () => Math.trunc(left / right),
-        "%": () => left % right,
-      };
-      const folded = operations[operator]() + 0;
-      return Number.isSafeInteger(folded) ? folded : undefined;
+      const folded = applyArithmetic(operator, left, right, node.span);
+      return folded.ok ? folded.value : undefined;
     }
     default:
       return undefined;
   }
+}
+
+/**
+ * Builds the static zero-divisor diagnostic for an operation whose divisor
+ * folds to the constant zero.
+ * @param operator - The '/' or '%' operator the operation uses.
+ * @param span - Where the operation is written.
+ * @returns A failed result.
+ */
+export function constantZeroDivisor(
+  operator: "/" | "%",
+  span: SourceSpan,
+): Result<never, Diagnostic> {
+  return failCoded(
+    "type.divisionByZero",
+    operator === "/" ? "Division by zero" : "Modulo by zero",
+    `the right side of '${operator}' is the constant 0, so the operation can never run`,
+    "change the divisor to a nonzero value, or guard the operation with 'if (divisor != 0)'",
+    span,
+  );
 }
 
 /**

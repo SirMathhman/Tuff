@@ -10,7 +10,7 @@ import { emit, lookup } from "../core/context.ts";
 import type { CheckContext, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
 import { UNIT, isNumeric, typeName } from "../core/types.ts";
-import { checkAssigned, type LiteralCore } from "./literals.ts";
+import { checkAssigned, constantValue, constantZeroDivisor, type LiteralCore } from "./literals.ts";
 import { checkIndexCompoundAssign } from "./arrays.ts";
 import { checkTupleCompoundAssign } from "./tuples.ts";
 import { checkFieldCompoundAssign } from "../declarations/structs.ts";
@@ -93,6 +93,9 @@ export function checkCompoundAssign(
   node: CompoundAssignNode,
 ): Checked {
   const { target, span } = node;
+  if ((node.operator === "/" || node.operator === "%") && constantValue(node.value) === 0) {
+    return constantZeroDivisor(node.operator, span);
+  }
   if (target.kind === "index") {
     return checkIndexCompoundAssign(core, context, {
       target,

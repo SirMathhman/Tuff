@@ -132,7 +132,7 @@ Source passes through one-way stages. Each consumes only the previous stage's ou
 
 Lexing precedes parsing and splits into separate files: one turns characters into tokens with spans, and one turns tokens into the AST. No file holds every token kind or every expression form, so the token set and the grammar can each grow without a file outgrowing the size limits.
 
-Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST; limits and argv reach the generated code as parameters of a runtime namespace the boundary builds per execution, the boundary catch classifies the namespace's diagnostic-carrier throws as runtime diagnostics, and the interpreter and the generated code already share the arithmetic, index-bounds, and copy helpers.
+Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name table. They import nothing from the stages. Only the public entry point imports every stage; it cross-checks the interpreted result against a compiled one. The compiler emits a JavaScript function body from the checked AST; limits and argv reach the generated code as parameters of a runtime namespace the boundary builds per execution, the boundary catch classifies the namespace's diagnostic-carrier throws as runtime diagnostics, and the interpreter, the generated code, and the checker's constant fold share one arithmetic definition, along with the index-bounds and copy helpers.
 
 ### Module responsibilities
 
@@ -162,12 +162,12 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 ## Potential Problems
 
 - **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce this.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: the builtin `args` visibility and function values' name fallback and name-string representation.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: builtin `args` visibility, function values' name fallback and name-string representation, and the constant fold duplicating the arithmetic table.
 - **Stack depth**: Recursive walks need bounded budgets; expression nesting and function lowering have separate limits; each future pass must pick one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught by borrow dataflow. Merge per-call-site origins.
-- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction: two `&mut` references alias one variable — rejected via a name, accepted via a variable. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
-- **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected — each needs a borrow test mirroring `if`. Unwinding transfers must reach every construct the same way.
+- **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so two `&mut` references can alias one variable undetected. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
+- **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected. Unwinding transfers must reach every construct the same way.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; a placeholder adopting a demanded shape can still mismatch far from its declaration — report conflicts at their source.
 - **Narrow-width arithmetic**: Only safe-integer overflow is checked, so a `U8` place can hold values past 255; carry widths into the flow graph and range-check.
 
