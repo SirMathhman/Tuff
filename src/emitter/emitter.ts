@@ -16,10 +16,10 @@ import { emitStatement } from "./statements.ts";
 
 /**
  * Emits one whole program as the body of a JavaScript function taking the
- * runtime namespace '$rt'. Every declared function hoists ahead of the body
+ * runtime namespace '$rt' and the host 'process'. Every declared function hoists ahead of the body
  * and registers itself in the shared dispatch table, so calls resolve the
  * same flat namespace the checker used; the program's statements follow, and
- * the tail reproduces the evaluator's 'Number(result.value ?? 0)' result.
+ * the tail passes the evaluator's 'Number(result.value ?? 0)' result to 'process.exit'.
  * @param program - The parsed program carrying the tail fact.
  * @param checked - The type-checked program carrying the static facts.
  * @returns The JavaScript function body, without its signature.
@@ -33,8 +33,8 @@ export function emitProgram(program: ProgramNode, checked: CheckedProgram): stri
     lines.push(`$rt.functions.set(${JSON.stringify(name)}, ${functionBinding(name)});`);
   }
   const body: string[] = [];
-  emitSequence(program, ctx, body, (value) => `return Number((${value}) ?? 0);`);
-  if (!program.hasTail) body.push("return 0;");
+  emitSequence(program, ctx, body, (value) => `process.exit(Number((${value}) ?? 0));`);
+  if (!program.hasTail) body.push("process.exit(0);");
   return lines.concat(body).join("\n");
 }
 

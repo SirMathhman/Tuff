@@ -137,7 +137,7 @@ function interpretTuff(
 
 /**
  * Compiles a Tuff source string to the body of a JavaScript function taking
- * the runtime namespace '$rt'. The compiler is pure: it knows nothing about
+ * the runtime namespace '$rt' and the host 'process'. The compiler is pure: it knows nothing about
  * execution inputs — limits, arguments, and argv all reach the generated code
  * through the namespace the execution boundary builds.
  * @param tuffSource - The Tuff source code to compile.
@@ -173,7 +173,13 @@ function compileAndExecute(
   const runtime = createRuntime(options, [PROGRAM_NAME, ...args]);
   let value: unknown;
   try {
-    value = new Function("$rt", compiledJS.value)(runtime);
+    const process = {
+      exit(exitCode: number) {
+        value = exitCode;
+      },
+    };
+
+    new Function("$rt", "process", compiledJS.value)(runtime, process);
   } catch (error) {
     if (isRuntimeCarrier(error)) {
       return tag("runtime", Err(error.diagnostic));
