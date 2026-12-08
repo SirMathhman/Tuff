@@ -15,15 +15,14 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Types and values
 
-- Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, and an internal no-value type. A variable's type never changes.
+- Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
 - Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
 - Numbers are safe integers; division truncates; overflow and division by zero are runtime diagnostics; no negative zero.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
-- **Arrays**: `[T; N]`: one shared element type, a scalar or `*Str` handle, positive length, value semantics: reading copies. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
-- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
+- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
 - Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus struct names. A name known to one stage but not another is a soundness hole.
-- A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, structs, tuples, and functions cannot be results.
+- A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, slices, structs, tuples, and functions cannot be results.
 
 ### Characters
 
@@ -57,6 +56,12 @@ This document describes the architecture Tuff, a statically checked language int
 - Tuples have value semantics like arrays and structs: reading copies element-wise at every nesting depth. Element writes (`t.0 = 5`, `t.0 += 1`) need `mut` on the variable, and compound writes require numeric elements.
 - Surfaces a tuple cannot cross yet — function signatures and returns, references, whole-tuple comparison, and program results — get ordinary rejections, and whole-tuple comparison reports `type.tupleUnsupported`. `is` does not test tuple shapes, and writes reach only the top level: nested element writes wait on element addressing in the flow graph.
 
+### Arrays and slices
+
+- **Arrays**: `[T; N]`: one shared element type, a scalar or `*Str` handle, positive length, value semantics: reading copies. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
+- **Slices**: `&array` borrows the array's storage as `*[T]` for reading; `&mut array` yields `*mut [T]`, which also writes through. Slices index at run time and compare by identity.
+- **Width inference**: an unannotated array literal adopts the narrow element width a later slice binding (`let s: *[I32] = &array`) or annotated index read (`let y: I32 = array[0]`) demands; the first demand wins, and a conflicting width or an unmodeled demand site stays an ordinary error.
+
 ### Statements and values
 
 - Declarations, assignments, `while`, and `if` without `else` have no value.
@@ -75,7 +80,7 @@ This document describes the architecture Tuff, a statically checked language int
 - The return annotation `: R` is optional. Omitted, the checker infers `R` from the body: any path that pins a concrete type makes it inferable, recursion anchors on its pinned paths, and nothing pins it requires the annotation (`type.returnTypeUnknown`). Checking ends with every signature concrete — a placeholder never reaches lowering, borrowing, or execution.
 - A body sees only its parameters, the builtins, and other functions. It captures no surrounding locals, because a recursive call re-enters one lowered region that has no single outer scope.
 - Each argument adopts its parameter's demanded width like a `let` initializer, and arity must match exactly.
-- Only caller-derived references may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference arguments share the caller's storage, so writes through them reach the caller.
+- Only caller-derived references and slices may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference and slice arguments share the caller's storage, so writes through them reach the caller.
 - Calls execute as frames nested inside the caller. A host call-depth cap (default 512) turns runaway recursion into a runtime diagnostic, never a stack overflow.
 
 ### Function values
@@ -96,8 +101,8 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Borrowing
 
-- `&r` refers to `r` itself, even when `r` holds a reference.
-- A reference cannot outlive its target.
+- `&r` refers to `r` itself, even when `r` holds a reference. On an array, `&` yields a slice borrowing that array's storage instead.
+- A reference cannot outlive its target; a slice's array likewise outlives the slice.
 - At any point a variable has either one live `&mut` or any number of live `&`. A borrow ends at its last use.
 - `&mut` references move when copied. Moving one out through a dereference is rejected.
 - Writing through a path requires every reference on it to be `&mut`.
@@ -204,6 +209,6 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 5. The runner becomes a reference host: every budget is wired through its options, and the runner stays one host among many (each owning input resolution, budgets, and diagnostic rendering).
 6. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.
 7. `for`, expressed as flow-graph edges.
-8. Composites crossing boundaries — arrays, structs, and tuples: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
+8. Composites crossing boundaries — arrays, structs, and tuples (slices already cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
 9. A language reference stating the rules under Definitions with examples.
 10. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.
