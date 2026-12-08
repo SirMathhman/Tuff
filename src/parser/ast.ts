@@ -103,6 +103,9 @@ export interface DeclarationAnnotation {
   pointers: TypePointerLevel[];
   /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a tuple or function annotation. */
   name: string;
+  /** The type arguments written between the name and any condition, as in 'Pair<I32>', or
+   * undefined when none were written. Only a generic type alias declares type parameters. */
+  typeArgs?: string[] | undefined;
   /** The array length when the annotation is written '[name; length]', undefined otherwise. */
   array?: ArrayShape;
   /** The element annotation when the annotation is written '*[element]' or '*mut [element]', undefined otherwise. */
@@ -143,6 +146,11 @@ export interface TypeAliasDeclNode extends NodeBase {
   /** The alias's name, usable in every annotation position its target's own
    * names are. */
   name: string;
+  /** The type parameters written between the alias's name and '=', as in
+   * 'type Pair<T> = (T, T);', or undefined when the alias declares none. The
+   * target annotation names them; every use instantiates them by writing one
+   * type argument per parameter. */
+  typeParams?: string[];
   /** The annotation the alias names. */
   annotation: DeclarationAnnotation;
 }

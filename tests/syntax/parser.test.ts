@@ -283,6 +283,99 @@ describe("parse generic functions", () => {
   });
 });
 
+describe("parse generic type aliases", () => {
+  test("parses type parameters on an alias and type arguments at a use", () => {
+    const tokens = tokenize("type Pair<T> = (T, T); let p : Pair<I32> = (1, 2); p");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    expect(program.value.body.map((stmt) => stmt.kind)).toEqual([
+      "typeAlias",
+      "variableDecl",
+      "variableRef",
+    ]);
+    const decl = program.value.body[0]!;
+    if (decl.kind !== "typeAlias") return;
+    expect(decl.typeParams).toEqual(["T"]);
+    const use = program.value.body[1]!;
+    if (use.kind !== "variableDecl") return;
+    expect(use.annotation?.typeArgs).toEqual(["I32"]);
+  });
+
+  test("parses several type parameters and type arguments", () => {
+    const tokens = tokenize("type Both<T, U> = (T, U); let b : Both<I32, F64> = (1, 2.5); b");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    const decl = program.value.body[0]!;
+    if (decl.kind !== "typeAlias") return;
+    expect(decl.typeParams).toEqual(["T", "U"]);
+    const use = program.value.body[1]!;
+    if (use.kind !== "variableDecl") return;
+    expect(use.annotation?.typeArgs).toEqual(["I32", "F64"]);
+  });
+
+  test("parses an instantiation in a function parameter annotation", () => {
+    const tokens = tokenize("type Pair<T> = (T, T); fn f(p : Pair<I32>) => 1; f((1, 2))");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    const decl = program.value.body[1]!;
+    if (decl.kind !== "functionDecl") return;
+    expect(decl.params[0]!.annotation.typeArgs).toEqual(["I32"]);
+  });
+
+  test("leaves '<' a condition or comparison unless an instantiation shape follows", () => {
+    // A condition's bound is a constant, never a bare name, so 'I32 < 10' keeps
+    // parsing as a refinement on the width.
+    const refined = tokenize("let x : I32 < 10 = 5; x");
+    expect(refined.ok).toBe(true);
+    if (!refined.ok) return;
+    const parsedRefined = parse(refined.value);
+    expect(parsedRefined.ok).toBe(true);
+    if (!parsedRefined.ok) return;
+    const decl = parsedRefined.value.body[0]!;
+    if (decl.kind !== "variableDecl") return;
+    expect(decl.annotation?.typeArgs).toBeUndefined();
+    expect(decl.annotation?.refinements?.length).toBe(1);
+    // 'Pair < I32 >' is a refinement whose bound is not a constant — a parse
+    // error — so the lookahead reclaims it as an instantiation and changes no
+    // valid program.
+    const reclaimed = tokenize("type Pair<T> = (T, T); let p : Pair < I32 > = (1, 2); p");
+    expect(reclaimed.ok).toBe(true);
+    if (!reclaimed.ok) return;
+    const parsedReclaimed = parse(reclaimed.value);
+    expect(parsedReclaimed.ok).toBe(true);
+    if (!parsedReclaimed.ok) return;
+    const use = parsedReclaimed.value.body[1]!;
+    if (use.kind !== "variableDecl") return;
+    expect(use.annotation?.typeArgs).toEqual(["I32"]);
+  });
+
+  test("rejects a generic instantiation in an is-test", () => {
+    const alias = tokenize("type Pair<T> = (T, T); let b = true; b is Pair<I32>");
+    expect(alias.ok).toBe(true);
+    if (!alias.ok) return;
+    const first = parse(alias.value);
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.error.message).toContain("Expected a type name after 'is'");
+    // A base name written with type arguments leaves '<' to the expression
+    // grammar, where the stray list rejects the shape.
+    const base = tokenize("let b = true; b is I32<I32>");
+    expect(base.ok).toBe(true);
+    if (!base.ok) return;
+    const second = parse(base.value);
+    expect(second.ok).toBe(false);
+  });
+});
+
 describe("reject generic malformations", () => {
   test("rejects malformed type-parameter lists", () => {
     const empty = tokenize("fn f<>(x : I32) => x");
@@ -340,5 +433,29 @@ describe("reject generic malformations", () => {
     expect(program.ok).toBe(false);
     if (program.ok) return;
     expect(program.error.message).toContain("Expected a type name after 'is'");
+  });
+
+  test("rejects malformed type-parameter lists on aliases", () => {
+    const empty = tokenize("type Pair<> = (I32, I32);");
+    expect(empty.ok).toBe(true);
+    if (!empty.ok) return;
+    const first = parse(empty.value);
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.error.message).toContain("Expected a type-parameter name");
+    const duplicate = tokenize("type Pair<T, T> = (T, T);");
+    expect(duplicate.ok).toBe(true);
+    if (!duplicate.ok) return;
+    const second = parse(duplicate.value);
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.error.message).toContain("declared twice");
+    const namesBase = tokenize("type Pair<I32> = (I32, I32);");
+    expect(namesBase.ok).toBe(true);
+    if (!namesBase.ok) return;
+    const third = parse(namesBase.value);
+    expect(third.ok).toBe(false);
+    if (third.ok) return;
+    expect(third.error.message).toContain("cannot use a base type, struct, or alias name");
   });
 });

@@ -24,7 +24,7 @@ import {
   type ParserState,
 } from "./state.ts";
 import { parseMatch } from "./match.ts";
-import { parseCallArguments, parseFunction, scanTypeArgs } from "./function.ts";
+import { parseCallArguments, parseFunction, parseTypeParams, scanTypeArgs } from "./function.ts";
 import { parseExpressionOrAssignment } from "./assignment.ts";
 import { parseArrayLiteral } from "./arrays.ts";
 import { parseTupleLiteralTail } from "./tuples.ts";
@@ -540,9 +540,11 @@ function parseBlock(state: ParserState): Result<BlockNode, Diagnostic> {
 }
 
 /**
- * Parses a type alias declaration: 'type' name '=' typeName. The name becomes
- * usable in every annotation position its target's own names are, and the
- * alias is a pure expansion: it names the target type itself.
+ * Parses a type alias declaration: 'type' name ['<' type parameters '>'] '='
+ * typeName. The name becomes usable in every annotation position its target's
+ * own names are, and the alias is a pure expansion: it names the target type
+ * itself. Type parameters scope the target annotation: it names them, and
+ * every use instantiates them by writing one type argument per parameter.
  * @param state - The parser state, positioned at 'type'.
  * @returns The parsed declaration node or a diagnostic error.
  */
@@ -561,6 +563,14 @@ function parseTypeAlias(state: ParserState): Result<TypeAliasDeclNode, Diagnosti
     );
   }
   state.pos++;
+  let typeParams: string[] | undefined;
+  const afterName = peek(state);
+  if (afterName?.kind === "operator" && afterName.operator === "<") {
+    const parsed = parseTypeParams(state);
+    if (!parsed.ok) return parsed;
+    typeParams = parsed.value;
+    state.typeParams.push(...typeParams);
+  }
   const assign = peek(state);
   if (!assign || assign.kind !== "assign") {
     return Err(
@@ -574,10 +584,12 @@ function parseTypeAlias(state: ParserState): Result<TypeAliasDeclNode, Diagnosti
   }
   state.pos++;
   const annotation = parseTypeName(state, true);
+  for (let i = 0; i < (typeParams?.length ?? 0); i++) state.typeParams.pop();
   if (!annotation.ok) return annotation;
   return Ok({
     kind: "typeAlias",
     name: nameToken.name,
+    ...(typeParams === undefined ? {} : { typeParams }),
     annotation: annotation.value,
     span: spanFrom(state, first),
   });

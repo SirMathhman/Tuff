@@ -26,6 +26,8 @@ export interface ParsedTypeName {
   pointers: TypePointerLevel[];
   /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a slice, tuple, or function type. */
   name: string;
+  /** The type arguments written between the name and any condition, as in 'Pair<I32>', or undefined when none were written. */
+  typeArgs?: string[] | undefined;
   /** The declared length when the name is an array shape '[name; length]'. */
   array?: ArrayShape;
   /** The element annotation when the name is a slice '*[element]' or '*mut [element]'; the base name is empty. */
@@ -331,7 +333,46 @@ function parseBaseName(
   }
   if (token.name === "Int" && !state.testingType) return Err(abstractIntError(state));
   state.pos++;
-  return parseCondition(state, { pointers, name: token.name });
+  const typeArgs = scanAnnotationTypeArgs(state);
+  return parseCondition(
+    state,
+    typeArgs === undefined
+      ? { pointers, name: token.name }
+      : { pointers, name: token.name, typeArgs },
+  );
+}
+
+/**
+ * Scans the type-argument list of a generic alias use: '<' name (',' name)* '>',
+ * written right after the annotation's name. Nothing is consumed unless the
+ * whole shape matches, so a '<' that opens a condition — whose bound is always
+ * a constant, never a bare name — falls through untouched. A type written
+ * after 'is' takes none: 'is' tests base names only, so the comparison there
+ * or a stray bracket closes the shape and the leftover rejects it.
+ * @param state - The parser state, positioned just after the annotation's name.
+ * @returns The type-argument names, or undefined when no instantiation starts here.
+ */
+function scanAnnotationTypeArgs(state: ParserState): string[] | undefined {
+  if (state.testingType) return undefined;
+  const open = peek(state);
+  if (!open || open.kind !== "operator" || open.operator !== "<") return undefined;
+  const names: string[] = [];
+  let p = state.pos + 1;
+  for (;;) {
+    const token = state.tokens[p];
+    if (!token || token.kind !== "identifier") return undefined;
+    names.push(token.name);
+    p++;
+    if (state.tokens[p]?.kind === "comma") {
+      p++;
+      continue;
+    }
+    break;
+  }
+  const close = state.tokens[p];
+  if (!close || close.kind !== "operator" || close.operator !== ">") return undefined;
+  state.pos = p + 1; // sit just past '>', where the annotation continues
+  return names;
 }
 
 /**

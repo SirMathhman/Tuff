@@ -103,14 +103,15 @@ export function parseCallArguments(state: ParserState): Result<AstNode[], Diagno
 }
 
 /**
- * Parses the type-parameter list written between a function's name and '(':
- * '<' name (',' name)* '>'. Each name must be fresh and must not name a base
- * type, struct, or alias, since those names already resolve in the annotation
- * positions a type parameter stands in.
+ * Parses the type-parameter list written between a declaration's name and its
+ * signature or target — 'fn f<T>(' or 'type Pair<T> =': '<' name (',' name)* '>'.
+ * Each name must be fresh and must not name a base type, struct, or alias,
+ * since those names already resolve in the annotation positions a type
+ * parameter stands in.
  * @param state - The parser state, positioned at '<'.
  * @returns The parsed type-parameter names, or a diagnostic error.
  */
-function parseTypeParams(state: ParserState): Result<string[], Diagnostic> {
+export function parseTypeParams(state: ParserState): Result<string[], Diagnostic> {
   state.pos++; // consume '<'
   const names: string[] = [];
   for (;;) {
@@ -134,7 +135,7 @@ function parseTypeParams(state: ParserState): Result<string[], Diagnostic> {
         errorAtCurrent(
           state,
           `Type parameter '${token.name}' cannot use a base type, struct, or alias name`,
-          "a type parameter's name resolves in every annotation position inside the function, where base, struct, and alias names already resolve",
+          "a type parameter's name resolves in every annotation position inside the declaration, where base, struct, and alias names already resolve",
           `rename the type parameter, e.g. 'fn f<T>(...)'`,
         ),
       );
@@ -144,7 +145,7 @@ function parseTypeParams(state: ParserState): Result<string[], Diagnostic> {
         errorAtCurrent(
           state,
           `Type parameter '${token.name}' is declared twice`,
-          "each type parameter of one function has its own name",
+          "each type parameter of one declaration has its own name",
           "remove the duplicate or rename one",
         ),
       );
