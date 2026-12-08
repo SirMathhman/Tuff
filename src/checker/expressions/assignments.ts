@@ -14,6 +14,7 @@ import { DEFAULT_INTEGER, UNIT, bare, conditionOf, isNumeric, typeName } from ".
 import { checkAssigned, type LiteralCore } from "./literals.ts";
 import {
   forget,
+  forgetWritten,
   rejectUnprovenDivisor,
   rejectQuotientOverflow,
   rejectUnprovenOverflow,
@@ -202,6 +203,7 @@ function checkCompoundTarget(
     const variable = mutableTarget(context, target.name, span);
     if (!variable.ok) return variable;
   }
+  if (target.kind === "deref") forgetWritten(context, node.value);
   const found =
     target.kind === "deref"
       ? writableDeref(core, context, target)
@@ -240,6 +242,8 @@ export function checkDerefAssign(
   context: CheckContext,
   node: DerefAssignNode,
 ): Checked {
+  // The value runs first, so the target is proven without what the value writes.
+  forgetWritten(context, node.value);
   const target = writableDeref(core, context, node.target);
   if (!target.ok) return target;
   const { place, type } = target.value;

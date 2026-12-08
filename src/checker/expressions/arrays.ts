@@ -232,6 +232,25 @@ function prepareWrite(
 }
 
 /**
+ * Checks the index expression of a read or write: it must be a number.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The index expression.
+ * @returns The index value or a diagnostic.
+ */
+function checkIndex(core: LiteralCore, context: CheckContext, node: IndexNode): Checked {
+  const index = core.checkNode(context, node.index);
+  if (!index.ok || isNumeric(index.value.type)) return index;
+  return failCoded(
+    "type.mismatch",
+    `Array index has type ${typeName(index.value.type)}, not a number`,
+    "an index counts positions, so it must be a number",
+    "index with an integer expression",
+    node.index.span,
+  );
+}
+
+/**
  * Checks an indexed write 'xs[i] = value'. Mutability follows the variable's
  * 'mut', and the value adopts the element width like any assignment.
  * @param core - The core checker callbacks.
@@ -254,6 +273,9 @@ export function checkIndexAssign(
     "Value written to the element",
   );
   if (!value.ok) return value;
+  // The value runs before the index, so the index is proven after it.
+  const index = checkIndex(core, context, node.target);
+  if (!index.ok) return index;
   emit(context, {
     kind: "access",
     place: prepared.value.place.place,
@@ -295,6 +317,8 @@ export function checkIndexCompoundAssign(
     `Right side of '${node.operator}='`,
   );
   if (!value.ok) return value;
+  const index = checkIndex(core, context, node.target);
+  if (!index.ok) return index;
   emit(context, {
     kind: "access",
     place: prepared.value.place.place,
@@ -319,17 +343,8 @@ export function checkIndexRead(core: LiteralCore, context: CheckContext, node: I
   const indexed = resolved.value.target;
   const bounds = indexed.kind === "array" ? staticBounds(node, indexed) : Ok(undefined);
   if (!bounds.ok) return bounds;
-  const index = core.checkNode(context, node.index);
+  const index = checkIndex(core, context, node);
   if (!index.ok) return index;
-  if (!isNumeric(index.value.type)) {
-    return failCoded(
-      "type.mismatch",
-      `Array index has type ${typeName(index.value.type)}, not a number`,
-      "an index counts positions, so it must be a number",
-      "index with an integer expression",
-      node.index.span,
-    );
-  }
   const place: Place = resolved.value.place.place;
   emit(context, { kind: "access", place, write: false, span: node.span });
   return Ok({ type: indexed.element });

@@ -185,7 +185,7 @@ The command-line runner is the reference host: it resolves a program from `--eva
 
 ### Proofs
 
-A proofs module beside the type stage owns what guards establish and when a write undoes it. Its rules read checked types and places, and a new way of writing a variable must fail to compile until proofs handle it. A value's range is part of its checked record, produced once in evaluation order. No proof computes a range from syntax not yet checked, or recomputes one later.
+A proofs module beside the type stage owns what guards establish and when a write undoes it. Its rules read checked types and places, and a new way of writing a variable must fail to compile until proofs handle it. A value's range is part of its checked record, produced once in evaluation order. No proof computes a range from syntax not yet checked, or recomputes one later. Proofs follow run-time evaluation order, including an assigned value running before its target's index; lowering states that order once, and checking and execution both consume it.
 
 ### Dependency direction
 
