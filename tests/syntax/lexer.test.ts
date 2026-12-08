@@ -233,3 +233,64 @@ describe("tokenize floats", () => {
     ]);
   });
 });
+
+describe("tokenize comments", () => {
+  test("skips a single-line comment to the end of the line", () => {
+    const result = tokenize("1 // two\n+ 3");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toEqual(["number", "operator", "number"]);
+  });
+
+  test("skips a multi-line comment across lines", () => {
+    const result = tokenize("1 /* two\nlines */ + 3");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toEqual(["number", "operator", "number"]);
+  });
+
+  test("accepts empty comments and a comment at the end of the source", () => {
+    const empty = tokenize("/**/ 1 //\n");
+    expect(empty.ok).toBe(true);
+    if (!empty.ok) return;
+    expect(empty.value.map((t) => t.kind)).toEqual(["number"]);
+    const done = tokenize("// done");
+    expect(done.ok).toBe(true);
+    if (!done.ok) return;
+    expect(done.value).toEqual([]);
+  });
+
+  test("rejects an unterminated multi-line comment", () => {
+    const result = tokenize("1 /* x");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toContain("Unterminated multi-line comment");
+    expect(result.error.span).toEqual({ start: 2, end: 6 });
+  });
+
+  test("keeps /= compound assignment distinct from a comment", () => {
+    const assign = tokenize("x /= 2");
+    expect(assign.ok).toBe(true);
+    if (!assign.ok) return;
+    expect(assign.value.map((t) => t.kind)).toEqual(["identifier", "compoundAssign", "number"]);
+    // '//' greedily opens a comment, so the rest of the line is trivia.
+    const comment = tokenize("x //= 2");
+    expect(comment.ok).toBe(true);
+    if (!comment.ok) return;
+    expect(comment.value.map((t) => t.kind)).toEqual(["identifier"]);
+  });
+
+  test("does not treat comment syntax inside a string literal as a comment", () => {
+    const result = tokenize('"// not a comment"');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toEqual(["string"]);
+  });
+
+  test("skips comments between adjacent tokens", () => {
+    const result = tokenize("1+/*c*/2");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.map((t) => t.kind)).toEqual(["number", "operator", "number"]);
+  });
+});

@@ -111,6 +111,15 @@ export function tokenize(source: string): Result<Token[], Diagnostic> {
       continue;
     }
 
+    // '//' and '/*' open comments wherever they appear; a '/' followed by
+    // anything else is the division operator, dispatched below.
+    if (ch === "/" && (source[i + 1] === "/" || source[i + 1] === "*")) {
+      const comment = scanComment(source, i);
+      if (!comment.ok) return comment;
+      i = comment.value;
+      continue;
+    }
+
     const scanned =
       scanOperator(source, i) ??
       scanTwoCharPunctuation(source, i) ??
@@ -181,6 +190,38 @@ interface ScannedToken {
   token: Token;
   /** The source index just past the token. */
   end: number;
+}
+
+/**
+ * Scans the comment opened at the given position: '//' runs to the newline or
+ * the end of the source, and '/*' runs until a star followed by a slash
+ * closes it. Multi-line comments do not nest — the first close ends the
+ * comment, so the text after it lexes as ordinary source. The caller has
+ * checked that the position opens a comment.
+ * @param source - The source text.
+ * @param i - The position of the opening slash.
+ * @returns The source position just past the comment, or a diagnostic for a
+ * multi-line comment never closed.
+ */
+function scanComment(source: string, i: number): Result<number, Diagnostic> {
+  if (source[i + 1] === "/") {
+    let p = i + 2;
+    while (p < source.length && source[p] !== "\n") p++;
+    return Ok(p);
+  }
+  let p = i + 2;
+  while (p < source.length) {
+    if (source[p] === "*" && source[p + 1] === "/") return Ok(p + 2);
+    p++;
+  }
+  return Err(
+    diagnostic(
+      "Unterminated multi-line comment",
+      "the opening /* was never closed before the end of the source",
+      "add a closing */",
+      { start: i, end: source.length },
+    ),
+  );
 }
 
 /**
