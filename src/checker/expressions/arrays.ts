@@ -16,7 +16,7 @@ import {
   type Type,
 } from "../core/types.ts";
 import { fail, failCoded, type Checked, type PlaceValue } from "../core/shared.ts";
-import { rejectUnprovenIndex } from "../proofs/proofs.ts";
+import { rejectUnprovenIndex } from "../proofs/indices.ts";
 import {
   checkAdopted,
   checkAssigned,

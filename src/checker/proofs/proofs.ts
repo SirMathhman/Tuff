@@ -1,5 +1,5 @@
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
-import type { AstNode, ComparisonOperator, IndexNode, StatementNode } from "../../parser/ast.ts";
+import type { AstNode, ComparisonOperator, StatementNode } from "../../parser/ast.ts";
 import type { Result } from "../../result.ts";
 import {
   lookup,
@@ -76,7 +76,7 @@ export function rejectUnprovenDivisor(
  * @param node - The operand.
  * @returns The variable or constant, or undefined for any other expression.
  */
-function operand(context: CheckContext, node: AstNode): VariableInfo | number | undefined {
+export function operand(context: CheckContext, node: AstNode): VariableInfo | number | undefined {
   if (writtenInPlace(node)) return constantValue(context, node);
   if (node.kind !== "variableRef") return undefined;
   const found = lookup(context, node.name, node.span);
@@ -102,7 +102,7 @@ function knownFloor(context: CheckContext, value: VariableInfo | number): number
  * @param fact - The fact sought.
  * @returns True when an enclosing guard established it and no write undid it.
  */
-function holds(context: CheckContext, fact: Fact): boolean {
+export function holds(context: CheckContext, fact: Fact): boolean {
   return [...context.position.facts].some(
     (known) => known.op === fact.op && known.left === fact.left && known.right === fact.right,
   );
@@ -254,7 +254,7 @@ function arrayLength(context: CheckContext, node: AstNode): number | undefined {
  * @param node - The base of the read.
  * @returns The variable, or undefined when the base is not a variable.
  */
-function lengthOwner(context: CheckContext, node: AstNode): VariableInfo | undefined {
+export function lengthOwner(context: CheckContext, node: AstNode): VariableInfo | undefined {
   if (node.kind !== "variableRef") return undefined;
   const found = lookup(context, node.name, node.span);
   return found.ok ? found.value : undefined;
@@ -320,71 +320,6 @@ export function guardFacts(context: CheckContext, condition: StatementNode): Fac
     ...patternFacts(context, condition),
     ...belowFacts(context, condition),
   ];
-}
-
-/**
- * Rejects an index that is not proven inside its array or slice. An array's
- * length is part of its type, so the index's range must stay under it, or a
- * guard against 'xs.length' must narrow it. A slice carries no length at
- * compile time, so only a guard 'i < s.length' around the index proves it.
- * @param context - The checking context.
- * @param node - The index expression.
- * @param carried - The range the index's checked value carries.
- * @param indexed - The array or slice being indexed.
- * @returns The diagnostic, or undefined when the index is proven.
- */
-export function rejectUnprovenIndex(
-  context: CheckContext,
-  node: IndexNode,
-  carried: Range | undefined,
-  indexed: Type,
-): Result<never, Diagnostic> | undefined {
-  if (indexed.kind === "array") {
-    const range = known(context, node.index, carried);
-    if (range && range.lo >= 0 && range.hi < indexed.length) return undefined;
-    return unprovenIndex(
-      node,
-      `the index is not proven below ${indexed.length}, the array's length`,
-      `guard it with 'if (i < ${targetName(node)}.length)' around the index, where 'i' is a variable or constant`,
-    );
-  }
-  if (indexed.kind !== "slice") return undefined;
-  const slice = lengthOwner(context, node.target);
-  const index = operand(context, node.index);
-  if (slice && index !== undefined && holds(context, { op: "below", left: index, right: slice })) {
-    return undefined;
-  }
-  return unprovenIndex(
-    node,
-    "a slice carries no length at compile time, so the index must be guarded by a comparison with the slice's length",
-    `guard it with 'if (i < ${targetName(node)}.length)' around the index, where 'i' is a variable or constant and the slice is a variable`,
-  );
-}
-
-/**
- * Names the indexed base for a fix, when the base is a variable.
- * @param node - The index expression.
- * @returns The base's name, or a placeholder.
- */
-function targetName(node: IndexNode): string {
-  return node.target.kind === "variableRef" ? node.target.name : "xs";
-}
-
-/**
- * Builds the diagnostic for an index no proof covers.
- * @param node - The index expression.
- * @param why - Why the index is not proven.
- * @param fix - How to prove it.
- * @returns A failed result.
- */
-function unprovenIndex(node: IndexNode, why: string, fix: string): Result<never, Diagnostic> {
-  return failCoded(
-    "type.indexOutOfBounds",
-    "Index is not proven inside the array or slice",
-    why,
-    fix,
-    node.index.span,
-  );
 }
 
 /**
@@ -471,6 +406,16 @@ function fitsByRange(
 }
 
 /**
+ * Tests whether a guard places a variable below some slice's length.
+ * @param context - The checking context.
+ * @param value - The variable.
+ * @returns True when a 'below' fact about it is established.
+ */
+function belowSomeSlice(context: CheckContext, value: VariableInfo | number): boolean {
+  return [...context.position.facts].some((known) => known.op === "below" && known.left === value);
+}
+
+/**
  * Rejects arithmetic that is not proven to stay inside its width: it must be
  * written wholly from constants, compute a guard's bound, or sit inside the
  * mirrored guard.
@@ -492,6 +437,11 @@ export function rejectUnprovenOverflow(
   const second = right === undefined ? undefined : operand(context, right);
   const named = first !== undefined && (right === undefined || second !== undefined);
   if (named && holds(context, { op, left: first, right: second })) return undefined;
+  // A USize known below a slice's length plus one stays inside USize, since
+  // every length does.
+  if (op === "+" && type.kind === "usize" && first !== undefined && right !== undefined) {
+    if (constantValue(context, right) === 1 && belowSomeSlice(context, first)) return undefined;
+  }
   const name = typeName(type);
   const guards = {
     "+": `'if (a <= max<${name}>() - b)' around 'a + b', with 'b' not negative`,

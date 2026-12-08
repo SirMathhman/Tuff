@@ -369,6 +369,9 @@ export function checkFieldRead(
     node.field === "length" &&
     (base.value.type.kind === "array" || base.value.type.kind === "slice")
   ) {
+    // Reading the length is an access to the storage, so a live '&mut' to it
+    // conflicts with the read and cannot change the length a guard relied on.
+    emit(context, { kind: "access", place: base.value.place, write: false, span: node.span });
     return Ok({ type: INTEGER_TYPES.USize });
   }
   if (isStringHandle(base.value.type)) {

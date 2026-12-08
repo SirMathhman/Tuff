@@ -45,7 +45,7 @@ A guard comparing a variable with any constant also narrows that variable's rang
 
 #### Proven indices
 
-Every index must be proven below its array's length, from a literal, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable.
+Every index must be proven below its array's length, from a literal, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable. A guard holds only until its variable or slice is assigned, directly or through a reference, so the run-time bounds check is a backstop the proof should make unreachable. Reading a slice's length is an access, so a live reference to the slice conflicts with it. A USize known below a slice's length may be incremented by one, since every length fits in USize.
 
 ### Conditions on types
 
