@@ -77,4 +77,16 @@ describe("the tuff command-line interface", () => {
     expect(help.code).toBe(0);
     expect(help.out).toContain("Usage:");
   });
+
+  test("rejects unknown flags and a second program argument", async () => {
+    const typo = await runCli(["--evl", "1 + 1"]);
+    expect(typo.code).toBe(1);
+    expect(typo.err).toContain("Unknown option '--evl'");
+    const stray = await runCli(["1 + 1", "extra"]);
+    expect(stray.code).toBe(1);
+    expect(stray.err).toContain("Unexpected argument 'extra'");
+    const snippet = await runCli(["--eval", "1 + 1", "extra"]);
+    expect(snippet.code).toBe(1);
+    expect(snippet.err).toContain("Unexpected argument 'extra'");
+  });
 });

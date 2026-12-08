@@ -39,6 +39,19 @@ function cliError(what: string, why: string, fix: string): Diagnostic {
  * @returns The source text or a diagnostic about the invocation.
  */
 async function readSource(argv: readonly string[]): Promise<Result<string, Diagnostic>> {
+  // --help and -h are answered before the program resolves, so --eval is the
+  // only flag that reaches here; anything else dash-prefixed is a typo.
+  for (const arg of argv) {
+    if (arg.startsWith("--") && arg !== "--eval") {
+      return Err(
+        cliError(
+          `Unknown option '${arg}'`,
+          "the runner recognizes only --eval, and a typo'd flag would otherwise be silently ignored",
+          "run 'bun run tuff --help' for usage",
+        ),
+      );
+    }
+  }
   const evalIndex = argv.indexOf("--eval");
   if (evalIndex !== -1) {
     const snippet = argv[evalIndex + 1];
@@ -51,9 +64,29 @@ async function readSource(argv: readonly string[]): Promise<Result<string, Diagn
         ),
       );
     }
+    const stray = argv.filter((_, index) => index !== evalIndex && index !== evalIndex + 1);
+    if (stray.length > 0) {
+      return Err(
+        cliError(
+          `Unexpected argument '${stray[0]}'`,
+          "the runner takes one program per invocation",
+          "pass the snippet alone after --eval, or a single file path",
+        ),
+      );
+    }
     return Ok(snippet);
   }
-  const file = argv.find((arg) => !arg.startsWith("-"));
+  const positionals = argv.filter((arg) => !arg.startsWith("-"));
+  if (positionals.length > 1) {
+    return Err(
+      cliError(
+        `Unexpected argument '${positionals[1]}'`,
+        "the runner takes one program per invocation",
+        "pass a single file path, or use --eval <source> for a snippet",
+      ),
+    );
+  }
+  const file = positionals[0];
   if (file !== undefined) {
     try {
       return Ok(await Bun.file(file).text());

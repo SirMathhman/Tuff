@@ -123,14 +123,16 @@ Shared leaves are `result`, `diagnostic`, `budget`, and the shared type-name tab
 
 ### Module responsibilities
 
-- **Syntax** decides grammar only, never whether a branch has a value (a type question). It may reject words that cannot begin a construct (an unknown type name after `is`), but the legal type names come from the shared type-name table, not a list written into the grammar. The lexer scans and decodes a literal's text and records its span; only the checker decides what type a literal denotes.
+- **Syntax** decides grammar only, never whether a branch has a value (a type question). It may reject words that cannot begin a construct, but legal type names come from the shared table. The lexer decodes a literal and records its span; only the checker decides what type it denotes.
 - **Resolve** owns scoping and shadowing, so no later stage looks up a name by string.
 - **Types** owns type rules and mutability, and resolves omitted return annotations before any lowering begins. Types are interned, so equality is constant time.
-- **Lowering** owns evaluation order and the meaning of places, the single definition shared by borrow checking and execution. Each function body lowers once into its own entry/exit region that call sites stitch into the same graph, so borrow rules apply across calls without a second analysis.
+- **Lowering** owns evaluation order and the meaning of places, the single definition shared by borrow checking and execution. Each function body lowers once into its own entry/exit region that call sites stitch into the same graph, so borrow rules apply across calls with no second analysis.
 - **Borrow** works only on the flow graph: liveness, then loan and move dataflow. It knows no syntax.
-- **Runtime** executes the flow graph with indexed local slots. It trusts the checker and contains no type casts that the IR could express.
+- **Runtime** executes the flow graph with indexed local slots. It trusts the checker and holds no type casts the IR could express.
 
-A member read is checked from the base's static type through one place resolver, never by guessing from the base's syntax. Every stage that dispatches on a read — checker, lowering, execution — consults that resolver, so a base shape (a handle, a deref, a call result) can never split them.
+A member read is checked from the base's static type through one place resolver, never guessed from syntax. Every stage dispatching on a read consults that resolver, so a base shape cannot split the stages.
+
+The command-line runner is the reference host: it resolves a program from `--eval`, a file, or piped standard input, prints the result or diagnostic, and maps failure to an exit code. Every host owns that boundary, and no stage imports one.
 
 ### Dependency direction
 
@@ -142,7 +144,7 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 
 ### Tooling and tests
 
-`bun run check` gates lint (zero warnings), format, types and tests. Lint enforces file, function and complexity limits. No linter expresses a directory limit, so folder sizes are reviewed by hand: every folder holds at most ten direct files, grouped by responsibility once exceeded. All tests live in `tests/`, covering modules and end-to-end behavior.
+`bun run check` gates lint (zero warnings), format, types and tests. Lint enforces file, function and complexity limits. No linter expresses a directory limit, so folder sizes are reviewed by hand: every folder holds at most ten direct files, grouped by responsibility once exceeded. All tests live in `tests/`, covering modules and end-to-end behavior; the CLI is tested as a spawned process, asserting exit codes, streams, and diagnostics.
 
 ## Potential Problems
 
@@ -190,7 +192,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution, with a pooled string table giving handles real storage.
 3. A formatter rendering spans into line and column with a source excerpt.
 4. Host fuel and size budgets.
-5. A command-line runner for files and standard input.
+5. The runner becomes a reference host: every budget is wired through its options, the runner stays one host among many (each owning input resolution, budgets, and diagnostic rendering), and the argument list reaches the program the way `executeTuff`'s `args` already accepts it.
 6. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.
 7. `for`, expressed as flow-graph edges.
 8. Composites crossing boundaries — arrays, structs, and tuples: parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.

@@ -5,6 +5,7 @@ import { INTEGER_RANGES, type IntegerTypeName } from "../../type-names.ts";
 import type {
   AstNode,
   BinaryNode,
+  CallNode,
   LiteralNode,
   StatementNode,
   TupleAccessNode,
@@ -77,8 +78,9 @@ function tupleElementType(context: CheckContext, node: TupleAccessNode): Type | 
 
 /**
  * Finds the narrow integer type an expression subtree explicitly demands:
- * suffixed literals declare it directly, and reads of narrow-typed places
- * carry it along.
+ * suffixed literals declare it directly, reads of narrow-typed places carry
+ * it along, and a call whose callee resolves to a narrow result demands it
+ * the same way.
  * @param context - The checking context.
  * @param node - The expression subtree to scan.
  * @returns The demanded narrow integer type, or undefined.
@@ -91,9 +93,36 @@ export function numericDemand(context: CheckContext, node: AstNode): Type | unde
       return numericDemand(context, node.operand);
     case "binary":
       return numericDemand(context, node.left) ?? numericDemand(context, node.right);
+    case "call":
+      return callDemand(context, node);
     default:
       return placeDemand(context, node);
   }
+}
+
+/**
+ * Finds the narrow integer type a call demands through its result: the callee
+ * resolves like a call site does, a variable in scope shadowing the function
+ * table, and the resolved result's width is the demand when it is narrow.
+ * @param context - The checking context.
+ * @param node - The call expression.
+ * @returns The demanded narrow integer type, or undefined.
+ */
+function callDemand(context: CheckContext, node: CallNode): Type | undefined {
+  let ret: Type | undefined;
+  let variableFound = false;
+  let scope: Scope | undefined = context.scope;
+  while (scope) {
+    const found = scope.names.get(node.callee);
+    if (found !== undefined) {
+      variableFound = true;
+      if (found.type.kind === "fn") ret = found.type.ret;
+      break;
+    }
+    scope = scope.parent;
+  }
+  if (!variableFound) ret = context.functions.get(node.callee)?.ret;
+  return ret !== undefined && isNarrowInteger(ret) ? ret : undefined;
 }
 
 /**

@@ -170,4 +170,12 @@ describe("inferred return types", () => {
       expect(result.error.message).not.toContain("inferred type");
     }
   });
+
+  test("arithmetic adopts a narrow-width function return", () => {
+    expect(executeTuff("fn f() : I32 => 4I32; f() + 1")).toEqual({ ok: true, value: 5 });
+    expect(executeTuff("fn g(x : U8) : U8 => x; g(2) * 3")).toEqual({ ok: true, value: 6 });
+    const mismatch = executeTuff("fn h() : I32 => 4I32; fn k() : U8 => 1U8; h() + k()");
+    expect(mismatch.ok).toBe(false);
+    if (!mismatch.ok) expect(mismatch.error.detail).toBe("type.widthConflict");
+  });
 });
