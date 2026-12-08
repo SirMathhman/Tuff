@@ -25,8 +25,6 @@ export interface VariableInfo {
   origin?: RefOrigin;
   /** The constant value an immutable declaration's initializer folds to, when it folds. */
   constant?: number;
-  /** The condition the declaration puts on every value the variable holds. */
-  refinement?: Refinement | undefined;
 }
 
 /** The integers a value may take: inclusive bounds, minus some points. */

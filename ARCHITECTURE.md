@@ -41,6 +41,17 @@ No checked program divides by zero or leaves a width. `/`, `%`, `+`, `-`, `*`, n
 
 Not negative means a constant, an unsigned type, or a `b >= 0` guard. A guard names variables and constants only; it holds until a named variable is assigned or mutably borrowed, and a loop drops it for every variable the loop writes. Signed `min / -1` leaves the width, so signed `a / b` also needs `b` not negative or a constant other than -1, or `a != min<T>()`. The type stage alone decides proofs; runtime checks are defensive assertions.
 
+A guard comparing a variable with any constant also narrows that variable's range. Ranges, from guards and declared conditions, prove any of these operations whose every possible result is safe; an initializer's value never narrows a variable.
+
+### Conditions on types
+
+An integer type may carry one comparison with a constant, such as `I32 != 0`. The condition is part of the type and may stand in every type position: bindings, parameters, returns, fields, elements, references and function types.
+
+- A value enters a conditioned place only when a constant, its range or a guard proves the condition.
+- Every write is checked. A mutable reference must not allow a write that breaks the condition.
+- A function type keeps its parameters' and result's conditions, so using a function as a value loses nothing.
+- A condition no value of the width can meet is an error.
+
 ### Expected widths
 
 A demanded width flows downward through every value construct — blocks, `if`, `else if` chains and `match` arms — so wrapping an expression in braces never changes its type. A narrow width demanded by one branch or arm is adopted by unsuffixed arithmetic in its siblings. One function propagates the expected type; no construct tests the syntax kind of its branches to decide whether adoption applies.
@@ -170,7 +181,7 @@ The command-line runner is the reference host: it resolves a program from `--eva
 
 ### Proofs
 
-A proofs module beside the type stage owns what guards establish and when a write undoes it. Its rules read checked types and places, and a new way of writing a variable must fail to compile until proofs handle it.
+A proofs module beside the type stage owns what guards establish and when a write undoes it. Its rules read checked types and places, and a new way of writing a variable must fail to compile until proofs handle it. A value's range is part of its checked record, produced once in evaluation order. No proof computes a range from syntax not yet checked, or recomputes one later.
 
 ### Dependency direction
 

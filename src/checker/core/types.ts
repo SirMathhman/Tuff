@@ -7,7 +7,7 @@ import {
   type IntegerTypeName,
   type ScalarTag,
 } from "../../type-names.ts";
-import type { ArrayShape, TypePointerLevel } from "../../parser/ast.ts";
+import type { ArrayShape, Refinement, TypePointerLevel } from "../../parser/ast.ts";
 
 /** A narrow integer scalar kind, derived from the shared width names. */
 export type NarrowKind = Lowercase<IntegerTypeName>;
@@ -19,6 +19,8 @@ export type ScalarKind = ScalarTag | "unit" | "infer";
 export interface ScalarType {
   /** The discriminant tag; 'unit' is the type of constructs with no value. */
   kind: ScalarKind;
+  /** The condition every value stored in a place of this integer type meets. */
+  refinement?: Refinement | undefined;
 }
 
 /** The type of a reference. */
@@ -336,4 +338,43 @@ export function sameType(a: Type, b: Type): boolean {
     default:
       return true;
   }
+}
+
+/**
+ * Narrows a type to an integer width, the only kind that carries a condition.
+ * @param type - The type.
+ * @returns True for an integer width.
+ */
+function isIntegerScalar(type: Type): type is ScalarType {
+  return narrowRange(type) !== undefined;
+}
+
+/**
+ * Reads the condition a type carries.
+ * @param type - The type.
+ * @returns The condition, or undefined for an unconditioned type.
+ */
+export function conditionOf(type: Type): Refinement | undefined {
+  return "refinement" in type ? type.refinement : undefined;
+}
+
+/**
+ * Puts a written condition on a declared place's type. A condition on a type
+ * that is not an integer is left off, for the caller to reject.
+ * @param type - The declared type.
+ * @param refinement - The written condition, if any.
+ * @returns The place's type.
+ */
+export function conditioned(type: Type, refinement: Refinement | undefined): Type {
+  return refinement && isIntegerScalar(type) ? { ...type, refinement } : type;
+}
+
+/**
+ * Drops a place's condition: a value read from it, or an operand of an update,
+ * is not itself a conditioned place.
+ * @param type - The type.
+ * @returns The type without its condition.
+ */
+export function bare(type: Type): Type {
+  return isIntegerScalar(type) && type.refinement ? { kind: type.kind } : type;
 }

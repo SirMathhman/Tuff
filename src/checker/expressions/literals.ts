@@ -32,8 +32,10 @@ import {
   sameType,
   typeName,
   type Type,
+  bare,
 } from "../core/types.ts";
 import { fail, failCoded, type Checked, type PlaceValue, type Value } from "../core/shared.ts";
+import { recordRange, rejectUnrefined } from "../proofs/ranges.ts";
 
 /** The core checker callbacks the literal machinery needs, injected to keep imports acyclic. */
 export interface LiteralCore {
@@ -366,6 +368,7 @@ function adoptOperand(
       value =
         rejectUnprovenOverflow(context, { op: "neg", left: operand, type: target, span }) ?? value;
     }
+    if (value.ok) recordRange(context, node, target);
     return value;
   }
   const value = core.checkExpecting(context, node, target);
@@ -548,7 +551,9 @@ export function checkAssigned(
       node.span,
     );
   }
-  return checkAdopted(core, context, node, target, role);
+  const checked = checkAdopted(core, context, node, bare(target), role);
+  if (!checked.ok) return checked;
+  return rejectUnrefined(context, { value: node, type: target, role }) ?? checked;
 }
 
 /**

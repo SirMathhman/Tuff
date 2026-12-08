@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { rejectRefinedType, rejectUnrefined } from "../proofs/ranges.ts";
+import { rejectRefinedType } from "../proofs/ranges.ts";
 import { Err, Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type {
@@ -23,6 +23,7 @@ import {
   sliceType,
   typeName,
   typeForAnnotation,
+  conditioned,
   type Type,
 } from "../core/types.ts";
 
@@ -98,8 +99,13 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   // sees base names only.
   context.declarations.functions.set(node.name, {
     node,
-    paramTypes: node.params.map((p) => signatureType(p.annotation)),
-    ret: node.ret === undefined ? undefined : signatureType(node.ret),
+    paramTypes: node.params.map((p) =>
+      conditioned(signatureType(p.annotation), p.annotation.refinement),
+    ),
+    ret:
+      node.ret === undefined
+        ? undefined
+        : conditioned(signatureType(node.ret), node.ret.refinement),
   });
   return Ok(undefined);
 }
@@ -359,28 +365,17 @@ function rejectBoundaryResult(
 }
 
 /**
- * Rejects conditions a signature writes on non-integers, and a body not proven
- * to meet the return condition. Runs with the body's scope still open.
- * @param context - The checking context.
+ * Rejects conditions a signature writes on non-integers.
  * @param sig - The function being lowered.
- * @returns The diagnostic, or undefined when the conditions hold.
+ * @returns The diagnostic, or undefined when every condition is on an integer.
  */
-function rejectSignatureConditions(
-  context: CheckContext,
-  sig: FunctionSignature,
-): Result<never, Diagnostic> | undefined {
+function rejectSignatureConditions(sig: FunctionSignature): Result<never, Diagnostic> | undefined {
   for (const [index, param] of sig.node.params.entries()) {
     const unsound = rejectRefinedType(param.annotation.refinement, sig.paramTypes[index]!);
     if (unsound) return unsound;
   }
   const refinement = sig.node.ret?.refinement;
-  const type = sig.ret;
-  if (refinement === undefined || type === undefined) return undefined;
-  const role = `Body of '${sig.node.name}'`;
-  return (
-    rejectRefinedType(refinement, type) ??
-    rejectUnrefined(context, { value: sig.node.body, type, refinement, role })
-  );
+  return sig.ret && rejectRefinedType(refinement, sig.ret);
 }
 
 /**
@@ -442,7 +437,6 @@ export function lowerFunction(
       type: sig.paramTypes[index]!,
       mutable: false,
       origin: "caller",
-      refinement: param.annotation.refinement,
     });
   });
 
@@ -457,7 +451,7 @@ export function lowerFunction(
     return body;
   }
   const { type, temp, origin } = body.value;
-  const unmet = rejectSignatureConditions(context, sig);
+  const unmet = rejectSignatureConditions(sig);
   if (unmet) {
     restore();
     return unmet;
@@ -524,11 +518,6 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
       `Argument ${index + 1} of '${node.callee}'`,
     );
     if (!checked.ok) return checked;
-    const refinement = sig.node.params[index]!.annotation.refinement;
-    const role = `Argument ${index + 1} of '${node.callee}'`;
-    const type = sig.paramTypes[index]!;
-    const unmet = refinement && rejectUnrefined(context, { value: arg, type, refinement, role });
-    if (unmet) return unmet;
     const { temp } = checked.value;
     if (temp !== undefined) {
       emit(context, {

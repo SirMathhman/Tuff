@@ -2,7 +2,7 @@ import { Ok, type Result } from "../../result.ts";
 import {
   combine,
   rangeOf,
-  rejectUnrefined,
+  recordRange,
   satisfies,
   unmetRefinement,
   variableRange,
@@ -17,7 +17,7 @@ import type {
 import { emit, lookup } from "../core/context.ts";
 import type { CheckContext, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
-import { DEFAULT_INTEGER, UNIT, isNumeric, typeName } from "../core/types.ts";
+import { DEFAULT_INTEGER, UNIT, bare, conditionOf, isNumeric, typeName } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
 import {
   forget,
@@ -64,11 +64,6 @@ export function checkAssign(core: LiteralCore, context: CheckContext, node: Assi
   const { local, type } = target.value;
   const value = checkAssigned(core, context, node.value, type, `Value assigned to '${node.name}'`);
   if (!value.ok) return value;
-  const { refinement } = target.value;
-  const role = `Value assigned to '${node.name}'`;
-  const unmet =
-    refinement && rejectUnrefined(context, { value: node.value, type, refinement, role });
-  if (unmet) return unmet;
   forget(context, target.value);
   // A stored reference or slice decides which frame the variable points into from now on.
   if (type.kind === "ref" || type.kind === "slice")
@@ -113,12 +108,13 @@ function rejectRefinedUpdate(
   variable: VariableInfo,
   node: CompoundAssignNode,
 ): Result<never, Diagnostic> | undefined {
-  const { refinement, type } = variable;
+  const { type } = variable;
+  const refinement = conditionOf(type);
   if (refinement === undefined) return undefined;
   const { operator, value } = node;
-  const refined = { value, type, refinement, role: "The result of this assignment" };
+  const refined = { value, type, role: "The result of this assignment" };
   const left = variableRange(context, variable);
-  const right = rangeOf(context, value, type);
+  const right = rangeOf(context, value);
   if (operator === "/" || operator === "%" || !left || !right) return unmetRefinement(refined);
   const proven = satisfies(combine(operator, left, right), refinement);
   return proven ? undefined : unmetRefinement(refined);
@@ -140,6 +136,12 @@ export function checkCompoundAssign(
   if (!checked.ok) return checked;
   const { operator, target, value, span } = node;
   const variable = target.kind === "variableRef" ? lookup(context, target.name, span) : undefined;
+  // The divisor is proven after the value, whose evaluation may undo a guard.
+  if (operator === "/" || operator === "%") {
+    const unproven = rejectUnprovenDivisor(context, operator, value, span);
+    if (unproven !== undefined) return unproven;
+  }
+  if (variable?.ok) recordRange(context, target, variable.value.type);
   if (operator !== "%") {
     // Only a variable can be named by a guard, so other places are never proven.
     const type = variable?.ok ? variable.value.type : DEFAULT_INTEGER;
@@ -171,10 +173,6 @@ function checkCompoundTarget(
   node: CompoundAssignNode,
 ): Checked {
   const { target, span } = node;
-  if (node.operator === "/" || node.operator === "%") {
-    const unproven = rejectUnprovenDivisor(context, node.operator, node.value, span);
-    if (unproven !== undefined) return unproven;
-  }
   if (target.kind === "index") {
     return checkIndexCompoundAssign(core, context, {
       target,
@@ -217,7 +215,13 @@ function checkCompoundTarget(
       target.span,
     );
   }
-  const value = checkAssigned(core, context, node.value, type, `Right side of '${node.operator}='`);
+  const value = checkAssigned(
+    core,
+    context,
+    node.value,
+    bare(type),
+    `Right side of '${node.operator}='`,
+  );
   if (!value.ok) return value;
   emit(context, { kind: "access", place, write: true, span });
   return Ok({ type: UNIT });

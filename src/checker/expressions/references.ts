@@ -5,7 +5,7 @@ import type { RefNode } from "../../parser/ast.ts";
 import { emit, lookup, newLocal } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
 import { fail, failCoded, type Checked, type RefOrigin } from "../core/shared.ts";
-import type { Type } from "../core/types.ts";
+import { conditionOf, type Type } from "../core/types.ts";
 
 /**
  * Counts the reference levels of a type.
@@ -37,7 +37,7 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
     );
   }
   if (node.mutable) forget(context, found.value);
-  if (node.mutable && found.value.refinement) {
+  if (node.mutable && conditionOf(found.value.type)) {
     return failCoded(
       "type.refinement",
       `Cannot create a mutable reference to '${node.name}'`,

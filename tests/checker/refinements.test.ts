@@ -32,6 +32,17 @@ describe("types with conditions", () => {
     }
   });
 
+  test("proves a compound divisor after its value is checked", () => {
+    const z =
+      "fn z(r : *mut U8) : U8 == 1 => { *r = 0U8; 1U8 }; let mut n = 5U8; let mut x = 10U8;";
+    for (const op of ["/=", "%="]) {
+      const source = `${z} if (n > 0) { x ${op} z(&mut n) * n; x } else 0U8`;
+      expect(executeTuff(source)).toMatchObject({ ok: false });
+    }
+    const valid = "let n = 5U8; let mut x = 10U8; x /= (if (n > 0) n else 1); x";
+    expect(executeTuff(valid)).toEqual({ ok: true, value: 2 });
+  });
+
   test("rejects values and writes that are not proven", () => {
     expectUnmet([
       "fn inc(a : I32 <= 100) => a; inc(101)",

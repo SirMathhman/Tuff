@@ -254,6 +254,8 @@ export function guardFacts(context: CheckContext, condition: StatementNode): Fac
  * @param variable - The variable being assigned or mutably borrowed.
  */
 export function forget(context: CheckContext, variable: VariableInfo): void {
+  // A range recorded before the write may have rested on what the write undoes.
+  context.ranges.clear();
   for (const fact of context.position.facts) {
     if (fact.left === variable || fact.right === variable) context.position.facts.delete(fact);
   }
@@ -318,9 +320,9 @@ function fitsByRange(
   operation: Overflowable,
   bounds: readonly [number, number],
 ): boolean {
-  const { op, left, right, type } = operation;
-  const first = rangeOf(context, left, type);
-  const second = right && rangeOf(context, right, type);
+  const { op, left, right } = operation;
+  const first = rangeOf(context, left);
+  const second = right && rangeOf(context, right);
   if (first === undefined) return false;
   const zero = { lo: 0, hi: 0, holes: [] };
   const result = op === "neg" ? combine("-", zero, first) : second && combine(op, first, second);
@@ -408,7 +410,7 @@ export function rejectQuotientOverflow(
   const dividend = operand(context, left);
   if (typeof dividend === "number" && dividend !== min) return undefined;
   const excluded = (node: AstNode, value: number): boolean => {
-    const range = rangeOf(context, node, type);
+    const range = rangeOf(context, node);
     return range !== undefined && !contains(range, value);
   };
   if (excluded(right, -1) || excluded(left, min)) return undefined;

@@ -1,7 +1,7 @@
 import { Ok, type Result } from "../result.ts";
 
-import { recordRange, rejectRefinedType, rejectUnrefined } from "./proofs/ranges.ts";
-import { ARITHMETIC_OPERATORS, constantValue } from "./proofs/constants.ts";
+import { recordRange } from "./proofs/ranges.ts";
+import { ARITHMETIC_OPERATORS } from "./proofs/constants.ts";
 import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 
 import { depthEnter, depthExit } from "../depth.ts";
@@ -51,6 +51,8 @@ import {
   typeName,
   UNIT,
   type Type,
+  bare,
+  conditionOf,
 } from "./core/types.ts";
 
 import { checkMatch } from "./expressions/match.ts";
@@ -66,40 +68,17 @@ import { checkSequence, checkTransfer, checkWhile } from "./statements/flow.ts";
 import { checkIsType } from "./expressions/is-types.ts";
 
 import { checkCall } from "./declarations/functions.ts";
-import {
-  checkArrayInitializer,
-  checkArrayLiteral,
-  checkIndexAssign,
-  checkIndexRead,
-} from "./expressions/arrays.ts";
+import { checkArrayLiteral, checkIndexAssign, checkIndexRead } from "./expressions/arrays.ts";
 
-import {
-  checkTupleAssign,
-  checkTupleInitializer,
-  checkTupleLiteral,
-  checkTupleRead,
-} from "./expressions/tuples.ts";
+import { checkTupleAssign, checkTupleLiteral, checkTupleRead } from "./expressions/tuples.ts";
 
-import {
-  checkFieldAssign,
-  checkFieldRead,
-  checkStructLiteral,
-  resolveAnnotationType,
-} from "./declarations/structs.ts";
+import { checkFieldAssign, checkFieldRead, checkStructLiteral } from "./declarations/structs.ts";
 
-import {
-  deferInference,
-  fail,
-  failCoded,
-  type Checked,
-  type PlaceValue,
-  type RefOrigin,
-} from "./core/shared.ts";
+import { deferInference, fail, failCoded, type Checked, type PlaceValue } from "./core/shared.ts";
 
 import {
   adoptable,
   checkAdopted,
-  checkAssigned,
   checkBinaryPair,
   checkLiteral,
   checkNegation,
@@ -107,6 +86,7 @@ import {
   incompatibleWidths,
   type LiteralCore,
 } from "./expressions/literals.ts";
+import { checkDeclaration } from "./declarations/variables.ts";
 
 /** The core checker callbacks handed to the literal and array machinery. */
 export const literalCore: LiteralCore = {
@@ -401,74 +381,6 @@ function checkBinary(context: CheckContext, node: BinaryNode): Checked {
 }
 
 /**
- * Checks a variable declaration. Redeclaring a name shadows it. An annotation
- * after ':' is the demanded type: unsuffixed literals and arithmetic adopt its
- * width, and every other initializer must have exactly that type.
- * @param context - The checking context.
- * @param node - The declaration node.
- * @returns No value, or a diagnostic.
- */
-function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checked {
-  let target: Type | undefined;
-  if (node.annotation !== undefined) {
-    const resolved = resolveAnnotationType(context, node.annotation, node.span);
-    if (!resolved.ok) return resolved;
-    target = resolved.value;
-  } else if (node.init.kind === "arrayLiteral") {
-    // The pre-pass recorded a later annotated declaration reading through this
-    // array, so the literal adopts the demanded element width like an
-    // annotation would; its length still comes from the element count.
-    const demanded = context.declarations.arrayDemands.get(node.init);
-    if (demanded !== undefined) {
-      target = { kind: "array", element: demanded, length: node.init.elements.length };
-    }
-  }
-  const role = `Initializer of '${node.name}'`;
-  const init =
-    target === undefined
-      ? checkNode(context, node.init)
-      : target.kind === "array" && node.init.kind === "arrayLiteral"
-        ? checkArrayInitializer(literalCore, context, node.init, target, role)
-        : target.kind === "tuple" && node.init.kind === "tupleLiteral"
-          ? checkTupleInitializer(literalCore, context, node.init, target, role)
-          : checkAssigned(literalCore, context, node.init, target, role);
-  if (!init.ok) return init;
-  const { type, temp } = init.value;
-  if (type.kind === "unit") {
-    return fail(
-      `Variable '${node.name}' is initialized with no value`,
-      "a block or if used as a value must end in an expression without ';'",
-      "remove the ';' after the final expression",
-      node.init.span,
-    );
-  }
-  const refinement = node.annotation?.refinement;
-  const unmet =
-    rejectRefinedType(refinement, type) ??
-    (refinement && rejectUnrefined(context, { value: node.init, type, refinement, role }));
-  if (unmet) return unmet;
-  const local = newLocal(context, node.name);
-  const origin: RefOrigin | undefined =
-    type.kind === "ref" || type.kind === "slice"
-      ? (init.value.origin ?? (context.position.fnDepth > 0 ? "local" : "caller"))
-      : undefined;
-  // An immutable variable can never be reassigned, so a constant initializer
-  // stays constant and later reads can fold through it.
-  const constant = node.mutable ? undefined : constantValue(context, node.init);
-  context.scope.names.set(node.name, {
-    local,
-    type,
-    mutable: node.mutable,
-    refinement,
-    ...(origin === undefined ? {} : { origin }),
-    ...(constant === undefined ? {} : { constant }),
-  });
-  context.scope.locals.push(local);
-  emit(context, { kind: "store", dest: { local, derefs: 0 }, src: temp, span: node.span });
-  return Ok({ type: UNIT });
-}
-
-/**
  * Builds the nesting-limit diagnostic.
  * @param span - Where the limit was exceeded.
  * @param max - The limit the violated budget enforces.
@@ -555,7 +467,7 @@ function checkValueExpression(context: CheckContext, node: ValueExpression): Che
 function dispatch(context: CheckContext, node: StatementNode): Checked {
   switch (node.kind) {
     case "variableDecl":
-      return checkDeclaration(context, node);
+      return checkDeclaration(context, node, literalCore);
     case "assign":
       return checkAssign(literalCore, context, node);
     case "compoundAssign":
@@ -645,7 +557,11 @@ export function checkNode(context: CheckContext, node: StatementNode): Checked {
     return tooDeep(node.span, context.budget.max);
   }
   const result = dispatch(context, node);
-  if (result.ok) recordRange(context, node, result.value.type);
+  if (result.ok) {
+    // A value read from a conditioned place is not itself conditioned.
+    recordRange(context, node, result.value.type);
+    if (conditionOf(result.value.type)) result.value.type = bare(result.value.type);
+  }
   depthExit(context.budget);
   return result;
 }
