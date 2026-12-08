@@ -279,13 +279,18 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 
 ## Future Work
 
+### Functional requirements
+
+1. `for`, expressed as flow-graph edges.
+2. Composites crossing boundaries — structs and tuples (arrays cross by value; slices cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
+3. Replace guard patterns with value-range analysis over the flow graph: facts attach to places, flow along edges, merge at joins and die at writes, so any condition implying a bound proves it. The same ranges prove an index inside a known array length.
+
+### Nonfunctional requirements
+
 1. Separate name resolution, typing and lowering.
 2. Execute the flow graph instead of the AST, adding element and field addressing so one definition of places — indexed elements and member reads alike — serves borrow analysis and execution, with a pooled string table giving handles real storage. The node-keyed facts become instructions there.
 3. Host-side fuel and size budgets, owned by the embedding host rather than the language.
 4. The runner stays one host among many (each owning input resolution, resource bounds, and diagnostic rendering).
 5. One signature table shared by every stage that mentions functions: function values resolve by name today; indirect calls need flow-graph form so borrow analysis sees dynamic call sites, and a callee should accept any value expression, not only a plain name.
-6. `for`, expressed as flow-graph edges.
-7. Composites crossing boundaries — structs and tuples (arrays cross by value; slices cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
-8. A language reference stating the rules under Definitions with examples.
-9. A random-program generator running accepted programs on an interpreter that tracks reference validity and width ranges, to look for checker holes.
-10. Replace guard patterns with value-range analysis over the flow graph: facts attach to places, flow along edges, merge at joins and die at writes, so any condition implying a bound proves it. The same ranges prove an index inside a known array length.
+6. A language reference stating the rules under Definitions with examples.
+7. A random-program generator running accepted programs on an interpreter that tracks reference validity and width ranges, to look for checker holes.
