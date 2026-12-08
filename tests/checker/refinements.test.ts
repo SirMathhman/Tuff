@@ -32,6 +32,14 @@ describe("types with conditions", () => {
     }
   });
 
+  test("rejects a condition no value can meet", () => {
+    expectUnmet([
+      "fn f(a : I32 > max<I32>()) => a; 0",
+      "fn f() : U8 < 0 => 0U8; 0",
+      "let x : U8 == 300 = 1U8; 0",
+    ]);
+  });
+
   test("proves a compound divisor after its value is checked", () => {
     const z =
       "fn z(r : *mut U8) : U8 == 1 => { *r = 0U8; 1U8 }; let mut n = 5U8; let mut x = 10U8;";

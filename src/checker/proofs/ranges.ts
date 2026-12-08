@@ -271,7 +271,8 @@ export function rejectUnrefined(
 }
 
 /**
- * Rejects a condition written after a type that is not an integer.
+ * Rejects a condition written after a type that is not an integer, or one that
+ * no value of the width can meet.
  * @param refinement - The condition, if one was written.
  * @param type - The declared type.
  * @returns The diagnostic, or undefined when the annotation is sound.
@@ -280,7 +281,19 @@ export function rejectRefinedType(
   refinement: Refinement | undefined,
   type: Type,
 ): Result<never, Diagnostic> | undefined {
-  if (refinement === undefined || narrowRange(type) !== undefined) return undefined;
+  if (refinement === undefined) return undefined;
+  const range = typeRange(type);
+  if (range) {
+    const met = narrowBy(range, refinement);
+    if (met.lo <= met.hi) return undefined;
+    return failCoded(
+      "type.refinement",
+      `No ${typeName(type)} is '${refinement.operator} ${refinement.value}'`,
+      `${typeName(type)} holds values from ${range.lo} to ${range.hi}`,
+      "change the condition or declare a wider integer type",
+      refinement.span,
+    );
+  }
   return failCoded(
     "type.refinement",
     `A condition cannot follow ${typeName(type)}`,
