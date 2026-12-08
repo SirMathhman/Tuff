@@ -239,9 +239,52 @@ function parsePointerChain(state: ParserState): TypePointerLevel[] {
       mutable = true;
       state.pos++;
     }
+    skipLifetimeTag(state);
     pointers.push({ mutable });
   }
   return pointers;
+}
+
+/**
+ * Consumes the lifetime tag written right after a pointer's '*' or '*mut', as
+ * in '*t I32'. The tag only changes how the name reads: it is not stored, so
+ * every tagged pointer has the same type as its untagged form. Only a name
+ * declared by an enclosing 'lifetimes' block is a tag; any other word is left
+ * for the base-name parser.
+ * @param state - The parser state, positioned just after the pointer's '*' and any 'mut'.
+ */
+function skipLifetimeTag(state: ParserState): void {
+  const token = peek(state);
+  if (token?.kind === "identifier" && state.lifetimes.includes(token.name)) state.pos++;
+}
+
+/**
+ * Builds the diagnostic for a pointer whose word is not a declared lifetime
+ * and not a type, when a type follows it: the word was meant as a lifetime tag.
+ * @param state - The parser state, positioned at the word.
+ * @param name - The word, which is not a declared lifetime.
+ * @returns The diagnostic.
+ */
+function undeclaredLifetimeError(state: ParserState, name: string): Diagnostic {
+  return codedDiagnostic(
+    "syntax.undeclaredLifetime",
+    `Undeclared lifetime '${name}' in a pointer type`,
+    "a lifetime tag must name a lifetime declared by an enclosing 'lifetimes' block",
+    `declare it with 'lifetimes ${name} { ... }' around the declaration, or remove '${name}'`,
+    currentSpan(state),
+  );
+}
+
+/**
+ * Tests whether the word at the current position is followed by something a
+ * type can start with, so the word reads as a lifetime tag rather than a name.
+ * @param state - The parser state, positioned at the word.
+ * @returns True when the next token is a base type name, '[' or '('.
+ */
+function isTagFollowedByType(state: ParserState): boolean {
+  const next = state.tokens[state.pos + 1];
+  if (next?.kind === "leftBracket" || next?.kind === "leftParen") return true;
+  return next?.kind === "identifier" && isTypeName(next.name);
 }
 
 /**
@@ -264,6 +307,9 @@ function parseBaseName(
     (isTypeName(token.name) ||
       (allowStructNames && pointers.length === 0 && state.structNames.has(token.name)));
   if (!token || token.kind !== "identifier" || !known) {
+    if (token?.kind === "identifier" && pointers.length > 0 && isTagFollowedByType(state)) {
+      return Err(undeclaredLifetimeError(state, token.name));
+    }
     return Err(
       codedDiagnostic(
         "syntax.typeNameExpected",
@@ -436,6 +482,7 @@ function parseArrayElement(state: ParserState): Result<ArrayElement, Diagnostic>
       mutable = true;
       state.pos++;
     }
+    skipLifetimeTag(state);
     const elementName = peek(state);
     if (!elementName || elementName.kind !== "identifier" || elementName.name !== "Str") {
       return Err(
@@ -564,7 +611,7 @@ function abstractIntError(state: ParserState): Diagnostic {
  * @param name - The identifier text.
  * @returns True when the word names a base type.
  */
-function isTypeName(name: string): boolean {
+export function isTypeName(name: string): boolean {
   return BASE_TYPE_NAMES.some((known) => known === name);
 }
 

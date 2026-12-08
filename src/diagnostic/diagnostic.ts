@@ -16,6 +16,8 @@ export type DiagnosticCode = "syntax" | "type" | "borrow" | "runtime";
  */
 export type DiagnosticDetail =
   | "syntax.typeNameExpected"
+  | "syntax.undeclaredLifetime"
+  | "syntax.lifetimeNameClash"
   | "match.notExhaustive"
   | "match.patternTypeMismatch"
   | "match.armTypeMismatch"

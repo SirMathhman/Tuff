@@ -19,9 +19,9 @@ export function emitCellForName(name: string, ctx: EmissionContext): string {
 /**
  * Emits the place cell one node names, mirroring the evaluator's evalPlace
  * exactly: a variable or builtin names its cell directly; a deref of a place
- * reads through one storage level; any other deref evaluates its operand as a
- * value and wraps the result in a fresh cell, so writes to it land in the
- * discarded wrapper; every other node is likewise wrapped.
+ * reads through one storage level; any other deref evaluates its operand to
+ * the reference itself, which names the cell; every other node is wrapped in
+ * a fresh cell.
  * @param node - The place expression to resolve.
  * @param ctx - The emission context holding the scope stack.
  * @returns The JavaScript expression evaluating to the place's cell.
@@ -32,7 +32,7 @@ export function emitPlaceCell(node: AstNode, ctx: EmissionContext): string {
   const operand = node.operand;
   const isPlace = operand.kind === "variableRef" || operand.kind === "deref";
   if (isPlace) return `(${emitPlaceCell(operand, ctx)}).value`;
-  return `$rt.values.cell(${ctx.core.value(operand, ctx)})`;
+  return ctx.core.value(operand, ctx);
 }
 
 /**

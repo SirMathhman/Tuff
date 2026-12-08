@@ -24,6 +24,8 @@ export interface ParserState {
   structNames: Set<string>;
   /** Whether the type being parsed follows 'is', the one place 'Int' may stand. */
   testingType: boolean;
+  /** The lifetime names of the enclosing 'lifetimes' blocks, innermost last. */
+  lifetimes: string[];
 }
 
 /**
@@ -56,6 +58,7 @@ export function createParserState(tokens: Token[], dispatch: ParseDispatch): Par
     dispatch,
     structNames: collectStructNames(tokens),
     testingType: false,
+    lifetimes: [],
   };
 }
 

@@ -285,12 +285,17 @@ function evalPlace(
     const value = evaluate(node, env, folded);
     return value.ok ? Ok(makeCell(value.value)) : value;
   }
+  // A variable or dereference names a cell holding the reference; any other
+  // expression evaluates to the reference itself, which names the cell.
+  const isPlace = node.operand.kind === "variableRef" || node.operand.kind === "deref";
+  if (!isPlace) {
+    const reference = evaluate(node.operand, env, folded);
+    if (!reference.ok) return reference;
+    assert(isCell(reference.value), "Internal fault: a dereferenced value was not a reference");
+    return Ok(reference.value);
+  }
   const operand = evalPlace(node.operand, env, folded);
   if (!operand.ok) return operand;
-  // A variable or dereference names a cell holding the reference; other
-  // expressions already evaluate to the referenced cell.
-  const isPlace = node.operand.kind === "variableRef" || node.operand.kind === "deref";
-  if (!isPlace) return Ok(operand.value);
   const stored = operand.value.value;
   assert(isCell(stored), "Internal fault: a place operand's storage did not hold a cell");
   return Ok(stored);

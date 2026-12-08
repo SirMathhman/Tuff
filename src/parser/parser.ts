@@ -1,5 +1,5 @@
 import { Err, Ok, type Result } from "../result.ts";
-import type { Diagnostic } from "../diagnostic/diagnostic.ts";
+import { codedDiagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
 import type { Token } from "./tokens.ts";
 import type {
   AstNode,
@@ -10,9 +10,10 @@ import type {
   StatementNode,
   WhileNode,
 } from "./ast.ts";
-import { parseTypeName, parseWidthLimit } from "./typename.ts";
+import { isTypeName, parseTypeName, parseWidthLimit } from "./typename.ts";
 import {
   createParserState,
+  currentSpan,
   endOfInputError,
   errorAtCurrent,
   peek,
@@ -457,6 +458,48 @@ function parseBranch(state: ParserState): Result<StatementNode, Diagnostic> {
 }
 
 /**
+ * Reads the name of a 'lifetimes' block starting at the current position: the
+ * word 'lifetimes', a name, and '{'. The word is recognized only here, so
+ * 'lifetimes' stays an ordinary identifier everywhere else.
+ * @param state - The parser state.
+ * @returns The declared lifetime name, or undefined when no block starts here.
+ */
+function lifetimesBlockName(state: ParserState): string | undefined {
+  const [word, name, open] = state.tokens.slice(state.pos, state.pos + 3);
+  if (word?.kind !== "identifier" || word.name !== "lifetimes") return undefined;
+  if (name?.kind !== "identifier" || open?.kind !== "leftBrace") return undefined;
+  return name.name;
+}
+
+/**
+ * Parses a 'lifetimes name { ... }' block. The name is a lifetime that pointer
+ * types inside the block may tag, as in '*name I32'; it is in scope only for
+ * the block's own statements, and nested blocks see every enclosing name. The
+ * block itself is an ordinary block.
+ * @param state - The parser state, positioned at 'lifetimes'.
+ * @param name - The lifetime name the block declares.
+ * @returns The parsed block node or a diagnostic error.
+ */
+function parseLifetimesBlock(state: ParserState, name: string): Result<BlockNode, Diagnostic> {
+  if (isTypeName(name) || state.structNames.has(name)) {
+    return Err(
+      codedDiagnostic(
+        "syntax.lifetimeNameClash",
+        `Lifetime name '${name}' is already a type name`,
+        "a pointer tag and a type name would read the same word, so a lifetime cannot share a type's name",
+        `choose a different lifetime name, e.g. 'lifetimes a { ... }'`,
+        currentSpan(state),
+      ),
+    );
+  }
+  state.pos += 2; // consume 'lifetimes' and the name; the block's '{' follows
+  state.lifetimes.push(name);
+  const block = parseBlock(state);
+  state.lifetimes.pop();
+  return block;
+}
+
+/**
  * Parses a block: '{' sequence '}'.
  * @param state - The parser state, positioned at '{'.
  * @returns The parsed block node or a diagnostic error.
@@ -497,6 +540,8 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
     return Ok({ kind: "continue", span: spanFrom(state, state.pos - 1) });
   }
   if (token.kind === "leftBrace") return parseBlock(state);
+  const lifetime = lifetimesBlockName(state);
+  if (lifetime !== undefined) return parseLifetimesBlock(state, lifetime);
   if (token.kind === "let") return parseDeclaration(state);
   if (token.kind === "fn") return parseFunction(state);
   if (token.kind === "struct") return parseStructDecl(state);

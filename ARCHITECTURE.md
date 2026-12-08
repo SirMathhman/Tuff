@@ -147,6 +147,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - At any point a variable has either one live `&mut` or any number of live `&`. A borrow ends at its last use.
 - `&mut` references move when copied. Moving one out through a dereference is rejected.
 - Writing through a path requires every reference on it to be `&mut`.
+- A `lifetimes name { ... }` block declares a lifetime name for the statements inside it, nested blocks included. A pointer in any type position may be tagged with a name in scope, as in `*name I32` or `*mut name I32`. Tags are checked only for scope and never change a type, so `*name I32` is `*I32`; borrow rules alone decide safety.
 
 ### Invariants
 
