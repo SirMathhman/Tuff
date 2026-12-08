@@ -1,13 +1,13 @@
 # Runtime error cases for compiled programs
 
-Each program below compiles, then fails when run: exit code 1, with the message on stderr.
+No program fails at run time over a logic error any more: division by zero, integer overflow, and out-of-range indices are all rejected before the program compiles, so `--compile` exits 1 with a diagnostic and no JavaScript is written.
 
 ```sh
 bun src/cli.ts --compile case.tuff
 bun case.js
 ```
 
-Division by zero and integer overflow cannot happen at runtime: the compiler rejects any divisor not proven nonzero, and any `+`, `-`, `*` or negation not proven to stay inside its width.
+The only failures left are those rejections and host resource exhaustion: the language sets no limits, so unbounded work runs until the host runs out.
 
 ## Index out of range
 
