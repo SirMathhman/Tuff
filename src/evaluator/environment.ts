@@ -98,7 +98,7 @@ export function rejectUnwindInValue(
  * @returns The new record, ready for its field entries.
  */
 export function makeStructValue(): StructValue {
-  return { [structTag]: true } as StructValue;
+  return { [structTag]: true };
 }
 
 /**
@@ -132,6 +132,45 @@ export function makeCell(value: Value): Cell {
  */
 export function isCell(value: Value): value is Cell {
   return typeof value === "object" && value !== null && cellTag in value;
+}
+
+/**
+ * Narrows a runtime value the checker guaranteed to be a number. A failure
+ * here means the checker admitted a non-number operand: an internal fault.
+ * @param value - The value to narrow.
+ * @returns The value as a number.
+ */
+export function numberValue(value: Value): number {
+  if (typeof value !== "number") {
+    throw new Error("Internal fault: the checker admitted a non-number operand");
+  }
+  return value;
+}
+
+/**
+ * Narrows a runtime value the checker guaranteed to be an array element:
+ * a number, a boolean, or a string handle. A failure here is an internal fault.
+ * @param value - The value to narrow.
+ * @returns The value as an array element.
+ */
+export function scalarValue(value: Value): number | boolean | string {
+  if (typeof value !== "number" && typeof value !== "boolean" && typeof value !== "string") {
+    throw new Error("Internal fault: the checker admitted a non-scalar array element");
+  }
+  return value;
+}
+
+/**
+ * Narrows a runtime value the checker guaranteed to be a struct field: a
+ * number or a boolean. A failure here is an internal fault.
+ * @param value - The value to narrow.
+ * @returns The value as a field scalar.
+ */
+export function fieldValue(value: Value): number | boolean {
+  if (typeof value !== "number" && typeof value !== "boolean") {
+    throw new Error("Internal fault: the checker admitted a non-scalar struct field");
+  }
+  return value;
 }
 
 /**

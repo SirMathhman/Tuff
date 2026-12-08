@@ -26,7 +26,8 @@ describe("parse", () => {
     expect(program.value.body[0]!.kind).toBe("while");
   });
 
-  for (const keyword of ["break", "continue"] as const) {
+  const transferKeywords: ("break" | "continue")[] = ["break", "continue"];
+  for (const keyword of transferKeywords) {
     test(`parses ${keyword} statements`, () => {
       const tokens = tokenize(`while (true) { ${keyword}; }`);
       expect(tokens.ok).toBe(true);

@@ -188,5 +188,16 @@ function compileAndExecute(
       ),
     );
   }
-  return Ok(value as number);
+  if (typeof value !== "number") {
+    return Err(
+      codedDiagnostic(
+        "runtime.internalFault",
+        `Compiled program returned ${typeof value}, not a number`,
+        "the compiler must emit a program whose result is a number",
+        "report this as a bug in the compiler",
+        { start: 0, end: tuffSource.length },
+      ),
+    );
+  }
+  return Ok(value);
 }

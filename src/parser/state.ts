@@ -1,7 +1,7 @@
 import type { Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import { MAX_DEPTH, type DepthBudget } from "../depth.ts";
-import type { OperatorToken, OperatorTokenInterface, Token } from "./tokens.ts";
+import type { OperatorToken, Token } from "./tokens.ts";
 import type { AstNode } from "./ast.ts";
 
 /** The recursive parse entry points owned by the core parser. */
@@ -97,8 +97,10 @@ export function isOperator(state: ParserState, ...operators: OperatorToken[]): b
 export function consumeOperator(state: ParserState): OperatorToken {
   const token = state.tokens[state.pos++]!;
   // This function is only called after isOperator() confirms the token is an operator.
-  // The type system guarantees token.kind === "operator" at this point.
-  return (token as OperatorTokenInterface).operator;
+  if (token.kind !== "operator") {
+    throw new Error("Internal fault: consumeOperator reached a non-operator token");
+  }
+  return token.operator;
 }
 
 /**

@@ -174,7 +174,8 @@ describe("runtime namespace helpers", () => {
   test("copies composites deeply and scalars by identity", () => {
     const rt = createRuntime({}, []);
     const source = [1, 2];
-    const copy = rt.copy(source) as number[];
+    const copy = rt.copy(source);
+    if (!Array.isArray(copy)) throw new Error("Internal fault: an array copy is not an array");
     copy[0] = 99;
     expect(source[0]).toBe(1);
     expect(rt.copy(5)).toBe(5);

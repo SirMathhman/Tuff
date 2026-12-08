@@ -36,7 +36,7 @@ function checkArm(
 ): Result<ArmValue, Diagnostic> {
   context.current = newBlock(context);
   link(context, from, context.current);
-  const value = node ? checkNode(context, node) : Ok({ type: UNIT } as Value);
+  const value = node ? checkNode(context, node) : Ok<Value>({ type: UNIT });
   if (!value.ok) return value;
   const { temp, type, origin } = value.value;
   if (node && temp !== undefined) {

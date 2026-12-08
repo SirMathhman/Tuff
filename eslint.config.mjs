@@ -56,6 +56,11 @@ export default tseslint.config(
           selector: "ClassDeclaration",
           message: "Classes are not allowed. Use functions and closures instead.",
         },
+        {
+          selector: "TSAsExpression",
+          message:
+            "Type assertions with 'as' are not allowed. Use a type guard, narrowing, or generics instead.",
+        },
       ],
       // Ban the use of 'any' type.
       "@typescript-eslint/no-explicit-any": "error",

@@ -8,7 +8,7 @@ import type {
   StructLiteralNode,
 } from "../parser/ast.ts";
 import type { Cell, Environment, StructValue } from "./environment.ts";
-import { isStructValue, makeStructValue, rejectUnwindInValue } from "./environment.ts";
+import { fieldValue, isStructValue, makeStructValue, rejectUnwindInValue } from "./environment.ts";
 import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
 
 /**
@@ -88,7 +88,7 @@ export function evalStructLiteral(
     const value = rejectUnwindInValue(core.evaluate(entry.value, options, env, folded), node.span);
     if (!value.ok) return value;
     // The checker guarantees every entry is a declared scalar field.
-    fields[entry.name] = value.value as number | boolean;
+    fields[entry.name] = fieldValue(value.value);
   }
   return Ok(fields);
 }

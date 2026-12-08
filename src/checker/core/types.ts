@@ -1,9 +1,11 @@
 import {
   INTEGER_RANGES,
+  isIntegerTypeName,
   SCALAR_FOR_NAME,
   WIDTH_NAMES,
   type BaseTypeName,
   type IntegerTypeName,
+  type ScalarTag,
 } from "../../type-names.ts";
 import type { ArrayShape, TypePointerLevel } from "../../parser/ast.ts";
 
@@ -11,7 +13,7 @@ import type { ArrayShape, TypePointerLevel } from "../../parser/ast.ts";
 export type NarrowKind = Lowercase<IntegerTypeName>;
 
 /** Every scalar kind tag the type system uses. */
-export type ScalarKind = "number" | "bool" | "char" | "str" | "unit" | "infer" | NarrowKind;
+export type ScalarKind = ScalarTag | "unit" | "infer";
 
 /** A type with no reference component. */
 export interface ScalarType {
@@ -120,20 +122,30 @@ export const UNIT: ScalarType = { kind: "unit" };
  */
 export const INFERRED: ScalarType = { kind: "infer" };
 
-/** The scalar type of each suffixed integer width, derived from the shared table. */
-export const INTEGER_TYPES: Record<IntegerTypeName, ScalarType> = Object.fromEntries(
-  WIDTH_NAMES.map((name) => [name, { kind: SCALAR_FOR_NAME[name] as NarrowKind }]),
-) as Record<IntegerTypeName, ScalarType>;
+/**
+ * The scalar type of each suffixed integer width. The keys are checked
+ * against IntegerTypeName and the kind tags come from the shared table.
+ */
+export const INTEGER_TYPES: Record<IntegerTypeName, ScalarType> = {
+  I8: { kind: SCALAR_FOR_NAME.I8 },
+  U8: { kind: SCALAR_FOR_NAME.U8 },
+  I16: { kind: SCALAR_FOR_NAME.I16 },
+  U16: { kind: SCALAR_FOR_NAME.U16 },
+  I32: { kind: SCALAR_FOR_NAME.I32 },
+  U32: { kind: SCALAR_FOR_NAME.U32 },
+  I64: { kind: SCALAR_FOR_NAME.I64 },
+  U64: { kind: SCALAR_FOR_NAME.U64 },
+};
 
 /** The language-facing names of the suffixed widths, keyed by lowercase kind. */
-const NAME_FOR_KIND: Partial<Record<NarrowKind, string>> = Object.fromEntries(
+const NAME_FOR_KIND: Readonly<Record<string, string | undefined>> = Object.fromEntries(
   WIDTH_NAMES.map((name) => [name.toLowerCase(), name]),
-) as Partial<Record<NarrowKind, string>>;
+);
 
 /** The scalar kinds that hold a number, including every suffixed width. */
 const NUMERIC_KINDS: readonly ScalarKind[] = [
   "number",
-  ...(WIDTH_NAMES.map((n) => n.toLowerCase()) as NarrowKind[]),
+  ...WIDTH_NAMES.map((name) => SCALAR_FOR_NAME[name]),
 ];
 
 /**
@@ -142,7 +154,7 @@ const NUMERIC_KINDS: readonly ScalarKind[] = [
  * @returns The scalar kind the name denotes.
  */
 export function scalarForName(name: BaseTypeName): ScalarKind {
-  return SCALAR_FOR_NAME[name] as ScalarKind;
+  return SCALAR_FOR_NAME[name];
 }
 
 /**
@@ -230,8 +242,8 @@ export function isStringHandle(type: Type): boolean {
  * @returns The width's [min, max], or undefined for any other type.
  */
 export function narrowRange(type: Type): readonly [number, number] | undefined {
-  const name = NAME_FOR_KIND[type.kind as NarrowKind] as IntegerTypeName | undefined;
-  return name === undefined ? undefined : INTEGER_RANGES[name];
+  const name = NAME_FOR_KIND[type.kind];
+  return name !== undefined && isIntegerTypeName(name) ? INTEGER_RANGES[name] : undefined;
 }
 
 /**
@@ -251,7 +263,7 @@ export function typeName(type: Type): string {
   if (type.kind === "infer") return "an inferred type";
   if (type.kind === "char") return "Char";
   if (type.kind === "str") return "Str";
-  const narrow = NAME_FOR_KIND[type.kind as NarrowKind];
+  const narrow = NAME_FOR_KIND[type.kind];
   return narrow ?? type.kind;
 }
 
@@ -301,32 +313,29 @@ export function isComparablePair(a: Type, b: Type, equality: boolean): boolean {
  */
 export function sameType(a: Type, b: Type): boolean {
   if (a.kind !== b.kind) return false;
+  // The kinds already match, so each arm re-tests b's kind to narrow it.
   switch (a.kind) {
     case "ref":
-      return a.mutable === (b as RefType).mutable && sameType(a.inner, (b as RefType).inner);
+      return b.kind === "ref" && a.mutable === b.mutable && sameType(a.inner, b.inner);
     case "array":
-      return a.length === (b as ArrayType).length && sameType(a.element, (b as ArrayType).element);
+      return b.kind === "array" && a.length === b.length && sameType(a.element, b.element);
     case "slice":
-      return (
-        a.mutable === (b as SliceType).mutable && sameType(a.element, (b as SliceType).element)
-      );
+      return b.kind === "slice" && a.mutable === b.mutable && sameType(a.element, b.element);
     case "struct":
-      return a.name === (b as StructType).name;
-    case "tuple": {
-      const other = b as TupleType;
+      return b.kind === "struct" && a.name === b.name;
+    case "tuple":
       return (
-        a.elements.length === other.elements.length &&
-        a.elements.every((element, i) => sameType(element, other.elements[i]!))
+        b.kind === "tuple" &&
+        a.elements.length === b.elements.length &&
+        a.elements.every((element, i) => sameType(element, b.elements[i]!))
       );
-    }
-    case "fn": {
-      const other = b as FnType;
+    case "fn":
       return (
-        a.params.length === other.params.length &&
-        a.params.every((param, i) => sameType(param, other.params[i]!)) &&
-        sameType(a.ret, other.ret)
+        b.kind === "fn" &&
+        a.params.length === b.params.length &&
+        a.params.every((param, i) => sameType(param, b.params[i]!)) &&
+        sameType(a.ret, b.ret)
       );
-    }
     default:
       return true;
   }

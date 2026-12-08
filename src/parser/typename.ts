@@ -1,6 +1,6 @@
 import { Err, Ok, type Result } from "../result.ts";
 import { codedDiagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
-import { BASE_TYPE_NAMES, type BaseTypeName } from "../type-names.ts";
+import { BASE_TYPE_NAMES } from "../type-names.ts";
 import { depthEnter, depthExit } from "../depth.ts";
 import type { ArrayShape, FunctionTypeAnnotation, TypePointerLevel } from "./ast.ts";
 import {
@@ -387,5 +387,5 @@ function parseParenName(
  * @returns True when the word names a base type.
  */
 function isTypeName(name: string): boolean {
-  return BASE_TYPE_NAMES.includes(name as BaseTypeName);
+  return BASE_TYPE_NAMES.some((known) => known === name);
 }

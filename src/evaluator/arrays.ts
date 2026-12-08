@@ -8,7 +8,7 @@ import type {
   StatementNode,
 } from "../parser/ast.ts";
 import type { ArrayValue, Cell, Environment, Value } from "./environment.ts";
-import { isCell, rejectUnwindInValue } from "./environment.ts";
+import { isCell, numberValue, rejectUnwindInValue, scalarValue } from "./environment.ts";
 import { checkArrayIndex } from "../runtime/indexing.ts";
 import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
 
@@ -79,7 +79,7 @@ export function evalIndexedSlot(
   }
   const index = core.evaluate(node.index, options, env, folded);
   if (!index.ok) return index;
-  const position = index.value as number;
+  const position = numberValue(index.value);
   const checked = checkArrayIndex(array.length, position, node.span);
   if (!checked.ok) return checked;
   return Ok({ array, position: checked.value });
@@ -107,7 +107,7 @@ export function evalArrayLiteral(
     const value = rejectUnwindInValue(core.evaluate(element, options, env, folded), node.span);
     if (!value.ok) return value;
     // The checker guarantees every element is a scalar or a string handle.
-    elements.push(value.value as number | boolean | string);
+    elements.push(scalarValue(value.value));
   }
   return Ok(elements);
 }

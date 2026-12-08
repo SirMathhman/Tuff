@@ -41,22 +41,31 @@ export const INTEGER_RANGES: Record<IntegerTypeName, readonly [number, number]> 
 };
 
 /** The eight suffixed integer widths in canonical order, derived from INTEGER_RANGES. */
-export const WIDTH_NAMES: readonly IntegerTypeName[] = Object.keys(
-  INTEGER_RANGES,
-) as IntegerTypeName[];
+export const WIDTH_NAMES: readonly IntegerTypeName[] =
+  Object.keys(INTEGER_RANGES).filter(isIntegerTypeName);
+
+/** The internal scalar-kind tags: every base name's tag, each width in lowercase. */
+export type ScalarTag = "bool" | "char" | "str" | "number" | Lowercase<IntegerTypeName>;
 
 /**
  * Maps each base type name to its internal scalar kind tag: 'Bool' is "bool",
  * 'Char' is "char", 'Str' is "str", 'Int' is "number", and each width is its
- * lowercase name.
+ * lowercase name. The record's keys are checked against BaseTypeName.
  */
-export const SCALAR_FOR_NAME: Record<BaseTypeName, string> = {
+export const SCALAR_FOR_NAME: Record<BaseTypeName, ScalarTag> = {
   Bool: "bool",
   Char: "char",
   Str: "str",
   Int: "number",
-  ...Object.fromEntries(WIDTH_NAMES.map((name) => [name, name.toLowerCase()])),
-} as Record<BaseTypeName, string>;
+  I8: "i8",
+  U8: "u8",
+  I16: "i16",
+  U16: "u16",
+  I32: "i32",
+  U32: "u32",
+  I64: "i64",
+  U64: "u64",
+};
 
 /**
  * Tests whether a word names one of the base scalar types.
@@ -64,7 +73,7 @@ export const SCALAR_FOR_NAME: Record<BaseTypeName, string> = {
  * @returns True when the word names a base type.
  */
 export function isBaseTypeName(word: string): word is BaseTypeName {
-  return BASE_TYPE_NAMES.includes(word as BaseTypeName);
+  return BASE_TYPE_NAMES.some((known) => known === word);
 }
 
 /**

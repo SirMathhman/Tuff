@@ -9,7 +9,6 @@ import type {
   StructDeclNode,
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
-import type { BaseTypeName } from "../../type-names.ts";
 import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext, FunctionSignature } from "../core/context.ts";
 import { fail, failCoded, type Checked, type RefOrigin } from "../core/shared.ts";
@@ -93,8 +92,8 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       );
     }
   }
-  // The checks above validated every non-function annotation, so the casts
-  // inside signatureType see base names only.
+  // The checks above validated every non-function annotation, so signatureType
+  // sees base names only.
   context.functions.set(node.name, {
     node,
     paramTypes: node.params.map((p) => signatureType(p.annotation)),
@@ -154,7 +153,10 @@ function signatureType(annotation: DeclarationAnnotation): Type {
   if (annotation.slice !== undefined) {
     return sliceType(annotation.pointers, signatureType(annotation.slice));
   }
-  return typeForAnnotation(annotation.pointers, annotation.name as BaseTypeName, annotation.array);
+  if (isBaseTypeName(annotation.name)) {
+    return typeForAnnotation(annotation.pointers, annotation.name, annotation.array);
+  }
+  throw new Error(`Internal fault: signature annotation '${annotation.name}' has no base name`);
 }
 
 /**

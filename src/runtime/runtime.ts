@@ -139,7 +139,17 @@ function setField(record: Value, field: string, written: Value, span: SourceSpan
       ),
     );
   }
-  record[field] = written as number | boolean;
+  if (typeof written !== "number" && typeof written !== "boolean") {
+    throwRuntimeCarrier(
+      diagnostic(
+        "Stored a non-scalar value in a struct field",
+        "the checker should have rejected a non-scalar written to a scalar field",
+        "report this as an internal fault",
+        span,
+      ),
+    );
+  }
+  record[field] = written;
 }
 
 /**

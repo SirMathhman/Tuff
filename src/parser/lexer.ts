@@ -197,14 +197,11 @@ function scanOperator(source: string, i: number): ScannedToken | undefined {
 
   const ch = source[i]!;
   // Compound assignment operators must be checked before single-character operators
-  if (source[i + 1] === "=" && ["+", "-", "*", "/", "%"].includes(ch)) {
+  const compoundCandidates: readonly ("+" | "-" | "*" | "/" | "%")[] = ["+", "-", "*", "/", "%"];
+  const compound = compoundCandidates.find((candidate) => candidate === ch);
+  if (source[i + 1] === "=" && compound !== undefined) {
     return {
-      token: {
-        kind: "compoundAssign",
-        operator: ch as "+" | "-" | "*" | "/" | "%",
-        start: i,
-        end: i + 2,
-      },
+      token: { kind: "compoundAssign", operator: compound, start: i, end: i + 2 },
       end: i + 2,
     };
   }

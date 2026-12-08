@@ -34,11 +34,15 @@ import {
   createEnvironment,
   isBreakSignal,
   isContinueSignal,
+  fieldValue,
   findCell,
+  isCell,
   lookupCell,
   lookupFunction,
   makeCell,
+  numberValue,
   rejectUnwindInValue,
+  scalarValue,
 } from "./environment.ts";
 import type { Cell, Environment, Value } from "./environment.ts";
 import { evalArrayLiteral, evalIndexRead, evalIndexedSlot, type ArrayEvalCore } from "./arrays.ts";
@@ -99,15 +103,15 @@ function evalBinary(
     case "!=":
       return Ok(a !== b);
     case "<":
-      return Ok((a as number) < (b as number));
+      return Ok(numberValue(a) < numberValue(b));
     case "<=":
-      return Ok((a as number) <= (b as number));
+      return Ok(numberValue(a) <= numberValue(b));
     case ">":
-      return Ok((a as number) > (b as number));
+      return Ok(numberValue(a) > numberValue(b));
     case ">=":
-      return Ok((a as number) >= (b as number));
+      return Ok(numberValue(a) >= numberValue(b));
     default:
-      return arithmetic(node.operator, a as number, b as number, node.span);
+      return arithmetic(node.operator, numberValue(a), numberValue(b), node.span);
   }
 }
 
@@ -333,7 +337,12 @@ function evalPlace(
   // A variable or dereference names a cell holding the reference; other
   // expressions already evaluate to the referenced cell.
   const isPlace = node.operand.kind === "variableRef" || node.operand.kind === "deref";
-  return Ok(isPlace ? (operand.value.value as Cell) : operand.value);
+  if (!isPlace) return Ok(operand.value);
+  const stored = operand.value.value;
+  if (!isCell(stored)) {
+    throw new Error("Internal fault: a place operand's storage did not hold a cell");
+  }
+  return Ok(stored);
 }
 
 /**
@@ -355,12 +364,13 @@ function evalCompoundAssign(
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
   const { operator, span } = node;
+  const written = numberValue(value);
   const combine = (base: number): Result<number, Diagnostic> =>
-    arithmetic(operator, base, value as number, span);
+    arithmetic(operator, base, written, span);
   if (node.target.kind === "index") {
     const slot = evalIndexedSlot(arrayCore, node.target, options, env, folded);
     if (!slot.ok) return slot;
-    const result = combine(slot.value.array[slot.value.position] as number);
+    const result = combine(numberValue(slot.value.array[slot.value.position]));
     if (!result.ok) return result;
     slot.value.array[slot.value.position] = result.value;
     return Ok(undefined);
@@ -368,7 +378,7 @@ function evalCompoundAssign(
   if (node.target.kind === "fieldAccess") {
     const fields = evalStructRecord(structCore, node.target, options, env, folded);
     if (!fields.ok) return fields;
-    const result = combine(fields.value[node.target.field] as number);
+    const result = combine(numberValue(fields.value[node.target.field]));
     if (!result.ok) return result;
     fields.value[node.target.field] = result.value;
     return Ok(undefined);
@@ -376,14 +386,14 @@ function evalCompoundAssign(
   if (node.target.kind === "tupleAccess") {
     const slot = evalTupleSlot(tupleCore, node.target, options, env, folded);
     if (!slot.ok) return slot;
-    const result = combine(slot.value.tuple[slot.value.position] as number);
+    const result = combine(numberValue(slot.value.tuple[slot.value.position]));
     if (!result.ok) return result;
     slot.value.tuple[slot.value.position] = result.value;
     return Ok(undefined);
   }
   const cell = evalPlace(node.target, options, env, folded);
   if (!cell.ok) return cell;
-  const result = combine(cell.value.value as number);
+  const result = combine(numberValue(cell.value.value));
   if (!result.ok) return result;
   cell.value.value = result.value;
   return Ok(undefined);
@@ -457,7 +467,7 @@ function evaluateValueNode(
     case "stringLiteral":
       return Ok(node.value);
     case "unary":
-      return evalStore(node.operand, options, env, folded, (value) => Ok(0 - (value as number)));
+      return evalStore(node.operand, options, env, folded, (value) => Ok(0 - numberValue(value)));
     case "binary":
       return evalBinary(node, options, env, folded);
     case "if":
@@ -482,7 +492,7 @@ function evaluateValueNode(
         const slot = evalIndexedSlot(arrayCore, node.target, options, env, folded);
         if (!slot.ok) return slot;
         // The checker guarantees the stored value matches the element type.
-        slot.value.array[slot.value.position] = written as number | boolean | string;
+        slot.value.array[slot.value.position] = scalarValue(written);
         return Ok(undefined);
       });
     case "tupleLiteral":
@@ -611,7 +621,7 @@ function evaluate(
         const fields = evalStructRecord(structCore, node.target, options, env, folded);
         if (!fields.ok) return fields;
         // The checker guarantees the field exists and the value matches it.
-        fields.value[node.target.field] = written as number | boolean;
+        fields.value[node.target.field] = fieldValue(written);
         return Ok(undefined);
       });
     case "functionDecl":
