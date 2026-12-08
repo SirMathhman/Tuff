@@ -17,6 +17,7 @@ import type {
   DerefNode,
   FieldAccessNode,
   FieldAssignNode,
+  ForNode,
   FunctionDeclNode,
   IndexAssignNode,
   IndexNode,
@@ -64,7 +65,7 @@ import { checkAssign, checkCompoundAssign, checkDerefAssign } from "./expression
 
 import { checkRef } from "./expressions/references.ts";
 
-import { checkSequence, checkTransfer, checkWhile } from "./statements/flow.ts";
+import { checkFor, checkSequence, checkTransfer, checkWhile } from "./statements/flow.ts";
 
 import { checkIsType } from "./expressions/is-types.ts";
 
@@ -454,6 +455,7 @@ type ValueExpression = Exclude<
   | DerefNode
   | BlockNode
   | WhileNode
+  | ForNode
   | BreakNode
   | ContinueNode
 >;
@@ -560,6 +562,8 @@ function dispatchExpression(
       return checkRef(context, node);
     case "while":
       return checkWhile(context, node, literalCore);
+    case "for":
+      return checkFor(context, node, literalCore);
     case "break":
     case "continue":
       return checkTransfer(context, node);

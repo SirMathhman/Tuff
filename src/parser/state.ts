@@ -187,6 +187,8 @@ const FIXED_TOKEN_TEXT: Record<FixedTokenKind, string> = {
   if: "if",
   else: "else",
   while: "while",
+  for: "for",
+  in: "in",
   break: "break",
   continue: "continue",
   match: "match",

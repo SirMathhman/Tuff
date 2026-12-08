@@ -366,6 +366,8 @@ function visit(pass: WalkPass, node: StatementNode | ProgramNode): Result<void, 
     }
     case "while":
       return visit(pass, node.body);
+    case "for":
+      return visit(pass, node.body);
     case "match":
       return visitStatements(
         pass,

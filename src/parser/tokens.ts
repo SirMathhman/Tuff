@@ -121,6 +121,26 @@ export interface WhileKeywordToken {
   end: number;
 }
 
+/** A token representing the 'for' keyword. */
+export interface ForKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "for";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
+/** A token representing the 'in' keyword. */
+export interface InKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "in";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing the 'break' keyword. */
 export interface BreakKeywordToken {
   /** The discriminant tag for this token type. */
@@ -374,6 +394,8 @@ export type Token =
   | IfKeywordToken
   | ElseKeywordToken
   | WhileKeywordToken
+  | ForKeywordToken
+  | InKeywordToken
   | BreakKeywordToken
   | ContinueKeywordToken
   | MatchKeywordToken

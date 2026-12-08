@@ -4,6 +4,7 @@ import type {
   DerefAssignNode,
   FieldAccessNode,
   FieldAssignNode,
+  ForNode,
   IndexAssignNode,
   IndexNode,
   TupleAccessNode,
@@ -56,6 +57,8 @@ export function emitStatement(node: StatementNode, ctx: EmissionContext): string
       return emitBlockStatement(node, ctx);
     case "while":
       return emitWhile(node, ctx);
+    case "for":
+      return emitFor(node, ctx);
     case "if":
       return emitIfStatement(node, ctx);
     case "break":
@@ -320,6 +323,35 @@ function emitWhile(node: WhileNode, ctx: EmissionContext): string {
   const body = ctx.core.statement(node.body, ctx);
   ctx.loopDepth -= 1;
   return `{\nwhile (${condition}) {\n${body}\n}\n}`;
+}
+
+/**
+ * Emits a for loop over an array or slice: the target's storage evaluates once
+ * into a fresh binding, the loop counter runs it to its length, and each
+ * iteration binds the loop variable to a copy of the element in the body's
+ * scope. The loop depth rises across the body so an unwinding marker finds the
+ * native JavaScript loop, exactly as the while's does.
+ * @param node - The for node.
+ * @param ctx - The emission context.
+ * @returns The JavaScript statements.
+ */
+function emitFor(node: ForNode, ctx: EmissionContext): string {
+  const storage = emitStorage(node.target, ctx);
+  const index = fresh(ctx, "i");
+  const storageBinding = fresh(ctx, "s");
+  const varBinding = fresh(ctx, "v");
+  enterScope(ctx);
+  currentScope(ctx).set(node.name, varBinding);
+  ctx.loopDepth += 1;
+  const body = ctx.core.statement(node.body, ctx);
+  ctx.loopDepth -= 1;
+  leaveScope(ctx);
+  return (
+    `{\nconst ${storageBinding} = ${storage};\n` +
+    `for (let ${index} = 0; ${index} < ${storageBinding}.length; ${index}++) {\n` +
+    `let ${varBinding} = $rt.values.cell($rt.values.copy(${storageBinding}[${index}]));\n` +
+    `${body}\n}\n}`
+  );
 }
 
 /**

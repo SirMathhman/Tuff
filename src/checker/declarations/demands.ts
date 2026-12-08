@@ -67,6 +67,10 @@ function visitStatement(node: StatementNode, names: Candidates, context: CheckCo
     case "while":
       visitStatement(node.body, names, context);
       return;
+    case "for":
+      visitNested(node.target, names, context);
+      visitStatement(node.body, names, context);
+      return;
     case "match":
       visitMatch(node, names, context);
       return;

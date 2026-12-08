@@ -1,9 +1,9 @@
 import { Ok } from "../../result.ts";
-import type { BreakNode, ContinueNode, Sequence, WhileNode } from "../../parser/ast.ts";
+import type { BreakNode, ContinueNode, ForNode, Sequence, WhileNode } from "../../parser/ast.ts";
 import type { CheckContext } from "../core/context.ts";
-import { emit, link, newBlock } from "../core/context.ts";
-import { BOOL, UNIT } from "../core/types.ts";
-import { fail, failCoded, type Checked, type Value } from "../core/shared.ts";
+import { emit, link, newBlock, newLocal } from "../core/context.ts";
+import { BOOL, UNIT, typeName } from "../core/types.ts";
+import { fail, failCoded, isBuiltinArgs, type Checked, type Value } from "../core/shared.ts";
 import { forgetWritten, guardFacts } from "../proofs/proofs.ts";
 import type { LiteralCore } from "../expressions/literals.ts";
 import type { CheckNodeFn } from "../expressions/match.ts";
@@ -48,12 +48,93 @@ export function checkWhile(context: CheckContext, node: WhileNode, core: Literal
 }
 
 /**
- * Checks a 'break' or 'continue' statement. Break exits the innermost 'while'
- * enclosing it in the same body, so it links the current block to that loop's
- * exit; continue skips to that loop's next iteration, so it links to the
- * condition re-test. Outside any loop, including across a function boundary,
- * both are rejected, and a value position rejects them because they produce
- * no value.
+ * Checks a 'for' loop over an array or slice: the target resolves to an array
+ * or slice, the loop variable binds each element (a copy, immutable) in the
+ * body, and the body runs once per element. The loop's own index is internal —
+ * proven below the length by construction — so no user guard is needed; the
+ * flow graph carries the loop's edges, the target's element reads, and the
+ * loop variable's store, which is what borrow analysis sees.
+ * @param context - The checking context.
+ * @param node - The for node.
+ * @param core - The core checker callbacks for the target and body.
+ * @returns No value, or a diagnostic.
+ */
+export function checkFor(context: CheckContext, node: ForNode, core: LiteralCore): Checked {
+  const base = core.checkPlace(context, node.target);
+  if (!base.ok) return base;
+  const kind = base.value.type.kind;
+  if (kind !== "array" && kind !== "slice") {
+    const described =
+      node.target.kind === "variableRef"
+        ? `variable '${node.target.name}'`
+        : "the iterated expression";
+    return fail(
+      "Only arrays and slices can be iterated",
+      `${described} has type ${typeName(base.value.type)}, not an array or slice`,
+      "iterate an array, e.g. 'for (x in xs)' where 'let xs = [1, 2, 3]'",
+      node.span,
+    );
+  }
+  // A slice's storage is the borrowed array's cell, so the loop's element and
+  // length reads step through it; the builtin 'args' stores the bare argv array.
+  if (kind === "slice" && !isBuiltinArgs(context, base.value)) {
+    context.borrowedBases.add(node.target);
+  }
+  const element = base.value.type.element;
+
+  // A later iteration runs after every write in the body, so none of the
+  // body's variables stays proven inside it.
+  forgetWritten(context, node);
+
+  // The head holds the bound — for a slice, its length read — and branches to
+  // the iteration block or the exit; the iteration block reads one element and
+  // stores it in the loop variable, then the body runs and flows back to the
+  // head for the next element.
+  const head = newBlock(context);
+  link(context, context.current, head);
+  context.current = head;
+  if (kind === "slice") {
+    emit(context, { kind: "access", place: base.value.place, write: false, span: node.span });
+  }
+  const iteration = newBlock(context);
+  link(context, head, iteration);
+  context.current = iteration;
+  emit(context, { kind: "access", place: base.value.place, write: false, span: node.span });
+  const loopLocal = newLocal(context, node.name);
+  emit(context, { kind: "store", dest: { local: loopLocal, derefs: 0 }, span: node.span });
+
+  const body = newBlock(context);
+  link(context, iteration, body);
+  context.current = body;
+  const exit = newBlock(context);
+  context.position.loops.push({ exit, next: head });
+
+  // The loop variable is bound to each element in the body's own scope, so it
+  // shadows any enclosing name only within the body.
+  const outerScope = context.scope;
+  context.scope = {
+    names: new Map([[node.name, { local: loopLocal, type: element, mutable: false }]]),
+    locals: [],
+    parent: outerScope,
+  };
+  const checked = core.checkNode(context, node.body);
+  context.scope = outerScope;
+  context.position.loops.pop();
+  if (!checked.ok) return checked;
+
+  link(context, context.current, head);
+  context.current = exit;
+  link(context, head, exit);
+  return Ok({ type: UNIT });
+}
+
+/**
+ * Checks a 'break' or 'continue' statement. Break exits the innermost enclosing
+ * loop — a 'while' or a 'for' — in the same body, so it links the current block
+ * to that loop's exit; continue skips to that loop's next iteration, so it links
+ * to the head the loop re-tests. Outside any loop, including across a function
+ * boundary, both are rejected, and a value position rejects them because they
+ * produce no value.
  * @param context - The checking context.
  * @param node - The break or continue node.
  * @returns No value, or a diagnostic.

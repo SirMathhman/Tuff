@@ -5,6 +5,7 @@ import type {
   AstNode,
   BlockNode,
   DeclarationAnnotation,
+  ForNode,
   IfNode,
   ProgramNode,
   StatementNode,
@@ -92,6 +93,7 @@ function parseSequence(state: ParserState, inBlock: boolean): Result<ParsedSeque
       (kind === "block" ||
         kind === "if" ||
         kind === "while" ||
+        kind === "for" ||
         kind === "structDecl" ||
         kind === "functionDecl")
     ) {
@@ -422,6 +424,84 @@ function parseWhile(state: ParserState): Result<WhileNode, Diagnostic> {
 }
 
 /**
+ * Parses a for loop: 'for' '(' identifier 'in' expression ')' body. The loop
+ * variable binds each element of the array or slice expression in the body.
+ * @param state - The parser state, positioned at 'for'.
+ * @returns The parsed for node, or a diagnostic error.
+ */
+function parseFor(state: ParserState): Result<ForNode, Diagnostic> {
+  const first = state.pos;
+  state.pos++; // consume 'for'
+
+  const openParen = peek(state);
+  if (!openParen || openParen.kind !== "leftParen") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected '(' after 'for'",
+        "a for loop's header is parenthesized",
+        "write 'for (name in xs)'",
+      ),
+    );
+  }
+  state.pos++;
+
+  const nameToken = peek(state);
+  if (!nameToken || nameToken.kind !== "identifier") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected a loop variable name after 'for ('",
+        "the loop variable is a bare identifier bound to each element of the target",
+        "write 'for (name in xs)' with a name",
+      ),
+    );
+  }
+  const name = nameToken.name;
+  state.pos++;
+
+  const inToken = peek(state);
+  if (!inToken || inToken.kind !== "in") {
+    return Err(
+      errorAtCurrent(
+        state,
+        `Expected 'in' after '${name}'`,
+        "a for loop writes 'for (name in target)', binding name to each element",
+        `write 'in' after '${name}'`,
+      ),
+    );
+  }
+  state.pos++;
+
+  const target = parseExpression(state);
+  if (!target.ok) return target;
+
+  const closeParen = peek(state);
+  if (!closeParen || closeParen.kind !== "rightParen") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected ')' after the for target",
+        "the target's '(' is still open",
+        "add ')'",
+      ),
+    );
+  }
+  state.pos++;
+
+  const body = parseBranch(state);
+  if (!body.ok) return body;
+
+  return Ok({
+    kind: "for",
+    name,
+    target: target.value,
+    body: body.value,
+    span: spanFrom(state, first),
+  });
+}
+
+/**
  * Checks whether a parsed branch node is valid in an if-else branch.
  * @param node - The parsed branch node.
  * @returns True if the node can appear in an if-else branch.
@@ -558,6 +638,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   }
   if (token.kind === "if") return parseIf(state);
   if (token.kind === "while") return parseWhile(state);
+  if (token.kind === "for") return parseFor(state);
   if (token.kind === "break") {
     state.pos++;
     return Ok({ kind: "break", span: spanFrom(state, state.pos - 1) });

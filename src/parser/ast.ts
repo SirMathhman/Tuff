@@ -358,6 +358,18 @@ export interface WhileNode extends NodeBase {
   body: StatementNode;
 }
 
+/** An AST node representing a 'for' loop over an array or slice. Produces no value. */
+export interface ForNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "for";
+  /** The loop variable's name, bound to each element in the body. */
+  name: string;
+  /** The array or slice expression iterated over. */
+  target: AstNode;
+  /** The body statement executed for each element. */
+  body: StatementNode;
+}
+
 /** An AST node representing a 'break' statement. Produces no value. */
 export interface BreakNode extends NodeBase {
   /** The discriminant tag for this node type. */
@@ -540,6 +552,7 @@ export type StatementNode =
   | ExpressionNode
   | BlockNode
   | WhileNode
+  | ForNode
   | BreakNode
   | ContinueNode;
 

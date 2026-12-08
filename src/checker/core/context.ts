@@ -98,11 +98,11 @@ export interface Scope {
   parent?: Scope;
 }
 
-/** The blocks a 'while' body's transfer statements jump to. */
+/** The blocks a loop body's transfer statements jump to, for 'while' and 'for'. */
 export interface LoopTargets {
   /** The block control resumes in after the loop ends, targeted by 'break'. */
   exit: number;
-  /** The block the next iteration re-tests the condition in, targeted by 'continue'. */
+  /** The block the next iteration re-tests the loop's bound in, targeted by 'continue'. */
   next: number;
 }
 
@@ -127,7 +127,7 @@ export interface CheckDeclarations {
 export interface CheckPosition {
   /** How many function regions enclose the position being checked. */
   fnDepth: number;
-  /** The transfer targets of each enclosing 'while' in this body, innermost last. */
+  /** The transfer targets of each enclosing loop — 'while' or 'for' — in this body, innermost last. */
   loops: LoopTargets[];
   /** Whether the position being checked must produce a value, where 'break' and 'continue' are rejected. */
   valuePosition: boolean;

@@ -14,6 +14,7 @@ import type {
   DerefAssignNode,
   DerefNode,
   FieldAssignNode,
+  ForNode,
   FunctionDeclNode,
   IsTypeNode,
   MatchNode,
@@ -194,6 +195,51 @@ function evalWhile(
     // A 'continue' in the body unwinds to here, starting the next iteration.
     if (isContinueSignal(body.value)) continue;
   }
+}
+
+/**
+ * Evaluates a for loop over an array or slice: the target resolves to its
+ * storage — a slice's borrowed array's cell, stepped through one level — and
+ * the body runs once per element in a fresh scope binding the loop variable to
+ * a copy of the element. A 'break' in the body ends the loop; a 'continue'
+ * starts the next iteration.
+ * @param node - The for node.
+ * @param env - The caller's bindings.
+ * @param folded - The statically folded 'is' results.
+ * @returns No value, or a runtime diagnostic.
+ */
+function evalFor(
+  node: ForNode,
+  env: Environment,
+  folded: ReadonlyMap<IsTypeNode, boolean>,
+): Evaluated {
+  const cell = evalPlace(node.target, env, folded);
+  if (!cell.ok) return cell;
+  const stored = cell.value.value;
+  // A slice holds the borrowed array's cell, so element reads step through one
+  // more level of storage than an array's direct read.
+  const array = isCell(stored) ? stored.value : stored;
+  if (!Array.isArray(array)) {
+    return Err(
+      diagnostic(
+        "Iterated a value that is not an array or slice",
+        "the checker should have rejected a for loop over a non-array, non-slice",
+        "report this as an internal fault",
+        node.span,
+      ),
+    );
+  }
+  for (let index = 0; index < array.length; index++) {
+    const scope = createEnvironment(env);
+    scope.variables.set(node.name, makeCell(copyValue(array[index])));
+    const body = evaluate(node.body, scope, folded);
+    if (!body.ok) return body;
+    // A 'break' in the body unwinds to here, ending the loop.
+    if (isBreakSignal(body.value)) return Ok(undefined);
+    // A 'continue' in the body unwinds to here, starting the next iteration.
+    if (isContinueSignal(body.value)) continue;
+  }
+  return Ok(undefined);
 }
 
 /**
@@ -389,6 +435,7 @@ type ValueNode = Exclude<
   | DerefNode
   | BlockNode
   | WhileNode
+  | ForNode
   | BreakNode
   | ContinueNode
   | MatchNode
@@ -529,6 +576,8 @@ function evaluate(
       return evalDerefRead(node, env, folded);
     case "while":
       return evalWhile(node, env, folded);
+    case "for":
+      return evalFor(node, env, folded);
     case "break":
       return Ok(breakSignal);
     case "continue":

@@ -64,6 +64,8 @@ function children(node: StatementNode): StatementNode[] {
       return [node.target, node.value];
     case "while":
       return [node.condition, node.body];
+    case "for":
+      return [node.target, node.body];
     case "if":
       return [node.condition, node.consequent, ...(node.alternate ? [node.alternate] : [])];
     case "match":

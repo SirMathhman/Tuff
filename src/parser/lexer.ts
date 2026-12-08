@@ -43,6 +43,8 @@ const KEYWORD_MAP: Record<
   | "if"
   | "else"
   | "while"
+  | "for"
+  | "in"
   | "break"
   | "continue"
   | "match"
@@ -57,6 +59,8 @@ const KEYWORD_MAP: Record<
   if: "if",
   else: "else",
   while: "while",
+  for: "for",
+  in: "in",
   break: "break",
   continue: "continue",
   match: "match",
