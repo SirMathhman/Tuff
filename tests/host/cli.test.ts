@@ -87,7 +87,7 @@ describe("the tuff command-line interface", () => {
     expect(ignored.code).toBe(0);
     expect(ignored.out.trim()).toBe("2");
     const file = join(tmpdir(), `tuff-cli-args-${Date.now()}.tuff`);
-    await Bun.write(file, "args[1].length");
+    await Bun.write(file, "let k : USize = 1; if (k < args.length) args[k].length else k");
     try {
       const run = await runCli([file, "hello"]);
       expect(run.code).toBe(0);

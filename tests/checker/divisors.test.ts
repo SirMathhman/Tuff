@@ -66,7 +66,7 @@ describe("proving divisors nonzero", () => {
       expect(executeTuff(head + body)).toEqual({ ok: true, value });
     }
     const stale = [
-      "let mut i = 0; if (i <= max<I32>() - 1) { while (i < 3) { i += 1 } }; i",
+      "let mut i = 0; if (i <= max<I32>() - 1) { while (i != 3) { i += 1 } }; i",
       "let mut i = 0; if (i <= max<I32>() - 1) { i = max<I32>(); i + 1 } else 0",
       "let mut i = 0; if (i <= max<I32>() - 1) { let r = &mut i; *r = 5; i + 1 } else 0",
     ];
@@ -120,7 +120,7 @@ describe("overflow proofs stay sound", () => {
     }
     // The borrow graph follows the same order: the write through 'r' precedes the read of 'x'.
     const borrowed =
-      "let mut x : USize = 0; let r = &mut x; let mut a = [5, 5]; a[x] = { *r = 1; 7 }; a[1]";
+      "let mut x : USize < 2 = 0; let r = &mut x; let mut a = [5, 5]; a[x] = { *r = 1; 7 }; a[1]";
     expect(executeTuff(borrowed)).toEqual({ ok: true, value: 7 });
     const live = "let mut x : USize = 0; let mut a = [5]; let r = &mut x; a[x] = 1; *r = 0; 0";
     expect(executeTuff(live)).toMatchObject({ ok: false });

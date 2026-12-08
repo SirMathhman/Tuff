@@ -12,27 +12,50 @@ describe("the builtin args slice", () => {
     expect(executeTuff("args is *[*Str]", {}, ["a", "b"])).toEqual({ ok: true, value: 1 });
   });
 
-  test("bounds-checks a literal index that is out of range at run time", () => {
+  test("rejects a literal index past the arguments unless a guard proves it", () => {
     const missing = executeTuff("args[1].length");
     expect(missing.ok).toBe(false);
-    if (!missing.ok) expect(missing.error.message).toContain("Array index 1 is out of range");
+    if (!missing.ok) expect(missing.error.message).toContain("Index is not proven inside");
+    expect(executeTuff("let k : USize = 1; if (k < args.length) args[k].length else k")).toEqual({
+      ok: true,
+      value: 1,
+    });
   });
 
   test("leads with the placeholder program name", () => {
-    expect(executeTuff("args[0].length")).toEqual({ ok: true, value: 11 });
-    expect(executeTuff("args[1].length", {}, ["hi"])).toEqual({ ok: true, value: 2 });
+    const guard = "let k : USize = 0; if (k < args.length) args[k].length else k";
+    expect(executeTuff(guard)).toEqual({ ok: true, value: 11 });
+    expect(
+      executeTuff("let k : USize = 1; if (k < args.length) args[k].length else k", {}, ["hi"]),
+    ).toEqual({ ok: true, value: 2 });
   });
 
   test("compares an argument with a string literal by content", () => {
-    expect(executeTuff('args[1] == "foo"', {}, ["foo"])).toEqual({ ok: true, value: 1 });
+    expect(
+      executeTuff('let k : USize = 1; if (k < args.length) args[k] == "foo" else false', {}, [
+        "foo",
+      ]),
+    ).toEqual({ ok: true, value: 1 });
   });
 
   test("reads arguments inside a function, annotated and inferred", () => {
-    expect(executeTuff("fn first() : *Str => args[0]; first().length", {}, ["x"])).toEqual({
+    expect(
+      executeTuff(
+        'fn first() : *Str => { let k : USize = 0; if (k < args.length) args[k] else "" }; first().length',
+        {},
+        ["x"],
+      ),
+    ).toEqual({
       ok: true,
       value: 11,
     });
-    expect(executeTuff("fn n() => args[1].length; n()", {}, ["hi"])).toEqual({
+    expect(
+      executeTuff(
+        "fn n() => { let k : USize = 1; if (k < args.length) args[k].length else k }; n()",
+        {},
+        ["hi"],
+      ),
+    ).toEqual({
       ok: true,
       value: 2,
     });
@@ -46,16 +69,19 @@ describe("the builtin args slice", () => {
   });
 
   test("function bodies see the builtin, never a caller's shadow", () => {
-    expect(executeTuff("let args = [1, 2]; fn f() => args[0].length; f()")).toEqual({
+    const guarded = "let k : USize = 0; if (k < args.length) args[k].length else k";
+    expect(executeTuff(`let args = [1, 2]; fn f() => { ${guarded} }; f()`)).toEqual({
       ok: true,
       value: 11,
     });
-    expect(executeTuff('fn f() => args[0].length; { let args = ["abc"]; f() }')).toEqual({
+    expect(executeTuff(`fn f() => { ${guarded} }; { let args = ["abc"]; f() }`)).toEqual({
       ok: true,
       value: 11,
     });
     expect(
-      executeTuff('fn g() => args[0]; fn f() => g(); { let args = ["zz"]; f().length }'),
+      executeTuff(
+        'fn g() => { let k : USize = 0; if (k < args.length) args[k] else "" }; fn f() => g(); { let args = ["zz"]; f().length }',
+      ),
     ).toEqual({ ok: true, value: 11 });
   });
 });

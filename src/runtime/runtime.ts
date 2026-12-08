@@ -108,6 +108,9 @@ function fieldRead(base: Value, field: string, span: SourceSpan): Value {
     // Spread counts code points, not UTF-16 units.
     return [...base].length;
   }
+  // An array or slice read of 'length' counts its storage, which a slice's cell holds.
+  const storage = isCell(base) ? base.value : base;
+  if (field === "length" && Array.isArray(storage)) return storage.length;
   if (!isStructValue(base)) {
     throwRuntimeCarrier(
       diagnostic(

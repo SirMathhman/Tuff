@@ -41,11 +41,11 @@ describe("conditions inside other types", () => {
       "let t : (I32 != 0, I32) = (2, 0); 12 / t.0",
       "let x : I32 != 0 = 2; let r : *I32 != 0 = &x; 12 / *r",
       "let mut x : I32 != 0 = 1; let r : *mut I32 != 0 = &mut x; *r = 6; x",
-      "let mut a : [I32 > 0; 2] = [1, 2]; let s : *mut [I32 > 0] = &mut a; s[0] = 6; a[0]",
+      "let mut a : [I32 > 0; 2] = [1, 2]; let s : *mut [I32 > 0] = &mut a; let u0 : USize = 0; if (u0 < s.length) { s[u0] = 6; } a[0]",
       "fn half(a : I32 > 0) => 12 / a; let h : (I32 > 0) => I32 = half; h(2)",
       "fn two() : I32 > 0 => 2; let h = two; 12 / h()",
       "fn read(r : *I32) => *r; let x : I32 != 0 = 6; read(&x)",
-      "let a : [I32 != 0; 1] = [6]; let s : *[I32] = &a; s[0]",
+      "let a : [I32 != 0; 1] = [6]; let s : *[I32] = &a; let u0 : USize = 0; if (u0 < s.length) s[u0] else 0",
       "let a = [6]; let v : I32 != 0 = 6; let w : I32 = a[0]; w",
     ];
     for (const source of sources) {
@@ -114,7 +114,7 @@ describe("conditions across branches and bounds", () => {
       arrays + "let r = if (true) a else c; r[0]",
       arrays + "let r = if (true) a else b; r[0]",
       arrays + "let r = match (1) { case 1 => a; case _ => c; }; r[0]",
-      arrays + "let r = if (true) &a else &c; r[0]",
+      arrays + "let r = if (true) &a else &c; let u0 : USize = 0; if (u0 < r.length) r[u0] else 0",
     ];
     for (const source of sources) {
       expect(executeTuff(source)).toEqual({ ok: true, value: 6 });

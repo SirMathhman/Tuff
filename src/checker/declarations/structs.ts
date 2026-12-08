@@ -365,6 +365,12 @@ export function checkFieldRead(
 ): Checked {
   const base = core.checkPlace(context, node.target);
   if (!base.ok) return base;
+  if (
+    node.field === "length" &&
+    (base.value.type.kind === "array" || base.value.type.kind === "slice")
+  ) {
+    return Ok({ type: INTEGER_TYPES.USize });
+  }
   if (isStringHandle(base.value.type)) {
     if (node.field === "length") return Ok({ type: INTEGER_TYPES.USize });
     return fail(

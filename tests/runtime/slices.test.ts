@@ -7,13 +7,17 @@ describe("slices borrow array storage end to end", () => {
     expect(
       executeTuff(
         PLUS +
-          "let array = [1, 2, 3]; let slice: *[I32] = &array; plus(plus(slice[0], slice[1]), slice[2])",
+          "let array = [1, 2, 3]; let slice: *[I32] = &array; let u0 : USize = 0; let u1 : USize = 1; let u2 : USize = 2; plus(plus(if (u0 < slice.length) slice[u0] else 0, if (u1 < slice.length) slice[u1] else 0), if (u2 < slice.length) slice[u2] else 0)",
       ),
     ).toEqual({ ok: true, value: 6 });
   });
 
   test("infers the element width a slice binding or index read demands", () => {
-    expect(executeTuff("let array = [1, 2, 3]; let slice: *[U8] = &array; slice[0]")).toEqual({
+    expect(
+      executeTuff(
+        "let array = [1, 2, 3]; let slice: *[U8] = &array; let u0 : USize = 0; if (u0 < slice.length) slice[u0] else 0",
+      ),
+    ).toEqual({
       ok: true,
       value: 1,
     });
@@ -26,12 +30,12 @@ describe("slices borrow array storage end to end", () => {
   test("writes through a mutable slice into the caller's array", () => {
     const source =
       PLUS +
-      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; slice[0] = 10; plus(plus(slice[0], slice[1]), slice[2])";
+      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; let u0 : USize = 0; let u1 : USize = 1; let u2 : USize = 2; if (u0 < slice.length) { slice[u0] = 10; } plus(plus(if (u0 < slice.length) slice[u0] else 0, if (u1 < slice.length) slice[u1] else 0), if (u2 < slice.length) slice[u2] else 0)";
     expect(executeTuff(source)).toEqual({ ok: true, value: 15 });
     expect(executeTuff(`${source}; array[0]`)).toEqual({ ok: true, value: 10 });
     const compound =
       PLUS +
-      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; slice[0] = plus(slice[0], 10); slice[0]";
+      "let mut array = [1, 2, 3]; let slice: *mut [I32] = &mut array; let u0 : USize = 0; if (u0 < slice.length) { slice[u0] = plus(slice[u0], 10); } if (u0 < slice.length) slice[u0] else 0";
     expect(executeTuff(compound)).toEqual({ ok: true, value: 11 });
   });
 
@@ -60,10 +64,11 @@ describe("slices borrow array storage end to end", () => {
 
   test("shares storage with functions taking and returning slice parameters", () => {
     const head =
-      PLUS + "fn head(s: *[I32]) => s[0]; let a: [I32; 2] = [1, 2]; plus(head(&a), a[1])";
+      PLUS +
+      "fn head(s: *[I32]) => { let u0 : USize = 0; if (u0 < s.length) s[u0] else 0 }; let a: [I32; 2] = [1, 2]; plus(head(&a), a[1])";
     expect(executeTuff(head)).toEqual({ ok: true, value: 3 });
     const view =
-      "fn view(s: *mut [I32]) => s; let mut b: [I32; 2] = [1, 2]; let v = view(&mut b); v[0] = 42; b[0]";
+      "fn view(s: *mut [I32]) => s; let mut b: [I32; 2] = [1, 2]; let v = view(&mut b); let u0 : USize = 0; if (u0 < v.length) { v[u0] = 42; } b[0]";
     expect(executeTuff(view)).toEqual({ ok: true, value: 42 });
   });
 
@@ -73,12 +78,12 @@ describe("slices borrow array storage end to end", () => {
     if (!failed.ok) expect(failed.error.detail).toBe("type.referenceEscape");
   });
 
-  test("bounds-checks slice indices at run time", () => {
+  test("rejects slice indices no guard proves inside the slice", () => {
     const failed = executeTuff("let array = [1, 2, 3]; let slice: *[I32] = &array; slice[5]");
     expect(failed.ok).toBe(false);
     if (!failed.ok) {
-      expect(failed.error.code).toBe("runtime");
-      expect(failed.error.message).toContain("Array index 5 is out of range");
+      expect(failed.error.detail).toBe("type.indexOutOfBounds");
+      expect(failed.error.message).toContain("Index is not proven inside the array or slice");
     }
   });
 
@@ -117,7 +122,7 @@ describe("slices reject unsupported surface shapes", () => {
 
   test("rejects a mutable slice crossing into an immutable slice parameter", () => {
     const failed = executeTuff(
-      "fn f(s: *[I32]) => s[0]; let mut a: [I32; 3] = [1, 2, 3]; f(&mut a)",
+      "fn f(s: *[I32]) => { let u0 : USize = 0; if (u0 < s.length) s[u0] else 0 }; let mut a: [I32; 3] = [1, 2, 3]; f(&mut a)",
     );
     expect(failed.ok).toBe(false);
     if (!failed.ok) expect(failed.error.message).toContain("it must be *[I32]");

@@ -58,18 +58,18 @@ describe("fixed-size arrays end to end", () => {
     expect(executeTuff(source)).toEqual({ ok: true, value: 6 });
   });
 
-  test("bounds-checks literal indices statically and computed ones at run time", () => {
+  test("bounds-checks literal indices statically and rejects unproven computed ones", () => {
     const staticFail = executeTuff("let xs = [1, 2, 3]; xs[3]");
     expect(staticFail.ok).toBe(false);
     if (!staticFail.ok) {
       expect(staticFail.error.detail).toBe("type.indexOutOfBounds");
       expect(staticFail.error.message).toContain("out of range for [I32; 3]");
     }
-    const runtimeFail = executeTuff("let xs = [1, 2, 3]; let i : USize = 3; xs[i]");
-    expect(runtimeFail.ok).toBe(false);
-    if (!runtimeFail.ok) {
-      expect(runtimeFail.error.code).toBe("runtime");
-      expect(runtimeFail.error.message).toContain("Array index 3 is out of range");
+    const computed = executeTuff("let xs = [1, 2, 3]; let i : USize = 3; xs[i]");
+    expect(computed.ok).toBe(false);
+    if (!computed.ok) {
+      expect(computed.error.detail).toBe("type.indexOutOfBounds");
+      expect(computed.error.message).toContain("Index is not proven inside the array or slice");
     }
   });
 });

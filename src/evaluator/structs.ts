@@ -8,7 +8,13 @@ import type {
   StructLiteralNode,
 } from "../parser/ast.ts";
 import type { Cell, Environment, StructValue } from "./environment.ts";
-import { fieldValue, isStructValue, makeStructValue, rejectUnwindInValue } from "./environment.ts";
+import {
+  fieldValue,
+  isCell,
+  isStructValue,
+  makeStructValue,
+  rejectUnwindInValue,
+} from "./environment.ts";
 import type { Evaluated, ExecuteOptions } from "./evaluator.ts";
 
 /**
@@ -127,6 +133,9 @@ export function evalFieldRead(
     // The checker guarantees 'length': spread counts code points, not units.
     return Ok([...base.value].length);
   }
+  // An array or slice read of 'length' counts its storage, which a slice's cell holds.
+  const storage = isCell(base.value) ? base.value.value : base.value;
+  if (node.field === "length" && Array.isArray(storage)) return Ok(storage.length);
   if (!isStructValue(base.value)) {
     return Err(
       diagnostic(

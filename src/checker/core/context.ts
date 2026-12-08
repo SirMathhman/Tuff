@@ -38,11 +38,11 @@ export interface Range {
 
 /** One thing an enclosing guard proves about its operands. */
 export interface Fact {
-  /** 'nonzero', 'nonnegative', or the operation proven not to overflow. */
-  op: "range" | "nonzero" | "+" | "-" | "*" | "neg";
+  /** 'nonzero', 'nonnegative', 'below' (the left index is under the right slice's length), or the operation proven not to overflow. */
+  op: "range" | "nonzero" | "below" | "+" | "-" | "*" | "neg";
   /** The left, or only, operand: a variable or a constant. */
   left: VariableInfo | number;
-  /** The right operand of a binary operation. */
+  /** The right operand of a binary operation: for 'below', the slice whose length bounds the left. */
   right?: VariableInfo | number | undefined;
   /** The comparison a 'range' fact establishes about its left operand. */
   condition?: Refinement;

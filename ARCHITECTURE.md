@@ -41,7 +41,11 @@ No checked program divides by zero or leaves a width. `/`, `%`, `+`, `-`, `*`, n
 
 Not negative means a constant, an unsigned type, or a `b >= 0` guard. A guard names variables and constants only; it holds until a named variable is assigned or mutably borrowed, and a loop drops it for every variable the loop writes. Signed `min / -1` leaves the width, so signed `a / b` also needs `b` not negative or a constant other than -1, or `a != min<T>()`. The type stage alone decides proofs; runtime checks are defensive assertions.
 
-A guard comparing a variable with any constant also narrows that variable's range. Ranges, from guards and declared conditions, prove any of these operations whose every possible result is safe; an initializer's value never narrows a variable.
+A guard comparing a variable with any constant also narrows that variable's range, and a `while` condition's guards hold inside its body. Ranges, from guards and declared conditions, prove any of these operations whose every possible result is safe; an initializer's value never narrows a variable.
+
+#### Proven indices
+
+Every index must be proven below its array's length, from a literal, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable.
 
 ### Conditions on types
 
@@ -72,7 +76,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - A double-quoted literal decodes at lex time (the character escapes plus `\"`; the empty string is legal) and holds a sequence of Unicode code points.
 - `Str` is a pointee, not a writable scalar: no value ever has type `Str`, so a bare `Str` annotation is a static error, and no value of it — nor any mutable reference — can fill an array element, tuple element, or struct field.
 - A string literal denotes an immutable string handle, statically `&Str`, obtained without writing `&`. This deliberately bends the reference model: a handle's storage is the literal's own, and `&s` on a handle refers to the handle, not to the string.
-- `.length` is the only member: it yields the code-point count as `I32`. Any other member is a static error; indexing and ordering stay errors; `==` and `!=` compare content.
+- `.length` is the only member: it yields a `USize` count, the code points of a string or the elements of an array or slice. Any other member is a static error; indexing and ordering stay errors; `==` and `!=` compare content.
 - Handles cross the call boundary like references: parameters and caller-derived returns work, and a literal returned from a function is a value, not an escaping reference, since a handle carries no storage that could dangle.
 - Surfaces a handle cannot cross yet — tuple elements, annotations, struct fields, and program results — report ordinary rejections. Array elements cross as `*Str`. Indexing and slicing wait on member reads becoming typed places.
 
@@ -94,8 +98,8 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 
 ### Arrays and slices
 
-- **Arrays**: `[T; N]`: one shared element type, a scalar or `*Str` handle, positive length, value semantics: reading copies. Indexed writes need `mut`; literals bounds-check statically, computed indices at run time. Rejected surfaces report `type.arrayUnsupported`.
-- **Slices**: `&array` borrows the array's storage as `*[T]` for reading; `&mut array` yields `*mut [T]`, which also writes through. Slices index at run time and compare by identity.
+- **Arrays**: `[T; N]`: one shared element type, a scalar or `*Str` handle, positive length, value semantics: reading copies. Indexed writes need `mut`; every index must be proven below the length, from a literal, a range, or a guard `i < xs.length`. Rejected surfaces report `type.arrayUnsupported`.
+- **Slices**: `&array` borrows the array's storage as `*[T]` for reading; `&mut array` yields `*mut [T]`, which also writes through. A slice has no compile-time length, so each index needs a guard `i < s.length` on the same slice, and slices compare by identity.
 - **Width inference**: an unannotated array literal adopts the narrow element width a later slice binding (`let s: *[I32] = &array`) or annotated index read (`let y: I32 = array[0]`) demands; the first demand wins, and a conflicting width or an unmodeled demand site stays an ordinary error.
 - **Surfaces**: `&` on a slice yields a reference to the slice (`&*[T]`), so nested slice shapes have no construction path yet; slice elements are scalars or `*Str` handles, and other element shapes get ordinary rejections.
 
@@ -132,7 +136,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 ### Builtins
 
 - A builtin is a name the language provides without a declaration. Today exactly one exists: `args`.
-- `args` is host-provided: statically an immutable slice of string handles, `*[*Str]`. Its length is a run-time fact — one plus the number of arguments the host passed — so its indices bounds-check at run time like any other slice. Its first element is a placeholder program name.
+- `args` is host-provided: statically an immutable slice of string handles, `*[*Str]`. Its length is a run-time fact — one plus the number of arguments the host passed — so its indices need a guard like any other slice. Its first element is a placeholder program name.
 - A builtin is visible everywhere a declaration does not shadow it, including inside function bodies. Every stage applies one visibility rule; a builtin one stage resolves differently from another is a soundness hole, not a corner case.
 - A host owns a builtin's contents: the program reads them, and nothing else crosses that boundary.
 
@@ -147,7 +151,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 ### Invariants
 
 - No stage throws. Every failure is a `Result` carrying a diagnostic.
-- Every program that passes checking runs without type, name, or reference errors. Only index bounds and host limits can fail at run time.
+- Every program that passes checking runs without type, name, or reference errors. Only host limits can fail at run time, since every index is proven first.
 - Each fact is decided once. Later stages consume it and never re-derive it. A fact travels in the stage's own output — a checked-value record, a flow-graph instruction, a lowered node — not as a field written back onto the AST.
 - Work and memory for every stage are bounded by a stated function of source size.
 - The language has no loop cap. Limits belong to the host.

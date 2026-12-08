@@ -1,5 +1,5 @@
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
-import type { AstNode, ComparisonOperator, StatementNode } from "../../parser/ast.ts";
+import type { AstNode, ComparisonOperator, IndexNode, StatementNode } from "../../parser/ast.ts";
 import type { Result } from "../../result.ts";
 import {
   lookup,
@@ -217,12 +217,74 @@ function comparisonOf(operator: string): ComparisonOperator | undefined {
  * @returns The range fact, or nothing.
  */
 function rangeFacts(context: CheckContext, condition: StatementNode): Fact[] {
-  if (condition.kind !== "binary" || !writtenInPlace(condition.right)) return [];
+  if (condition.kind !== "binary") return [];
   const left = operand(context, condition.left);
-  const value = constantValue(context, condition.right);
+  const value = comparedValue(context, condition.right);
   const operator = comparisonOf(condition.operator);
   if (typeof left !== "object" || value === undefined || operator === undefined) return [];
   return [{ op: "range", left, condition: { operator, value, span: condition.span } }];
+}
+
+/**
+ * Finds the number a guard compares against: a constant written in place, or
+ * the length of an array, which its type fixes.
+ * @param context - The checking context.
+ * @param node - The right side of the comparison.
+ * @returns The number, or undefined.
+ */
+function comparedValue(context: CheckContext, node: AstNode): number | undefined {
+  return writtenInPlace(node) ? constantValue(context, node) : arrayLength(context, node);
+}
+
+/**
+ * Reads 'xs.length' for an array variable, whose length is part of its type.
+ * @param context - The checking context.
+ * @param node - The expression.
+ * @returns The array's length, or undefined for any other expression.
+ */
+function arrayLength(context: CheckContext, node: AstNode): number | undefined {
+  if (node.kind !== "fieldAccess" || node.field !== "length") return undefined;
+  const named = lengthOwner(context, node.target);
+  return named?.type.kind === "array" ? named.type.length : undefined;
+}
+
+/**
+ * Resolves the variable a '.length' read names.
+ * @param context - The checking context.
+ * @param node - The base of the read.
+ * @returns The variable, or undefined when the base is not a variable.
+ */
+function lengthOwner(context: CheckContext, node: AstNode): VariableInfo | undefined {
+  if (node.kind !== "variableRef") return undefined;
+  const found = lookup(context, node.name, node.span);
+  return found.ok ? found.value : undefined;
+}
+
+/**
+ * Records that a guard 'i < s.length' proves an index under a slice's length.
+ * @param context - The checking context.
+ * @param condition - The if's condition.
+ * @returns The 'below' fact, or nothing.
+ */
+function belowFacts(context: CheckContext, condition: StatementNode): Fact[] {
+  if (condition.kind !== "binary" || condition.operator !== "<") return [];
+  const index = operand(context, condition.left);
+  const slice = sliceOwner(context, condition.right);
+  return index !== undefined && slice !== undefined
+    ? [{ op: "below", left: index, right: slice }]
+    : [];
+}
+
+/**
+ * Resolves the slice variable a 's.length' read names.
+ * @param context - The checking context.
+ * @param node - The right side of the comparison.
+ * @returns The slice variable, or undefined.
+ */
+function sliceOwner(context: CheckContext, node: AstNode): VariableInfo | undefined {
+  if (node.kind !== "fieldAccess" || node.field !== "length") return undefined;
+  const named = lengthOwner(context, node.target);
+  return named?.type.kind === "slice" ? named : undefined;
 }
 
 /**
@@ -253,7 +315,76 @@ function patternFacts(context: CheckContext, condition: StatementNode): Fact[] {
  * @returns The facts established, possibly none.
  */
 export function guardFacts(context: CheckContext, condition: StatementNode): Fact[] {
-  return [...rangeFacts(context, condition), ...patternFacts(context, condition)];
+  return [
+    ...rangeFacts(context, condition),
+    ...patternFacts(context, condition),
+    ...belowFacts(context, condition),
+  ];
+}
+
+/**
+ * Rejects an index that is not proven inside its array or slice. An array's
+ * length is part of its type, so the index's range must stay under it, or a
+ * guard against 'xs.length' must narrow it. A slice carries no length at
+ * compile time, so only a guard 'i < s.length' around the index proves it.
+ * @param context - The checking context.
+ * @param node - The index expression.
+ * @param carried - The range the index's checked value carries.
+ * @param indexed - The array or slice being indexed.
+ * @returns The diagnostic, or undefined when the index is proven.
+ */
+export function rejectUnprovenIndex(
+  context: CheckContext,
+  node: IndexNode,
+  carried: Range | undefined,
+  indexed: Type,
+): Result<never, Diagnostic> | undefined {
+  if (indexed.kind === "array") {
+    const range = known(context, node.index, carried);
+    if (range && range.lo >= 0 && range.hi < indexed.length) return undefined;
+    return unprovenIndex(
+      node,
+      `the index is not proven below ${indexed.length}, the array's length`,
+      `guard it with 'if (i < ${targetName(node)}.length)' around the index, where 'i' is a variable or constant`,
+    );
+  }
+  if (indexed.kind !== "slice") return undefined;
+  const slice = lengthOwner(context, node.target);
+  const index = operand(context, node.index);
+  if (slice && index !== undefined && holds(context, { op: "below", left: index, right: slice })) {
+    return undefined;
+  }
+  return unprovenIndex(
+    node,
+    "a slice carries no length at compile time, so the index must be guarded by a comparison with the slice's length",
+    `guard it with 'if (i < ${targetName(node)}.length)' around the index, where 'i' is a variable or constant and the slice is a variable`,
+  );
+}
+
+/**
+ * Names the indexed base for a fix, when the base is a variable.
+ * @param node - The index expression.
+ * @returns The base's name, or a placeholder.
+ */
+function targetName(node: IndexNode): string {
+  return node.target.kind === "variableRef" ? node.target.name : "xs";
+}
+
+/**
+ * Builds the diagnostic for an index no proof covers.
+ * @param node - The index expression.
+ * @param why - Why the index is not proven.
+ * @param fix - How to prove it.
+ * @returns A failed result.
+ */
+function unprovenIndex(node: IndexNode, why: string, fix: string): Result<never, Diagnostic> {
+  return failCoded(
+    "type.indexOutOfBounds",
+    "Index is not proven inside the array or slice",
+    why,
+    fix,
+    node.index.span,
+  );
 }
 
 /**

@@ -45,7 +45,7 @@ describe("compiling a Tuff file to JavaScript", () => {
     const dir = join(tmpdir(), `tuff-compile-out-${Date.now()}`);
     const source = join(dir, "args.tuff");
     const output = join(dir, "nested-args.js");
-    await Bun.write(source, "args[1].length");
+    await Bun.write(source, "let k : USize = 1; if (k < args.length) args[k].length else k");
     try {
       const compiled = await run(["bun", "src/cli.ts", "--compile", source, "-o", output]);
       expect(compiled.code).toBe(0);
@@ -57,16 +57,14 @@ describe("compiling a Tuff file to JavaScript", () => {
     }
   });
 
-  test("reports a runtime failure of the compiled program on stderr with exit code 1", async () => {
+  test("rejects an index no guard proves while compiling, with exit code 1", async () => {
     const base = join(tmpdir(), `tuff-compile-rt-${Date.now()}`);
     const source = `${base}.tuff`;
     await Bun.write(source, "args[5].length");
     try {
       const compiled = await run(["bun", "src/cli.ts", "--compile", source]);
-      expect(compiled.code).toBe(0);
-      const ran = await run(["bun", `${base}.js`]);
-      expect(ran.code).toBe(1);
-      expect(ran.err).toContain("Array index 5 is out of range");
+      expect(compiled.code).toBe(1);
+      expect(compiled.err).toContain("Index is not proven inside the array or slice");
     } finally {
       await rm(source, { force: true });
       await rm(`${base}.js`, { force: true });

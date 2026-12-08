@@ -4,7 +4,7 @@ import type { CheckContext } from "../core/context.ts";
 import { emit, link, newBlock } from "../core/context.ts";
 import { BOOL, UNIT } from "../core/types.ts";
 import { fail, failCoded, type Checked, type Value } from "../core/shared.ts";
-import { forgetWritten } from "../proofs/proofs.ts";
+import { forgetWritten, guardFacts } from "../proofs/proofs.ts";
 import type { LiteralCore } from "../expressions/literals.ts";
 import type { CheckNodeFn } from "../expressions/match.ts";
 
@@ -32,7 +32,12 @@ export function checkWhile(context: CheckContext, node: WhileNode, core: Literal
   // 'continue' inside the body can link directly to where control resumes.
   const exit = newBlock(context);
   context.position.loops.push({ exit, next: head });
+  // The body runs only after the condition holds, so its guards apply inside
+  // the body; any write in the body drops the facts it undoes.
+  const proven = guardFacts(context, node.condition);
+  for (const fact of proven) context.position.facts.add(fact);
   const body = core.checkNode(context, node.body);
+  for (const fact of proven) context.position.facts.delete(fact);
   context.position.loops.pop();
   if (!body.ok) return body;
   link(context, context.current, head);

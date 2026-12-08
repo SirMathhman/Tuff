@@ -18,7 +18,9 @@ describe("pointer-sized integers", () => {
 
   test("types string lengths and indices as USize", () => {
     expect(executeTuff('let n : USize = "ab".length; n')).toEqual({ ok: true, value: 2 });
-    expect(executeTuff("let xs = [4, 5]; let i : USize = 1; xs[i]")).toEqual({
+    expect(
+      executeTuff("let xs = [4, 5]; let i : USize = 1; if (i < xs.length) xs[i] else 0"),
+    ).toEqual({
       ok: true,
       value: 5,
     });

@@ -16,6 +16,7 @@ import {
   type Type,
 } from "../core/types.ts";
 import { fail, failCoded, type Checked, type PlaceValue } from "../core/shared.ts";
+import { rejectUnprovenIndex } from "../proofs/proofs.ts";
 import {
   checkAdopted,
   checkAssigned,
@@ -239,14 +240,23 @@ function prepareWrite(
 }
 
 /**
- * Checks the index expression of a read or write: it must be a number.
+ * Checks the index expression of a read or write: it must be a number, and it
+ * must be proven inside the indexed array or slice.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The index expression.
+ * @param indexed - The array or slice being indexed.
  * @returns The index value or a diagnostic.
  */
-function checkIndex(core: LiteralCore, context: CheckContext, node: IndexNode): Checked {
-  return checkAdopted(core, context, node.index, INTEGER_TYPES.USize, "Array index");
+function checkIndex(
+  core: LiteralCore,
+  context: CheckContext,
+  node: IndexNode,
+  indexed: Type,
+): Checked {
+  const index = checkAdopted(core, context, node.index, INTEGER_TYPES.USize, "Array index");
+  if (!index.ok) return index;
+  return rejectUnprovenIndex(context, node, index.value.range, indexed) ?? index;
 }
 
 /**
@@ -273,7 +283,7 @@ export function checkIndexAssign(
   );
   if (!value.ok) return value;
   // The value runs before the index, so the index is proven after it.
-  const index = checkIndex(core, context, node.target);
+  const index = checkIndex(core, context, node.target, prepared.value.target);
   if (!index.ok) return index;
   emit(context, {
     kind: "access",
@@ -316,7 +326,7 @@ export function checkIndexCompoundAssign(
     `Right side of '${node.operator}='`,
   );
   if (!value.ok) return value;
-  const index = checkIndex(core, context, node.target);
+  const index = checkIndex(core, context, node.target, prepared.value.target);
   if (!index.ok) return index;
   emit(context, {
     kind: "access",
@@ -342,7 +352,7 @@ export function checkIndexRead(core: LiteralCore, context: CheckContext, node: I
   const indexed = resolved.value.target;
   const bounds = indexed.kind === "array" ? staticBounds(node, indexed) : Ok(undefined);
   if (!bounds.ok) return bounds;
-  const index = checkIndex(core, context, node);
+  const index = checkIndex(core, context, node, indexed);
   if (!index.ok) return index;
   const place: Place = resolved.value.place.place;
   emit(context, { kind: "access", place, write: false, span: node.span });

@@ -11,14 +11,16 @@ Division by zero and integer overflow cannot happen at runtime: the compiler rej
 
 ## Index out of range
 
-| #   | Case                     | Source                                        | stderr starts with               |
-| --- | ------------------------ | --------------------------------------------- | -------------------------------- |
-| 1   | Read past end            | `let a = [1, 2]; let i = 2; a[i]`             | `Array index 2 is out of range`  |
-| 2   | Negative index           | `let a = [1, 2]; let i = -1; a[i]`            | `Array index -1 is out of range` |
-| 3   | Write                    | `let mut a = [1, 2]; let i = 2; a[i] = 0; 0`  | `Array index 2 is out of range`  |
-| 4   | Compound write           | `let mut a = [1, 2]; let i = 2; a[i] /= 1; 0` | `Array index 2 is out of range`  |
-| 5   | Through a slice          | `let a = [1, 2]; let s = &a; let i = 2; s[i]` | `Array index 2 is out of range`  |
-| 6   | Missing program argument | `args[5].length`                              | `Array index 5 is out of range`  |
+No index fails at run time: every index must be proven inside its array or slice before the program compiles, so these programs are rejected with `type.indexOutOfBounds` instead of compiling.
+
+| #   | Case                     | Source                                                         | Error starts with                               |
+| --- | ------------------------ | -------------------------------------------------------------- | ----------------------------------------------- |
+| 1   | Literal past end         | `let a = [1, 2]; a[2]`                                         | `Index 2 is out of range for [I32; 2]`          |
+| 2   | Computed past end        | `let a = [1, 2]; let i : USize = 2; a[i]`                      | `Index is not proven inside the array or slice` |
+| 3   | Write                    | `let mut a = [1, 2]; let i : USize = 2; a[i] = 0; 0`           | `Index is not proven inside the array or slice` |
+| 4   | Compound write           | `let mut a = [1, 2]; let i : USize = 2; a[i] /= 1; 0`          | `Index is not proven inside the array or slice` |
+| 5   | Unguarded slice          | `let a = [1, 2]; let s : *[I32] = &a; let i : USize = 2; s[i]` | `Index is not proven inside the array or slice` |
+| 6   | Missing program argument | `args[5].length`                                               | `Index is not proven inside the array or slice` |
 
 ## Call depth
 
