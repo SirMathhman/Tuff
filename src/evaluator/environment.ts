@@ -112,7 +112,7 @@ export function makeStructValue(): StructValue {
  * @returns True when the value carries the struct marker.
  */
 export function isStructValue(value: Value): value is StructValue {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && structTag in value;
+  return typeof value === "object" && value !== null && structTag in value;
 }
 
 /**
@@ -187,11 +187,7 @@ export function fieldValue(value: Value): number | boolean {
  */
 export function copyValue(value: Value): Value {
   if (Array.isArray(value)) return value.map(copyValue);
-  if (isStructValue(value)) {
-    const copy = makeStructValue();
-    for (const field of Object.keys(value)) copy[field] = value[field]!;
-    return copy;
-  }
+  if (isStructValue(value)) return { ...value };
   return value;
 }
 
