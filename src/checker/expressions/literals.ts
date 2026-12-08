@@ -32,6 +32,7 @@ import {
   isNarrowInteger,
   isNumeric,
   isStringHandle,
+  isTypeParam,
   narrowRange,
   STRING_HANDLE,
   DEFAULT_INTEGER,
@@ -643,13 +644,38 @@ function resultRange(
 }
 
 /**
+ * Builds the diagnostic for an arithmetic operation on an operand of the
+ * symbolic kind: a type parameter names no width, so no proof of the result
+ * can ever hold, and the strict rule rejects the operation outright.
+ * @param operator - The operation's operator, as written; '-' for negation.
+ * @param type - The operand's type-parameter type, named in the message.
+ * @param span - Where the operation is written.
+ * @returns The fault's diagnostic.
+ */
+function paramOperationFault(
+  operator: string,
+  type: Type,
+  span: SourceSpan,
+): Result<never, Diagnostic> {
+  return failCoded(
+    "type.overflow",
+    `Overflow of ${typeName(type)} is not ruled out for '${operator}'`,
+    "a type parameter names no width, so no constant, condition, or guard can prove the result fits",
+    "move the operation outside the generic function, where every width is concrete",
+    span,
+  );
+}
+
+/**
  * Checks both operands of an arithmetic binary against their shared numeric
  * type, producing that type as the operation's result. The operands adopt
  * without individual range checks — an operation range-checks its folded
  * result, not its pieces, so '128 - 256' may lawfully yield -128 in I8.
- * Constant operands still fold for the zero-divisor and overflow checks. A
- * float-typed division records its site as a runtime fact, since a
- * truncating quotient would diverge between the execution strategies.
+ * An operand of the symbolic kind — a type parameter — names no width, so the
+ * operation is rejected outright. Constant operands still fold for the
+ * zero-divisor and overflow checks. A float-typed division records its site
+ * as a runtime fact, since a truncating quotient would diverge between the
+ * execution strategies.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The binary node.
@@ -662,6 +688,14 @@ export function checkBinaryPair(
   node: BinaryNode,
   target: Type,
 ): Result<Value, Diagnostic> {
+  // An operand of the symbolic kind names no width: the strict rule rejects
+  // every operation on it before adoption can pick a width for the result.
+  for (const side of [node.left, node.right]) {
+    const found = peekPlaceType(context, side);
+    if (found !== undefined && isTypeParam(found)) {
+      return paramOperationFault(node.operator, found, node.span);
+    }
+  }
   // A float-typed division keeps its fraction: record the site so both
   // execution strategies compute it without truncation, since runtime values
   // carry no types.
@@ -772,7 +806,8 @@ export function checkLiteral(node: LiteralNode): Checked {
  * Checks unary negation. Negation folds into a directly suffixed literal, so
  * '-128I8' checks the negated value against the width; otherwise the operand
  * adopts the width it demands, defaulting to the float default when the
- * operand is float-form and 'I32' otherwise.
+ * operand is float-form and 'I32' otherwise. An operand of the symbolic kind
+ * — a type parameter — names no width, so the negation is rejected outright.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The negation node.
@@ -781,6 +816,10 @@ export function checkLiteral(node: LiteralNode): Checked {
 export function checkNegation(core: LiteralCore, context: CheckContext, node: UnaryNode): Checked {
   const folded = negatedSuffixedLiteral(node);
   if (folded !== undefined) return folded;
+  const operand = peekPlaceType(context, node.operand);
+  if (operand !== undefined && isTypeParam(operand)) {
+    return paramOperationFault("-", operand, node.span);
+  }
   const target = numericDemand(context, node.operand) ?? defaultWidth(node.operand);
   const checked = checkAdopted(core, context, node, target, "Cannot negate: operand");
   return checked.ok ? Ok({ type: target }) : checked;

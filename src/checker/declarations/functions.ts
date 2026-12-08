@@ -15,6 +15,7 @@ import type {
 import { isBaseTypeName } from "../../type-names.ts";
 import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext, FunctionSignature } from "../core/context.ts";
+import { resolveAnnotationType } from "../core/annotations.ts";
 import { fail, failCoded, type Checked } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import {
@@ -24,6 +25,7 @@ import {
   INFERRED,
   isStringHandle,
   sliceType,
+  substituteType,
   typeName,
   typeForAnnotation,
   type Type,
@@ -531,12 +533,70 @@ export function lowerFunction(
 }
 
 /**
- * Checks one call site: the callee must be declared, arity must match, every
- * argument adopts its parameter's demanded width like a 'let' initializer, and
- * control flows into the callee's lowered region and back out on return. When
- * a variable of the callee's name is in scope — shadowing the function, as in
- * reads — or no function carries the name, the call goes through the variable
- * holding a function value instead.
+ * Resolves a call's written type arguments against the callee's declared type
+ * parameters. Every call of a generic function names its type arguments: a
+ * bare call is lawful only for recursion, a bare call inside the callee's own
+ * body, where the symbolic types stand as written.
+ * @param context - The checking context holding the registries and the
+ * type-parameter scope of the body being lowered.
+ * @param node - The call expression.
+ * @param declared - The callee's declared type-parameter names, in order.
+ * @returns The substitution map for the callee's parameters, undefined when the
+ * symbolic types stand as written, or a diagnostic.
+ */
+function instantiateTypeArguments(
+  context: CheckContext,
+  node: CallNode,
+  declared: readonly string[],
+): Result<Map<string, Type> | undefined, Diagnostic> {
+  if (node.typeArgs === undefined) {
+    if (declared.length === 0 || context.position.lowering === node.callee) return Ok(undefined);
+    return failCoded(
+      "type.arityMismatch",
+      `Function '${node.callee}' is generic — supply ${declared.length} type argument${declared.length === 1 ? "" : "s"}`,
+      "every call of a generic function names its type arguments: none are inferred",
+      `write '${node.callee}<...>(' naming one type argument per declared parameter`,
+      node.span,
+    );
+  }
+  if (declared.length === 0) {
+    return failCoded(
+      "type.arityMismatch",
+      `Function '${node.callee}' takes no type arguments`,
+      `the call names ${node.typeArgs.length}, but '${node.callee}' declares no type parameters`,
+      `drop the '<...>', or declare type parameters on '${node.callee}'`,
+      node.span,
+    );
+  }
+  if (node.typeArgs.length !== declared.length) {
+    const expected = declared.length;
+    return failCoded(
+      "type.arityMismatch",
+      `Function '${node.callee}' expects ${expected} type argument${expected === 1 ? "" : "s"}, got ${node.typeArgs.length}`,
+      "each type parameter needs exactly one type argument",
+      `call '${node.callee}' with ${expected} type argument${expected === 1 ? "" : "s"}`,
+      node.span,
+    );
+  }
+  const substitutions = new Map<string, Type>();
+  for (const [index, arg] of node.typeArgs.entries()) {
+    const resolved = resolveAnnotationType(context, { pointers: [], name: arg }, node.span);
+    if (!resolved.ok) return Err(resolved.error);
+    substitutions.set(declared[index]!, resolved.value);
+  }
+  return Ok(substitutions);
+}
+
+/**
+ * Checks one call site: the callee must be declared, its type arguments must
+ * name exactly one type per declared parameter, arity must match, every
+ * argument adopts its substituted parameter type like a 'let' initializer, and
+ * control flows into the callee's lowered region and back out on return. The
+ * lowered region is structural and substitution-invariant: each call site
+ * reads the symbolic types with its own substitutions applied. When a variable
+ * of the callee's name is in scope — shadowing the function, as in reads — or
+ * no function carries the name, the call goes through the variable holding a
+ * function value instead.
  * @param context - The checking context.
  * @param node - The call expression.
  * @param core - The core checker callbacks.
@@ -548,6 +608,9 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
   if (lookup(context, node.callee, node.span).ok) return checkValueCall(context, node, core);
   const sig = context.declarations.functions.get(node.callee);
   if (sig === undefined) return checkValueCall(context, node, core);
+  const instantiated = instantiateTypeArguments(context, node, sig.node.typeParams ?? []);
+  if (!instantiated.ok) return instantiated;
+  const substitutions = instantiated.value;
   const count = sig.paramTypes.length;
   if (node.args.length !== count) {
     return failCoded(
@@ -558,6 +621,10 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
       node.span,
     );
   }
+  const paramTypes =
+    substitutions === undefined
+      ? sig.paramTypes
+      : sig.paramTypes.map((t) => substituteType(t, substitutions));
   const lowered = lowerFunction(context, sig, core);
   if (!lowered.ok) return Err(lowered.error);
 
@@ -566,7 +633,7 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
       core,
       context,
       arg,
-      sig.paramTypes[index]!,
+      paramTypes[index]!,
       `Argument ${index + 1} of '${node.callee}'`,
     );
     if (!checked.ok) return checked;
@@ -586,9 +653,10 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
   const ret = sig.ret;
   // Only reachable inside an inference pass: the callee's own type is not pinned.
   if (ret === undefined) return Ok({ type: INFERRED });
-  return ret.kind === "ref" || ret.kind === "slice"
-    ? Ok({ type: ret, temp: sig.resultLocal!, origin: "caller" })
-    : Ok({ type: ret });
+  const result = substitutions === undefined ? ret : substituteType(ret, substitutions);
+  return result.kind === "ref" || result.kind === "slice"
+    ? Ok({ type: result, temp: sig.resultLocal!, origin: "caller" })
+    : Ok({ type: result });
 }
 
 /**
@@ -621,6 +689,15 @@ function checkValueCall(context: CheckContext, node: CallNode, core: LiteralCore
       `Cannot call a value of type ${typeName(type)}`,
       "only a function value can be called: a declared function's name, or a variable holding one",
       "call a declared function by name, or store a function in a variable of type '(T, ...) => R'",
+      node.span,
+    );
+  }
+  if (node.typeArgs !== undefined) {
+    return failCoded(
+      "type.mismatch",
+      `Cannot supply type arguments to '${node.callee}'`,
+      "the call goes through a stored function value, and values carry no type parameters",
+      `call the declared function by name with its type arguments, or drop the '<...>'`,
       node.span,
     );
   }
