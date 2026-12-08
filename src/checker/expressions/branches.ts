@@ -111,5 +111,7 @@ export function checkIf(context: CheckContext, node: IfNode, core: LiteralCore):
     absorbedFrom === undefined
       ? mergeOrigin(then.value.origin, other.value.origin)
       : (single ?? "local");
-  return type.kind === "ref" ? Ok({ type, temp: result, origin }) : Ok({ type });
+  return type.kind === "ref" || type.kind === "slice"
+    ? Ok({ type, temp: result, origin })
+    : Ok({ type });
 }

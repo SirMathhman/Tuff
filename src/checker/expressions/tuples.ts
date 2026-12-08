@@ -87,18 +87,21 @@ function staticBounds(node: TupleAccessNode, tuple: TupleType): Result<void, Dia
 }
 
 /**
- * Rejects a tuple literal whose inferred element is a reference. Elements hold
- * values — scalars, arrays, nested tuples, and structs — not paths into storage.
+ * Rejects a tuple literal whose inferred element is a reference or a slice.
+ * Elements hold values — scalars, arrays, nested tuples, and structs — not
+ * paths into storage, which a tuple's element-wise copy would alias.
  * @param element - The element expression.
  * @param type - The element's inferred type.
- * @returns Success or the reference diagnostic.
+ * @returns Success or the diagnostic.
  */
 function rejectRefElement(element: AstNode, type: Type): Result<void, Diagnostic> {
-  if (type.kind !== "ref") return Ok(undefined);
+  if (type.kind !== "ref" && type.kind !== "slice") return Ok(undefined);
+  const plural = type.kind === "slice" ? "slices" : "references";
+  const article = type.kind === "slice" ? "slice" : "reference";
   return fail(
-    "Tuple elements cannot be references",
-    `the element ${element.kind === "variableRef" ? `'${element.name}'` : "expression"} has reference type ${typeName(type)}, and a tuple holds element values, not paths into storage`,
-    "write the element value directly, or store the reference in its own variable",
+    `Tuple elements cannot be ${plural}`,
+    `the element ${element.kind === "variableRef" ? `'${element.name}'` : "expression"} has ${article} type ${typeName(type)}, and a tuple holds element values, not paths into storage`,
+    "write the element value directly, or store it in its own variable",
     element.span,
   );
 }

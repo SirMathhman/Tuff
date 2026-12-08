@@ -70,6 +70,14 @@ export function typecheck(
       program.body.at(-1)!.span,
     );
   }
+  if (result.value.type.kind === "slice") {
+    return fail(
+      "Expected a numeric value, got a slice",
+      "a program's result is its exit code",
+      "end the program with a number, like an element read 'slice[0]'",
+      program.body.at(-1)!.span,
+    );
+  }
   if (result.value.type.kind === "struct") {
     return fail(
       "Expected a numeric value, got a struct",

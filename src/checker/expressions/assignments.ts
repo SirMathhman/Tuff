@@ -50,8 +50,9 @@ export function checkAssign(core: LiteralCore, context: CheckContext, node: Assi
   const { local, type } = target.value;
   const value = checkAssigned(core, context, node.value, type, `Value assigned to '${node.name}'`);
   if (!value.ok) return value;
-  // A stored reference decides which frame the variable points into from now on.
-  if (type.kind === "ref") target.value.origin = value.value.origin ?? "local";
+  // A stored reference or slice decides which frame the variable points into from now on.
+  if (type.kind === "ref" || type.kind === "slice")
+    target.value.origin = value.value.origin ?? "local";
   const dest = { local, derefs: 0 };
   emit(context, { kind: "store", dest, src: value.value.temp, span: node.span });
   return Ok({ type: UNIT });

@@ -19,6 +19,7 @@ import {
   hasInferred,
   INFERRED,
   isStringHandle,
+  sliceType,
   typeName,
   typeForAnnotation,
   type Type,
@@ -64,12 +65,26 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
       node.span,
     );
   }
+  // A slice element must be a scalar or '*Str', as array elements are; a
+  // slice annotation itself carries no name, so the loop below skips it.
+  if (annotations.some((a) => a.slice !== undefined && !isSignatureSliceElement(a.slice))) {
+    return fail(
+      `Function '${node.name}' cannot mention a slice whose element is not a scalar or '*Str' in its signature`,
+      "parameters and results cross the call boundary as scalars or references, and a slice element must be one too, as array elements are",
+      "use a slice of a scalar or string handle, like '*[I32]' or '*[*Str]'",
+      node.span,
+    );
+  }
   // A bare struct name parses now that signatures may mention them; a struct
   // value itself cannot cross the call boundary yet, so it is rejected here.
   // A nested function type carries no name of its own, so it is skipped; its
   // inner annotations were flattened in and validated by these same checks.
   for (const annotation of annotations) {
-    if (annotation.fn === undefined && !isBaseTypeName(annotation.name)) {
+    if (
+      annotation.fn === undefined &&
+      annotation.slice === undefined &&
+      !isBaseTypeName(annotation.name)
+    ) {
       return fail(
         `Function '${node.name}' cannot mention struct '${annotation.name}' in its signature`,
         "parameters and results cross the call boundary as scalars or references, which structs are not yet",
@@ -86,6 +101,24 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
     ret: node.ret === undefined ? undefined : signatureType(node.ret),
   });
   return Ok(undefined);
+}
+
+/**
+ * Tests whether a slice annotation's element may cross a call boundary: a
+ * scalar base name, or an immutable string handle '*Str' as array elements are.
+ * @param element - The slice annotation's element.
+ * @returns True when the element is a scalar name or '*Str'.
+ */
+function isSignatureSliceElement(element: DeclarationAnnotation): boolean {
+  if (
+    element.array !== undefined ||
+    element.tuple !== undefined ||
+    element.fn !== undefined ||
+    element.slice !== undefined
+  )
+    return false;
+  if (element.pointers.length === 0) return isBaseTypeName(element.name);
+  return element.pointers.length === 1 && !element.pointers[0]!.mutable && element.name === "Str";
 }
 
 /**
@@ -108,14 +141,18 @@ function flattenAnnotation(annotation: DeclarationAnnotation): DeclarationAnnota
 
 /**
  * Builds the static type a signature annotation demands. A function type maps
- * to its parameters and result built the same way; any other annotation was
- * validated to carry a base name.
+ * to its parameters and result built the same way, and a slice maps to its
+ * element built the same way; any other annotation was validated to carry a
+ * base name.
  * @param annotation - The written annotation.
  * @returns The type the annotation demands.
  */
 function signatureType(annotation: DeclarationAnnotation): Type {
   if (annotation.fn !== undefined) {
     return fnType(annotation.fn.params.map(signatureType), signatureType(annotation.fn.ret));
+  }
+  if (annotation.slice !== undefined) {
+    return sliceType(annotation.pointers, signatureType(annotation.slice));
   }
   return typeForAnnotation(annotation.pointers, annotation.name as BaseTypeName, annotation.array);
 }
@@ -369,6 +406,16 @@ export function lowerFunction(
       sig.node.body.span,
     );
   }
+  if (type.kind === "slice" && origin !== "caller") {
+    restore();
+    return failCoded(
+      "type.referenceEscape",
+      `Function '${sig.node.name}' cannot return a slice into its own scope`,
+      "a slice created inside the call points at storage that ends when the call returns",
+      "return a slice received from a caller, or a scalar value",
+      sig.node.body.span,
+    );
+  }
   if (temp !== undefined) {
     emit(context, {
       kind: "store",
@@ -441,7 +488,7 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
   const ret = sig.ret;
   // Only reachable inside an inference pass: the callee's own type is not pinned.
   if (ret === undefined) return Ok({ type: INFERRED });
-  return ret.kind === "ref"
+  return ret.kind === "ref" || ret.kind === "slice"
     ? Ok({ type: ret, temp: sig.resultLocal!, origin: "caller" })
     : Ok({ type: ret });
 }
@@ -503,10 +550,11 @@ function checkValueCall(context: CheckContext, node: CallNode, core: LiteralCore
   // reference result would stay live with no loan the borrow check could see.
   // String handles carry no storage, so they are sound; an inferred result
   // defers with the rest of inference rather than failing here.
-  if (type.ret.kind === "ref" && !isStringHandle(type.ret)) {
+  if (type.ret.kind === "slice" || (type.ret.kind === "ref" && !isStringHandle(type.ret))) {
+    const what = type.ret.kind === "slice" ? "a slice" : "a reference";
     return fail(
-      `Call through '${node.callee}' cannot return a reference`,
-      "a dynamic call contributes no instruction to the flow graph, so a reference result would stay live with no loan the borrow check could see",
+      `Call through '${node.callee}' cannot return ${what}`,
+      "a dynamic call contributes no instruction to the flow graph, so the result would stay live with no loan the borrow check could see",
       "call the function by its declared name, or return a scalar or string handle",
       node.span,
     );

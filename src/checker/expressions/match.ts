@@ -145,7 +145,7 @@ export function checkMatch(
       node.span,
     );
   }
-  return resultType!.kind === "ref"
+  return resultType!.kind === "ref" || resultType!.kind === "slice"
     ? Ok({ type: resultType!, temp: result, origin: escapes === true ? "local" : "caller" })
     : Ok({ type: resultType! });
 }

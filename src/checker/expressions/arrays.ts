@@ -10,17 +10,18 @@ import {
   typeName,
   UNIT,
   type ArrayType,
+  type SliceType,
   type Type,
 } from "../core/types.ts";
 import { fail, failCoded, type Checked, type PlaceValue } from "../core/shared.ts";
 import { checkAssigned, collectDemands, incompatibleWidths, type LiteralCore } from "./literals.ts";
 
-/** A write target resolved to the array it touches and the place it writes through. */
+/** A write target resolved to the array or slice it touches and the place it writes through. */
 interface IndexedTarget {
   /** The storage the base expression names. */
   place: PlaceValue;
-  /** The array's static type. */
-  array: ArrayType;
+  /** The array or slice being indexed. */
+  target: ArrayType | SliceType;
 }
 
 /** The fields a plain indexed write needs from its statement node. */
@@ -40,33 +41,35 @@ export interface IndexedCompound extends IndexedWrite {
 }
 
 /**
- * Resolves the array an index expression names. The base itself may be any
- * expression, since indexing reads storage rather than moving a value.
+ * Resolves the array or slice an index expression names. The base itself may be
+ * any expression, since indexing reads storage rather than moving a value. A
+ * slice carries no length, so only arrays bounds-check statically.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The index expression.
- * @returns The base place and the array type, or a diagnostic.
+ * @returns The base place and the indexed target's type, or a diagnostic.
  */
-function resolveArray(
+function resolveIndexed(
   core: LiteralCore,
   context: CheckContext,
   node: IndexNode,
 ): Result<IndexedTarget, Diagnostic> {
   const base = core.checkPlace(context, node.target);
   if (!base.ok) return base;
-  if (base.value.type.kind !== "array") {
+  const kind = base.value.type.kind;
+  if (kind !== "array" && kind !== "slice") {
     const described =
       node.target.kind === "variableRef"
         ? `variable '${node.target.name}'`
         : "the indexed expression";
     return fail(
-      "Only arrays can be indexed",
-      `${described} has type ${typeName(base.value.type)}, not an array`,
+      "Only arrays and slices can be indexed",
+      `${described} has type ${typeName(base.value.type)}, not an array or slice`,
       "index an array, e.g. 'xs[0]' where 'let xs = [1, 2, 3]' or 'let xs : [Int; 3]'",
       node.span,
     );
   }
-  return Ok({ place: base.value, array: base.value.type });
+  return Ok({ place: base.value, target: base.value.type });
 }
 
 /**
@@ -185,21 +188,32 @@ export function checkArrayInitializer(
 }
 
 /**
- * Prepares an indexed write: the base must be an array, the place writable, and
- * a literal index must fall within the statically known length.
+ * Prepares an indexed write: the base must be an array or slice, writable, and
+ * a literal index on an array must fall within the statically known length. A
+ * slice's writability lives in its type: only a '*mut [T]' slice writes through.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param target - The index expression being written.
- * @returns The resolved place and array type, or a diagnostic.
+ * @returns The resolved place and indexed target's type, or a diagnostic.
  */
 function prepareWrite(
   core: LiteralCore,
   context: CheckContext,
   target: IndexNode,
 ): Result<IndexedTarget, Diagnostic> {
-  const resolved = resolveArray(core, context, target);
+  const resolved = resolveIndexed(core, context, target);
   if (!resolved.ok) return resolved;
-  if (!resolved.value.place.writable) {
+  const { place, target: indexed } = resolved.value;
+  const writable = indexed.kind === "slice" ? indexed.mutable : place.writable;
+  if (!writable) {
+    if (indexed.kind === "slice") {
+      return fail(
+        "Cannot assign through an immutable slice",
+        "a '*[T]' slice borrows the array for reading; only a '*mut [T]' slice permits writes",
+        "create the slice over a 'let mut' array with '&mut' and annotate it '*mut [T]'",
+        target.span,
+      );
+    }
     const named = target.target.kind === "variableRef" ? target.target.name : undefined;
     return fail(
       named === undefined
@@ -212,7 +226,7 @@ function prepareWrite(
       target.span,
     );
   }
-  const bounds = staticBounds(target, resolved.value.array);
+  const bounds = indexed.kind === "array" ? staticBounds(target, indexed) : Ok(undefined);
   return bounds.ok ? resolved : bounds;
 }
 
@@ -235,7 +249,7 @@ export function checkIndexAssign(
     core,
     context,
     node.value,
-    prepared.value.array.element,
+    prepared.value.target.element,
     "Value written to the element",
   );
   if (!value.ok) return value;
@@ -263,11 +277,11 @@ export function checkIndexCompoundAssign(
 ): Checked {
   const prepared = prepareWrite(core, context, node.target);
   if (!prepared.ok) return prepared;
-  const array = prepared.value.array;
-  if (!isNumeric(array.element)) {
+  const indexed = prepared.value.target;
+  if (!isNumeric(indexed.element)) {
     return fail(
       "Compound assignment requires numeric operands",
-      `the array's element type is ${typeName(array.element)}`,
+      `the ${indexed.kind}'s element type is ${typeName(indexed.element)}`,
       "use '+=' only on numeric elements",
       node.span,
     );
@@ -276,7 +290,7 @@ export function checkIndexCompoundAssign(
     core,
     context,
     node.value,
-    array.element,
+    indexed.element,
     `Right side of '${node.operator}='`,
   );
   if (!value.ok) return value;
@@ -290,17 +304,19 @@ export function checkIndexCompoundAssign(
 }
 
 /**
- * Checks an indexed read 'xs[i]'. A literal index is bounds-checked statically;
- * a computed one defers to the runtime check. The array itself is never moved.
+ * Checks an indexed read 'xs[i]'. A literal index on an array is bounds-checked
+ * statically; a computed index, and every slice index, defers to the runtime
+ * check. The indexed storage itself is never moved.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The index expression.
  * @returns The element value or a diagnostic.
  */
 export function checkIndexRead(core: LiteralCore, context: CheckContext, node: IndexNode): Checked {
-  const resolved = resolveArray(core, context, node);
+  const resolved = resolveIndexed(core, context, node);
   if (!resolved.ok) return resolved;
-  const bounds = staticBounds(node, resolved.value.array);
+  const indexed = resolved.value.target;
+  const bounds = indexed.kind === "array" ? staticBounds(node, indexed) : Ok(undefined);
   if (!bounds.ok) return bounds;
   const index = core.checkNode(context, node.index);
   if (!index.ok) return index;
@@ -315,5 +331,5 @@ export function checkIndexRead(core: LiteralCore, context: CheckContext, node: I
   }
   const place: Place = resolved.value.place.place;
   emit(context, { kind: "access", place, write: false, span: node.span });
-  return Ok({ type: resolved.value.array.element });
+  return Ok({ type: indexed.element });
 }

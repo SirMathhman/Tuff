@@ -128,7 +128,7 @@ function callDemand(context: CheckContext, node: CallNode): Type | undefined {
 /**
  * Finds the narrow integer type a read of storage demands: the place's own
  * type when it is narrow, the element or field type when it is a read through
- * an array, tuple, or struct, and nothing otherwise.
+ * an array, slice, tuple, or struct, and nothing otherwise.
  * @param context - The checking context.
  * @param node - The expression to scan.
  * @returns The demanded narrow integer type, or undefined.
@@ -142,7 +142,9 @@ function placeDemand(context: CheckContext, node: AstNode): Type | undefined {
     }
     case "index": {
       const found = peekPlaceType(context, node.target);
-      return found?.kind === "array" && isNarrowInteger(found.element) ? found.element : undefined;
+      const element =
+        found?.kind === "array" || found?.kind === "slice" ? found.element : undefined;
+      return element !== undefined && isNarrowInteger(element) ? element : undefined;
     }
     case "tupleAccess": {
       const element = tupleElementType(context, node);

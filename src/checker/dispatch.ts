@@ -187,6 +187,14 @@ function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Di
   depthExit(context.budget);
   if (!operand.ok) return operand;
   const { type, place, writable, origin } = operand.value;
+  if (type.kind === "slice") {
+    return fail(
+      "Cannot dereference a slice",
+      "a slice is already a view into the array's storage, so '*' has nothing to step through",
+      "index the slice directly, like 's[0]'",
+      node.span,
+    );
+  }
   if (type.kind !== "ref") {
     // Dereferencing a placeholder defers until inference pins the operand.
     if (context.inferring && hasInferred(type)) return deferInference();
@@ -230,15 +238,23 @@ function checkRead(context: CheckContext, node: AstNode): Checked {
   if (!found.ok) return found;
   const { place, type, origin } = found.value;
   const { span } = node;
-  if (type.kind !== "ref") {
+  if (type.kind !== "ref" && type.kind !== "slice") {
     emit(context, { kind: "access", place, write: false, span });
     return Ok({ type });
   }
   if (type.mutable && place.derefs > 0) {
+    if (type.kind === "ref") {
+      return fail(
+        "Cannot move a '&mut' reference out through a dereference",
+        "it would leave two mutable references to the same variable",
+        "use it in place, for example '**r', instead of copying it out",
+        span,
+      );
+    }
     return fail(
-      "Cannot move a '&mut' reference out through a dereference",
-      "it would leave two mutable references to the same variable",
-      "use it in place, for example '**r', instead of copying it out",
+      "Cannot move a mutable slice out through a dereference",
+      "it would leave two mutable views of the same storage",
+      "write through it in place, like 's[0] = 1', instead of copying it out",
       span,
     );
   }
@@ -263,7 +279,7 @@ function checkOperand(context: CheckContext, node: AstNode): Checked {
   if (!found.ok) return found;
   const { place, type } = found.value;
   const { span } = node;
-  if (type.kind !== "ref") {
+  if (type.kind !== "ref" && type.kind !== "slice") {
     emit(context, { kind: "access", place, write: false, span });
     return Ok({ type });
   }
@@ -402,7 +418,7 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
   }
   const local = newLocal(context, node.name);
   const origin: RefOrigin | undefined =
-    type.kind === "ref"
+    type.kind === "ref" || type.kind === "slice"
       ? (init.value.origin ?? (context.fnDepth > 0 ? "local" : "caller"))
       : undefined;
   context.scope.names.set(node.name, {

@@ -3,7 +3,7 @@ import { MAX_DEPTH } from "../../depth.ts";
 import type { RefNode } from "../../parser/ast.ts";
 import { emit, lookup, newLocal } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
-import { fail, failCoded, type Checked, type RefOrigin } from "../core/shared.ts";
+import { fail, type Checked, type RefOrigin } from "../core/shared.ts";
 import type { Type } from "../core/types.ts";
 
 /**
@@ -27,28 +27,38 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
   const found = lookup(context, node.name, node.span);
   if (!found.ok) return found;
   const { local, type, mutable } = found.value;
-  if (type.kind === "array") {
-    return failCoded(
-      "type.arrayUnsupported",
-      `Cannot take a reference to array '${node.name}'`,
-      "references into arrays are not supported: an array is copied when it is read, so a reference would alias storage the language copies",
-      "use the array directly instead of '&name'",
+  if (node.mutable && !mutable) {
+    return fail(
+      `Cannot create mutable reference to immutable variable '${node.name}'`,
+      "it was declared without 'mut'",
+      `declare it as 'let mut ${node.name}' or use '&${node.name}'`,
       node.span,
     );
+  }
+  if (type.kind === "array") {
+    // '&array' borrows the array's storage as a slice: the slice type carries
+    // the array's element type and the borrow's mutability, and the borrow
+    // instruction's loan lives on the array's local like any other.
+    const temp = newLocal(context);
+    emit(context, {
+      kind: "borrow",
+      dst: temp,
+      target: local,
+      mutable: node.mutable,
+      span: node.span,
+    });
+    const origin: RefOrigin = context.fnDepth > 0 ? "local" : "caller";
+    return Ok({
+      type: { kind: "slice", mutable: node.mutable, element: type.element },
+      temp,
+      origin,
+    });
   }
   if (type.kind === "tuple") {
     return fail(
       `Cannot take a reference to tuple '${node.name}'`,
       "references to tuples are not supported: a tuple is copied when it is read, so a reference would alias storage the language copies",
       `use the tuple directly instead of '&${node.name}'`,
-      node.span,
-    );
-  }
-  if (node.mutable && !mutable) {
-    return fail(
-      `Cannot create mutable reference to immutable variable '${node.name}'`,
-      "it was declared without 'mut'",
-      `declare it as 'let mut ${node.name}' or use '&${node.name}'`,
       node.span,
     );
   }

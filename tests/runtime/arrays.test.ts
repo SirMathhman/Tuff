@@ -75,7 +75,6 @@ describe("fixed-size arrays end to end", () => {
 
   test("rejects arrays on unsupported surfaces with type.arrayUnsupported", () => {
     for (const source of [
-      "let xs = [1, 2]; &xs",
       "fn f(a : [Int; 2]) : Int => a[0]; f([1, 2])",
       "fn f() => { let xs = [1, 2]; xs }; f()",
       "let xs = [1, 2]; xs",
@@ -89,7 +88,8 @@ describe("fixed-size arrays end to end", () => {
   test("rejects indexing non-arrays and comparing whole arrays", () => {
     const indexed = executeTuff("let x = 5; x[0]");
     expect(indexed.ok).toBe(false);
-    if (!indexed.ok) expect(indexed.error.message).toContain("Only arrays can be indexed");
+    if (!indexed.ok)
+      expect(indexed.error.message).toContain("Only arrays and slices can be indexed");
     const compared = executeTuff("let xs = [1, 2]; let ys = [3, 4]; xs == ys");
     expect(compared.ok).toBe(false);
     if (!compared.ok) {

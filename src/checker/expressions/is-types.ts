@@ -11,11 +11,14 @@ import { BOOL, scalarForName, sameType, STRING_HANDLE, type Type } from "../core
  * level must agree with one reference layer, mutability included, and the base
  * name must name the innermost scalar. An array test additionally requires the
  * element type and length to agree; a '*Str' shape tests for string-handle
- * elements.
+ * elements. A slice test walks every pointer level but the last as reference
+ * layers; the innermost level names the slice's mutability and the base name
+ * its element type.
  * @param type - The operand's static type.
  * @param pointers - The pointer levels written before the base name.
  * @param name - The base type name.
  * @param array - The declared array shape when the test writes '[name; length]'.
+ * @param slice - Whether the test writes a slice shape '*[name]'.
  * @returns True when the type matches the name exactly.
  */
 function matchesTypeName(
@@ -23,6 +26,7 @@ function matchesTypeName(
   pointers: TypePointerLevel[],
   name: BaseTypeName,
   array?: ArrayShape,
+  slice?: boolean,
 ): boolean {
   if (array !== undefined) {
     return (
@@ -32,6 +36,19 @@ function matchesTypeName(
         ? sameType(type.element, STRING_HANDLE)
         : type.element.kind === scalarForName(name)) &&
       type.length === array.length
+    );
+  }
+  if (slice === true) {
+    let current: Type = type;
+    for (const level of pointers.slice(0, -1)) {
+      if (current.kind !== "ref" || current.mutable !== level.mutable) return false;
+      current = current.inner;
+    }
+    const innermost = pointers[pointers.length - 1]!;
+    return (
+      current.kind === "slice" &&
+      current.mutable === innermost.mutable &&
+      current.element.kind === scalarForName(name)
     );
   }
   let current: Type = type;
@@ -60,7 +77,7 @@ export function checkIsType(
   if (!operand.ok) return operand;
   context.folded.set(
     node,
-    matchesTypeName(operand.value.type, node.pointers, node.name, node.array),
+    matchesTypeName(operand.value.type, node.pointers, node.name, node.array, node.slice),
   );
   // The operand was inspected without being moved; read through any temporary
   // it left so the fold cannot count as an unused move.

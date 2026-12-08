@@ -18,6 +18,7 @@ import {
   isStringHandle,
   NUMBER,
   scalarForName,
+  sliceType,
   typeName,
   typeForAnnotation,
   UNIT,
@@ -186,10 +187,11 @@ function resolveTupleElements(
 
 /**
  * Resolves a declaration annotation to its static type. Base names build their
- * scalar, reference, or array shape as usual; a bare struct name denotes the
- * declared struct value; a parenthesized element list denotes a tuple whose
- * elements resolve the same way; a group followed by '=>' denotes a function
- * type whose parameters and result resolve the same way.
+ * scalar, reference, or array shape as usual; a pointer chain before '[element]'
+ * denotes a slice whose element resolves the same way; a bare struct name
+ * denotes the declared struct value; a parenthesized element list denotes a
+ * tuple whose elements resolve the same way; a group followed by '=>' denotes a
+ * function type whose parameters and result resolve the same way.
  * @param context - The checking context holding the struct registry.
  * @param annotation - The written annotation.
  * @param span - Where the annotation is used, for diagnostics.
@@ -200,6 +202,11 @@ export function resolveAnnotationType(
   annotation: DeclarationAnnotation,
   span: SourceSpan,
 ): Result<Type, Diagnostic> {
+  if (annotation.slice !== undefined) {
+    const element = resolveAnnotationType(context, annotation.slice, span);
+    if (!element.ok) return element;
+    return Ok(sliceType(annotation.pointers, element.value));
+  }
   if (annotation.tuple !== undefined) {
     const elements = resolveTupleElements(context, annotation.tuple, span);
     return elements.ok ? Ok({ kind: "tuple", elements: elements.value }) : elements;
