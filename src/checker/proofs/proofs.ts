@@ -1,10 +1,11 @@
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
-import type { AstNode, StatementNode } from "../../parser/ast.ts";
+import type { AstNode, ComparisonOperator, StatementNode } from "../../parser/ast.ts";
 import type { Result } from "../../result.ts";
 import { lookup, type CheckContext, type Fact, type VariableInfo } from "../core/context.ts";
 import { failCoded } from "../core/shared.ts";
 import { narrowRange, typeName, type Type } from "../core/types.ts";
-import { ARITHMETIC_OPERATORS, constantValue } from "./constants.ts";
+import { constantValue } from "./constants.ts";
+import { combine, contains, rangeOf, variableRange, writtenInPlace } from "./ranges.ts";
 import { writtenNames } from "./writes.ts";
 
 /**
@@ -21,23 +22,6 @@ function constantZeroDivisor(operator: "/" | "%", span: SourceSpan): Result<neve
     `the right side of '${operator}' is the constant 0, so the operation can never run`,
     "change the divisor to a nonzero value, or guard the operation with 'if (divisor != 0)'",
     span,
-  );
-}
-
-/**
- * Tests whether an expression is written purely from literals, so its value is
- * visible where it stands.
- * @param node - The expression.
- * @returns Whether no part of it reads anything.
- */
-function writtenInPlace(node: AstNode): boolean {
-  if (node.kind === "literal") return true;
-  if (node.kind === "unary") return writtenInPlace(node.operand);
-  return (
-    node.kind === "binary" &&
-    ARITHMETIC_OPERATORS.includes(node.operator) &&
-    writtenInPlace(node.left) &&
-    writtenInPlace(node.right)
   );
 }
 
@@ -65,6 +49,8 @@ export function rejectUnprovenDivisor(
     if (!found.ok) return found;
     if (holds(context, { op: "nonzero", left: found.value })) return undefined;
   }
+  const range = rangeOf(context, divisor);
+  if (range && !contains(range, 0)) return undefined;
   const name = divisor.kind === "variableRef" ? divisor.name : "divisor";
   return failCoded(
     "type.divisionByZero",
@@ -93,13 +79,13 @@ function operand(context: CheckContext, node: AstNode): VariableInfo | number | 
  * Finds the least value an operand is known to hold.
  * @param context - The checking context.
  * @param value - The operand.
- * @returns Its constant, zero when unsigned or guarded by '>= 0', or undefined.
+ * @returns Its constant, a non-negative lower bound from its range, or undefined.
  */
 function knownFloor(context: CheckContext, value: VariableInfo | number): number | undefined {
   if (typeof value === "number") return value;
   if (value.constant !== undefined) return value.constant;
-  const unsigned = narrowRange(value.type)?.[0] === 0;
-  return unsigned || holds(context, { op: "nonnegative", left: value }) ? 0 : undefined;
+  const lo = variableRange(context, value)?.lo;
+  return lo !== undefined && lo >= 0 ? lo : undefined;
 }
 
 /**
@@ -207,32 +193,59 @@ function productFact(
 }
 
 /**
- * Finds what an 'if' condition proves inside its then-branch: 'x != 0',
- * 'x >= 0', 'x != min<T>()', or one of the mirrored overflow guards.
+ * Narrows a binary operator to a comparison.
+ * @param operator - The operator.
+ * @returns The comparison, or undefined for arithmetic.
+ */
+function comparisonOf(operator: string): ComparisonOperator | undefined {
+  const comparisons: ComparisonOperator[] = ["==", "!=", "<", "<=", ">", ">="];
+  return comparisons.find((known) => known === operator);
+}
+
+/**
+ * Records what a comparison of a variable with a constant says about its range.
+ * @param context - The checking context.
+ * @param condition - The if's condition.
+ * @returns The range fact, or nothing.
+ */
+function rangeFacts(context: CheckContext, condition: StatementNode): Fact[] {
+  if (condition.kind !== "binary" || !writtenInPlace(condition.right)) return [];
+  const left = operand(context, condition.left);
+  const value = constantValue(context, condition.right);
+  const operator = comparisonOf(condition.operator);
+  if (typeof left !== "object" || value === undefined || operator === undefined) return [];
+  return [{ op: "range", left, condition: { operator, value, span: condition.span } }];
+}
+
+/**
+ * Finds the mirrored guard a condition writes.
  * @param context - The checking context.
  * @param condition - The if's condition.
  * @returns The facts established, possibly none.
  */
-export function guardFacts(context: CheckContext, condition: StatementNode): Fact[] {
+function patternFacts(context: CheckContext, condition: StatementNode): Fact[] {
   if (condition.kind !== "binary") return [];
   const { operator } = condition;
   const left = operand(context, condition.left);
   if (left === undefined) return [];
-  const zero = writtenInPlace(condition.right) && constantValue(context, condition.right) === 0;
-  if (operator === ">=" && zero) {
-    return typeof left === "number" ? [] : [{ op: "nonnegative", left }];
-  }
   if (operator === "<=" || operator === ">=") {
     const fact = boundFact(context, left, operator, condition.right);
     return fact ? [fact] : [];
   }
   if (operator !== "!=" || typeof left === "number" || !writtenInPlace(condition.right)) return [];
   const against = constantValue(context, condition.right);
-  const min = narrowRange(left.type)?.[0];
-  const facts: Fact[] = [];
-  if (against === 0) facts.push({ op: "nonzero", left });
-  if (min !== undefined && min < 0 && against === min) facts.push({ op: "neg", left });
-  return facts;
+  return against === 0 ? [{ op: "nonzero", left }] : [];
+}
+
+/**
+ * Finds what an 'if' condition proves inside its then-branch: the range a
+ * comparison with a constant leaves, and the mirrored overflow guards.
+ * @param context - The checking context.
+ * @param condition - The if's condition.
+ * @returns The facts established, possibly none.
+ */
+export function guardFacts(context: CheckContext, condition: StatementNode): Fact[] {
+  return [...rangeFacts(context, condition), ...patternFacts(context, condition)];
 }
 
 /**
@@ -294,6 +307,27 @@ function isSafeBound(
 }
 
 /**
+ * Tests whether the operands' ranges keep an operation inside its width.
+ * @param context - The checking context.
+ * @param operation - The operation.
+ * @param bounds - The width's bounds.
+ * @returns True when every possible result fits.
+ */
+function fitsByRange(
+  context: CheckContext,
+  operation: Overflowable,
+  bounds: readonly [number, number],
+): boolean {
+  const { op, left, right, type } = operation;
+  const first = rangeOf(context, left, type);
+  const second = right && rangeOf(context, right, type);
+  if (first === undefined) return false;
+  const zero = { lo: 0, hi: 0, holes: [] };
+  const result = op === "neg" ? combine("-", zero, first) : second && combine(op, first, second);
+  return result !== undefined && result.lo >= bounds[0] && result.hi <= bounds[1];
+}
+
+/**
  * Rejects arithmetic that is not proven to stay inside its width: it must be
  * written wholly from constants, compute a guard's bound, or sit inside the
  * mirrored guard.
@@ -310,6 +344,7 @@ export function rejectUnprovenOverflow(
   if (range === undefined) return undefined;
   if (writtenInPlace(left) && (right === undefined || writtenInPlace(right))) return undefined;
   if (isSafeBound(context, operation, range)) return undefined;
+  if (fitsByRange(context, operation, range)) return undefined;
   const first = operand(context, left);
   const second = right === undefined ? undefined : operand(context, right);
   const named = first !== undefined && (right === undefined || second !== undefined);
@@ -324,7 +359,7 @@ export function rejectUnprovenOverflow(
   return failCoded(
     "type.overflow",
     `Overflow of ${name} is not ruled out for '${op === "neg" ? "-" : op}'`,
-    "no constant or enclosing guard keeps the result inside the width",
+    "no constant, declared condition or enclosing guard keeps the result inside the width",
     `guard it with ${guards[op]}`,
     span,
   );
@@ -372,7 +407,11 @@ export function rejectQuotientOverflow(
   if (divisor !== undefined && (knownFloor(context, divisor) ?? -1) >= 0) return undefined;
   const dividend = operand(context, left);
   if (typeof dividend === "number" && dividend !== min) return undefined;
-  if (dividend !== undefined && holds(context, { op: "neg", left: dividend })) return undefined;
+  const excluded = (node: AstNode, value: number): boolean => {
+    const range = rangeOf(context, node, type);
+    return range !== undefined && !contains(range, value);
+  };
+  if (excluded(right, -1) || excluded(left, min)) return undefined;
   const name = typeName(type);
   return failCoded(
     "type.overflow",

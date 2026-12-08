@@ -1,4 +1,5 @@
 import { Ok, type Result } from "../../result.ts";
+import { recordRange } from "../proofs/ranges.ts";
 import type { IfNode, StatementNode } from "../../parser/ast.ts";
 import { emit, link, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
@@ -157,7 +158,7 @@ export function checkIf(
  * @param width - The expected width, or undefined when nothing expects one.
  * @returns The value or a diagnostic.
  */
-export function checkExpecting(
+function checkWithWidth(
   core: LiteralCore,
   context: CheckContext,
   node: StatementNode,
@@ -184,5 +185,24 @@ export function checkExpecting(
     );
   }
   depthExit(context.budget);
+  return value;
+}
+
+/**
+ * Checks a node under an expected width and records its range.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The node to check.
+ * @param width - The expected width, or undefined when nothing expects one.
+ * @returns The value or a diagnostic.
+ */
+export function checkExpecting(
+  core: LiteralCore,
+  context: CheckContext,
+  node: StatementNode,
+  width: Type | undefined,
+): Checked {
+  const value = checkWithWidth(core, context, node, width);
+  if (value.ok) recordRange(context, node, value.value.type);
   return value;
 }

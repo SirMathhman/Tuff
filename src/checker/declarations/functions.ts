@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { rejectRefinedType, rejectUnrefined } from "../proofs/ranges.ts";
 import { Err, Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type {
@@ -358,6 +359,31 @@ function rejectBoundaryResult(
 }
 
 /**
+ * Rejects conditions a signature writes on non-integers, and a body not proven
+ * to meet the return condition. Runs with the body's scope still open.
+ * @param context - The checking context.
+ * @param sig - The function being lowered.
+ * @returns The diagnostic, or undefined when the conditions hold.
+ */
+function rejectSignatureConditions(
+  context: CheckContext,
+  sig: FunctionSignature,
+): Result<never, Diagnostic> | undefined {
+  for (const [index, param] of sig.node.params.entries()) {
+    const unsound = rejectRefinedType(param.annotation.refinement, sig.paramTypes[index]!);
+    if (unsound) return unsound;
+  }
+  const refinement = sig.node.ret?.refinement;
+  const type = sig.ret;
+  if (refinement === undefined || type === undefined) return undefined;
+  const role = `Body of '${sig.node.name}'`;
+  return (
+    rejectRefinedType(refinement, type) ??
+    rejectUnrefined(context, { value: sig.node.body, type, refinement, role })
+  );
+}
+
+/**
  * Lowers one function body into its own region of the flow graph: parameters
  * become locals fed by call sites, the tail becomes the result, and scope ends
  * drop the frame. Recursion is safe because the region exists before the body
@@ -416,6 +442,7 @@ export function lowerFunction(
       type: sig.paramTypes[index]!,
       mutable: false,
       origin: "caller",
+      refinement: param.annotation.refinement,
     });
   });
 
@@ -430,6 +457,11 @@ export function lowerFunction(
     return body;
   }
   const { type, temp, origin } = body.value;
+  const unmet = rejectSignatureConditions(context, sig);
+  if (unmet) {
+    restore();
+    return unmet;
+  }
   const rejected = rejectBoundaryResult(sig, type, origin);
   if (!rejected.ok) {
     restore();
@@ -492,6 +524,11 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
       `Argument ${index + 1} of '${node.callee}'`,
     );
     if (!checked.ok) return checked;
+    const refinement = sig.node.params[index]!.annotation.refinement;
+    const role = `Argument ${index + 1} of '${node.callee}'`;
+    const type = sig.paramTypes[index]!;
+    const unmet = refinement && rejectUnrefined(context, { value: arg, type, refinement, role });
+    if (unmet) return unmet;
     const { temp } = checked.value;
     if (temp !== undefined) {
       emit(context, {

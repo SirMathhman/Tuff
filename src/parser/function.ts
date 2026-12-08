@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import type { AstNode, DeclarationAnnotation, FunctionDeclNode, FunctionParameter } from "./ast.ts";
-import { parseTypeName } from "./typename.ts";
+import { parseRefined } from "./typename.ts";
 import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 
 /**
@@ -42,7 +42,7 @@ function parseParameters(state: ParserState): Result<FunctionParameter[], Diagno
     state.pos++;
     // A struct name parses here so the checker can reject it with a real
     // diagnostic instead of a misleading base-types-only syntax error.
-    const annotation = parseTypeName(state, true);
+    const annotation = parseRefined(state);
     if (!annotation.ok) return annotation;
     params.push({ kind: "parameter", name: token.name, annotation: annotation.value });
     const next = peek(state);
@@ -141,7 +141,7 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
     state.pos++;
     // Struct names parse like in parameters; the checker rejects them with a
     // real diagnostic naming the call boundary.
-    const annotation = parseTypeName(state, true);
+    const annotation = parseRefined(state);
     if (!annotation.ok) return annotation;
     ret = annotation.value;
   }

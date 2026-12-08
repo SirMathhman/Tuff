@@ -1,19 +1,29 @@
 import { Err, Ok, type Result } from "../result.ts";
 import { codedDiagnostic, type Diagnostic } from "../diagnostic/diagnostic.ts";
-import { BASE_TYPE_NAMES } from "../type-names.ts";
+import { BASE_TYPE_NAMES, INTEGER_RANGES, isIntegerTypeName } from "../type-names.ts";
 import { depthEnter, depthExit } from "../depth.ts";
-import type { ArrayShape, FunctionTypeAnnotation, TypePointerLevel } from "./ast.ts";
+import type {
+  ArrayShape,
+  AstNode,
+  ComparisonOperator,
+  FunctionTypeAnnotation,
+  Refinement,
+  TypePointerLevel,
+} from "./ast.ts";
 import {
   currentSpan,
   errorAtCurrent,
   isOperator,
   peek,
+  spanFrom,
   tooDeepError,
   type ParserState,
 } from "./state.ts";
 
 /** A parsed type name: pointer levels followed by a base name, an array shape, a slice, a tuple, or a function type. */
 export interface ParsedTypeName {
+  /** The condition written after the type, where one is allowed. */
+  refinement?: Refinement | undefined;
   /** The pointer levels written before the base name, outermost first. Empty for arrays, tuples, and function types. */
   pointers: TypePointerLevel[];
   /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a slice, tuple, or function type. */
@@ -404,4 +414,90 @@ function abstractIntError(state: ParserState): Diagnostic {
  */
 function isTypeName(name: string): boolean {
   return BASE_TYPE_NAMES.some((known) => known === name);
+}
+
+/**
+ * Parses 'max<T>()' or 'min<T>()' once the name is consumed, as the literal
+ * limit of the width. Anything not spelled exactly so is left unconsumed.
+ * @param state - The parser state.
+ * @param name - The consumed identifier's name.
+ * @param first - The index of the identifier token, for spans.
+ * @returns The limit literal, or undefined.
+ */
+export function parseWidthLimit(
+  state: ParserState,
+  name: string,
+  first: number,
+): AstNode | undefined {
+  if (name !== "max" && name !== "min") return undefined;
+  const [open, width, close, left, right] = state.tokens.slice(state.pos, state.pos + 5);
+  if (open?.kind !== "operator" || open.operator !== "<") return undefined;
+  if (width?.kind !== "identifier" || !isIntegerTypeName(width.name)) return undefined;
+  if (close?.kind !== "operator" || close.operator !== ">") return undefined;
+  if (left?.kind !== "leftParen" || right?.kind !== "rightParen") return undefined;
+  state.pos += 5;
+  const [min, max] = INTEGER_RANGES[width.name];
+  const value = name === "max" ? max : min;
+  return { kind: "literal", value, suffix: width.name, span: spanFrom(state, first) };
+}
+
+/** The comparisons a condition after a type may write. */
+const COMPARISONS: readonly string[] = ["==", "!=", "<", "<=", ">", ">="];
+
+/**
+ * Tests whether an operator compares.
+ * @param operator - The operator's text.
+ * @returns True for a comparison operator.
+ */
+function isComparison(operator: string): operator is ComparisonOperator {
+  return COMPARISONS.includes(operator);
+}
+
+/**
+ * Parses the constant a condition compares against: an integer, optionally
+ * negated, or 'max<T>()' / 'min<T>()'.
+ * @param state - The parser state.
+ * @returns The value, or a diagnostic.
+ */
+function parseBound(state: ParserState): Result<number, Diagnostic> {
+  const negated = isOperator(state, "-");
+  if (negated) state.pos++;
+  const token = peek(state);
+  let value: number | undefined;
+  if (token?.kind === "number") {
+    state.pos++;
+    value = token.value;
+  } else if (token?.kind === "identifier") {
+    state.pos++;
+    const limit = parseWidthLimit(state, token.name, state.pos - 1);
+    if (limit?.kind === "literal") value = limit.value;
+    else state.pos--;
+  }
+  if (value !== undefined) return Ok(negated ? -value : value);
+  return Err(
+    errorAtCurrent(
+      state,
+      "Expected a constant after the comparison in a type",
+      "a condition on a type compares against a value known while compiling",
+      "write an integer, or 'max<I32>()' / 'min<I32>()'",
+    ),
+  );
+}
+
+/**
+ * Parses a type name followed by an optional condition, as 'let', parameter and
+ * return annotations allow.
+ * @param state - The parser state.
+ * @returns The type name carrying its condition, or a diagnostic.
+ */
+export function parseRefined(state: ParserState): Result<ParsedTypeName, Diagnostic> {
+  const type = parseTypeName(state, true);
+  const token = peek(state);
+  if (!type.ok || token?.kind !== "operator" || !isComparison(token.operator)) return type;
+  const first = state.pos;
+  state.pos++;
+  const value = parseBound(state);
+  if (!value.ok) return value;
+  const refinement = { operator: token.operator, value: value.value, span: spanFrom(state, first) };
+  return Ok({ ...type.value, refinement });
 }

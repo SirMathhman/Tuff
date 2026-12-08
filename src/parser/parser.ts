@@ -1,5 +1,4 @@
 import { Err, Ok, type Result } from "../result.ts";
-import { INTEGER_RANGES, isIntegerTypeName } from "../type-names.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit, type DepthBudget } from "../depth.ts";
 import type { Token } from "./tokens.ts";
@@ -12,7 +11,7 @@ import type {
   StatementNode,
   WhileNode,
 } from "./ast.ts";
-import { parseTypeName } from "./typename.ts";
+import { parseRefined, parseWidthLimit } from "./typename.ts";
 import {
   createParserState,
   endOfInputError,
@@ -138,27 +137,6 @@ export function parsePrimary(state: ParserState): Result<AstNode, Diagnostic> {
   const base = parsePrimaryCore(state);
   if (!base.ok) return base;
   return parseMemberTail(state, base.value);
-}
-
-/**
- * Parses 'max<T>()' or 'min<T>()' once the name is consumed, as the literal
- * limit of the width. Anything not spelled exactly so is left unconsumed.
- * @param state - The parser state.
- * @param name - The consumed identifier's name.
- * @param first - The index of the identifier token, for spans.
- * @returns The limit literal, or undefined.
- */
-function parseWidthLimit(state: ParserState, name: string, first: number): AstNode | undefined {
-  if (name !== "max" && name !== "min") return undefined;
-  const [open, width, close, left, right] = state.tokens.slice(state.pos, state.pos + 5);
-  if (open?.kind !== "operator" || open.operator !== "<") return undefined;
-  if (width?.kind !== "identifier" || !isIntegerTypeName(width.name)) return undefined;
-  if (close?.kind !== "operator" || close.operator !== ">") return undefined;
-  if (left?.kind !== "leftParen" || right?.kind !== "rightParen") return undefined;
-  state.pos += 5;
-  const [min, max] = INTEGER_RANGES[width.name];
-  const value = name === "max" ? max : min;
-  return { kind: "literal", value, suffix: width.name, span: spanFrom(state, first) };
 }
 
 /**
@@ -580,7 +558,7 @@ function parseDeclaration(state: ParserState): Result<StatementNode, Diagnostic>
   let annotation: DeclarationAnnotation | undefined;
   if (peek(state)?.kind === "colon") {
     state.pos++;
-    const parsed = parseTypeName(state, true);
+    const parsed = parseRefined(state);
     if (!parsed.ok) return parsed;
     annotation = parsed.value;
   }

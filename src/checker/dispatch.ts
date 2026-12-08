@@ -1,5 +1,6 @@
 import { Ok, type Result } from "../result.ts";
 
+import { recordRange, rejectRefinedType, rejectUnrefined } from "./proofs/ranges.ts";
 import { ARITHMETIC_OPERATORS, constantValue } from "./proofs/constants.ts";
 import type { Diagnostic, SourceSpan } from "../diagnostic/diagnostic.ts";
 
@@ -155,6 +156,15 @@ function expectType(context: CheckContext, node: AstNode, expected: Type, role: 
 function functionValue(context: CheckContext, name: string, span: SourceSpan): Checked | undefined {
   if (!context.declarations.functions.has(name) || lookup(context, name, span).ok) return undefined;
   const sig = context.declarations.functions.get(name)!;
+  if (sig.node.params.some((param) => param.annotation.refinement)) {
+    return failCoded(
+      "type.refinement",
+      `Function '${name}' cannot be used as a value`,
+      "its parameters carry conditions, which a function type cannot express yet",
+      `call '${name}' directly`,
+      span,
+    );
+  }
   return Ok({ type: fnType(sig.paramTypes, sig.ret ?? INFERRED) });
 }
 
@@ -432,6 +442,11 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
       node.init.span,
     );
   }
+  const refinement = node.annotation?.refinement;
+  const unmet =
+    rejectRefinedType(refinement, type) ??
+    (refinement && rejectUnrefined(context, { value: node.init, type, refinement, role }));
+  if (unmet) return unmet;
   const local = newLocal(context, node.name);
   const origin: RefOrigin | undefined =
     type.kind === "ref" || type.kind === "slice"
@@ -444,6 +459,7 @@ function checkDeclaration(context: CheckContext, node: VariableDeclNode): Checke
     local,
     type,
     mutable: node.mutable,
+    refinement,
     ...(origin === undefined ? {} : { origin }),
     ...(constant === undefined ? {} : { constant }),
   });
@@ -629,6 +645,7 @@ export function checkNode(context: CheckContext, node: StatementNode): Checked {
     return tooDeep(node.span, context.budget.max);
   }
   const result = dispatch(context, node);
+  if (result.ok) recordRange(context, node, result.value.type);
   depthExit(context.budget);
   return result;
 }

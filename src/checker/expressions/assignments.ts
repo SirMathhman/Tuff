@@ -1,4 +1,12 @@
 import { Ok, type Result } from "../../result.ts";
+import {
+  combine,
+  rangeOf,
+  rejectUnrefined,
+  satisfies,
+  unmetRefinement,
+  variableRange,
+} from "../proofs/ranges.ts";
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
 import type {
   AssignNode,
@@ -56,6 +64,11 @@ export function checkAssign(core: LiteralCore, context: CheckContext, node: Assi
   const { local, type } = target.value;
   const value = checkAssigned(core, context, node.value, type, `Value assigned to '${node.name}'`);
   if (!value.ok) return value;
+  const { refinement } = target.value;
+  const role = `Value assigned to '${node.name}'`;
+  const unmet =
+    refinement && rejectUnrefined(context, { value: node.value, type, refinement, role });
+  if (unmet) return unmet;
   forget(context, target.value);
   // A stored reference or slice decides which frame the variable points into from now on.
   if (type.kind === "ref" || type.kind === "slice")
@@ -88,6 +101,30 @@ function writableDeref(
 }
 
 /**
+ * Rejects a compound assignment that could leave a variable outside its
+ * declared condition.
+ * @param context - The checking context.
+ * @param variable - The variable being updated.
+ * @param node - The compound assignment.
+ * @returns The diagnostic, or undefined when the result is proven.
+ */
+function rejectRefinedUpdate(
+  context: CheckContext,
+  variable: VariableInfo,
+  node: CompoundAssignNode,
+): Result<never, Diagnostic> | undefined {
+  const { refinement, type } = variable;
+  if (refinement === undefined) return undefined;
+  const { operator, value } = node;
+  const refined = { value, type, refinement, role: "The result of this assignment" };
+  const left = variableRange(context, variable);
+  const right = rangeOf(context, value, type);
+  if (operator === "/" || operator === "%" || !left || !right) return unmetRefinement(refined);
+  const proven = satisfies(combine(operator, left, right), refinement);
+  return proven ? undefined : unmetRefinement(refined);
+}
+
+/**
  * Checks a compound assignment to a variable or through a reference.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
@@ -113,7 +150,11 @@ export function checkCompoundAssign(
         : rejectUnprovenOverflow(context, { ...operation, op: operator });
     if (unproven !== undefined) return unproven;
   }
-  if (variable?.ok) forget(context, variable.value);
+  if (variable?.ok) {
+    const unmet = rejectRefinedUpdate(context, variable.value, node);
+    if (unmet) return unmet;
+    forget(context, variable.value);
+  }
   return checked;
 }
 
