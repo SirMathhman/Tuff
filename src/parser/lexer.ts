@@ -50,6 +50,7 @@ const KEYWORD_MAP: Record<
   | "is"
   | "fn"
   | "struct"
+  | "type"
 > = {
   let: "let",
   mut: "mut",
@@ -63,6 +64,7 @@ const KEYWORD_MAP: Record<
   is: "is",
   fn: "fn",
   struct: "struct",
+  type: "type",
 };
 
 /** Characters that map directly to single-character token kinds. */

@@ -23,6 +23,7 @@ import type {
   Sequence,
   StatementNode,
   StructDeclNode,
+  TypeAliasDeclNode,
   VariableDeclNode,
   VariableRefNode,
   WhileNode,
@@ -378,6 +379,7 @@ type ValueNode = Exclude<
   | VariableDeclNode
   | FunctionDeclNode
   | StructDeclNode
+  | TypeAliasDeclNode
   | AssignNode
   | CompoundAssignNode
   | DerefAssignNode
@@ -575,6 +577,9 @@ function evaluate(
     case "structDecl":
       // Declarations register their shape in the checker's registry before
       // checking begins; executing one binds nothing.
+      return Ok(undefined);
+    case "typeAlias":
+      // The alias registry carries the definition; executing one binds nothing.
       return Ok(undefined);
     default:
       return evaluateValueNode(node, env, folded);

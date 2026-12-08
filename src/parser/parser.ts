@@ -8,6 +8,7 @@ import type {
   IfNode,
   ProgramNode,
   StatementNode,
+  TypeAliasDeclNode,
   WhileNode,
 } from "./ast.ts";
 import { isTypeName, parseTypeName, parseWidthLimit } from "./typename.ts";
@@ -77,7 +78,10 @@ function parseSequence(state: ParserState, inBlock: boolean): Result<ParsedSeque
     } else if (atEnd()) {
       if (
         inBlock &&
-        (kind === "variableDecl" || kind === "functionDecl" || kind === "structDecl")
+        (kind === "variableDecl" ||
+          kind === "functionDecl" ||
+          kind === "structDecl" ||
+          kind === "typeAlias")
       ) {
         return Err(
           errorAtCurrent(state, "Block ends with a declaration", "'let' needs ';'", "add ';'"),
@@ -405,6 +409,7 @@ function isExpressionNode(node: StatementNode): boolean {
   switch (node.kind) {
     case "variableDecl":
     case "structDecl":
+    case "typeAlias":
     case "assign":
     case "compoundAssign":
     case "derefAssign":
@@ -482,7 +487,7 @@ function lifetimesBlockName(state: ParserState): string | undefined {
  * @returns The parsed block node or a diagnostic error.
  */
 function parseLifetimesBlock(state: ParserState, name: string): Result<BlockNode, Diagnostic> {
-  if (isTypeName(name) || state.structNames.has(name)) {
+  if (isTypeName(name) || state.structNames.has(name) || state.typeAliasNames.has(name)) {
     return Err(
       codedDiagnostic(
         "syntax.lifetimeNameClash",
@@ -520,6 +525,50 @@ function parseBlock(state: ParserState): Result<BlockNode, Diagnostic> {
 }
 
 /**
+ * Parses a type alias declaration: 'type' name '=' typeName. The name becomes
+ * usable in every annotation position its target's own names are, and the
+ * alias is a pure expansion: it names the target type itself.
+ * @param state - The parser state, positioned at 'type'.
+ * @returns The parsed declaration node or a diagnostic error.
+ */
+function parseTypeAlias(state: ParserState): Result<TypeAliasDeclNode, Diagnostic> {
+  const first = state.pos;
+  state.pos++; // consume 'type'
+  const nameToken = peek(state);
+  if (!nameToken || nameToken.kind !== "identifier") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected identifier after 'type'",
+        "a type alias needs a name that is not a keyword",
+        "write 'type Count = I32'",
+      ),
+    );
+  }
+  state.pos++;
+  const assign = peek(state);
+  if (!assign || assign.kind !== "assign") {
+    return Err(
+      errorAtCurrent(
+        state,
+        `Expected '=' after type name '${nameToken.name}'`,
+        "a type alias names the annotation written after '='",
+        "write '=' followed by the type, e.g. 'type Count = I32'",
+      ),
+    );
+  }
+  state.pos++;
+  const annotation = parseTypeName(state, true);
+  if (!annotation.ok) return annotation;
+  return Ok({
+    kind: "typeAlias",
+    name: nameToken.name,
+    annotation: annotation.value,
+    span: spanFrom(state, first),
+  });
+}
+
+/**
  * Parses a statement: declaration, assignment, if, while, break, continue,
  * block, or expression. In statement position '{' is always a block.
  * @param state - The parser state.
@@ -546,6 +595,7 @@ function parseStatement(state: ParserState): Result<StatementNode, Diagnostic> {
   if (token.kind === "let") return parseDeclaration(state);
   if (token.kind === "fn") return parseFunction(state);
   if (token.kind === "struct") return parseStructDecl(state);
+  if (token.kind === "type") return parseTypeAlias(state);
   return parseExpressionOrAssignment(state, parseExpression);
 }
 

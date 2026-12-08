@@ -27,6 +27,7 @@ import type {
   TupleAccessNode,
   TupleAssignNode,
   TupleLiteralNode,
+  TypeAliasDeclNode,
   VariableDeclNode,
   VariableRefNode,
   WhileNode,
@@ -414,6 +415,7 @@ type ValueExpression = Exclude<
   | VariableDeclNode
   | FunctionDeclNode
   | StructDeclNode
+  | TypeAliasDeclNode
   | AssignNode
   | CompoundAssignNode
   | DerefAssignNode
@@ -496,6 +498,9 @@ function dispatch(context: CheckContext, node: StatementNode): Checked {
     case "structDecl":
       // Collected into the struct registry before checking begins.
       return Ok({ type: UNIT });
+    case "typeAlias":
+      // Collected into the alias registry before checking begins.
+      return Ok({ type: UNIT });
     default:
       return dispatchExpression(context, node);
   }
@@ -511,7 +516,8 @@ type HandledStatement =
   | FieldAssignNode
   | TupleAssignNode
   | FunctionDeclNode
-  | StructDeclNode;
+  | StructDeclNode
+  | TypeAliasDeclNode;
 
 /**
  * Dispatches type checking for expression statements: reads, borrows, loops,

@@ -29,8 +29,9 @@ import { emitCellForName, emitPlaceCell, emitStorage, emitStored } from "./refer
  * declaration binds one fresh unique name, the assignment shapes each store
  * their value before resolving the target — the evaluator's order — and the
  * unwinding statements choose between a native JavaScript unwind and riding
- * out as a marker value. Declarations of functions and structs emit nothing:
- * functions hoist ahead of the body and structs carry no run-time shape.
+ * out as a marker value. Declarations of functions, structs, and type aliases
+ * emit nothing: functions hoist ahead of the body, and structs and aliases
+ * carry no run-time shape.
  * @param node - The node to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript statements, or the empty string for none.
@@ -63,6 +64,7 @@ export function emitStatement(node: StatementNode, ctx: EmissionContext): string
       return emitSignalStatement("continue", ctx);
     case "functionDecl":
     case "structDecl":
+    case "typeAlias":
       return "";
     default:
       return `${ctx.core.value(node, ctx)};`;

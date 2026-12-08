@@ -135,6 +135,18 @@ export interface StructDeclNode extends NodeBase {
   fields: StructFieldNode[];
 }
 
+/** An AST node declaring a named type alias: the annotation it names, written
+ * after '='. */
+export interface TypeAliasDeclNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "typeAlias";
+  /** The alias's name, usable in every annotation position its target's own
+   * names are. */
+  name: string;
+  /** The annotation the alias names. */
+  annotation: DeclarationAnnotation;
+}
+
 /** One 'name: value' entry written inside a struct literal. */
 export interface StructLiteralEntry extends NodeBase {
   /** The discriminant tag for this entry shape. */
@@ -494,6 +506,7 @@ export type StatementNode =
   | VariableDeclNode
   | FunctionDeclNode
   | StructDeclNode
+  | TypeAliasDeclNode
   | AssignNode
   | CompoundAssignNode
   | DerefAssignNode

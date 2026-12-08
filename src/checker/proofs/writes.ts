@@ -48,6 +48,7 @@ function children(node: StatementNode): StatementNode[] {
     // A function body cannot reach the variables around its declaration.
     case "functionDecl":
     case "structDecl":
+    case "typeAlias":
     case "break":
     case "continue":
       return [];

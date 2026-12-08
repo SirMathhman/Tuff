@@ -341,6 +341,16 @@ export interface StructKeywordToken {
   end: number;
 }
 
+/** A token representing the 'type' keyword. */
+export interface TypeKeywordToken {
+  /** The discriminant tag for this token type. */
+  kind: "type";
+  /** The starting position in the source. */
+  start: number;
+  /** The ending position in the source. */
+  end: number;
+}
+
 /** A token representing the '.' field separator. */
 export interface DotToken {
   /** The discriminant tag for this token type. */
@@ -383,6 +393,7 @@ export type Token =
   | CommaToken
   | FnKeywordToken
   | StructKeywordToken
+  | TypeKeywordToken
   | DotToken
   | LeftBracketToken
   | RightBracketToken;

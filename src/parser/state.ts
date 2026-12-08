@@ -22,6 +22,9 @@ export interface ParserState {
   dispatch: ParseDispatch;
   /** Every struct name declared anywhere in the program, so annotations can accept them. */
   structNames: Set<string>;
+  /** Every type alias name declared anywhere in the program, so annotations
+   * accept them wherever they accept struct names. */
+  typeAliasNames: Set<string>;
   /** Whether the type being parsed follows 'is', the one place 'Int' may stand. */
   testingType: boolean;
   /** The lifetime names of the enclosing 'lifetimes' blocks, innermost last. */
@@ -46,6 +49,23 @@ function collectStructNames(tokens: Token[]): Set<string> {
 }
 
 /**
+ * Collects every name following a 'type' keyword, so annotations may name an
+ * alias regardless of where its declaration sits in the source.
+ * @param tokens - The full token stream of the program.
+ * @returns The set of declared type alias names.
+ */
+function collectTypeAliasNames(tokens: Token[]): Set<string> {
+  const names = new Set<string>();
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    const next = tokens[i + 1]!;
+    if (tokens[i]!.kind === "type" && next.kind === "identifier") {
+      names.add(next.name);
+    }
+  }
+  return names;
+}
+
+/**
  * Creates a new parser state.
  * @param tokens - The tokens to parse.
  * @param dispatch - The recursive parse entry points.
@@ -57,6 +77,7 @@ export function createParserState(tokens: Token[], dispatch: ParseDispatch): Par
     tokens,
     dispatch,
     structNames: collectStructNames(tokens),
+    typeAliasNames: collectTypeAliasNames(tokens),
     testingType: false,
     lifetimes: [],
   };
@@ -178,6 +199,7 @@ const FIXED_TOKEN_TEXT: Record<FixedTokenKind, string> = {
   leftBracket: "[",
   rightBracket: "]",
   struct: "struct",
+  type: "type",
   dot: ".",
 };
 

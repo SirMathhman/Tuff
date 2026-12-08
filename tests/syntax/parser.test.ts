@@ -148,3 +148,80 @@ describe("parse separators and diagnostics", () => {
     expect(program.ok).toBe(false);
   });
 });
+
+describe("parse type aliases", () => {
+  test("parses a type alias declaration and an annotation naming it", () => {
+    const tokens = tokenize("type Count = I32; let x : Count = 1");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    expect(program.value.body.map((stmt) => stmt.kind)).toEqual(["typeAlias", "variableDecl"]);
+  });
+
+  test("parses aliases naming arrays, tuples, function types, pointers, and structs", () => {
+    const tokens = tokenize(
+      "type Row = [I32; 3]; type Pair = (I32, I32); type Op = (I32) => I32; " +
+        "type P = *mut I32; struct Point { mut x : I32 } type P2 = Point;",
+    );
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(true);
+    if (!program.ok) return;
+    expect(program.value.body.map((stmt) => stmt.kind)).toEqual([
+      "typeAlias",
+      "typeAlias",
+      "typeAlias",
+      "typeAlias",
+      "structDecl",
+      "typeAlias",
+    ]);
+  });
+
+  test("rejects a malformed type alias declaration", () => {
+    const noAssign = tokenize("type Count I32;");
+    expect(noAssign.ok).toBe(true);
+    if (!noAssign.ok) return;
+    const first = parse(noAssign.value);
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.error.message).toContain("Expected '=' after type name 'Count'");
+    const noName = tokenize("type = I32;");
+    expect(noName.ok).toBe(true);
+    if (!noName.ok) return;
+    const second = parse(noName.value);
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.error.message).toContain("Expected identifier after 'type'");
+  });
+
+  test("no longer accepts 'type' as a variable name", () => {
+    const tokens = tokenize("let type = 1;");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(false);
+  });
+
+  test("rejects a lifetime sharing an alias name", () => {
+    const tokens = tokenize("type Foo = I32; lifetimes Foo { 1 }");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(false);
+    if (program.ok) return;
+    expect(program.error.message).toContain("already a type name");
+  });
+
+  test("rejects an alias name in an is-test", () => {
+    const tokens = tokenize("type Count = I32; let x = 1; x is Count");
+    expect(tokens.ok).toBe(true);
+    if (!tokens.ok) return;
+    const program = parse(tokens.value);
+    expect(program.ok).toBe(false);
+    if (program.ok) return;
+    expect(program.error.message).toContain("Expected a type name after 'is'");
+  });
+});

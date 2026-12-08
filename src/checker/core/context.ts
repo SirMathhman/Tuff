@@ -9,6 +9,7 @@ import type {
   IsTypeNode,
   Refinement,
   StructDeclNode,
+  TypeAliasDeclNode,
 } from "../../parser/ast.ts";
 import type { FlowGraph, Instruction, RefOrigin } from "./ir.ts";
 import type { Type } from "./types.ts";
@@ -111,6 +112,8 @@ export interface CheckDeclarations {
   functions: Map<string, FunctionSignature>;
   /** Declared structs by name, collected before checking. */
   structs: Map<string, StructSignature>;
+  /** Declared type aliases by name, collected before checking. */
+  aliases: Map<string, TypeAliasDeclNode>;
   /** Element widths a pre-pass collects for unannotated array literals, keyed
    * by the literal node: a later annotated declaration that reads through the
    * array demands a numeric width the literal's elements adopt. */
@@ -176,6 +179,7 @@ export function createContext(): CheckContext {
     declarations: {
       functions: new Map(),
       structs: new Map(),
+      aliases: new Map(),
       arrayDemands: new Map(),
     },
     position: {

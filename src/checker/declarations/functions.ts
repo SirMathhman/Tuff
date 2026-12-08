@@ -9,6 +9,7 @@ import type {
   ProgramNode,
   StatementNode,
   StructDeclNode,
+  TypeAliasDeclNode,
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
 import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
@@ -27,8 +28,8 @@ import {
 } from "../core/types.ts";
 import type { RefOrigin } from "../core/ir.ts";
 
-/** A collected declaration node: a function or a struct. */
-export type CollectedDecl = FunctionDeclNode | StructDeclNode;
+/** A collected declaration node: a function, a struct, or a type alias. */
+export type CollectedDecl = FunctionDeclNode | StructDeclNode | TypeAliasDeclNode;
 
 /**
  * Declares one function in the flat namespace, rejecting a duplicate name.
@@ -196,15 +197,15 @@ function signatureType(annotation: DeclarationAnnotation): Type {
 }
 
 /**
- * Walks a declaration collection pass, invoking `declare` on each function or
- * struct node found anywhere in the program — inside bodies, blocks used as
- * expressions, and match arms alike — since declarations are collected
- * globally before any checking.
+ * Walks a declaration collection pass, invoking `declare` on each function,
+ * struct, or type alias node found anywhere in the program — inside bodies,
+ * blocks used as expressions, and match arms alike — since declarations are
+ * collected globally before any checking.
  * @param context - The checking context receiving the declarations.
  * @param declare - The hook declaring one collected node.
  */
 interface WalkPass {
-  /** Declares one collected function or struct node. */
+  /** Declares one collected function, struct, or type alias node. */
   declare: (node: CollectedDecl) => Result<void, Diagnostic>;
 }
 
@@ -237,6 +238,8 @@ function visit(pass: WalkPass, node: StatementNode | ProgramNode): Result<void, 
       return declared.ok ? visit(pass, node.body) : declared;
     }
     case "structDecl":
+      return pass.declare(node);
+    case "typeAlias":
       return pass.declare(node);
     case "block":
     case "program":

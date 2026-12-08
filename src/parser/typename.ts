@@ -292,11 +292,13 @@ function isTagFollowedByType(state: ParserState): boolean {
 
 /**
  * Parses the base name written after the pointer chain: a base type name, or
- * with allowStructNames and no pointer levels, a struct declared anywhere in
- * the program.
+ * with allowStructNames and no pointer levels, a struct or type alias declared
+ * anywhere in the program.
  * @param state - The parser state, positioned at the name.
- * @param allowStructNames - Whether a bare name may be a declared struct name.
- * @param pointers - The pointer levels already parsed; a struct name requires none.
+ * @param allowStructNames - Whether a bare name may be a declared struct or
+ * type alias name.
+ * @param pointers - The pointer levels already parsed; a struct or alias name
+ * requires none.
  * @returns The parsed name, or a diagnostic error.
  */
 function parseBaseName(
@@ -308,7 +310,9 @@ function parseBaseName(
   const known =
     token?.kind === "identifier" &&
     (isTypeName(token.name) ||
-      (allowStructNames && pointers.length === 0 && state.structNames.has(token.name)));
+      (allowStructNames &&
+        pointers.length === 0 &&
+        (state.structNames.has(token.name) || state.typeAliasNames.has(token.name))));
   if (!token || token.kind !== "identifier" || !known) {
     if (token?.kind === "identifier" && pointers.length > 0 && isTagFollowedByType(state)) {
       return Err(undeclaredLifetimeError(state, token.name));
@@ -317,7 +321,7 @@ function parseBaseName(
       codedDiagnostic(
         "syntax.typeNameExpected",
         "Expected a type name after 'is' or ':'",
-        "only 'Bool', suffixed integer widths like 'U8', float widths like 'F64', '*' / '*mut' pointer types, and struct names declared in the program are known",
+        "only 'Bool', suffixed integer widths like 'U8', float widths like 'F64', '*' / '*mut' pointer types, and struct names or type aliases declared in the program are known",
         "write 'Bool', 'U8', 'F64', '*I32', or '*mut I32'",
         currentSpan(state),
       ),
