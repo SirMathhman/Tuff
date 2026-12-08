@@ -201,14 +201,8 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
     );
   }
   state.pos++;
-  let typeParams: string[] | undefined;
-  const afterName = peek(state);
-  if (afterName?.kind === "operator" && afterName.operator === "<") {
-    const parsed = parseTypeParams(state);
-    if (!parsed.ok) return parsed;
-    typeParams = parsed.value;
-    state.typeParams.push(...typeParams);
-  }
+  const typeParams = parseOptionalTypeParams(state);
+  if (!typeParams.ok) return typeParams;
   if (peek(state)?.kind !== "leftParen") {
     return Err(
       errorAtCurrent(
@@ -244,16 +238,47 @@ export function parseFunction(state: ParserState): Result<FunctionDeclNode, Diag
   state.pos++;
   const body = state.dispatch.expression(state);
   if (!body.ok) return body;
-  for (let i = 0; i < (typeParams?.length ?? 0); i++) state.typeParams.pop();
+  popTypeParams(state, typeParams.value);
   return Ok({
     kind: "functionDecl",
     name: nameToken.name,
-    ...(typeParams === undefined ? {} : { typeParams }),
+    ...(typeParams.value === undefined ? {} : { typeParams: typeParams.value }),
     params: params.value,
     ret,
     body: body.value,
     span: spanFrom(state, first),
   });
+}
+
+/**
+ * Opens a declaration's type-parameter list: '<' name (',' name)* '>' between
+ * the declaration's name and its signature or target. The parsed names ride
+ * ParserState.typeParams while the body or target annotation parses, where
+ * they resolve; popTypeParams ends the scope afterward.
+ * @param state - The parser state, positioned after the declaration's name.
+ * @returns The parsed type-parameter names, undefined when no list was
+ * written, or a diagnostic error.
+ */
+export function parseOptionalTypeParams(
+  state: ParserState,
+): Result<string[] | undefined, Diagnostic> {
+  const after = peek(state);
+  if (after?.kind !== "operator" || after.operator !== "<") return Ok(undefined);
+  const parsed = parseTypeParams(state);
+  if (!parsed.ok) return parsed;
+  state.typeParams.push(...parsed.value);
+  return Ok(parsed.value);
+}
+
+/**
+ * Ends the type-parameter scope parseOptionalTypeParams opened, innermost
+ * first.
+ * @param state - The parser state.
+ * @param typeParams - The names the declaration parsed, undefined when none
+ * were written.
+ */
+export function popTypeParams(state: ParserState, typeParams: readonly string[] | undefined): void {
+  for (let i = 0; i < (typeParams?.length ?? 0); i++) state.typeParams.pop();
 }
 
 /**
@@ -316,14 +341,8 @@ export function parseTypeAlias(state: ParserState): Result<TypeAliasDeclNode, Di
     );
   }
   state.pos++;
-  let typeParams: string[] | undefined;
-  const afterName = peek(state);
-  if (afterName?.kind === "operator" && afterName.operator === "<") {
-    const parsed = parseTypeParams(state);
-    if (!parsed.ok) return parsed;
-    typeParams = parsed.value;
-    state.typeParams.push(...typeParams);
-  }
+  const typeParams = parseOptionalTypeParams(state);
+  if (!typeParams.ok) return typeParams;
   const assign = peek(state);
   if (!assign || assign.kind !== "assign") {
     return Err(
@@ -337,12 +356,12 @@ export function parseTypeAlias(state: ParserState): Result<TypeAliasDeclNode, Di
   }
   state.pos++;
   const annotation = parseTypeName(state, true);
-  for (let i = 0; i < (typeParams?.length ?? 0); i++) state.typeParams.pop();
+  popTypeParams(state, typeParams.value);
   if (!annotation.ok) return annotation;
   return Ok({
     kind: "typeAlias",
     name: nameToken.name,
-    ...(typeParams === undefined ? {} : { typeParams }),
+    ...(typeParams.value === undefined ? {} : { typeParams: typeParams.value }),
     annotation: annotation.value,
     span: spanFrom(state, first),
   });

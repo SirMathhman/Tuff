@@ -446,3 +446,46 @@ describe("generic struct errors", () => {
     expect(missing.error.message).toContain("inside 'Pair<I32> { ... }'");
   });
 });
+
+describe("generic struct argument kinds", () => {
+  test("a reference argument is rejected at the literal and the annotation", () => {
+    // The field model holds scalars: the struct-argument rejection must cover
+    // every non-scalar kind, not just structs. Before the fix these programs
+    // reached the runtime and threw an internal fault.
+    const viaLiteral = executeTuff(
+      "type R = *I32; struct Pair<T> { mut x : T } let n = 5; let p = Pair<R> { x : &n }; *p.x",
+    );
+    expect(viaLiteral.ok).toBe(false);
+    if (viaLiteral.ok) return;
+    expect(viaLiteral.error.message).toContain("cannot be instantiated with");
+    const viaAnnotation = executeTuff(
+      "type R = *I32; struct Pair<T> { mut x : T } let p : Pair<R> = 5; p.x",
+    );
+    expect(viaAnnotation.ok).toBe(false);
+    if (viaAnnotation.ok) return;
+    expect(viaAnnotation.error.message).toContain("cannot be instantiated with");
+  });
+
+  test("an array or slice argument is rejected", () => {
+    const viaArray = executeTuff(
+      "type A = [I32; 2]; struct Pair<T> { mut x : T } let p = Pair<A> { x : [1, 2] }; p.x[0]",
+    );
+    expect(viaArray.ok).toBe(false);
+    if (viaArray.ok) return;
+    expect(viaArray.error.message).toContain("cannot be instantiated with");
+    const viaSlice = executeTuff(
+      "type S = *[I32]; struct Pair<T> { mut x : T } let xs = [1, 2]; let p = Pair<S> { x : &xs }; p.x.length",
+    );
+    expect(viaSlice.ok).toBe(false);
+    if (viaSlice.ok) return;
+    expect(viaSlice.error.message).toContain("cannot be instantiated with");
+  });
+
+  test("a type parameter still stands in a field inside the enclosing function", () => {
+    expect(
+      executeTuff(
+        "struct Pair<T> { mut x : T } fn f<T>(v : T) => { let p = Pair<T> { x : v }; p.x }; f<I32>(5)",
+      ),
+    ).toEqual({ ok: true, value: 5 });
+  });
+});

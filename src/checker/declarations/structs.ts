@@ -9,7 +9,7 @@ import type {
   StructLiteralNode,
 } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
-import { rejectUnresolvedInstantiation, resolveAnnotationType } from "../core/annotations.ts";
+import { rejectUnresolvedInstantiation, resolveStructInstantiation } from "../core/annotations.ts";
 import { emit, type CheckContext, type StructFieldInfo } from "../core/context.ts";
 import { walkDeclarations } from "./functions.ts";
 import {
@@ -25,7 +25,7 @@ import {
   type Type,
 } from "../core/types.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
-import { fail, failCoded, isBuiltinArgs, type Checked, type PlaceValue } from "../core/shared.ts";
+import { fail, isBuiltinArgs, type Checked, type PlaceValue } from "../core/shared.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
 import { INTEGER_TYPES } from "../core/types.ts";
 
@@ -195,56 +195,15 @@ export function checkStructLiteral(
       node.span,
     );
   }
-  // A generic struct is instantiated explicitly: every parameter is named,
-  // each argument resolves like a whole annotation, and the entries adopt the
-  // field types the arguments substitute into. A plain struct takes none.
+  // The instantiation resolves in one shared place — arity, argument kinds,
+  // and the resolved arguments — so a literal and an annotation reject the
+  // same mistake the same way. A plain struct written bare stands as is.
   const declared = sig.node.typeParams ?? [];
   let typeArgs: Type[] | undefined;
-  if (declared.length === 0 && node.typeArgs !== undefined) {
-    return failCoded(
-      "type.arityMismatch",
-      `'${node.name}' takes no type arguments`,
-      `type arguments instantiate a generic name's type parameters, and '${node.name}' declares none`,
-      "drop the '<...>' — only a generic struct declares type parameters",
-      node.span,
-    );
-  }
-  if (declared.length > 0) {
-    const writtenArgs = node.typeArgs;
-    if (writtenArgs === undefined) {
-      return failCoded(
-        "type.arityMismatch",
-        `Struct '${node.name}' is generic — supply ${declared.length} type argument${declared.length === 1 ? "" : "s"}`,
-        "every instantiation of a generic struct names its type arguments: none are inferred",
-        `write '${node.name}<...>' before the '{', naming one type argument per declared parameter`,
-        node.span,
-      );
-    }
-    if (writtenArgs.length !== declared.length) {
-      const expected = declared.length;
-      return failCoded(
-        "type.arityMismatch",
-        `Struct '${node.name}' expects ${expected} type argument${expected === 1 ? "" : "s"}, got ${writtenArgs.length}`,
-        "each type parameter needs exactly one type argument",
-        `write '${node.name}' with ${expected} type argument${expected === 1 ? "" : "s"}`,
-        node.span,
-      );
-    }
-    typeArgs = [];
-    for (const arg of writtenArgs) {
-      const resolved = resolveAnnotationType(context, { pointers: [], name: arg }, node.span);
-      if (!resolved.ok) return resolved;
-      if (resolved.value.kind === "struct") {
-        return failCoded(
-          "type.structUnsupported",
-          `Struct '${node.name}' cannot be instantiated with struct '${arg}'`,
-          "a field standing in a type parameter would hold another struct, and struct fields hold plain scalar values — the field model does not support nested struct storage yet",
-          "instantiate with a scalar type, or pass and return individual fields instead, like 'pt.x'",
-          node.span,
-        );
-      }
-      typeArgs.push(resolved.value);
-    }
+  if (declared.length > 0 || node.typeArgs !== undefined) {
+    const instantiated = resolveStructInstantiation(context, node.name, node.typeArgs, node.span);
+    if (!instantiated.ok) return instantiated;
+    typeArgs = instantiated.value.typeArgs;
   }
   const written = new Set<string>();
   // Diagnostics quote the literal as written: 'Pair<I32> { ... }' when the

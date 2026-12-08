@@ -97,6 +97,13 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - A struct name is disjoint from the base type names: declaring a struct named `Char`, `Int`, or any width is a static error, because a base name never resolves against the struct registry.
 - Surfaces a struct cannot cross yet — references, function signatures, nesting, whole-record comparison, and program results — get ordinary diagnostics; whole-record comparison reports `type.structUnsupported`.
 
+### Generic structs
+
+- `struct Name<T> { ... }` declares a generic struct: parameters scope the field annotations under the same freshness rules as functions and aliases, and a field may stand in one of them.
+- Instantiation is explicit everywhere — `Pair<I32> { ... }` at a literal, `let p : Pair<I32>` at an annotation — and a bare use of a generic struct is a static error. Arguments are bare type names only, and each resolves to a scalar type or an enclosing function's type parameter: a field holds a scalar, so a reference, array, tuple, function, or struct cannot stand in a parameter.
+- An instantiation is its own type: `Pair<I32>` and `Pair<U8>` never unify, and diagnostics render the written arguments. Field reads, writes, and compound writes substitute the instantiation's arguments into the field's declared type at the one place a field resolves; struct values keep value semantics.
+- The boundary rules are unchanged: an instantiation still cannot cross a call boundary, and nested struct fields are still rejected.
+
 ### Type aliases
 
 - `type Name = Annotation;` declares a pure alias: the name is the annotation it names. It carries no run-time shape and has no value as a statement. Aliases collect before anything reads an annotation, so order never matters, and the registry must be acyclic — a recursive alias is a static error.

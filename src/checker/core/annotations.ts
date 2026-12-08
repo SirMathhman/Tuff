@@ -3,7 +3,14 @@ import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
 import type { DeclarationAnnotation } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
 import type { CheckContext } from "./context.ts";
-import { expandAliasAnnotation, fnType, sliceType, type Type, typeForAnnotation } from "./types.ts";
+import {
+  expandAliasAnnotation,
+  fnType,
+  sliceType,
+  type StructType,
+  type Type,
+  typeForAnnotation,
+} from "./types.ts";
 import { fail, failCoded } from "./shared.ts";
 
 /** The empty owned-parameters set: the default for a caller with no
@@ -91,17 +98,7 @@ export function resolveAnnotationType(
     return Ok(fnType(params, ret.value));
   }
   if (annotation.typeArgs !== undefined) {
-    // A struct name instantiates directly: the arguments become the value's
-    // type arguments, and field reads substitute them into field types.
-    if (context.declarations.structs.has(annotation.name)) {
-      return resolveStructInstantiation(context, annotation.name, annotation.typeArgs, span);
-    }
-    const unresolved = rejectUnresolvedInstantiation(context, annotation, span);
-    if (unresolved !== undefined) return unresolved;
-    // The expansion consumed every parameter: the written arguments substitute
-    // into the target, and the instantiated type resolves in their place.
-    const expanded = expandAliasAnnotation(context.declarations.aliases, annotation);
-    return resolveAnnotationType(context, expanded, span);
+    return resolveTypeArgsAnnotation(context, annotation, span);
   }
   if (isBaseTypeName(annotation.name)) {
     // A base name never resolves against the struct registry.
@@ -154,30 +151,99 @@ export function resolveAnnotationType(
 }
 
 /**
+ * Resolves an annotation written with type arguments: a struct name
+ * instantiates directly, and any other name rejects an unresolved use or
+ * expands through its alias chain — the written arguments substitute into the
+ * target, and the instantiated type resolves in their place.
+ * @param context - The checking context holding the registries.
+ * @param annotation - The annotation carrying type arguments.
+ * @param span - Where the annotation is used, for diagnostics.
+ * @returns The resolved type or a diagnostic.
+ */
+function resolveTypeArgsAnnotation(
+  context: CheckContext,
+  annotation: DeclarationAnnotation,
+  span: SourceSpan,
+): Result<Type, Diagnostic> {
+  // A struct name instantiates directly: the arguments become the value's
+  // type arguments, and field reads substitute them into field types.
+  if (context.declarations.structs.has(annotation.name)) {
+    return resolveStructInstantiation(context, annotation.name, annotation.typeArgs, span);
+  }
+  const unresolved = rejectUnresolvedInstantiation(context, annotation, span);
+  if (unresolved !== undefined) return unresolved;
+  // The expansion consumed every parameter: the written arguments substitute
+  // into the target, and the instantiated type resolves in their place.
+  const expanded = expandAliasAnnotation(context.declarations.aliases, annotation);
+  return resolveAnnotationType(context, expanded, span);
+}
+
+/**
+ * Names the kind an instantiation argument must not be: a field standing in a
+ * type parameter may hold only a scalar or the enclosing function's type
+ * parameter, and the runtime's field model asserts nothing else arrives.
+ * @param type - The argument's resolved type.
+ * @returns A readable kind phrase for the rejection, or undefined when the
+ * kind may stand in a field.
+ */
+function nonScalarArgumentKind(type: Type): string | undefined {
+  switch (type.kind) {
+    case "ref":
+      return "a reference";
+    case "slice":
+      return "a slice";
+    case "array":
+      return "an array";
+    case "tuple":
+      return "a tuple";
+    case "fn":
+      return "a function type";
+    case "struct":
+      return "struct";
+    default:
+      return undefined;
+  }
+}
+
+/**
  * Resolves a generic struct instantiation: the written type arguments must
  * name every declared parameter exactly once, each resolves like a whole
  * annotation, and the value carries them so field reads substitute them into
- * the field's declared type.
+ * the field's declared type. An argument resolving to any kind but a scalar
+ * or the enclosing function's type parameter is rejected here, for a field
+ * may hold nothing else.
  * @param context - The checking context holding the struct registry.
  * @param name - The struct's declared name.
- * @param written - The type-argument names the annotation carries.
+ * @param written - The type-argument names, undefined for a bare use or a
+ * plain struct's literal.
  * @param span - Where the instantiation is used, for diagnostics.
  * @returns The instantiated struct type or a diagnostic.
  */
-function resolveStructInstantiation(
+export function resolveStructInstantiation(
   context: CheckContext,
   name: string,
-  written: readonly string[],
+  written: readonly string[] | undefined,
   span: SourceSpan,
-): Result<Type, Diagnostic> {
+): Result<StructType, Diagnostic> {
   const sig = context.declarations.structs.get(name)!;
   const declared = sig.node.typeParams ?? [];
   if (declared.length === 0) {
+    if (written === undefined) return Ok({ kind: "struct", name });
     return failCoded(
       "type.arityMismatch",
       `'${name}' takes no type arguments`,
       `type arguments instantiate a generic name's type parameters, and '${name}' declares none`,
       "drop the '<...>' — only a generic struct declares type parameters",
+      span,
+    );
+  }
+  if (written === undefined) {
+    const expected = declared.length;
+    return failCoded(
+      "type.arityMismatch",
+      `Struct '${name}' is generic — supply ${expected} type argument${expected === 1 ? "" : "s"}`,
+      "every instantiation of a generic struct names its type arguments: none are inferred",
+      `write '${name}<...>' before the '{', naming one type argument per declared parameter`,
       span,
     );
   }
@@ -195,11 +261,12 @@ function resolveStructInstantiation(
   for (const arg of written) {
     const resolved = resolveAnnotationType(context, { pointers: [], name: arg }, span);
     if (!resolved.ok) return resolved;
-    if (resolved.value.kind === "struct") {
+    const kindWord = nonScalarArgumentKind(resolved.value);
+    if (kindWord !== undefined) {
       return failCoded(
         "type.structUnsupported",
-        `Struct '${name}' cannot be instantiated with struct '${arg}'`,
-        "a field standing in a type parameter would hold another struct, and struct fields hold plain scalar values — the field model does not support nested struct storage yet",
+        `Struct '${name}' cannot be instantiated with ${kindWord} '${arg}'`,
+        "a field standing in a type parameter would hold it, and struct fields hold plain scalar values — the field model does not support nested storage yet",
         "instantiate with a scalar type, or pass and return individual fields instead, like 'pt.x'",
         span,
       );
@@ -212,8 +279,8 @@ function resolveStructInstantiation(
 /**
  * Rejects a declaration annotation whose generic alias use did not expand: a
  * bare or short instantiation of a generic alias, or type arguments written on
- * a name that declares no type parameters — a base type, a type parameter, or
- * a plain alias, a base name, or the declaration's own type parameters.
+ * a name that declares no type parameters — a base name or the declaration's
+ * own type parameters.
  * Expansion consumes every fully-instantiated generic alias before this runs,
  * so anything still standing here names the wrong number of arguments, or none
  * at all. A struct or unknown name passes untouched: the signature's struct

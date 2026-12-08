@@ -4,7 +4,7 @@ import type { AstNode, StructDeclNode, StructFieldNode, StructLiteralEntry } fro
 import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 import { parseTypeName } from "./typename.ts";
 import { parseIndexTail } from "./arrays.ts";
-import { parseTypeParams } from "./function.ts";
+import { parseOptionalTypeParams, popTypeParams } from "./function.ts";
 
 /**
  * Parses a struct declaration: 'struct' name ['<' type parameters '>'] '{'
@@ -30,14 +30,8 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
     );
   }
   state.pos++;
-  let typeParams: string[] | undefined;
-  const afterName = peek(state);
-  if (afterName?.kind === "operator" && afterName.operator === "<") {
-    const parsed = parseTypeParams(state);
-    if (!parsed.ok) return parsed;
-    typeParams = parsed.value;
-    state.typeParams.push(...typeParams);
-  }
+  const typeParams = parseOptionalTypeParams(state);
+  if (!typeParams.ok) return typeParams;
   if (peek(state)?.kind !== "leftBrace") {
     return Err(
       errorAtCurrent(
@@ -72,11 +66,11 @@ export function parseStructDecl(state: ParserState): Result<StructDeclNode, Diag
     );
   }
   state.pos++;
-  for (let i = 0; i < (typeParams?.length ?? 0); i++) state.typeParams.pop();
+  popTypeParams(state, typeParams.value);
   return Ok({
     kind: "structDecl",
     name: nameToken.name,
-    ...(typeParams === undefined ? {} : { typeParams }),
+    ...(typeParams.value === undefined ? {} : { typeParams: typeParams.value }),
     fields,
     span: spanFrom(state, first),
   });
