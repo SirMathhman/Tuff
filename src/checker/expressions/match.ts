@@ -5,6 +5,7 @@ import type { CheckContext } from "../core/context.ts";
 import { emit, newLocal } from "../core/context.ts";
 import { hasInferred, isNumeric, sameType, typeName, type Type } from "../core/types.ts";
 import { deferInference, fail, failCoded, type Checked } from "../core/shared.ts";
+import { valueDemand, type LiteralCore } from "./literals.ts";
 
 /** Checks one node, enforcing the nesting limit. Provided by the core checker. */
 export type CheckNodeFn = (context: CheckContext, node: StatementNode) => Checked;
@@ -115,15 +116,18 @@ function unifyArmType(
  * an if-else does.
  * @param context - The checking context.
  * @param node - The match node.
- * @param checkNode - The core checker's recursive entry point.
+ * @param core - The core checker callbacks.
+ * @param expected - The width the surroundings expect, if any.
  * @returns The value or a diagnostic.
  */
 export function checkMatch(
   context: CheckContext,
   node: MatchNode,
-  checkNode: CheckNodeFn,
+  core: LiteralCore,
+  expected?: Type,
 ): Checked {
-  const scrutinee = checkNode(context, node.scrutinee);
+  const width = expected ?? valueDemand(context, node);
+  const scrutinee = core.checkNode(context, node.scrutinee);
   if (!scrutinee.ok) return scrutinee;
   const scrutineeType = scrutinee.value.type;
 
@@ -137,7 +141,7 @@ export function checkMatch(
     // where a break is rejected: each arm must produce a value.
     const outerValuePosition = context.position.valuePosition;
     context.position.valuePosition = true;
-    const body = checkNode(context, arm.body);
+    const body = core.checkExpecting(context, arm.body, width);
     context.position.valuePosition = outerValuePosition;
     if (!body.ok) return body;
     const { temp, type, origin } = body.value;

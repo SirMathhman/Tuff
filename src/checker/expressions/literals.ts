@@ -38,6 +38,8 @@ export interface LiteralCore {
   checkPlace: (context: CheckContext, node: AstNode) => Result<PlaceValue, Diagnostic>;
   /** Builds the nesting-limit diagnostic for a violated budget. */
   tooDeep: (span: SourceSpan, max: number) => Result<never, Diagnostic>;
+  /** Checks a node whose surroundings expect a numeric width, when they do. */
+  checkExpecting: (context: CheckContext, node: StatementNode, width: Type | undefined) => Checked;
 }
 
 /** The arithmetic operators, whose operands share one numeric type. */
@@ -102,6 +104,44 @@ export function numericDemand(context: CheckContext, node: AstNode): Type | unde
       return callDemand(context, node);
     default:
       return placeDemand(context, node);
+  }
+}
+
+/**
+ * Finds the narrow width a value construct's results demand, looking through
+ * blocks, 'if' branches and 'match' arms. A block that declares variables
+ * demands nothing, since its names are not in scope yet.
+ * @param context - The checking context.
+ * @param node - The branch, arm or construct.
+ * @returns The demanded width, or undefined.
+ */
+export function valueDemand(context: CheckContext, node: StatementNode): Type | undefined {
+  switch (node.kind) {
+    case "block": {
+      const tail = node.hasTail ? node.body.at(-1) : undefined;
+      if (tail === undefined || node.body.some((s) => s.kind === "variableDecl")) return undefined;
+      return valueDemand(context, tail);
+    }
+    case "if":
+      if (node.alternate === undefined) return undefined;
+      return valueDemand(context, node.consequent) ?? valueDemand(context, node.alternate);
+    case "match":
+      return node.arms.map((arm) => valueDemand(context, arm.body)).find(Boolean);
+    case "binary":
+      return ARITHMETIC_OPERATORS.includes(node.operator)
+        ? numericDemand(context, node)
+        : undefined;
+    case "literal":
+    case "unary":
+    case "variableRef":
+    case "deref":
+    case "index":
+    case "call":
+    case "fieldAccess":
+    case "tupleAccess":
+      return numericDemand(context, node);
+    default:
+      return undefined;
   }
 }
 
@@ -474,7 +514,7 @@ function adoptOperand(
     depthExit(context.budget);
     return value;
   }
-  const value = core.checkNode(context, node);
+  const value = core.checkExpecting(context, node, target);
   if (!value.ok || sameType(value.value.type, target)) return value;
   // Inside an inference window a placeholder operand adopts the operation's
   // shared type, so the surrounding structure decides rather than this one.

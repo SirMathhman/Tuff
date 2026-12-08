@@ -33,4 +33,18 @@ describe("proving divisors nonzero", () => {
     const adopted = "let x : I32 = 1; if (x != 0) 0 else 1 + x";
     expect(executeTuff(adopted)).toEqual({ ok: true, value: 0 });
   });
+
+  test("passes an expected width through blocks, if chains and match arms", () => {
+    const bodies = [
+      "if (x != 0) { 1 / x } else { 0 }",
+      "if (x != 0) { 1 / x } else 0",
+      "if (x != 0) 1 / x else if (x != 0) 2 else 0",
+      "if (x != 0) { match (x) { case 1 => 1 / x; case _ => 0; } } else 0",
+      "if (x != 0) match (x) { case 1 => 1 / x; case _ => { 0 }; } else { 0 }",
+    ];
+    for (const body of bodies) {
+      const source = `fn f(x : I32) : I32 => ${body}; f(1)`;
+      expect(executeTuff(source)).toEqual({ ok: true, value: 1 });
+    }
+  });
 });

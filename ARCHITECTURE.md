@@ -17,12 +17,25 @@ This document describes the architecture Tuff, a statically checked language int
 
 - Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
 - Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
-- Numbers are safe integers; division truncates; zero divisors and constant operands leaving a suffixed width's range fold to static errors anywhere — literals, arithmetic, immutable constant lets, and their blocks — while `Int` overflow and computed divisors stay runtime diagnostics; no negative zero.
+- Numbers are safe integers; division truncates; no negative zero. Constant operands leaving a suffixed width's range are static errors — through literals, arithmetic, immutable constant lets, and their blocks — while `Int` overflow stays a runtime diagnostic.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
 - Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus struct names. A name known to one stage but not another is a soundness hole.
 - A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, slices, structs, tuples, and functions cannot be results.
+
+### Divisors
+
+No checked program divides by zero. For `/`, `%`, `/=` and `%=`, only two divisors are accepted:
+
+- A nonzero constant written in place: literals combined by negation and arithmetic.
+- An immutable variable inside the then-branch of `if (name != 0)`.
+
+Only that condition form proves anything. Calls, fields, indexes, dereferences and `let mut` variables are rejected until bound by an immutable `let` and guarded. A divisor that folds to zero is an error even under a guard. The proof belongs to one symbol, so shadowing drops it, and a function body inherits none. The type stage alone decides it; the runtime's zero check is a defensive assertion.
+
+### Expected widths
+
+A demanded width flows downward through every value construct — blocks, `if`, `else if` chains and `match` arms — so wrapping an expression in braces never changes its type. A narrow width demanded by one branch or arm is adopted by unsuffixed arithmetic in its siblings. One function propagates the expected type; no construct tests the syntax kind of its branches to decide whether adoption applies.
 
 ### Characters
 
@@ -111,7 +124,7 @@ This document describes the architecture Tuff, a statically checked language int
 ### Invariants
 
 - No stage throws. Every failure is a `Result` carrying a diagnostic.
-- Every program that passes checking runs without type, name, or reference errors. Only arithmetic and host limits can fail at run time.
+- Every program that passes checking runs without type, name, or reference errors. Only integer overflow, index bounds and host limits can fail at run time.
 - Each fact is decided once. Later stages consume it and never re-derive it. A fact travels in the stage's own output — a checked-value record, a flow-graph instruction, a lowered node — not as a field written back onto the AST.
 - Work and memory for every stage are bounded by a stated function of source size.
 - The language has no loop cap. Limits belong to the host.

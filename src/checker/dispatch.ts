@@ -53,7 +53,7 @@ import {
 
 import { checkMatch } from "./expressions/match.ts";
 
-import { checkIf } from "./expressions/branches.ts";
+import { checkExpecting, checkIf } from "./expressions/branches.ts";
 
 import { checkAssign, checkCompoundAssign, checkDerefAssign } from "./expressions/assignments.ts";
 
@@ -109,7 +109,13 @@ import {
 } from "./expressions/literals.ts";
 
 /** The core checker callbacks handed to the literal and array machinery. */
-export const literalCore: LiteralCore = { checkNode, expectType, checkPlace, tooDeep };
+export const literalCore: LiteralCore = {
+  checkNode,
+  expectType,
+  checkPlace,
+  tooDeep,
+  checkExpecting: (context, node, width) => checkExpecting(literalCore, context, node, width),
+};
 
 /**
  * Checks that a node has the required type.
@@ -516,7 +522,7 @@ function checkValueExpression(context: CheckContext, node: ValueExpression): Che
     case "if":
       return checkIf(context, node, literalCore);
     case "match":
-      return checkMatch(context, node, checkNode);
+      return checkMatch(context, node, literalCore);
     case "isType":
       return checkIsType(context, node, checkOperand);
     case "call":

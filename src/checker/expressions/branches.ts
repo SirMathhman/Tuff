@@ -1,17 +1,14 @@
 import { Ok, type Result } from "../../result.ts";
-import type {
-  BinaryNode,
-  IfNode,
-  LiteralNode,
-  StatementNode,
-  UnaryNode,
-} from "../../parser/ast.ts";
+import type { IfNode, StatementNode } from "../../parser/ast.ts";
 import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
 import type { CheckContext, VariableInfo } from "../core/context.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import { BOOL, hasInferred, sameType, typeName, UNIT, type Type } from "../core/types.ts";
 import { deferInference, fail, type Checked, type RefOrigin, type Value } from "../core/shared.ts";
-import { adoptable, checkAdopted, numericDemand, type LiteralCore } from "./literals.ts";
+import { adoptable, checkAdopted, valueDemand, type LiteralCore } from "./literals.ts";
+import { checkMatch } from "./match.ts";
+import { checkSequence } from "../statements/flow.ts";
+import { depthEnter, depthExit } from "../../depth.ts";
 
 /** The outcome of checking an if branch. */
 interface ArmValue {
@@ -41,36 +38,11 @@ function provenNonzero(context: CheckContext, condition: StatementNode): Variabl
 }
 
 /**
- * Tests whether a branch is bare numeric syntax, which can demand or adopt a
- * width.
- * @param node - The branch.
- * @returns Whether it is a literal, negation or binary operation.
- */
-function isNumericSyntax(
-  node: StatementNode | undefined,
-): node is LiteralNode | UnaryNode | BinaryNode {
-  return node?.kind === "literal" || node?.kind === "unary" || node?.kind === "binary";
-}
-
-/**
- * Finds the narrow width one branch of a valued if demands of the other, so
- * unsuffixed arithmetic there can adopt it.
- * @param context - The checking context.
- * @param node - The if node.
- * @returns The demanded width, or undefined.
- */
-function branchWidth(context: CheckContext, node: IfNode): Type | undefined {
-  const { consequent, alternate } = node;
-  if (!isNumericSyntax(consequent) || !isNumericSyntax(alternate)) return undefined;
-  return numericDemand(context, consequent) ?? numericDemand(context, alternate);
-}
-
-/**
  * Checks one branch of an if and copies a reference result into a shared temporary.
  * @param context - The checking context.
  * @param node - The branch.
  * @param core - The core checker callbacks.
- * @param width - The narrow width a sibling branch demands, if any.
+ * @param width - The width expected of the branch, if any.
  * @param from - The block that jumps to the branch.
  * @param result - The temporary receiving a reference result.
  * @returns The branch value and the block it ends in.
@@ -85,13 +57,7 @@ function checkArm(
 ): Result<ArmValue, Diagnostic> {
   context.current = newBlock(context);
   link(context, from, context.current);
-  let value: Checked = Ok<Value>({ type: UNIT });
-  if (node) {
-    value =
-      width !== undefined && isNumericSyntax(node) && adoptable(node)
-        ? checkAdopted(core, context, node, width, "If branch")
-        : core.checkNode(context, node);
-  }
+  const value = node ? core.checkExpecting(context, node, width) : Ok<Value>({ type: UNIT });
   if (!value.ok) return value;
   const { temp, type, origin } = value.value;
   if (node && temp !== undefined) {
@@ -167,14 +133,20 @@ function joinArms(
  * @param context - The checking context.
  * @param node - The if node.
  * @param core - The core checker callbacks for recursion and typing.
+ * @param expected - The width the surroundings expect, if any.
  * @returns The value or a diagnostic.
  */
-export function checkIf(context: CheckContext, node: IfNode, core: LiteralCore): Checked {
+export function checkIf(
+  context: CheckContext,
+  node: IfNode,
+  core: LiteralCore,
+  expected?: Type,
+): Checked {
   const condition = core.expectType(context, node.condition, BOOL, "If condition");
   if (!condition.ok) return condition;
   const from = context.current;
   const result = newLocal(context);
-  const width = branchWidth(context, node);
+  const width = expected ?? valueDemand(context, node);
   const proven = provenNonzero(context, node.condition);
   if (proven) context.position.nonzero.add(proven);
   const then = checkArm(context, node.consequent, core, width, from, result);
@@ -189,4 +161,44 @@ export function checkIf(context: CheckContext, node: IfNode, core: LiteralCore):
 
   if (node.alternate === undefined) return Ok({ type: UNIT });
   return joinArms(context, node, then.value, other.value, result);
+}
+
+/**
+ * Checks a node whose surroundings expect a numeric width, passing it down
+ * through blocks, 'if' branches and 'match' arms until unsuffixed arithmetic
+ * adopts it. Every other shape is checked on its own.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The node to check.
+ * @param width - The expected width, or undefined when nothing expects one.
+ * @returns The value or a diagnostic.
+ */
+export function checkExpecting(
+  core: LiteralCore,
+  context: CheckContext,
+  node: StatementNode,
+  width: Type | undefined,
+): Checked {
+  if (width === undefined) return core.checkNode(context, node);
+  if (node.kind !== "if" && node.kind !== "match" && node.kind !== "block") {
+    const numeric = node.kind === "literal" || node.kind === "unary" || node.kind === "binary";
+    return numeric && adoptable(node)
+      ? checkAdopted(core, context, node, width, "Value")
+      : core.checkNode(context, node);
+  }
+  // This replaces the checkNode call, so it tracks the depth budget itself.
+  if (!depthEnter(context.budget)) return core.tooDeep(node.span, context.budget.max);
+  let value: Checked;
+  if (node.kind === "if") value = checkIf(context, node, core, width);
+  else if (node.kind === "match") value = checkMatch(context, node, core, width);
+  else {
+    const tail = node.hasTail ? node.body.at(-1) : undefined;
+    value = checkSequence(context, node, (inner, statement) =>
+      statement === tail
+        ? core.checkExpecting(inner, statement, width)
+        : core.checkNode(inner, statement),
+    );
+  }
+  depthExit(context.budget);
+  return value;
 }
