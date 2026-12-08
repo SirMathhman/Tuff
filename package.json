@@ -10,9 +10,10 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "bun run lint && bun run format:check && bun run typecheck && bun test",
+    "check": "bun run lint && bun run doccheck && bun run format:check && bun run typecheck && bun test",
     "prepare": "husky",
-    "tuff": "bun run src/cli.ts"
+    "tuff": "bun run src/cli.ts",
+    "doccheck": "bun run tools/doccheck.ts"
   },
   "lint-staged": {
     "*.{ts,mts,cts}": [
