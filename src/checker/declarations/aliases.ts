@@ -41,13 +41,15 @@ function declareAlias(context: CheckContext, node: TypeAliasDeclNode): Result<vo
 
 /**
  * Collects every annotation name an alias's definition references, at any
- * nesting depth. Every annotation shape funnels its element names through the
- * same name field or through nested annotations, so one walk sees them all.
+ * nesting depth and inside any instantiation's type arguments. Every
+ * annotation shape funnels its element names through the same name field or
+ * through nested annotations, so one walk sees them all.
  * @param annotation - The alias's written annotation.
  * @param names - The accumulator receiving each name found.
  */
 function collectAnnotationNames(annotation: DeclarationAnnotation, names: Set<string>): void {
   names.add(annotation.name);
+  for (const arg of annotation.typeArgs ?? []) names.add(arg);
   if (annotation.slice !== undefined) collectAnnotationNames(annotation.slice, names);
   if (annotation.tuple !== undefined) {
     for (const element of annotation.tuple) collectAnnotationNames(element, names);
@@ -128,7 +130,10 @@ export function collectTypeAliases(
  * target resolves because structs are collected first. An unsound condition
  * or an unknown name is reported at the alias, not at each later use. The
  * written annotation is expanded first, so a condition at any hop is judged
- * on the type the alias actually names.
+ * on the type the alias actually names. A generic target resolves with the
+ * alias's own type parameters in scope, standing as the symbolic kind; the
+ * window is restored after each alias, so a target never sees an enclosing
+ * declaration's parameters.
  * @param context - The checking context holding the alias registry.
  * @returns Success or the first diagnostic.
  */
@@ -137,7 +142,11 @@ export function validateTypeAliases(context: CheckContext): Result<void, Diagnos
     const expanded = expandAliasAnnotation(context.declarations.aliases, decl.annotation);
     const unsound = rejectAnnotationConditions(expanded);
     if (unsound) return unsound;
+    const own = decl.typeParams ?? [];
+    const outer = context.position.typeParams;
+    if (own.length > 0) context.position.typeParams = [...outer, ...own];
     const resolved = resolveAnnotationType(context, expanded, decl.span);
+    context.position.typeParams = outer;
     if (!resolved.ok) return resolved;
   }
   return Ok(undefined);

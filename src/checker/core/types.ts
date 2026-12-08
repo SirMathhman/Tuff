@@ -571,12 +571,66 @@ export function joined(a: Type, b: Type): Type | undefined {
 }
 
 /**
+ * Replaces one name by its argument when the name is a type parameter.
+ * @param name - The name to replace.
+ * @param params - The alias's declared type-parameter names, in order.
+ * @param args - The written type-argument names, one per parameter.
+ * @returns The argument the name stands for, or the name itself.
+ */
+function substituteName(name: string, params: readonly string[], args: readonly string[]): string {
+  const index = params.indexOf(name);
+  return index === -1 ? name : args[index]!;
+}
+
+/**
+ * Substitutes the written type arguments into a generic alias's target
+ * annotation: every parameter name — in a name position or inside a nested
+ * instantiation's arguments — becomes the argument written at that parameter's
+ * position. The substitution is by name and happens before resolution, so an
+ * argument naming an enclosing function's type parameter resolves there, not
+ * against the alias's own parameters.
+ * @param annotation - The alias's target annotation.
+ * @param params - The alias's declared type-parameter names, in order.
+ * @param args - The written type-argument names, one per parameter.
+ * @returns The target with every parameter name replaced by its argument.
+ */
+function substituteAnnotationNames(
+  annotation: DeclarationAnnotation,
+  params: readonly string[],
+  args: readonly string[],
+): DeclarationAnnotation {
+  const current: DeclarationAnnotation = {
+    ...annotation,
+    name: substituteName(annotation.name, params, args),
+    ...(annotation.typeArgs === undefined
+      ? {}
+      : { typeArgs: annotation.typeArgs.map((arg) => substituteName(arg, params, args)) }),
+  };
+  if (current.slice !== undefined) {
+    current.slice = substituteAnnotationNames(current.slice, params, args);
+  } else if (current.tuple !== undefined) {
+    current.tuple = current.tuple.map((element) =>
+      substituteAnnotationNames(element, params, args),
+    );
+  } else if (current.fn !== undefined) {
+    current.fn = {
+      params: current.fn.params.map((param) => substituteAnnotationNames(param, params, args)),
+      ret: substituteAnnotationNames(current.fn.ret, params, args),
+    };
+  }
+  return current;
+}
+
+/**
  * Expands one annotation through the alias chain: every alias name is replaced
  * by the annotation it names, at any nesting depth, and the conditions written
- * at each hop are all kept, since each of them holds on the expanded type. The
- * caller guarantees the registry is acyclic — collection rejects recursive
- * aliases before any expansion runs — so following a chain always ends. An
- * annotation that names no alias and nests none comes back unchanged.
+ * at each hop are all kept, since each of them holds on the expanded type. A
+ * generic alias expands only where every parameter is named: the written
+ * arguments substitute into its target by name, and a bare or short use stands
+ * as written for the resolver to reject. The caller guarantees the registry is
+ * acyclic — collection rejects recursive aliases before any expansion runs — so
+ * following a chain always ends. An annotation that names no alias and nests
+ * none comes back unchanged.
  * @param aliases - The collected alias registry, keyed by name.
  * @param annotation - The written annotation to expand.
  * @returns The annotation the chain lands on, with every hop's conditions.
@@ -588,7 +642,19 @@ export function expandAliasAnnotation(
   let current = annotation;
   let conditions = annotation.refinements;
   while (current.name !== "" && aliases.has(current.name)) {
-    const target = aliases.get(current.name)!.annotation;
+    const decl = aliases.get(current.name)!;
+    const ownParams = decl.typeParams ?? [];
+    let target: DeclarationAnnotation;
+    if (ownParams.length > 0) {
+      const written = current.typeArgs;
+      if (written === undefined || written.length !== ownParams.length) break;
+      target = substituteAnnotationNames(decl.annotation, ownParams, written);
+    } else {
+      // Type arguments on a plain alias stand as written for the resolver to
+      // reject: expanding would drop them and compile the use silently.
+      if (current.typeArgs !== undefined) break;
+      target = decl.annotation;
+    }
     conditions = joinConditions(conditions, target.refinements);
     current = target;
   }

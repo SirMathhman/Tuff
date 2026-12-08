@@ -3,8 +3,8 @@ import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
 import type { DeclarationAnnotation } from "../../parser/ast.ts";
 import { isBaseTypeName } from "../../type-names.ts";
 import type { CheckContext } from "./context.ts";
-import { fnType, sliceType, type Type, typeForAnnotation } from "./types.ts";
-import { fail } from "./shared.ts";
+import { expandAliasAnnotation, fnType, sliceType, type Type, typeForAnnotation } from "./types.ts";
+import { fail, failCoded } from "./shared.ts";
 
 /**
  * Resolves the element annotations of a tuple annotation into element types.
@@ -48,12 +48,13 @@ function resolveTupleElements(
  * Resolves a declaration annotation to its static type. Base names build their
  * scalar, reference, or array shape as usual; a type parameter of the function
  * being lowered stands as the symbolic kind; a type alias name resolves the
- * annotation it names, which may itself name another alias; a pointer chain
- * before '[element]' denotes a slice whose element resolves the same way; a
- * bare struct name denotes the declared struct value; a parenthesized element
- * list denotes a tuple whose elements resolve the same way; a group followed
- * by '=>' denotes a function type whose parameters and result resolve the same
- * way.
+ * annotation it names, which may itself name another alias; written type
+ * arguments instantiate a generic alias by substituting them into its target;
+ * a pointer chain before '[element]' denotes a slice whose element resolves the
+ * same way; a bare struct name denotes the declared struct value; a
+ * parenthesized element list denotes a tuple whose elements resolve the same
+ * way; a group followed by '=>' denotes a function type whose parameters and
+ * result resolve the same way.
  * @param context - The checking context holding the struct and alias registries
  * and the lowering function's type-parameter scope.
  * @param annotation - The written annotation.
@@ -85,6 +86,9 @@ export function resolveAnnotationType(
     if (!ret.ok) return ret;
     return Ok(fnType(params, ret.value));
   }
+  if (annotation.typeArgs !== undefined) {
+    return resolveInstantiation(context, annotation, annotation.typeArgs, span);
+  }
   if (isBaseTypeName(annotation.name)) {
     // A base name never resolves against the struct registry.
     const { pointers, name, array, refinements } = annotation;
@@ -98,6 +102,16 @@ export function resolveAnnotationType(
   }
   const alias = context.declarations.aliases.get(annotation.name);
   if (alias !== undefined) {
+    const declared = alias.typeParams ?? [];
+    if (declared.length > 0) {
+      return failCoded(
+        "type.arityMismatch",
+        `Type alias '${annotation.name}' is generic — supply ${declared.length} type argument${declared.length === 1 ? "" : "s"}`,
+        "every use of a generic type alias names its type arguments: none are inferred",
+        `write '${annotation.name}<...>' naming one type argument per declared parameter`,
+        span,
+      );
+    }
     // A pure alias is its target: resolve the annotation it names, which may
     // itself name another alias. Collection proved the registry acyclic, so
     // this recursion ends.
@@ -113,4 +127,48 @@ export function resolveAnnotationType(
     );
   }
   return Ok({ kind: "struct", name: annotation.name });
+}
+
+/**
+ * Resolves a generic alias instantiation: the written type arguments must name
+ * every declared parameter exactly once, and the expansion substitutes them
+ * into the target annotation before it resolves. A name that declares no type
+ * parameters — a base type, a type parameter, a struct, or a plain alias —
+ * takes no type arguments. An unknown name never arrives here: the parser
+ * rejects it before any annotation resolves.
+ * @param context - The checking context holding the alias registry.
+ * @param annotation - The instantiation as written.
+ * @param written - The type-argument names the annotation carries.
+ * @param span - Where the instantiation is used, for diagnostics.
+ * @returns The instantiated type or a diagnostic.
+ */
+function resolveInstantiation(
+  context: CheckContext,
+  annotation: DeclarationAnnotation,
+  written: readonly string[],
+  span: SourceSpan,
+): Result<Type, Diagnostic> {
+  const alias = context.declarations.aliases.get(annotation.name);
+  const declared = alias?.typeParams ?? [];
+  if (alias === undefined || declared.length === 0) {
+    return failCoded(
+      "type.arityMismatch",
+      `'${annotation.name}' takes no type arguments`,
+      `type arguments instantiate a generic name's type parameters, and '${annotation.name}' declares none`,
+      "drop the '<...>', or name a generic type alias that declares them",
+      span,
+    );
+  }
+  if (written.length !== declared.length) {
+    const expected = declared.length;
+    return failCoded(
+      "type.arityMismatch",
+      `Type alias '${annotation.name}' expects ${expected} type argument${expected === 1 ? "" : "s"}, got ${written.length}`,
+      "each type parameter needs exactly one type argument",
+      `write '${annotation.name}' with ${expected} type argument${expected === 1 ? "" : "s"}`,
+      span,
+    );
+  }
+  const expanded = expandAliasAnnotation(context.declarations.aliases, annotation);
+  return resolveAnnotationType(context, expanded, span);
 }
