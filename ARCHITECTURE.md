@@ -17,7 +17,7 @@ This document describes the architecture Tuff, a statically checked language int
 
 - Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
 - Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
-- Numbers are safe integers; division truncates; a constant zero divisor folds to a static error anywhere, while overflow and computed divisors stay runtime diagnostics; no negative zero.
+- Numbers are safe integers; division truncates; a zero divisor folds to a static error anywhere — through literals, arithmetic, immutable variables with constant initializers, and blocks of constant lets — while overflow and computed divisors stay runtime diagnostics; no negative zero.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
@@ -162,7 +162,7 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 ## Potential Problems
 
 - **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce this.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: builtin `args` visibility, function values' name fallback and name-string representation, and the constant fold duplicating the arithmetic table.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: builtin `args` visibility, and function values' name fallback and name-string representation.
 - **Stack depth**: Recursive walks need bounded budgets; expression nesting and function lowering have separate limits; each future pass must pick one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught by borrow dataflow. Merge per-call-site origins.

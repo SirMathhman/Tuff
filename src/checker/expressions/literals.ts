@@ -298,7 +298,9 @@ export function constantValue(
       return undefined;
     }
     case "block":
-      return foldBlock(context, node, new Map());
+      // Copy on enter: inner bindings shadow outer ones inside the block but
+      // cannot leak out, while outer block-local constants stay visible.
+      return foldBlock(context, node, new Map(locals));
     default:
       return undefined;
   }
