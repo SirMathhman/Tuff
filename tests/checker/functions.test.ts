@@ -63,7 +63,9 @@ describe("functions end to end", () => {
       value: 8,
     });
   });
+});
 
+describe("function references and call rules", () => {
   test("rejects returning a reference created inside the function", () => {
     const local = executeTuff("fn bad() : *I32 => { let z = 1; &z }");
     expect(local.ok).toBe(false);

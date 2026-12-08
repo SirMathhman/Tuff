@@ -5,6 +5,7 @@ import { lookup, type CheckContext, type Fact, type VariableInfo } from "../core
 import { failCoded } from "../core/shared.ts";
 import { narrowRange, typeName, type Type } from "../core/types.ts";
 import { ARITHMETIC_OPERATORS, constantValue } from "./constants.ts";
+import { writtenNames } from "./writes.ts";
 
 /**
  * Builds the static zero-divisor diagnostic for an operation whose divisor
@@ -126,8 +127,8 @@ function knownPositive(context: CheckContext, value: VariableInfo | number): boo
 }
 
 /**
- * Recognizes the bound side of a mirrored guard: 'max<T>() - b' or
- * 'min<T>() + b' with 'b' not negative, or 'max<T>() / b' with 'b' positive.
+ * Recognizes the bound side of a mirrored guard once its limit is written as
+ * 'max<T>()' or 'min<T>()' of the compared width.
  * @param context - The checking context.
  * @param left - The compared operand.
  * @param comparison - The guard's '<=' or '>='.
@@ -148,13 +149,61 @@ function boundFact(
   const range = narrowRange(variable.type);
   const limit = comparison === "<=" ? range?.[1] : range?.[0];
   if (limit === undefined || constantValue(context, bound.left) !== limit) return undefined;
-  const nonNegative = (knownFloor(context, right) ?? -1) >= 0;
-  if (comparison === ">=") {
-    return bound.operator === "+" && nonNegative ? { op: "-", left, right } : undefined;
-  }
-  if (bound.operator === "-") return nonNegative ? { op: "+", left, right } : undefined;
-  const factorsSafe = (knownFloor(context, left) ?? -1) >= 0 && knownPositive(context, right);
-  return bound.operator === "/" && factorsSafe ? { op: "*", left, right } : undefined;
+  if (comparison === ">=") return differenceFact(context, bound.operator, left, right);
+  if (bound.operator === "/") return productFact(context, left, right);
+  return sumFact(context, bound.operator, left, right);
+}
+
+/**
+ * Reads 'a >= min<T>() + b' as proof of 'a - b'.
+ * @param context - The checking context.
+ * @param operator - The bound's operator.
+ * @param left - The operand 'a'.
+ * @param right - The operand 'b', which must not be negative.
+ * @returns The fact, or undefined.
+ */
+function differenceFact(
+  context: CheckContext,
+  operator: string,
+  left: VariableInfo | number,
+  right: VariableInfo | number,
+): Fact | undefined {
+  const safe = operator === "+" && (knownFloor(context, right) ?? -1) >= 0;
+  return safe ? { op: "-", left, right } : undefined;
+}
+
+/**
+ * Reads 'a <= max<T>() - b' as proof of 'a + b'.
+ * @param context - The checking context.
+ * @param operator - The bound's operator.
+ * @param left - The operand 'a'.
+ * @param right - The operand 'b', which must not be negative.
+ * @returns The fact, or undefined.
+ */
+function sumFact(
+  context: CheckContext,
+  operator: string,
+  left: VariableInfo | number,
+  right: VariableInfo | number,
+): Fact | undefined {
+  const safe = operator === "-" && (knownFloor(context, right) ?? -1) >= 0;
+  return safe ? { op: "+", left, right } : undefined;
+}
+
+/**
+ * Reads 'a <= max<T>() / b' as proof of 'a * b'.
+ * @param context - The checking context.
+ * @param left - The operand 'a', which must not be negative.
+ * @param right - The operand 'b', which must be positive.
+ * @returns The fact, or undefined.
+ */
+function productFact(
+  context: CheckContext,
+  left: VariableInfo | number,
+  right: VariableInfo | number,
+): Fact | undefined {
+  const safe = (knownFloor(context, left) ?? -1) >= 0 && knownPositive(context, right);
+  return safe ? { op: "*", left, right } : undefined;
 }
 
 /**
@@ -198,39 +247,13 @@ export function forget(context: CheckContext, variable: VariableInfo): void {
 }
 
 /**
- * Collects the names a subtree assigns or mutably borrows.
- * @param node - Any part of the AST.
- * @param names - The set receiving the names.
- */
-function writtenNames(node: unknown, names: Set<string>): void {
-  if (typeof node !== "object" || node === null) return;
-  const fields = new Map<string, unknown>(Object.entries(node));
-  const kind = fields.get("kind");
-  if (kind === "assign" || (kind === "ref" && fields.get("mutable") === true)) {
-    names.add(String(fields.get("name")));
-  }
-  const target = fields.get("target");
-  if (
-    kind === "compoundAssign" &&
-    typeof target === "object" &&
-    target !== null &&
-    "name" in target
-  ) {
-    names.add(String(target.name));
-  }
-  for (const child of fields.values()) writtenNames(child, names);
-}
-
-/**
  * Drops the facts a loop could invalidate: a later iteration runs after every
  * write in the loop, so none of those variables stays proven inside it.
  * @param context - The checking context.
  * @param loop - The loop about to be checked.
  */
 export function forgetWritten(context: CheckContext, loop: StatementNode): void {
-  const names = new Set<string>();
-  writtenNames(loop, names);
-  for (const name of names) {
+  for (const name of writtenNames(loop)) {
     const found = lookup(context, name, loop.span);
     if (found.ok) forget(context, found.value);
   }

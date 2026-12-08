@@ -71,7 +71,9 @@ describe("fixed-size arrays end to end", () => {
       expect(runtimeFail.error.message).toContain("Array index 3 is out of range");
     }
   });
+});
 
+describe("fixed-size arrays bounds and types", () => {
   test("adopts the annotated width for unsuffixed literals and rejects length mismatches", () => {
     expect(executeTuff(plusFor("U8") + "let xs : [U8; 2] = [1, 2]; plusU8(xs[1], 5U8)")).toEqual({
       ok: true,

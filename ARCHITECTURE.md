@@ -15,23 +15,31 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Types and values
 
-- Types are static: `number`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
-- Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
-- Numbers are safe integers; division truncates; no negative zero. Constant operands leaving a suffixed width's range are static errors — through literals, arithmetic, immutable constant lets, and their blocks — while `Int` overflow stays a runtime diagnostic.
+- Types are static: the integer widths, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
 - `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
 - Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus struct names. A name known to one stage but not another is a soundness hole.
 - A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, slices, structs, tuples, and functions cannot be results.
 
-### Divisors
+### Integers
 
-No checked program divides by zero. For `/`, `%`, `/=` and `%=`, only two divisors are accepted:
+- Eight integer widths (`I8`–`U64`) are first-class scalars: suffixed literals declare their width; unsuffixed ones adopt their operation's demand. Mixing widths or out-of-range values are errors.
+- Numbers are safe integers; division truncates; no negative zero. Every value of a width lies inside it. `I64` and `U64` are bounded by the safe-integer range.
+- `Int` is only the supertype `is Int` tests. No value has it, annotating with it is an error, and an unsuffixed number nothing demands a width of is `I32`.
+- `max<T>()` and `min<T>()` are the limits of width `T`, identical to suffixed literals.
 
-- A nonzero constant written in place: literals combined by negation and arithmetic.
-- An immutable variable inside the then-branch of `if (name != 0)`.
+### Proven arithmetic
 
-Only that condition form proves anything. Calls, fields, indexes, dereferences and `let mut` variables are rejected until bound by an immutable `let` and guarded. A divisor that folds to zero is an error even under a guard. The proof belongs to one symbol, so shadowing drops it, and a function body inherits none. The type stage alone decides it; the runtime's zero check is a defensive assertion.
+No checked program divides by zero or leaves a width. `/`, `%`, `+`, `-`, `*`, negation and their compounds are accepted only with proof. A constant expression written in place is its own proof, and is an error when any step leaves the width or the safe-integer range. Otherwise an enclosing `if` must guard the then-branch:
+
+- `b != 0` for division by `b`.
+- `a <= max<T>() - b` for `a + b`, with `b` not negative.
+- `a >= min<T>() + b` for `a - b`, with `b` not negative.
+- `a <= max<T>() / b` for `a * b`, with `a` not negative and `b` positive.
+- `a != min<T>()` for `-a`.
+
+Not negative means a constant, an unsigned type, or a `b >= 0` guard. A guard names variables and constants only; it holds until a named variable is assigned or mutably borrowed, and a loop drops it for every variable the loop writes. Signed `min / -1` leaves the width, so division must exclude it too. The type stage alone decides proofs; runtime checks are defensive assertions.
 
 ### Expected widths
 
@@ -49,7 +57,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - A double-quoted literal decodes at lex time (the character escapes plus `\"`; the empty string is legal) and holds a sequence of Unicode code points.
 - `Str` is a pointee, not a writable scalar: no value ever has type `Str`, so a bare `Str` annotation is a static error, and no value of it — nor any mutable reference — can fill an array element, tuple element, or struct field.
 - A string literal denotes an immutable string handle, statically `&Str`, obtained without writing `&`. This deliberately bends the reference model: a handle's storage is the literal's own, and `&s` on a handle refers to the handle, not to the string.
-- `.length` is the only member: it yields the code-point count as `Int`, computed in `number` width. Any other member is a static error; indexing and ordering stay errors; `==` and `!=` compare content.
+- `.length` is the only member: it yields the code-point count as `I32`. Any other member is a static error; indexing and ordering stay errors; `==` and `!=` compare content.
 - Handles cross the call boundary like references: parameters and caller-derived returns work, and a literal returned from a function is a value, not an escaping reference, since a handle carries no storage that could dangle.
 - Surfaces a handle cannot cross yet — tuple elements, annotations, struct fields, and program results — report ordinary rejections. Array elements cross as `*Str`. Indexing and slicing wait on member reads becoming typed places.
 
@@ -103,7 +111,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - `(T, U) => R` is the function-type annotation: the group's elements are the parameters, the type after `=>` the result, and `() => R` the zero-parameter form. Without `=>` a parenthesized group stays a tuple. The grammar is fully recursive: parameters and results accept any annotation, nested function types included.
 - Function values pass as arguments, return from functions, store in variables, and reassign only among same-typed values; `==` asks whether two values denote the same function. A variable shadows a function name in reads and calls alike.
 - A call through a variable checks arity and argument widths against the stored signature, and the runtime resolves the stored name through the same flat function table every stage shares. A callee is always a plain name, never an index, a field, or another call's result.
-- Signature rules flatten nested function annotations, so arrays, tuples, and structs stay rejected at every depth; width mixing follows the scalar rule, so an `Int`-parameter function never satisfies a `(I32) => I32` annotation.
+- Signature rules flatten nested function annotations, so arrays, tuples, and structs stay rejected at every depth; width mixing follows the scalar rule, so an `I32`-parameter function never satisfies a `(I32) => I32` annotation.
 - Surfaces a function value cannot cross yet — struct fields, array elements, `is` tests, and program results — report ordinary rejections.
 
 ### Builtins
@@ -124,7 +132,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 ### Invariants
 
 - No stage throws. Every failure is a `Result` carrying a diagnostic.
-- Every program that passes checking runs without type, name, or reference errors. Only integer overflow, index bounds and host limits can fail at run time.
+- Every program that passes checking runs without type, name, or reference errors. Only index bounds and host limits can fail at run time.
 - Each fact is decided once. Later stages consume it and never re-derive it. A fact travels in the stage's own output — a checked-value record, a flow-graph instruction, a lowered node — not as a field written back onto the AST.
 - Work and memory for every stage are bounded by a stated function of source size.
 - The language has no loop cap. Limits belong to the host.
@@ -160,6 +168,10 @@ A member read is checked from the base's static type through one place resolver,
 
 The command-line runner is the reference host: it resolves a program from `--eval`, a file, or piped standard input, forwards arguments to builtin `args`, prints the result or a located diagnostic, and maps failure to an exit code. Every host owns that boundary, and no stage imports one.
 
+### Proofs
+
+A proofs module beside the type stage owns what guards establish and when a write undoes it. Its rules read checked types and places, and a new way of writing a variable must fail to compile until proofs handle it.
+
 ### Dependency direction
 
 Imports form a directed acyclic graph. Recursion inside one file is fine. When a recursive walk spans several files (expressions, statements, control flow), the dispatcher is passed in through the context rather than imported back.
@@ -175,14 +187,14 @@ One module defines the diagnostic codes and one constructor per code, requiring 
 ## Potential Problems
 
 - **Superlinear checking**: `&mut` borrows or references spanning many blocks cost quadratic time; bit sets would reduce this.
-- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: builtin `args` visibility, and function values' name fallback and name-string representation.
+- **Two definitions of meaning**: The runtime walks the AST while the checker analyzes lowered code; every fact both decide is defined twice — a soundness hole. Define each once. Newest duplicates: `args` visibility, and function values' name fallback and representation.
 - **Stack depth**: Recursive walks need bounded budgets; expression nesting and function lowering have separate limits; each future pass must pick one.
 - **Loan precision**: Loans merge as "may" facts, so some safe programs are rejected; relaxations need branch and loop tests.
 - **Interprocedural origins**: The escape gate assumes reference parameters are caller-derived; a laundered body-local one slips past, caught by borrow dataflow. Merge per-call-site origins.
 - **Dynamic-call blindness**: Calls through function values stitch no flow-graph instruction, so two `&mut` references can alias one variable undetected. Until indirect calls reach the flow graph, such calls cannot return non-handle references.
 - **Value-construct uniformity**: Every value construct must lower identically; skipping the shared result-temporary path lets borrows escape undetected. Unwinding transfers must reach every construct the same way.
 - **Inference anchoring**: Absorption anchors from any path, so order cannot decide acceptance; a placeholder adopting a demanded shape can still mismatch far from its declaration — report conflicts at their source.
-- **Narrow-width arithmetic**: Constant values range-check against the width they enter, but a computed `U8` place still holds values past 255 untruncated; carry widths into the flow graph and range-check there.
+- **Proof by pattern**: Guards are recognized by their written shape, so equivalent conditions prove nothing, and elements, fields and dereferences cannot be named. Soundness against aliasing rests on borrow analysis, so each of its blind spots is also a proof hole.
 
 ## Security Concerns
 
@@ -224,4 +236,5 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 6. `for`, expressed as flow-graph edges.
 7. Composites crossing boundaries — arrays, structs, and tuples (slices already cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, and content equality.
 8. A language reference stating the rules under Definitions with examples.
-9. A random-program generator running accepted programs on an interpreter that tracks reference validity, to look for checker holes.
+9. A random-program generator running accepted programs on an interpreter that tracks reference validity and width ranges, to look for checker holes.
+10. Replace guard patterns with value-range analysis over the flow graph: facts attach to places, flow along edges, merge at joins and die at writes, so any condition implying a bound proves it.

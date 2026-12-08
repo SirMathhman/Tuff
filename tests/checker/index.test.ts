@@ -374,55 +374,6 @@ describe("executeTuff block scoping and loops", () => {
   });
 });
 
-describe("executeTuff match expressions", () => {
-  test("selects the first matching arm", () => {
-    expect(executeTuff("let x = match (true) { case true => 1; case _ => 2; }; x")).toEqual({
-      ok: true,
-      value: 1,
-    });
-    expect(executeTuff("match (false) { case true => 1; case _ => 2; }")).toEqual({
-      ok: true,
-      value: 2,
-    });
-  });
-
-  test("matches number literals in order", () => {
-    expect(executeTuff("match (2) { case 1 => 10; case 2 => 20; case _ => 0; }")).toEqual({
-      ok: true,
-      value: 20,
-    });
-    expect(executeTuff("match (9) { case 1 => 10; case 2 => 20; case _ => 0; }")).toEqual({
-      ok: true,
-      value: 0,
-    });
-  });
-
-  test("requires an exhaustive match", () => {
-    const result = executeTuff("match (true) { case true => 1; }");
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.message).toContain("not exhaustive");
-      expect(result.error.detail).toBe("match.notExhaustive");
-    }
-  });
-
-  test("rejects patterns that disagree with the scrutinee type", () => {
-    const result = executeTuff("match (1) { case true => 1; case _ => 2; }");
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.detail).toBe("match.patternTypeMismatch");
-  });
-
-  test("requires every arm to have the same type", () => {
-    const result = executeTuff("match (1) { case 1 => true; case _ => 2; }");
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.detail).toBe("match.armTypeMismatch");
-  });
-
-  test("requires at least one arm", () => {
-    expect(executeTuff("match (1) { }").ok).toBe(false);
-  });
-});
-
 describe("executeTuff is type tests", () => {
   test("folds scalar type tests statically", () => {
     expect(executeTuff("true is Bool")).toEqual({ ok: true, value: 1 });

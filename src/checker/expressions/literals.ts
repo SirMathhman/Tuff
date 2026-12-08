@@ -3,6 +3,7 @@ import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
 import { depthEnter, depthExit } from "../../depth.ts";
 import { INTEGER_RANGES, type IntegerTypeName } from "../../type-names.ts";
 import type {
+  ArithmeticOperator,
   AstNode,
   BinaryNode,
   CallNode,
@@ -401,6 +402,36 @@ export function narrowOverflow(
 }
 
 /**
+ * Rejects an operation on two constants whose result leaves its width, or the
+ * safe-integer range every width is held in.
+ * @param context - The checking context.
+ * @param node - The binary node.
+ * @param operator - Its arithmetic operator.
+ * @param target - The shared numeric type.
+ * @param range - The width's bounds.
+ * @returns The diagnostic, or undefined when nothing constant is out of range.
+ */
+function rejectConstantResult(
+  context: CheckContext,
+  node: BinaryNode,
+  operator: ArithmeticOperator,
+  target: Type,
+  range: readonly [number, number],
+): Result<never, Diagnostic> | undefined {
+  const left = constantValue(context, node.left);
+  const right = constantValue(context, node.right);
+  if (left === undefined || right === undefined) return undefined;
+  const folded = applyArithmetic(operator, left, right, node.span);
+  if (!folded.ok) {
+    if (operator === "/" || operator === "%") return undefined;
+    const { what, why } = folded.error;
+    return failCoded("type.overflow", what, why, "use smaller constants", node.span);
+  }
+  if (folded.value >= range[0] && folded.value <= range[1]) return undefined;
+  return narrowOverflow(folded.value, typeName(target), range, node.span);
+}
+
+/**
  * Rejects an arithmetic binary whose operands fold to a constant zero
  * divisor, or whose constant operands overflow the operation's shared narrow
  * width. Every other pair folds to nothing and passes.
@@ -430,14 +461,8 @@ function rejectFoldedFaults(
     return undefined;
   const range = isNarrowInteger(target) ? narrowRange(target) : undefined;
   if (range === undefined) return undefined;
-  const left = constantValue(context, node.left);
-  const right = constantValue(context, node.right);
-  if (left !== undefined && right !== undefined) {
-    const folded = applyArithmetic(operator, left, right, node.span);
-    if (folded.ok && (folded.value < range[0] || folded.value > range[1])) {
-      return narrowOverflow(folded.value, typeName(target), range, node.span);
-    }
-  }
+  const outside = rejectConstantResult(context, node, operator, target, range);
+  if (outside !== undefined) return outside;
   if (operator === "/" || operator === "%") return undefined;
   const { span } = node;
   return rejectUnprovenOverflow(context, {

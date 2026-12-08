@@ -75,3 +75,26 @@ describe("proving divisors nonzero", () => {
     }
   });
 });
+
+describe("overflow proofs stay sound", () => {
+  test("rejects constants that leave the safe-integer range", () => {
+    const sources = ["2147483647 * 2147483647", "max<I64>() + 1I64", "max<I64>() + max<I64>()"];
+    for (const source of sources) {
+      expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.overflow" } });
+    }
+  });
+
+  test("drops a guard once its variable can change", () => {
+    const guard = "let mut x = 1; if (x <= max<I32>() - 1) { ";
+    const sources = [
+      "let mut x = 1; if (x <= max<I32>() - 1) { while (x > 0) { x + 1; x = max<I32>(); } }",
+      "fn set(r : *mut I32) => { *r = max<I32>(); }; " + guard + "set(&mut x); x + 1; }",
+      guard + "x /= 1; x + 1; }",
+      guard + "match (1) { case _ => { x = max<I32>(); 0 }; }; x + 1; }",
+      guard + "x + { x = max<I32>(); 1 }; }",
+    ];
+    for (const source of sources) {
+      expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.overflow" } });
+    }
+  });
+});
