@@ -1,12 +1,17 @@
 import { Ok, type Result } from "../../result.ts";
-import type { IfNode, StatementNode } from "../../parser/ast.ts";
-import { emit, link, newBlock, newLocal } from "../core/context.ts";
-import type { CheckContext } from "../core/context.ts";
-import type { CheckNodeFn } from "./match.ts";
+import type {
+  BinaryNode,
+  IfNode,
+  LiteralNode,
+  StatementNode,
+  UnaryNode,
+} from "../../parser/ast.ts";
+import { emit, link, lookup, newBlock, newLocal } from "../core/context.ts";
+import type { CheckContext, VariableInfo } from "../core/context.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import { BOOL, hasInferred, sameType, typeName, UNIT, type Type } from "../core/types.ts";
 import { deferInference, fail, type Checked, type RefOrigin, type Value } from "../core/shared.ts";
-import type { LiteralCore } from "./literals.ts";
+import { adoptable, checkAdopted, numericDemand, type LiteralCore } from "./literals.ts";
 
 /** The outcome of checking an if branch. */
 interface ArmValue {
@@ -19,10 +24,53 @@ interface ArmValue {
 }
 
 /**
+ * Finds the variable an 'if (name != 0)' condition newly proves nonzero.
+ * @param context - The checking context.
+ * @param condition - The if's condition.
+ * @returns The immutable variable, or undefined when nothing new is proven.
+ */
+function provenNonzero(context: CheckContext, condition: StatementNode): VariableInfo | undefined {
+  if (condition.kind !== "binary" || condition.operator !== "!=") return undefined;
+  const { left, right } = condition;
+  if (left.kind !== "variableRef" || right.kind !== "literal" || right.value !== 0)
+    return undefined;
+  const found = lookup(context, left.name, left.span);
+  if (!found.ok || found.value.mutable || context.position.nonzero.has(found.value))
+    return undefined;
+  return found.value;
+}
+
+/**
+ * Tests whether a branch is bare numeric syntax, which can demand or adopt a
+ * width.
+ * @param node - The branch.
+ * @returns Whether it is a literal, negation or binary operation.
+ */
+function isNumericSyntax(
+  node: StatementNode | undefined,
+): node is LiteralNode | UnaryNode | BinaryNode {
+  return node?.kind === "literal" || node?.kind === "unary" || node?.kind === "binary";
+}
+
+/**
+ * Finds the narrow width one branch of a valued if demands of the other, so
+ * unsuffixed arithmetic there can adopt it.
+ * @param context - The checking context.
+ * @param node - The if node.
+ * @returns The demanded width, or undefined.
+ */
+function branchWidth(context: CheckContext, node: IfNode): Type | undefined {
+  const { consequent, alternate } = node;
+  if (!isNumericSyntax(consequent) || !isNumericSyntax(alternate)) return undefined;
+  return numericDemand(context, consequent) ?? numericDemand(context, alternate);
+}
+
+/**
  * Checks one branch of an if and copies a reference result into a shared temporary.
  * @param context - The checking context.
  * @param node - The branch.
- * @param checkNode - The core checker's recursive entry point.
+ * @param core - The core checker callbacks.
+ * @param width - The narrow width a sibling branch demands, if any.
  * @param from - The block that jumps to the branch.
  * @param result - The temporary receiving a reference result.
  * @returns The branch value and the block it ends in.
@@ -30,13 +78,20 @@ interface ArmValue {
 function checkArm(
   context: CheckContext,
   node: StatementNode | undefined,
-  checkNode: CheckNodeFn,
+  core: LiteralCore,
+  width: Type | undefined,
   from: number,
   result: number,
 ): Result<ArmValue, Diagnostic> {
   context.current = newBlock(context);
   link(context, from, context.current);
-  const value = node ? checkNode(context, node) : Ok<Value>({ type: UNIT });
+  let value: Checked = Ok<Value>({ type: UNIT });
+  if (node) {
+    value =
+      width !== undefined && isNumericSyntax(node) && adoptable(node)
+        ? checkAdopted(core, context, node, width, "If branch")
+        : core.checkNode(context, node);
+  }
   if (!value.ok) return value;
   const { temp, type, origin } = value.value;
   if (node && temp !== undefined) {
@@ -66,14 +121,17 @@ function mergeOrigin(first: RefOrigin | undefined, second: RefOrigin | undefined
  * @returns The value or a diagnostic.
  */
 export function checkIf(context: CheckContext, node: IfNode, core: LiteralCore): Checked {
-  const checkNode = core.checkNode;
   const condition = core.expectType(context, node.condition, BOOL, "If condition");
   if (!condition.ok) return condition;
   const from = context.current;
   const result = newLocal(context);
-  const then = checkArm(context, node.consequent, checkNode, from, result);
+  const width = branchWidth(context, node);
+  const proven = provenNonzero(context, node.condition);
+  if (proven) context.position.nonzero.add(proven);
+  const then = checkArm(context, node.consequent, core, width, from, result);
+  if (proven) context.position.nonzero.delete(proven);
   if (!then.ok) return then;
-  const other = checkArm(context, node.alternate, checkNode, from, result);
+  const other = checkArm(context, node.alternate, core, width, from, result);
   if (!other.ok) return other;
 
   context.current = newBlock(context);

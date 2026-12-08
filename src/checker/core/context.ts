@@ -106,6 +106,8 @@ export interface CheckPosition {
   valuePosition: boolean;
   /** Whether this context runs inside a return-type inference probe. */
   inferring: boolean;
+  /** Immutable variables an enclosing 'if (x != 0)' proves nonzero here. */
+  nonzero: Set<VariableInfo>;
 }
 
 /** Mutable state threaded through type checking and lowering. */
@@ -151,6 +153,7 @@ export function createContext(budget: DepthBudget): CheckContext {
       loops: [],
       valuePosition: false,
       inferring: false,
+      nonzero: new Set(),
     },
   };
 }

@@ -34,6 +34,14 @@ describe("executeTuff arithmetic", () => {
     }
   });
 
+  test("requires a divisor to be proven nonzero", () => {
+    expect(executeTuff("let x : I32 = 1; let y = 1 / x; y").ok).toBe(false);
+    expect(executeTuff("let x : I32 = 1; let y = if (x != 0) 1 / x else 0; y")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
   test("returns an error diagnostic for division by zero", () => {
     expect(executeTuff("1 / 0")).toMatchObject({
       ok: false,
@@ -46,10 +54,10 @@ describe("executeTuff arithmetic", () => {
     expect(executeTuff("let y = 0; 1 / y").ok).toBe(false);
     // Nested binaries fold too: a zero divisor is static at any depth.
     expect(executeTuff("1 + 0 / 0").ok).toBe(false);
-    // A truly computed divisor still reaches the runtime diagnostic.
+    // A computed divisor is rejected statically until a guard proves it.
     const computed = executeTuff("fn f() => 0; 1 / f()");
     expect(computed.ok).toBe(false);
-    if (!computed.ok) expect(computed.error.code).toBe("runtime");
+    if (!computed.ok) expect(computed.error.code).toBe("type");
   });
 
   test("returns an error diagnostic for incomplete expressions", () => {

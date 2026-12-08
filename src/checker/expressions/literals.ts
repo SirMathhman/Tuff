@@ -14,7 +14,7 @@ import type {
   TupleAccessNode,
   UnaryNode,
 } from "../../parser/ast.ts";
-import type { CheckContext, Scope } from "../core/context.ts";
+import { lookup, type CheckContext, type Scope } from "../core/context.ts";
 import { applyArithmetic } from "../../runtime/arithmetic.ts";
 import {
   hasInferred,
@@ -340,15 +340,63 @@ function foldBlock(
  * @param span - Where the operation is written.
  * @returns A failed result.
  */
-export function constantZeroDivisor(
-  operator: "/" | "%",
-  span: SourceSpan,
-): Result<never, Diagnostic> {
+function constantZeroDivisor(operator: "/" | "%", span: SourceSpan): Result<never, Diagnostic> {
   return failCoded(
     "type.divisionByZero",
     operator === "/" ? "Division by zero" : "Modulo by zero",
     `the right side of '${operator}' is the constant 0, so the operation can never run`,
     "change the divisor to a nonzero value, or guard the operation with 'if (divisor != 0)'",
+    span,
+  );
+}
+
+/**
+ * Tests whether an expression is written purely from literals, so its value is
+ * visible where it stands.
+ * @param node - The expression.
+ * @returns Whether no part of it reads anything.
+ */
+function writtenInPlace(node: AstNode): boolean {
+  if (node.kind === "literal") return true;
+  if (node.kind === "unary") return writtenInPlace(node.operand);
+  return (
+    node.kind === "binary" &&
+    ARITHMETIC_OPERATORS.includes(node.operator) &&
+    writtenInPlace(node.left) &&
+    writtenInPlace(node.right)
+  );
+}
+
+/**
+ * Rejects a '/' or '%' whose divisor is the constant zero or is not proven
+ * nonzero: only a nonzero constant written in place, or an immutable variable
+ * inside 'if (name != 0)', is proof.
+ * @param context - The checking context.
+ * @param operator - The '/' or '%' operator the operation uses.
+ * @param divisor - The right side of the operation.
+ * @param span - Where the operation is written.
+ * @returns The fault's diagnostic, or undefined when the divisor is proven.
+ */
+export function rejectUnprovenDivisor(
+  context: CheckContext,
+  operator: "/" | "%",
+  divisor: AstNode,
+  span: SourceSpan,
+): Result<never, Diagnostic> | undefined {
+  const folded = constantValue(context, divisor);
+  if (folded === 0) return constantZeroDivisor(operator, span);
+  if (folded !== undefined && writtenInPlace(divisor)) return undefined;
+  if (divisor.kind === "variableRef") {
+    const found = lookup(context, divisor.name, divisor.span);
+    if (!found.ok) return found;
+    if (context.position.nonzero.has(found.value)) return undefined;
+  }
+  const name = divisor.kind === "variableRef" ? divisor.name : "divisor";
+  return failCoded(
+    "type.divisionByZero",
+    `${operator === "/" ? "Division" : "Modulo"} by zero is not ruled out`,
+    `the right side of '${operator}' is not proven to be nonzero`,
+    `bind the divisor with an immutable 'let' and guard the operation with 'if (${name} != 0)'`,
     span,
   );
 }
@@ -479,8 +527,9 @@ function rejectFoldedFaults(
   target: Type,
 ): Result<never, Diagnostic> | undefined {
   const { operator } = node;
-  if ((operator === "/" || operator === "%") && constantValue(context, node.right) === 0) {
-    return constantZeroDivisor(operator, node.span);
+  if (operator === "/" || operator === "%") {
+    const unproven = rejectUnprovenDivisor(context, operator, node.right, node.span);
+    if (unproven !== undefined) return unproven;
   }
   if (
     operator !== "+" &&
