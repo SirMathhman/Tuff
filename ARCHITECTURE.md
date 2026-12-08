@@ -151,7 +151,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 ### Invariants
 
 - No stage throws. Every failure is a `Result` carrying a diagnostic.
-- Every program that passes checking runs without type, name, or reference errors. Only host limits can fail at run time, since every index is proven first.
+- Every program that passes checking runs without type, name, or reference errors. Only the host's own limits can fail a checked program at run time.
 - Each fact is decided once. Later stages consume it and never re-derive it. A fact travels in the stage's own output — a checked-value record, a flow-graph instruction, a lowered node — not as a field written back onto the AST.
 - Work and memory for every stage are bounded by a stated function of source size.
 - The language has no loop cap and no call-depth cap. Limits belong to the host.
@@ -227,7 +227,7 @@ Controls the host should have:
 - A single fuel budget covering checking and execution, so nested loops and costly programs stop; no per-language limit does this, since the language deliberately sets no loop cap, no call-depth cap and no nesting budget.
 - Bounded memory for analysis.
 
-The boundary catch exists and reports an internal fault as a diagnostic. Missing today are the size limit, the total budget and the memory bound. Until they exist, run untrusted programs in a separate process with time and memory limits.
+The boundary catch exists and reports an internal fault or a host stack exhaustion as a diagnostic. Missing today are the size limit, the total budget and the memory bound. Until they exist, run untrusted programs in a separate process with time and memory limits.
 
 The compiled path runs generated code through the host's function constructor: the generated code accesses only the runtime namespace and the compiled body, never source text, and its execution must sit behind the boundary catch.
 

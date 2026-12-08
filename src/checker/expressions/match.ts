@@ -9,7 +9,7 @@ import type { Range } from "../core/context.ts";
 import { deferInference, fail, failCoded, type Checked } from "../core/shared.ts";
 import { valueDemand, type LiteralCore } from "./literals.ts";
 
-/** Checks one node, enforcing the nesting limit. Provided by the core checker. */
+/** Checks one statement node. Provided by the core checker. */
 export type CheckNodeFn = (context: CheckContext, node: StatementNode) => Checked;
 
 /**

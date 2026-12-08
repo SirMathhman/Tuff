@@ -63,6 +63,14 @@ describe("executeTuff arithmetic", () => {
     expect(executeTuff("-".repeat(150) + "1")).toEqual({ ok: true, value: 1 });
   });
 
+  test("reports a host stack exhaustion as a diagnostic", () => {
+    // The language sets no nesting budget: deep enough input exhausts the
+    // host's stack, and the boundary reports it instead of throwing.
+    const result = executeTuff("-".repeat(300000) + "1");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.detail).toBe("runtime.hostStackExhausted");
+  });
+
   test("evaluates parenthesized expressions", () => {
     expect(executeTuff("(2 + 3) * 4")).toEqual({ ok: true, value: 20 });
   });

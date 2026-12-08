@@ -30,6 +30,7 @@ export type DiagnosticDetail =
   | "type.overflow"
   | "type.refinement"
   | "runtime.compilerMismatch"
+  | "runtime.hostStackExhausted"
   | "type.arrayUnsupported"
   | "type.arrayLengthMismatch"
   | "type.structUnsupported"

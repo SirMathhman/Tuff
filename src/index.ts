@@ -77,25 +77,65 @@ function runFrontEnd(tuffSource: string): Result<FrontEnd, Diagnostic> {
  * @returns The evaluation result containing either a numeric value or a diagnostic error.
  */
 export function executeTuff(tuffSource: string, args: string[] = []): Result<number, Diagnostic> {
-  const interpretResult = interpretTuff(tuffSource, args);
-  if (!interpretResult.ok) return interpretResult;
+  try {
+    const interpretResult = interpretTuff(tuffSource, args);
+    if (!interpretResult.ok) return interpretResult;
 
-  const compiledResult = compileAndExecute(tuffSource, args);
-  if (!compiledResult.ok) return compiledResult;
+    const compiledResult = compileAndExecute(tuffSource, args);
+    if (!compiledResult.ok) return compiledResult;
 
-  if (interpretResult.value !== compiledResult.value) {
-    return Err(
-      codedDiagnostic(
-        "runtime.compilerMismatch",
-        `Interpreter and compiler disagree: interpreted as ${interpretResult.value}, compiled as ${compiledResult.value}`,
-        "the same program must produce the same result under both execution strategies",
-        "report this as a bug in the compiler or interpreter",
-        { start: 0, end: tuffSource.length },
-      ),
-    );
+    if (interpretResult.value !== compiledResult.value) {
+      return Err(
+        codedDiagnostic(
+          "runtime.compilerMismatch",
+          `Interpreter and compiler disagree: interpreted as ${interpretResult.value}, compiled as ${compiledResult.value}`,
+          "the same program must produce the same result under both execution strategies",
+          "report this as a bug in the compiler or interpreter",
+          { start: 0, end: tuffSource.length },
+        ),
+      );
+    }
+
+    return interpretResult;
+  } catch (error) {
+    // The language sets no depth limit: a host stack exhaustion is a host
+    // limit, reported as a diagnostic rather than thrown at the host.
+    if (error instanceof RangeError) return Err(hostStackDiagnostic(tuffSource));
+    return Err(unexpectedThrowDiagnostic(tuffSource, error));
   }
+}
 
-  return interpretResult;
+/**
+ * Builds the diagnostic for a host stack exhaustion: the program's nesting or
+ * recursion ran deeper than the host's JavaScript stack allows.
+ * @param tuffSource - The Tuff source code that exhausted the stack.
+ * @returns The diagnostic.
+ */
+function hostStackDiagnostic(tuffSource: string): Diagnostic {
+  return codedDiagnostic(
+    "runtime.hostStackExhausted",
+    "Host stack exhausted",
+    "the program's nesting or recursion is deeper than the host's JavaScript stack allows, and Tuff sets no depth limit of its own",
+    "split the expression using 'let' bindings or make the recursion shallower, or run the program on a host with a larger stack",
+    { start: 0, end: tuffSource.length },
+  );
+}
+
+/**
+ * Builds the diagnostic for a throw that escaped a stage that must only fail
+ * as a Result: every failure is a diagnostic, so a raw throw is a fault.
+ * @param tuffSource - The Tuff source code being run.
+ * @param error - The thrown value.
+ * @returns The diagnostic.
+ */
+function unexpectedThrowDiagnostic(tuffSource: string, error: unknown): Diagnostic {
+  return codedDiagnostic(
+    "runtime.internalFault",
+    `Tuff threw while running: ${String(error)}`,
+    "every stage fails as a Result carrying a diagnostic, so a raw throw escaped one",
+    "report this as a bug in the compiler or interpreter",
+    { start: 0, end: tuffSource.length },
+  );
 }
 
 /**
@@ -128,23 +168,31 @@ function interpretTuff(
 /**
  * Compiles a Tuff source string to the body of a JavaScript function taking
  * the runtime namespace '$rt' and the host 'process'. The compiler is pure: it knows nothing about
- * execution inputs — limits, arguments, and argv all reach the generated code
+ * execution inputs — arguments and argv — all reach the generated code
  * through the namespace the execution boundary builds.
  * @param tuffSource - The Tuff source code to compile.
  * @returns The JavaScript function body, or a diagnostic error.
  */
 export function compileTuffToJS(tuffSource: string): Result<string, Diagnostic> {
-  const front = runFrontEnd(tuffSource);
-  if (!front.ok) return front;
-  return Ok(emitProgram(front.value.program, front.value.checked));
+  try {
+    const front = runFrontEnd(tuffSource);
+    if (!front.ok) return front;
+    return Ok(emitProgram(front.value.program, front.value.checked));
+  } catch (error) {
+    // The language sets no depth limit: a host stack exhaustion is a host
+    // limit, reported as a diagnostic rather than thrown at the host.
+    if (error instanceof RangeError) return Err(hostStackDiagnostic(tuffSource));
+    return Err(unexpectedThrowDiagnostic(tuffSource, error));
+  }
 }
 
 /**
  * Compiles a Tuff source string, builds the run-time namespace from the
  * execution inputs, and runs the generated function. The public boundary
  * never throws: a branded carrier throw from the generated code becomes a
- * runtime diagnostic with the interpreter's own message, and any other throw
- * becomes an internal-fault diagnostic.
+ * runtime diagnostic with the interpreter's own message, a host stack
+ * exhaustion becomes a host-limit diagnostic, and any other throw becomes an
+ * internal-fault diagnostic.
  * @param tuffSource - The Tuff source code to compile and execute.
  * @param args - Optional arguments passed to the program.
  * @returns The compiled program's result, or a diagnostic error.
@@ -168,6 +216,11 @@ function compileAndExecute(tuffSource: string, args: string[] = []): Result<numb
   } catch (error) {
     if (isRuntimeCarrier(error)) {
       return tag("runtime", Err(error.diagnostic));
+    }
+    // Runaway recursion in the generated code exhausts the host's stack: a
+    // host limit, not a compiler fault.
+    if (error instanceof RangeError) {
+      return Err(hostStackDiagnostic(tuffSource));
     }
     return Err(
       codedDiagnostic(
