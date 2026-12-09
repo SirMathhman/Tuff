@@ -135,7 +135,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - An unbraced `let` as a branch or loop body is a syntax error.
 - Every place that accepts `=` also accepts the compound operators.
 - `match` is a value construct: `match (scrutinee) { case pattern => value; ... }`. The first arm whose pattern matches produces the value, every arm ends with `;`, and all arms share one type.
-- Patterns are literals and `_` today; the literal set should span every scalar kind, `Char` included. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
+- Patterns are scalar literals and `_`; the literal set spans every scalar kind — integer widths, float widths, `bool`, and `Char`. The ideal is compile-time exhaustive coverage of the scrutinee type's domain; duplicate and unreachable arms are diagnostics, never silent.
 
 #### Loops
 
