@@ -130,6 +130,7 @@ These fail by decision, not by gap; they are listed so this register is not read
 - References escaping their frame (`type.referenceEscape`), immutable parameters, and bodies that capture nothing.
 - `args` indices guarded like any other slice.
 - String indexing whose length nothing proves: a parameter, an unpinned mutable binding, or a call.
+- Duplicate parameter names in a signature: every similar language rejects them; Tuff now does too, where named functions once tolerated them through last-binding-wins luck.
 
 ## Misleading diagnostics on deliberate rejections
 

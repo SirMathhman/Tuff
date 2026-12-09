@@ -197,3 +197,19 @@ describe("anonymous functions capture by value", () => {
     }
   });
 });
+
+describe("duplicate parameter names", () => {
+  test("rejects a duplicate in a lambda and in a named function", () => {
+    const rejected = [
+      "let f = (x : I32, x : I32) => x; f(1, 2)",
+      "fn g(x : I32, x : I32) => x; g(1, 2)",
+      "let f = (a : I32, b : I32, a : I32) => a; f(1, 2, 3)",
+      "fn g() => { let f = (x : I32, x : I32) => x; f(1, 2) }; g()",
+    ];
+    for (const source of rejected) {
+      expect(executeTuff(source)).toMatchObject({ ok: false });
+    }
+    const first = executeTuff("let f = (x : I32, x : I32) => x; f(1, 2)");
+    if (!first.ok) expect(first.error.message).toContain("declared twice");
+  });
+});

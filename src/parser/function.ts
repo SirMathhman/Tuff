@@ -13,7 +13,9 @@ import { errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 
 /**
  * Parses a parameter list: '(' [name ':' typeName (',' name ':' typeName)*] ')'.
- * The opening '(' must already be consumed.
+ * The opening '(' must already be consumed. Every name must be fresh, the rule
+ * type parameters already follow: one body scope holds one binding per name,
+ * and a duplicate would silently hide the first from every read in the body.
  * @param state - The parser state, positioned just after '('.
  * @returns The parsed parameters or a diagnostic error.
  */
@@ -32,6 +34,16 @@ function parseParameters(state: ParserState): Result<FunctionParameter[], Diagno
           "Expected a parameter name",
           "each parameter is written 'name : Type'",
           "use an identifier as the parameter name",
+        ),
+      );
+    }
+    if (params.some((param) => param.name === token.name)) {
+      return Err(
+        errorAtCurrent(
+          state,
+          `Parameter '${token.name}' is declared twice`,
+          "a signature gives each parameter its own name, so a duplicate would leave one body scope holding two bindings under a name",
+          "remove the duplicate or rename one",
         ),
       );
     }
