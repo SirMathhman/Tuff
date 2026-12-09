@@ -6,7 +6,8 @@ import type {
   TypePointerLevel,
 } from "./ast.ts";
 
-export { isTypeName, parseTypeName, parseWidthLimit } from "./annotations.ts";
+export { isTypeName, parseTypeName } from "./annotations.ts";
+export { parseWidthLimit } from "./type-parts.ts";
 
 /** A parsed type name: pointer levels followed by a base name, an array shape, a slice, a tuple, or a function type. */
 export interface ParsedTypeName {
