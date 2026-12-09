@@ -5,6 +5,7 @@ import { emit, type CheckContext } from "../core/context.ts";
 import type { Place } from "../core/ir.ts";
 import {
   bare,
+  CHAR,
   DEFAULT_FLOAT,
   DEFAULT_INTEGER,
   INTEGER_TYPES,
@@ -136,8 +137,9 @@ function checkElements(
 /**
  * Checks an array literal written without an annotation. The element type comes
  * from the widths its elements demand — defaulting to the string handle when
- * every element is a string literal, to the default float when any element is
- * float-form, and to 'I32' otherwise — and the length is the element count.
+ * every element is a string literal, to Char when every element is a char
+ * literal, to the default float when any element is float-form, and to 'I32'
+ * otherwise — and the length is the element count.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The array literal.
@@ -155,15 +157,18 @@ export function checkArrayLiteral(
   }
   // A demand is always a suffixed-width scalar or absent, never a reference;
   // with no demand, literal strings fix the element type to the string handle,
-  // and any float-form element fixes it to the default float.
+  // every char literal fixes it to Char, and any float-form element fixes it
+  // to the default float.
   const element: Type =
     first !== undefined
       ? first
       : node.elements.every((item) => item.kind === "stringLiteral")
         ? STRING_HANDLE
-        : node.elements.some((item) => hasFloatLiteral(item))
-          ? DEFAULT_FLOAT
-          : DEFAULT_INTEGER;
+        : node.elements.every((item) => item.kind === "charLiteral")
+          ? CHAR
+          : node.elements.some((item) => hasFloatLiteral(item))
+            ? DEFAULT_FLOAT
+            : DEFAULT_INTEGER;
   const checked = checkElements(
     core,
     context,

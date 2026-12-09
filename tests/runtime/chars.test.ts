@@ -35,4 +35,17 @@ describe("character literals end to end", () => {
     expect(executeTuff("'a' is Char")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("1 is Char")).toEqual({ ok: true, value: 0 });
   });
+
+  test("stands in unannotated array literals as an element", () => {
+    expect(executeTuff("let a = ['a', 'b']; a[0]")).toEqual({ ok: true, value: 97 });
+    const shared = executeTuff(
+      "let a = ['a', 'b']; let s : *[Char] = &a; if (0USize < s.length) { s[0] } else { 'z' }",
+    );
+    expect(shared).toEqual({ ok: true, value: 97 });
+    const mixed = executeTuff("let a = ['a', 1]");
+    expect(mixed.ok).toBe(false);
+    if (!mixed.ok) {
+      expect(mixed.error.message).toContain("Element of an array literal has type Char");
+    }
+  });
 });
