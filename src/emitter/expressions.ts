@@ -156,13 +156,18 @@ function emitVariableValue(node: VariableRefNode, ctx: EmissionContext): string 
 /**
  * Emits an indexed read as a direct JavaScript index. JavaScript evaluates
  * the base before the index, so the storage resolves first and the index
- * expression runs next — exactly the evaluator's order.
+ * expression runs next — exactly the evaluator's order. A string base's read
+ * takes one code point: the spread counts code points, not units, and
+ * codePointAt yields the numeric value char literals carry.
  * @param node - The index expression to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript expression producing the element value.
  */
 function emitIndexRead(node: IndexNode, ctx: EmissionContext): string {
-  return `${emitStorage(node.target, ctx)}[${ctx.core.value(node.index, ctx)}]`;
+  const index = ctx.core.value(node.index, ctx);
+  return ctx.stringBases.has(node.target)
+    ? `[...${emitStored(node.target, ctx)}][${index}].codePointAt(0)`
+    : `${emitStorage(node.target, ctx)}[${index}]`;
 }
 
 /**

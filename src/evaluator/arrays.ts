@@ -38,11 +38,36 @@ interface IndexedSlot {
 }
 
 /**
- * Resolves an indexed write or read to its backing array and position. A slice
- * names its backing array's cell, so the stored value is one cell deeper than a
- * direct array read and is stepped through when it is one. The checker proves
- * every index inside its storage before compilation, so no run-time bounds
- * check remains.
+ * Steps an indexed base's cell down to its storage: a slice local holds the
+ * borrowed array's cell itself, so a slice's storage is one cell deeper than
+ * a direct array read's.
+ * @param cell - The cell the base place resolved to.
+ * @returns The storage the index acts on.
+ */
+function indexedStorage(cell: Cell): Value {
+  const stored = cell.value;
+  return isCell(stored) ? stored.value : stored;
+}
+
+/**
+ * Builds the internal fault for indexing a storage the checker should have
+ * kept an array or a string handle.
+ * @param node - The index expression.
+ * @returns The diagnostic.
+ */
+function notAnArrayFault(node: IndexNode): Diagnostic {
+  return diagnostic(
+    "Indexed a value that is not an array",
+    "the checker should have rejected indexing a non-array",
+    "report this as an internal fault",
+    node.span,
+  );
+}
+
+/**
+ * Resolves an indexed write to its backing array and position. The checker
+ * proves every index inside its storage before compilation, so no run-time
+ * bounds check remains, and refuses a string base: only reads go through one.
  * @param core - The injected evaluator callbacks.
  * @param node - The index expression naming the storage.
  * @param env - Variable bindings.
@@ -57,20 +82,8 @@ export function evalIndexedSlot(
 ): Result<IndexedSlot, Diagnostic> {
   const cell = core.evalPlace(node.target, env, folded);
   if (!cell.ok) return cell;
-  const stored = cell.value.value;
-  // A slice local holds the borrowed array's cell itself, so indexing a slice
-  // steps through one more level of storage than indexing the array directly.
-  const array = isCell(stored) ? stored.value : stored;
-  if (!Array.isArray(array)) {
-    return Err(
-      diagnostic(
-        "Indexed a value that is not an array",
-        "the checker should have rejected indexing a non-array",
-        "report this as an internal fault",
-        node.span,
-      ),
-    );
-  }
+  const array = indexedStorage(cell.value);
+  if (!Array.isArray(array)) return Err(notAnArrayFault(node));
   const index = core.evaluate(node.index, env, folded);
   if (!index.ok) return index;
   return Ok({ array, position: numberValue(index.value) });
@@ -102,7 +115,10 @@ export function evalArrayLiteral(
 }
 
 /**
- * Evaluates the indexed read 'xs[i]' against live storage.
+ * Evaluates the indexed read 'xs[i]' against live storage. A string handle's
+ * storage is its text: the checker proved the index inside its code points,
+ * so the read takes one code point as a Char's numeric value, spread-counted
+ * exactly as '.length' counts. An array's read takes one element.
  * @param core - The injected evaluator callbacks.
  * @param node - The index expression.
  * @param env - Variable bindings.
@@ -115,6 +131,16 @@ export function evalIndexRead(
   env: Environment,
   folded: ReadonlyMap<IsTypeNode, boolean>,
 ): Evaluated {
-  const slot = evalIndexedSlot(core, node, env, folded);
-  return slot.ok ? Ok(slot.value.array[slot.value.position]) : slot;
+  const cell = core.evalPlace(node.target, env, folded);
+  if (!cell.ok) return cell;
+  const storage = indexedStorage(cell.value);
+  if (!Array.isArray(storage) && typeof storage !== "string") return Err(notAnArrayFault(node));
+  const index = core.evaluate(node.index, env, folded);
+  if (!index.ok) return index;
+  const position = numberValue(index.value);
+  // The checker proved the position inside the storage, so the code point is
+  // there to read; the optional chain only satisfies the index's type.
+  return typeof storage === "string"
+    ? Ok([...storage][position]?.codePointAt(0))
+    : Ok(storage[position]);
 }

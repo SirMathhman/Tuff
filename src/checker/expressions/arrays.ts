@@ -2,7 +2,6 @@ import { Ok, type Result } from "../../result.ts";
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
 import type { ArithmeticOperator, ArrayLiteralNode, AstNode, IndexNode } from "../../parser/ast.ts";
 import { emit, type CheckContext } from "../core/context.ts";
-import type { Place } from "../core/ir.ts";
 import {
   bare,
   CHAR,
@@ -10,6 +9,7 @@ import {
   DEFAULT_INTEGER,
   INTEGER_TYPES,
   isNumeric,
+  isStringHandle,
   STRING_HANDLE,
   typeName,
   UNIT,
@@ -18,7 +18,8 @@ import {
   type Type,
 } from "../core/types.ts";
 import { fail, failCoded, isBuiltinArgs, type Checked, type PlaceValue } from "../core/shared.ts";
-import { rejectUnprovenIndex } from "../proofs/indices.ts";
+import { provableStringLength } from "../proofs/constants.ts";
+import { rejectUnprovenIndex, rejectUnprovenStringIndex } from "../proofs/indices.ts";
 import {
   checkAdopted,
   checkAssigned,
@@ -53,12 +54,10 @@ export interface IndexedCompound extends IndexedWrite {
 }
 
 /**
- * Resolves the array or slice an index expression names. The base itself may be
+ * Resolves the array or slice an index write names. The base itself may be
  * any expression, since indexing reads storage rather than moving a value. A
- * slice carries no length, so only arrays bounds-check statically. A slice
- * base's storage is a borrowed array's cell, so the base is recorded as one
- * emission steps through; the builtin 'args' is excluded because its storage
- * is the bare argv array.
+ * string handle is refused here: only the read path goes through one, and the
+ * read proves its length before reading.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The index expression.
@@ -71,7 +70,35 @@ function resolveIndexed(
 ): Result<IndexedTarget, Diagnostic> {
   const base = core.checkPlace(context, node.target);
   if (!base.ok) return base;
-  const kind = base.value.type.kind;
+  if (isStringHandle(base.value.type)) {
+    return fail(
+      "Cannot write through a string handle",
+      "a string value is immutable; only '.length' and proven index reads go through one",
+      "assign a new string to the variable instead, e.g. 's = \"hi\"'",
+      node.span,
+    );
+  }
+  const target = resolveArrayOrSlice(base.value, context, node);
+  if (!target.ok) return target;
+  return Ok({ place: base.value, target: target.value });
+}
+
+/**
+ * Resolves the array or slice an already-checked base names. A slice base's
+ * storage is a borrowed array's cell, so the base is recorded as one emission
+ * steps through; the builtin 'args' is excluded because its storage is the
+ * bare argv array.
+ * @param base - The checked base place.
+ * @param context - The checking context.
+ * @param node - The index expression.
+ * @returns The indexed target's type, or a diagnostic.
+ */
+function resolveArrayOrSlice(
+  base: PlaceValue,
+  context: CheckContext,
+  node: IndexNode,
+): Result<ArrayType | SliceType, Diagnostic> {
+  const kind = base.type.kind;
   if (kind !== "array" && kind !== "slice") {
     const described =
       node.target.kind === "variableRef"
@@ -79,15 +106,15 @@ function resolveIndexed(
         : "the indexed expression";
     return fail(
       "Only arrays and slices can be indexed",
-      `${described} has type ${typeName(base.value.type)}, not an array or slice`,
+      `${described} has type ${typeName(base.type)}, not an array or slice`,
       "index an array, e.g. 'xs[0]' where 'let xs = [1, 2, 3]' or 'let xs : [I32; 3]'",
       node.span,
     );
   }
-  if (kind === "slice" && !isBuiltinArgs(context, base.value)) {
+  if (kind === "slice" && !isBuiltinArgs(context, base)) {
     context.borrowedBases.add(node.target);
   }
-  return Ok({ place: base.value, target: base.value.type });
+  return Ok(base.type);
 }
 
 /**
@@ -354,23 +381,84 @@ export function checkIndexCompoundAssign(
 }
 
 /**
- * Checks an indexed read 'xs[i]'. A literal index on an array is bounds-checked
- * statically; a computed index, and every slice index, defers to the runtime
- * check. The indexed storage itself is never moved.
+ * Checks an indexed read 'xs[i]'. A string handle whose length is proven
+ * indexes by code point: the index is proven below the length exactly as an
+ * array's is proven below its length, and the element read is a Char. A
+ * literal index on an array is bounds-checked statically; a computed index,
+ * and every slice index, defers to the proof the same way. The indexed
+ * storage itself is never moved.
  * @param core - The core checker callbacks.
  * @param context - The checking context.
  * @param node - The index expression.
  * @returns The element value or a diagnostic.
  */
 export function checkIndexRead(core: LiteralCore, context: CheckContext, node: IndexNode): Checked {
-  const resolved = resolveIndexed(core, context, node);
-  if (!resolved.ok) return resolved;
-  const indexed = resolved.value.target;
-  const bounds = indexed.kind === "array" ? staticBounds(node, indexed) : Ok(undefined);
+  const base = core.checkPlace(context, node.target);
+  if (!base.ok) return base;
+  if (isStringHandle(base.value.type)) {
+    return checkStringIndexRead(core, context, node);
+  }
+  const indexed = resolveArrayOrSlice(base.value, context, node);
+  if (!indexed.ok) return indexed;
+  const bounds = indexed.value.kind === "array" ? staticBounds(node, indexed.value) : Ok(undefined);
   if (!bounds.ok) return bounds;
-  const index = checkIndex(core, context, node, indexed);
+  const index = checkIndex(core, context, node, indexed.value);
   if (!index.ok) return index;
-  const place: Place = resolved.value.place.place;
-  emit(context, { kind: "access", place, write: false, span: node.span });
-  return Ok({ type: indexed.element });
+  emit(context, { kind: "access", place: base.value.place, write: false, span: node.span });
+  return Ok({ type: indexed.value.element });
+}
+
+/**
+ * Checks an indexed read of a string handle: the length must be proven — the
+ * binding's written '*Str[N]' pin, or a constant string the base folds to —
+ * and the index proven below it, reading one code point as a Char. The base
+ * is recorded among the string bases so emission takes one code point; the
+ * evaluator discriminates the string at run time.
+ * @param core - The core checker callbacks.
+ * @param context - The checking context.
+ * @param node - The index expression.
+ * @returns The Char value, or a diagnostic.
+ */
+function checkStringIndexRead(core: LiteralCore, context: CheckContext, node: IndexNode): Checked {
+  const length = provableStringLength(context, node.target);
+  if (length === undefined) {
+    const described =
+      node.target.kind === "variableRef"
+        ? `variable '${node.target.name}'`
+        : "the indexed expression";
+    return fail(
+      "The string's length is not proven",
+      `${described} holds a string handle whose length nothing proves; indexing reads one code point, so only a written '*Str[N]' length or a constant the base folds to admits it`,
+      "bind the string with a '*Str[N]' annotation, or to an immutable 'let' with a literal initializer",
+      node.span,
+    );
+  }
+  const bounds = staticStringBounds(node, length);
+  if (!bounds.ok) return bounds;
+  const index = checkAdopted(core, context, node.index, INTEGER_TYPES.USize, "String index");
+  if (!index.ok) return index;
+  const unproven = rejectUnprovenStringIndex(context, node, index.value.range, length);
+  if (unproven !== undefined) return unproven;
+  context.stringBases.add(node.target);
+  return Ok({ type: CHAR });
+}
+
+/**
+ * Rejects a literal index that falls outside a proven string length.
+ * Computed indices are left for the range proof.
+ * @param node - The index expression.
+ * @param length - The string's proven code-point count.
+ * @returns Success or the out-of-range diagnostic.
+ */
+function staticStringBounds(node: IndexNode, length: number): Result<void, Diagnostic> {
+  const index = node.index;
+  if (index.kind !== "literal") return Ok(undefined);
+  if (index.value >= 0 && index.value < length) return Ok(undefined);
+  return failCoded(
+    "type.indexOutOfBounds",
+    `Index ${index.value} is out of range for a string of length ${length}`,
+    `this string holds ${length} code point${length === 1 ? "" : "s"}, so valid indices run from 0 to ${length - 1}`,
+    "use an index within that range",
+    index.span,
+  );
 }

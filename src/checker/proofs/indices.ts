@@ -29,6 +29,7 @@ export function rejectUnprovenIndex(
     if (range && range.lo >= 0 && range.hi < indexed.length) return undefined;
     return unprovenIndex(
       node,
+      "Index is not proven inside the array or slice",
       `the index is not proven below ${indexed.length}, the array's length`,
       `guard it with 'if (i < ${targetName(node)}.length)' around the index, where 'i' is a variable or constant`,
     );
@@ -41,8 +42,36 @@ export function rejectUnprovenIndex(
   }
   return unprovenIndex(
     node,
+    "Index is not proven inside the array or slice",
     "a slice carries no length at compile time, so the index must be guarded by a comparison with the slice's length",
     `guard it with 'if (i < ${targetName(node)}.length)' around the index, where 'i' is a variable or constant and the slice is a variable`,
+  );
+}
+
+/**
+ * Rejects an index that is not proven inside a string whose length is proven.
+ * The length stands outside the handle's type, so the proof reads the index's
+ * range — a literal, or a constant folded through immutable lets — against the
+ * proven count, exactly as an array's index is proven against its length.
+ * @param context - The checking context.
+ * @param node - The index expression.
+ * @param carried - The range the index's checked value carries.
+ * @param length - The string's proven code-point count.
+ * @returns The diagnostic, or undefined when the index is proven.
+ */
+export function rejectUnprovenStringIndex(
+  context: CheckContext,
+  node: IndexNode,
+  carried: Range | undefined,
+  length: number,
+): Result<never, Diagnostic> | undefined {
+  const range = known(context, node.index, carried);
+  if (range && range.lo >= 0 && range.hi < length) return undefined;
+  return unprovenIndex(
+    node,
+    "Index is not proven inside the string",
+    `the index is not proven below ${length}, the string's length`,
+    `index it with a literal below ${length}, or with a constant folded through immutable lets`,
   );
 }
 
@@ -58,16 +87,16 @@ function targetName(node: IndexNode): string {
 /**
  * Builds the diagnostic for an index no proof covers.
  * @param node - The index expression.
+ * @param what - What is wrong, naming the storage the index reads.
  * @param why - Why the index is not proven.
  * @param fix - How to prove it.
  * @returns A failed result.
  */
-function unprovenIndex(node: IndexNode, why: string, fix: string): Result<never, Diagnostic> {
-  return failCoded(
-    "type.indexOutOfBounds",
-    "Index is not proven inside the array or slice",
-    why,
-    fix,
-    node.index.span,
-  );
+function unprovenIndex(
+  node: IndexNode,
+  what: string,
+  why: string,
+  fix: string,
+): Result<never, Diagnostic> {
+  return failCoded("type.indexOutOfBounds", what, why, fix, node.index.span);
 }

@@ -1,7 +1,7 @@
 import type { Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
-import type { BlockNode, StatementNode } from "../../parser/ast.ts";
-import type { CheckContext, Scope } from "../core/context.ts";
+import type { AstNode, BlockNode, StatementNode } from "../../parser/ast.ts";
+import { lookup, type CheckContext, type Scope } from "../core/context.ts";
 import { failCoded } from "../core/shared.ts";
 import { applyArithmetic } from "../../runtime/arithmetic.ts";
 
@@ -161,6 +161,25 @@ function foldBlockString(
     locals.set(statement.name, init);
   }
   return undefined;
+}
+
+/**
+ * Proves the code-point count of the string an indexing base names: the
+ * binding's written '*Str[N]' pin when it carries one, else the constant
+ * string its initializer or written expression folds to. A base whose length
+ * nothing proves — a parameter, a mutable binding without a pin, a call —
+ * yields undefined.
+ * @param context - The checking context, for the pin and scope lookups.
+ * @param base - The expression the index reads through.
+ * @returns The code-point count, or undefined when nothing proves it.
+ */
+export function provableStringLength(context: CheckContext, base: AstNode): number | undefined {
+  if (base.kind === "variableRef") {
+    const found = lookup(context, base.name, base.span);
+    if (found.ok && found.value.strLength !== undefined) return found.value.strLength;
+  }
+  const folded = constantStringValue(context, base);
+  return folded === undefined ? undefined : [...folded].length;
 }
 
 /**

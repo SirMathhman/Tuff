@@ -57,16 +57,15 @@ The slice index fails because a slice carries no compile-time length, even for a
 
 "Unexpected token". C, Rust, Go, Zig, and Python all have bitwise and shift operators, and the stm32 sketch in scratch/scratch.tuff is written around them.
 
-### Strings stop at `.length`
+### Strings stop at `.length` and indexing
 
 ```tuff
-let s = "hello"; s[0]
 let s = "hello"; s[1:3]
 let s = "foo" + "bar"
 let mut n : USize = 0; for (c in "hello") { n = n }
 ```
 
-Indexing answers "Only arrays and slices can be indexed", slicing is a parse error, `+` rejects a `&Str` operand, and iteration answers "Only arrays and slices can be iterated". Future Work item 1 defers indexing, slicing, and iteration until member reads become typed places; concatenation is not promised anywhere.
+Slicing is a parse error, `+` rejects a `&Str` operand, and iteration answers "Only arrays and slices can be iterated". Indexing used to answer "Only arrays and slices can be indexed"; a string of proven length — a `*Str[N]` pin or an immutable let folding to a literal — now indexes by code point, reading a `Char` at an index proven below the length. Future Work item 1 defers slicing and iteration until member reads become typed places; concatenation is not promised anywhere.
 
 ### Float literals have no exponent form
 
@@ -130,6 +129,7 @@ These fail by decision, not by gap; they are listed so this register is not read
 - Constant division or modulo by zero, floats included: IEEE would yield Infinity or NaN, and the fold decision rejects it everywhere.
 - References escaping their frame (`type.referenceEscape`), immutable parameters, and bodies that capture nothing.
 - `args` indices guarded like any other slice.
+- String indexing whose length nothing proves: a parameter, an unpinned mutable binding, or a call.
 
 ## Misleading diagnostics on deliberate rejections
 

@@ -69,7 +69,8 @@ export interface EmissionContext {
   /** The bases whose storage is a borrowed array's cell, so their reads step
    * through one more storage level, keyed by their syntax node. */
   borrowedBases: ReadonlySet<AstNode>;
-  /** The field-read bases whose value is a string, keyed by their syntax node. */
+  /** The bases whose value is a string — '.length' counts code points, an
+   * index read takes one — keyed by their syntax node. */
   stringBases: ReadonlySet<AstNode>;
   /** The division sites that compute in float width — a float-typed binary
    * or compound assignment, keyed by their syntax node: their arithmetic call

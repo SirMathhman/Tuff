@@ -156,8 +156,8 @@ export interface CheckContext {
   /** The bases whose storage is a borrowed array's cell, so emission steps
    * through them once when indexing or reading their length. */
   borrowedBases: Set<AstNode>;
-  /** The field-read bases whose value is a string, whose '.length' counts
-   * code points. */
+  /** The bases whose value is a string: '.length' counts code points, and
+   * an index read takes one code point. */
   stringBases: Set<AstNode>;
   /** The division sites that compute in float width — a float-typed binary
    * or compound assignment, keyed by their node: both execution strategies

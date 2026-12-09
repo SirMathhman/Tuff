@@ -83,3 +83,54 @@ describe("fixed-length string handles", () => {
     }
   });
 });
+
+describe("string indexing at proven lengths", () => {
+  test("reads a code point from a pinned binding", () => {
+    expect(executeTuff(`let foo : *Str[4] = "test"; foo[0] == 't'`)).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff(`let foo : *Str[4] = "test"; foo[2]`)).toEqual({ ok: true, value: 115 });
+  });
+
+  test("reads a code point from a folded let and a literal base", () => {
+    expect(executeTuff(`let s = "hello"; s[0]`)).toEqual({ ok: true, value: 104 });
+    expect(executeTuff(`"test"[1] == 'e'`)).toEqual({ ok: true, value: 1 });
+  });
+
+  test("counts code points, not UTF-16 units, when indexing", () => {
+    expect(executeTuff(`let s = "héllo"; s[1] == 'é'`)).toEqual({ ok: true, value: 1 });
+  });
+
+  test("proves a folded index constant and refuses everything else", () => {
+    expect(executeTuff(`let foo : *Str[4] = "test"; let i : USize = 2; foo[i] == 's'`)).toEqual({
+      ok: true,
+      value: 1,
+    });
+    const rejected = [
+      `let foo : *Str[4] = "test"; foo[4]`,
+      `let foo : *Str[4] = "test"; let i : USize = 6; foo[i]`,
+      `let mut s = "hello"; s[0]`,
+      `fn f(s : *Str) : Char => s[0]`,
+      `fn f() : *Str => "test"; f()[0]`,
+    ];
+    for (const source of rejected) {
+      expect(executeTuff(source)).toMatchObject({ ok: false });
+    }
+  });
+
+  test("re-proves a mutable pinned binding and refuses writes", () => {
+    expect(executeTuff(`let mut foo : *Str[4] = "test"; foo = "ot2!"; foo[0] == 'o'`)).toEqual({
+      ok: true,
+      value: 1,
+    });
+    const rejected = [
+      `let mut foo : *Str[4] = "test"; foo = "ot"; foo[0]`,
+      `let foo : *Str[4] = "test"; foo[0] = 'x'`,
+      `let mut foo : *Str[4] = "test"; foo[0] += 'x'`,
+    ];
+    for (const source of rejected) {
+      expect(executeTuff(source)).toMatchObject({ ok: false });
+    }
+  });
+});
