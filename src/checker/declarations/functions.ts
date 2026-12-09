@@ -75,6 +75,18 @@ function declareFunction(context: CheckContext, node: FunctionDeclNode): Result<
   for (const annotation of annotations) {
     const unresolved = rejectUnresolvedInstantiation(context, annotation, node.span, typeParams);
     if (unresolved !== undefined) return unresolved;
+    // The '[N]' length suffix stands on a variable binding only, and the
+    // signature path resolves base names directly, so the check runs here
+    // before signatureType reads the suffix as a bare '*Str' in silence.
+    if (annotation.strLength !== undefined || annotation.slice?.strLength !== undefined) {
+      return failCoded(
+        "type.strLengthUnsupported",
+        `Function '${node.name}' cannot use '*Str[N]' in its signature`,
+        "a length fact is proven where a value enters a 'let' binding or is assigned back to one; parameters and results cross the call boundary with no proof path, and the suffix would read as a bare '*Str'",
+        "use '*Str' in the signature, and check '.length' where the string is made",
+        node.span,
+      );
+    }
   }
   // Arrays cross the call boundary: a parameter receives a copy of the
   // argument's array, and a result copies the body's array out before the

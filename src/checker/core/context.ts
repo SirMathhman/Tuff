@@ -26,6 +26,10 @@ export interface VariableInfo {
   origin?: RefOrigin;
   /** The constant value an immutable declaration's initializer folds to, when it folds. */
   constant?: number;
+  /** The constant string an immutable declaration's initializer folds to, when it folds. */
+  constantString?: string;
+  /** The code-point count the binding's '*Str[N]' annotation demands; undefined when the binding carries no written length. */
+  strLength?: number;
 }
 
 /** The integers a value may take: inclusive bounds, minus some points. */

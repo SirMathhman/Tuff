@@ -117,6 +117,9 @@ export interface DeclarationAnnotation {
   tuple?: DeclarationAnnotation[];
   /** The parameter and result annotations when the annotation is written '(T) => R', undefined otherwise. */
   fn?: FunctionTypeAnnotation;
+  /** The code-point count written as '[N]' right after a '*Str' handle, as in '*Str[4]', or
+   * undefined when no length was written. Only a variable binding enforces it. */
+  strLength?: number | undefined;
 }
 
 /** One field of a struct declaration: a name, optional mutability, and a demanded type. */

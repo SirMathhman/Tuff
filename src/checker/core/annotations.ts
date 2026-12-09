@@ -56,6 +56,37 @@ function resolveTupleElements(
 }
 
 /**
+ * Resolves a declaration annotation to its static type, rejecting the '*Str[N]'
+ * length suffix everywhere but a variable binding: the suffix stands on the one
+ * position a write path proves it, and every other surface would silently read
+ * the annotation as a bare '*Str'. The let path strips the suffix before
+ * resolving; signature and field gates reject it on their own sides. Nested
+ * annotations resolve through here too, so a suffix nested in a slice element
+ * or a function type rejects the same way.
+ * @param context - The checking context holding the struct and alias registries
+ * and the lowering function's type-parameter scope.
+ * @param annotation - The written annotation.
+ * @param span - Where the annotation is used, for diagnostics.
+ * @returns The resolved type or an unknown-type diagnostic.
+ */
+export function resolveAnnotationType(
+  context: CheckContext,
+  annotation: DeclarationAnnotation,
+  span: SourceSpan,
+): Result<Type, Diagnostic> {
+  if (annotation.strLength !== undefined) {
+    return failCoded(
+      "type.strLengthUnsupported",
+      "'*Str[N]' is only valid on a variable binding",
+      "a length fact is proven where a value enters a 'let' binding or is assigned back to one; parameters, results, elements, and other surfaces have no proof path, so the suffix would read as a bare '*Str'",
+      "write '*Str' in this position, and check '.length' where the string is made",
+      span,
+    );
+  }
+  return resolveAnnotationShape(context, annotation, span);
+}
+
+/**
  * Resolves a declaration annotation to its static type. Base names build their
  * scalar, reference, or array shape as usual; a type parameter of the function
  * being lowered stands as the symbolic kind; a type alias name resolves the
@@ -72,7 +103,7 @@ function resolveTupleElements(
  * @param span - Where the annotation is used, for diagnostics.
  * @returns The resolved type or an unknown-type diagnostic.
  */
-export function resolveAnnotationType(
+function resolveAnnotationShape(
   context: CheckContext,
   annotation: DeclarationAnnotation,
   span: SourceSpan,

@@ -1,5 +1,8 @@
+import type { Result } from "../../result.ts";
+import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type { BlockNode, StatementNode } from "../../parser/ast.ts";
 import type { CheckContext, Scope } from "../core/context.ts";
+import { failCoded } from "../core/shared.ts";
 import { applyArithmetic } from "../../runtime/arithmetic.ts";
 
 /** The arithmetic operators, whose operands share one numeric type. */
@@ -92,4 +95,98 @@ function foldBlock(
     locals.set(statement.name, init);
   }
   return undefined;
+}
+
+/**
+ * Folds an expression into its constant string. A string literal folds
+ * directly; a variable read resolves to the constant string its declaration
+ * recorded, block-local bindings first and then the scope chain, exactly as
+ * the numeric fold resolves one; a block folds when every statement but its
+ * tail is a constant `let`. Anything else — a call, a mutable or non-constant
+ * variable, a number — yields undefined.
+ * @param context - The checking context, for scope lookup.
+ * @param node - The expression to fold.
+ * @param locals - Constant bindings introduced inside the block being folded.
+ * @returns The constant string, or undefined when it is not constant.
+ */
+export function constantStringValue(
+  context: CheckContext,
+  node: StatementNode,
+  locals?: Map<string, string>,
+): string | undefined {
+  switch (node.kind) {
+    case "stringLiteral":
+      return node.value;
+    case "variableRef": {
+      const local = locals?.get(node.name);
+      if (local !== undefined) return local;
+      let scope: Scope | undefined = context.scope;
+      while (scope) {
+        const found = scope.names.get(node.name);
+        if (found !== undefined) return found.constantString;
+        scope = scope.parent;
+      }
+      return undefined;
+    }
+    case "block":
+      // Copy on enter, mirroring the numeric fold: inner bindings shadow
+      // outer ones inside the block but cannot leak out.
+      return foldBlockString(context, node, new Map(locals));
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Folds a block's string constant: every statement but the tail must be a
+ * `let` whose initializer folds, contributing a block-local binding; the tail
+ * folds against those bindings and the surrounding scope.
+ * @param context - The checking context, for scope lookup.
+ * @param node - The block to fold.
+ * @param locals - The block-local bindings collected so far.
+ * @returns The tail's constant string, or undefined when the block is not constant.
+ */
+function foldBlockString(
+  context: CheckContext,
+  node: BlockNode,
+  locals: Map<string, string>,
+): string | undefined {
+  if (!node.hasTail) return undefined;
+  const last = node.body.length - 1;
+  for (const [index, statement] of node.body.entries()) {
+    if (index === last) return constantStringValue(context, statement, locals);
+    if (statement.kind !== "variableDecl") return undefined;
+    const init = constantStringValue(context, statement.init, locals);
+    if (init === undefined) return undefined;
+    locals.set(statement.name, init);
+  }
+  return undefined;
+}
+
+/**
+ * Rejects a value entering a '*Str[N]' binding whose length is not proven.
+ * Only a string literal, or a read of an immutable binding whose constant
+ * folds to one, proves a length; a call, a parameter, or a mutable binding
+ * proves nothing and is rejected, as every unproven refinement is.
+ * @param context - The checking context, for scope lookup.
+ * @param value - The expression entering the binding.
+ * @param expected - The code-point count the annotation demands.
+ * @param role - What the value is used as, for diagnostics.
+ * @returns The diagnostic, or undefined when the value proves the length.
+ */
+export function rejectUnprovenStringLength(
+  context: CheckContext,
+  value: StatementNode,
+  expected: number,
+  role: string,
+): Result<never, Diagnostic> | undefined {
+  const folded = constantStringValue(context, value);
+  if (folded !== undefined && [...folded].length === expected) return undefined;
+  return failCoded(
+    "type.refinement",
+    `${role} is not proven to be a string of length ${expected}`,
+    "only a string literal, or an immutable binding whose constant folds to one, proves a length; a call, a parameter, or a mutable binding proves nothing",
+    `write a string literal of ${expected} code points, or bind one to an immutable 'let' first`,
+    value.span,
+  );
 }

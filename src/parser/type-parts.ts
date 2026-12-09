@@ -98,6 +98,64 @@ export function parseCondition(
 }
 
 /**
+ * Parses the '[N]' length suffix written right after the base name 'Str':
+ * '*Str[4]' names the string handle whose string holds N code points. The
+ * suffix stands on a handle exactly — one immutable pointer level, no more, no
+ * less — and the length is a positive integer written directly, as an array's
+ * length is.
+ * @param state - The parser state, positioned at '['.
+ * @param pointers - The pointer levels already parsed, outermost first.
+ * @returns The code-point count, or a diagnostic.
+ */
+export function parseStrLengthSuffix(
+  state: ParserState,
+  pointers: readonly TypePointerLevel[],
+): Result<number, Diagnostic> {
+  if (pointers.length !== 1 || pointers[0]!.mutable) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "A string length is written on a string handle: '*Str[N]'",
+        "the '[N]' suffix names the code-point count of the handle's string, and a handle is exactly one immutable pointer level; more levels, a mutable level, or none at all name a different type",
+        "write '*Str[4]' for a handle to a length-4 string, or drop the '[N]'",
+      ),
+    );
+  }
+  state.pos++; // consume '['
+  const lengthToken = peek(state);
+  if (
+    !lengthToken ||
+    lengthToken.kind !== "number" ||
+    lengthToken.suffix !== undefined ||
+    lengthToken.isFloat === true ||
+    !Number.isSafeInteger(lengthToken.value) ||
+    lengthToken.value < 1
+  ) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected a positive integer as the string length",
+        "a length counts whole code points, so it must be written directly, without a suffix or a fractional part, as a number of at least 1",
+        "write the count itself, e.g. '*Str[4]'",
+      ),
+    );
+  }
+  state.pos++;
+  if (peek(state)?.kind !== "rightBracket") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected ']' to close the string length",
+        "a '[' is still open",
+        "add ']'",
+      ),
+    );
+  }
+  state.pos++;
+  return Ok(lengthToken.value);
+}
+
+/**
  * Parses a suffixed integer literal written in a type position as a literal
  * type: '100U8' is the width 'U8' whose every value equals 100. Only an integer
  * width carries a literal type; a float-form or unsuffixed number names no type

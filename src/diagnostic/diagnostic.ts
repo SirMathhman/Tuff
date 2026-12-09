@@ -41,6 +41,7 @@ export type DiagnosticDetail =
   | "type.tupleUnsupported"
   | "type.paramUnsupported"
   | "type.tupleLengthMismatch"
+  | "type.strLengthUnsupported"
   | "type.lifetimeUnrelated"
   | "type.valuePosition"
   | "runtime.internalFault";

@@ -93,10 +93,11 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 ### Strings
 
 - A double-quoted literal decodes at lex time (the character escapes plus `\"`; the empty string is legal) and holds a sequence of Unicode code points.
-- `Str` is a pointee, not a writable scalar: no value ever has type `Str`, so a bare `Str` annotation is a static error, and no value of it — nor any mutable reference — can fill an array element, tuple element, or struct field.
-- A string literal denotes an immutable string handle, statically `&Str`, obtained without writing `&`. This deliberately bends the reference model: a handle's storage is the literal's own, and `&s` on a handle refers to the handle, not to the string.
+- `Str` is a pointee, not a writable scalar: no value ever has type `Str`, so a bare `Str` annotation is a static error, and neither it nor a mutable reference can fill an array element, tuple element, or struct field.
+- A string literal denotes an immutable string handle, statically `&Str`, obtained without writing `&`. This deliberately bends the reference model: a handle's storage is the literal's own, and `&s` refers to the handle, not the string.
 - `.length` is the only member: it yields a `USize` count, the code points of a string or the elements of an array or slice. Any other member is a static error; indexing and ordering stay errors; `==` and `!=` compare content.
-- Handles cross the call boundary like references: parameters and caller-derived returns work, and a literal returned from a function is a value, not an escaping reference, since a handle carries no storage that could dangle.
+- `*Str[N]` pins a binding to a string of N code points: the initializer must be a literal or immutable let folding to one, direct writes re-prove it, and `&mut` to the binding is refused. Elsewhere the suffix reports `type.strLengthUnsupported`.
+- Handles cross the call boundary like references: parameters and caller-derived returns work, and a returned literal is a value, not an escaping reference, since a handle carries no storage that could dangle.
 - Surfaces a handle cannot cross yet — tuple elements, annotations, struct fields, and program results — report ordinary rejections. Array elements cross as `*Str`. Indexing and slicing wait on member reads becoming typed places.
 
 ### Structs

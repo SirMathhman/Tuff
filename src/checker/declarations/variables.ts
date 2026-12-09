@@ -5,7 +5,11 @@ import { emit, newLocal, type CheckContext } from "../core/context.ts";
 import { fail, type Checked } from "../core/shared.ts";
 import { UNIT, conditionsOf, expandAliasAnnotation, type Type } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "../expressions/literals.ts";
-import { constantValue } from "../proofs/constants.ts";
+import {
+  constantStringValue,
+  constantValue,
+  rejectUnprovenStringLength,
+} from "../proofs/constants.ts";
 import { rejectAnnotationConditions } from "../proofs/ranges.ts";
 import { resolveAnnotationType } from "../core/annotations.ts";
 import type { RefOrigin } from "../core/ir.ts";
@@ -27,7 +31,11 @@ function demandedType(
     // the same annotation: one that names an alias lands on its target with
     // every hop's conditions merged, never on the alias name itself.
     const expanded = expandAliasAnnotation(context.declarations.aliases, node.annotation);
-    const resolved = resolveAnnotationType(context, expanded, node.span);
+    // The resolver rejects a length suffix everywhere but here: the binding
+    // reads it itself, and the resolution sees the bare '*Str' the handle is.
+    const resolvable =
+      expanded.strLength === undefined ? expanded : { ...expanded, strLength: undefined };
+    const resolved = resolveAnnotationType(context, resolvable, node.span);
     if (!resolved.ok) return resolved;
     return rejectAnnotationConditions(expanded) ?? resolved;
   }
@@ -62,6 +70,18 @@ export function checkDeclaration(
       ? core.checkNode(context, node.init)
       : checkAssigned(core, context, node.init, target.value, role);
   if (!init.ok) return init;
+  // A '*Str[N]' annotation demands the initializer's length: the binding
+  // records it, and every write to the binding re-proves it.
+  const strLength = node.annotation?.strLength;
+  if (strLength !== undefined) {
+    const unproven = rejectUnprovenStringLength(
+      context,
+      node.init,
+      strLength,
+      `Initializer of '${node.name}'`,
+    );
+    if (unproven !== undefined) return unproven;
+  }
   const { temp } = init.value;
   // A conditioned annotation is the variable's type; the initializer's is bare.
   const type =
@@ -80,14 +100,18 @@ export function checkDeclaration(
       ? (init.value.origin ?? (context.position.fnDepth > 0 ? "local" : "caller"))
       : undefined;
   // An immutable variable can never be reassigned, so a constant initializer
-  // stays constant and later reads can fold through it.
+  // stays constant and later reads can fold through it — its number and its
+  // string alike, the length proof reading the string one through.
   const constant = node.mutable ? undefined : constantValue(context, node.init);
+  const constantString = node.mutable ? undefined : constantStringValue(context, node.init);
   context.scope.names.set(node.name, {
     local,
     type,
     mutable: node.mutable,
     ...(origin === undefined ? {} : { origin }),
     ...(constant === undefined ? {} : { constant }),
+    ...(constantString === undefined ? {} : { constantString }),
+    ...(strLength === undefined ? {} : { strLength }),
   });
   context.scope.locals.push(local);
   emit(context, { kind: "store", dest: { local, derefs: 0 }, src: temp, span: node.span });

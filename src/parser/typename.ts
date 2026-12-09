@@ -29,4 +29,6 @@ export interface ParsedTypeName {
   tuple?: ParsedTypeName[];
   /** The parameter and result annotations when the name is a function type '(T) => R'. */
   fn?: FunctionTypeAnnotation;
+  /** The code-point count written as '[N]' right after a '*Str' handle, as in '*Str[4]'; undefined when none was written. */
+  strLength?: number | undefined;
 }

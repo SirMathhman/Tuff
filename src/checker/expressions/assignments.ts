@@ -12,6 +12,7 @@ import type { CheckContext, Range, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
 import { UNIT, bare, conditionsOf, isFloatScalar, isNumeric, typeName } from "../core/types.ts";
 import { checkAssigned, type LiteralCore } from "./literals.ts";
+import { rejectUnprovenStringLength } from "../proofs/constants.ts";
 import {
   forget,
   forgetWritten,
@@ -58,6 +59,17 @@ export function checkAssign(core: LiteralCore, context: CheckContext, node: Assi
   const { local, type } = target.value;
   const value = checkAssigned(core, context, node.value, type, `Value assigned to '${node.name}'`);
   if (!value.ok) return value;
+  // A '*Str[N]' binding re-proves its length on every write: the fact names
+  // the binding, so a direct assignment is the one write path it covers.
+  if (target.value.strLength !== undefined) {
+    const unproven = rejectUnprovenStringLength(
+      context,
+      node.value,
+      target.value.strLength,
+      `Value assigned to '${node.name}'`,
+    );
+    if (unproven !== undefined) return unproven;
+  }
   forget(context, target.value);
   // A stored reference or slice decides which frame the variable points into from now on.
   if (type.kind === "ref" || type.kind === "slice")

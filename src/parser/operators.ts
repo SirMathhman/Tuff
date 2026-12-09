@@ -161,6 +161,16 @@ function parseSliceIsTest(
       ),
     );
   }
+  if (element.strLength !== undefined) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "'is' slice tests cannot test a string length",
+        "'is' tests a slice's shape against one element name, and a '[N]' suffix names a fact about each element's string that no shape test proves",
+        "write 'is *[*Str]', or compare each element's '.length' against the value",
+      ),
+    );
+  }
   // A slice element is a plain scalar name, or an immutable string handle
   // '*Str' — the one reference an element may be. Anything else nested
   // inside the slice's brackets has no static test form.
@@ -326,6 +336,16 @@ function parseIsTestNode(
         "'is' cannot test a literal type through a pointer",
         "a literal type demands one scalar value, and a pointer level points at storage whose pointee value the checker has no static form to prove",
         "test the pointee's width with 'is *U8', or read through the pointer and test the value on the read",
+      ),
+    );
+  }
+  if (typeName.strLength !== undefined) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "'is' cannot test a string length",
+        "'is' tests a handle's shape — its pointer levels and base name — and a '[N]' suffix names a fact about the string that no shape test proves",
+        "test 'is *Str', or compare '.length' against the value",
       ),
     );
   }

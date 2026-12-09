@@ -26,6 +26,17 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
       node.span,
     );
   }
+  // A '*Str[N]' binding's length is proven on every direct write; a write
+  // through a mutable reference bypasses that path, so the reference is
+  // refused rather than the fact left unenforced.
+  if (node.mutable && found.value.strLength !== undefined) {
+    return fail(
+      `Cannot take a mutable reference to '${node.name}'`,
+      `its '*Str[${found.value.strLength}]' annotation demands a string of ${found.value.strLength} code points, and a write through a mutable reference bypasses the proof every direct assignment goes through`,
+      `assign through '${node.name}' directly, or declare it '*Str' without a length`,
+      node.span,
+    );
+  }
   if (node.mutable) forget(context, found.value);
   if (type.kind === "array") {
     // '&array' borrows the array's storage as a slice: the slice type carries

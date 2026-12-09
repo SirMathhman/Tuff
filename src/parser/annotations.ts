@@ -11,7 +11,7 @@ import {
   type ParserState,
 } from "./state.ts";
 import type { ParsedTypeName } from "./typename.ts";
-import { parseCondition, parseLiteralTypeName } from "./type-parts.ts";
+import { parseCondition, parseLiteralTypeName, parseStrLengthSuffix } from "./type-parts.ts";
 /**
  * Parses a type name written after 'is' or a declaration's ':': a chain of
  * '*' / '*mut' pointer levels, then a base name from the shared table, or a
@@ -82,7 +82,9 @@ function joinMismatchError(span: SourceSpan): Diagnostic {
  * @returns True when the base name, levels, and nested parts all match.
  */
 function sameShape(a: ParsedTypeName, b: ParsedTypeName): boolean {
-  return a.name === b.name && sameLevels(a, b) && sameNestedParts(a, b);
+  return (
+    a.name === b.name && a.strLength === b.strLength && sameLevels(a, b) && sameNestedParts(a, b)
+  );
 }
 
 /**
@@ -169,7 +171,17 @@ function parseSingleTypeName(
     if (!slice.ok) return slice;
     return Ok({ pointers, name: "", slice: slice.value });
   }
-  return parseBaseName(state, allowStructNames, pointers);
+  const base = parseBaseName(state, allowStructNames, pointers);
+  if (!base.ok) return base;
+  // The '[N]' length suffix names the handle's string; it parses only after
+  // the base name 'Str', and every position but a variable binding rejects
+  // it downstream.
+  if (base.value.name === "Str" && peek(state)?.kind === "leftBracket") {
+    const suffix = parseStrLengthSuffix(state, pointers);
+    if (!suffix.ok) return suffix;
+    return Ok({ ...base.value, strLength: suffix.value });
+  }
+  return base;
 }
 
 /**
@@ -582,6 +594,16 @@ function parseArrayElement(state: ParserState): Result<ArrayElement, Diagnostic>
       );
     }
     state.pos++;
+    if (peek(state)?.kind === "leftBracket") {
+      return Err(
+        errorAtCurrent(
+          state,
+          "Array elements cannot carry a string length",
+          "a '[N]' suffix names the code-point count of one handle's string, and only a variable binding proves it; an array element has no binding to prove it against",
+          "write '[*Str; 2]', or bind each string to a '*Str[N]' variable first",
+        ),
+      );
+    }
     return Ok({ name: elementName.name, handle: true });
   }
   if (
