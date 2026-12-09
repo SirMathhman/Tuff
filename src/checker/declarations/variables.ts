@@ -49,6 +49,26 @@ function demandedType(
 }
 
 /**
+ * Resolves the frame a declared reference or slice belongs to: storage created
+ * inside a function body or an anonymous function body dies when that call
+ * returns, so such a declaration is local; anything else belongs to the
+ * caller's frame.
+ * @param context - The checking context, for the depth it stands at.
+ * @param type - The declared type.
+ * @param origin - The origin the initializer recorded, when it has one.
+ * @returns The frame the storage belongs to, or undefined for any other type.
+ */
+function declaredOrigin(
+  context: CheckContext,
+  type: Type,
+  origin: RefOrigin | undefined,
+): RefOrigin | undefined {
+  if (type.kind !== "ref" && type.kind !== "slice") return undefined;
+  const insideACall = context.position.fnDepth > 0 || context.position.lambdaScopes.length > 0;
+  return origin ?? (insideACall ? "local" : "caller");
+}
+
+/**
  * Checks a variable declaration. Redeclaring a name shadows it. An annotation
  * after ':' is the demanded type: unsuffixed literals and arithmetic adopt its
  * width, and every other initializer must have exactly that type.
@@ -95,10 +115,7 @@ export function checkDeclaration(
     );
   }
   const local = newLocal(context, node.name);
-  const origin: RefOrigin | undefined =
-    type.kind === "ref" || type.kind === "slice"
-      ? (init.value.origin ?? (context.position.fnDepth > 0 ? "local" : "caller"))
-      : undefined;
+  const origin = declaredOrigin(context, type, init.value.origin);
   // An immutable variable can never be reassigned, so a constant initializer
   // stays constant and later reads can fold through it — its number and its
   // string alike, the length proof reading the string one through.

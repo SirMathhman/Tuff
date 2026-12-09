@@ -7,6 +7,7 @@ import type {
   CompoundAssignNode,
   FunctionDeclNode,
   IsTypeNode,
+  LambdaNode,
   Refinement,
   StructDeclNode,
   TypeAliasDeclNode,
@@ -110,6 +111,18 @@ export interface LoopTargets {
   next: number;
 }
 
+/** One anonymous function body being checked: the scope its parameters and
+ * captured names resolve against, the lambda node the facts belong to, and the
+ * captured names collected so far, in resolution order. */
+export interface LambdaScopeFrame {
+  /** The lambda's parameter scope, parented under the position's chain. */
+  scope: Scope;
+  /** The lambda node the collected captures are recorded for. */
+  node: LambdaNode;
+  /** Names the body resolved outside the lambda's own scope, in order. */
+  captures: Set<string>;
+}
+
 /** Names collected ahead of checking. */
 export interface CheckDeclarations {
   /** Declared functions by name, collected before checking. */
@@ -145,6 +158,10 @@ export interface CheckPosition {
   lowering?: string;
   /** What enclosing guards prove here, until a write undoes it. */
   facts: Set<Fact>;
+  /** Each enclosing anonymous function body being checked, innermost last:
+   * names resolving outside the innermost lambda's own scope are captures,
+   * recorded on its frame for the strategies to copy at creation. */
+  lambdaScopes: LambdaScopeFrame[];
 }
 
 /** Mutable state threaded through type checking and lowering. */
@@ -163,6 +180,10 @@ export interface CheckContext {
    * or compound assignment, keyed by their node: both execution strategies
    * consult it, since runtime values carry no types. */
   floatDivision: Set<BinaryNode | CompoundAssignNode>;
+  /** The names each checked lambda body captures from the names around it,
+   * keyed by its node: both strategies copy those bindings when the value is
+   * created, so a capture reads the value the checker saw. */
+  lambdaCaptures: Map<LambdaNode, readonly string[]>;
   /** Index of the block receiving instructions. */
   current: number;
   /** The innermost scope. */
@@ -184,6 +205,7 @@ export function createContext(): CheckContext {
     borrowedBases: new Set(),
     stringBases: new Set(),
     floatDivision: new Set(),
+    lambdaCaptures: new Map(),
     current: 0,
     scope: { names: new Map(), locals: [] },
     declarations: {
@@ -199,6 +221,7 @@ export function createContext(): CheckContext {
       inferring: false,
       typeParams: [],
       facts: new Set(),
+      lambdaScopes: [],
     },
   };
 }
@@ -262,6 +285,61 @@ export function lookup(
   // including inside function bodies, whose scopes start fresh.
   if (name === "args" && context.declarations.builtinArgs !== undefined) {
     return { ok: true, value: context.declarations.builtinArgs };
+  }
+  return Err(
+    diagnostic(
+      `Undefined variable '${name}'`,
+      "no declaration of that name is in scope here",
+      `declare it with 'let ${name} = ...;' before this point`,
+      span,
+    ),
+  );
+}
+
+/** A name resolved against the enclosing anonymous function bodies. */
+export interface ScopedBinding {
+  /** The resolved binding. */
+  info: VariableInfo;
+  /** True when the binding lives outside the innermost enclosing lambda's own
+   * scope: reading it captures its value, and writing it or borrowing it is
+   * refused. The builtin 'args' is never a capture — every frame sees it. */
+  captured: boolean;
+}
+
+/**
+ * Resolves a name through the scope chain, classifying the binding against the
+ * innermost enclosing lambda body: a binding found beyond that lambda's
+ * parameter scope is a capture, and its name is recorded for the strategies to
+ * copy when the value is created. Outside any lambda body it classifies
+ * everything as local and records nothing. Falls back to the builtin 'args'
+ * exactly as {@link lookup} does.
+ * @param context - The checking context.
+ * @param name - The variable name.
+ * @param span - Where the name is used.
+ * @returns The classified binding or an undefined-variable diagnostic.
+ */
+export function lookupClassified(
+  context: CheckContext,
+  name: string,
+  span: SourceSpan,
+): Result<ScopedBinding, Diagnostic> {
+  const frames = context.position.lambdaScopes;
+  const innermost = frames.length > 0 ? frames[frames.length - 1] : undefined;
+  // Without an enclosing lambda body every binding is local and nothing is
+  // recorded; the walk below classifies only against the innermost frame.
+  let passedBase = innermost === undefined;
+  for (let scope: Scope | undefined = context.scope; scope; scope = scope.parent) {
+    const found = scope.names.get(name);
+    if (found !== undefined) {
+      if (passedBase && innermost !== undefined) innermost.captures.add(name);
+      return { ok: true, value: { info: found, captured: passedBase && innermost !== undefined } };
+    }
+    // The binding found at the innermost lambda's own scope is a parameter —
+    // local; anything one level further out is a capture.
+    if (innermost !== undefined && scope === innermost.scope) passedBase = true;
+  }
+  if (name === "args" && context.declarations.builtinArgs !== undefined) {
+    return { ok: true, value: { info: context.declarations.builtinArgs, captured: false } };
   }
   return Err(
     diagnostic(

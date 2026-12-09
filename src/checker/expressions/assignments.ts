@@ -1,4 +1,4 @@
-import { Ok, type Result } from "../../result.ts";
+import { Err, Ok, type Result } from "../../result.ts";
 import { combine, known, satisfies, unmetRefinement, variableRange } from "../proofs/ranges.ts";
 import type { Diagnostic, SourceSpan } from "../../diagnostic/diagnostic.ts";
 import type {
@@ -7,7 +7,7 @@ import type {
   DerefAssignNode,
   DerefNode,
 } from "../../parser/ast.ts";
-import { emit, lookup } from "../core/context.ts";
+import { emit, lookup, lookupClassified } from "../core/context.ts";
 import type { CheckContext, Range, VariableInfo } from "../core/context.ts";
 import { fail, type Checked, type PlaceValue } from "../core/shared.ts";
 import { UNIT, bare, conditionsOf, isFloatScalar, isNumeric, typeName } from "../core/types.ts";
@@ -36,14 +36,28 @@ function mutableTarget(
   name: string,
   span: SourceSpan,
 ): Result<VariableInfo, Diagnostic> {
-  const found = lookup(context, name, span);
-  if (!found.ok || found.value.mutable) return found;
-  return fail(
-    `Cannot assign to immutable variable '${name}'`,
-    "it was declared without 'mut'",
-    `declare it as 'let mut ${name}'`,
-    span,
-  );
+  const found = lookupClassified(context, name, span);
+  if (!found.ok) return Err(found.error);
+  const { info, captured } = found.value;
+  // The lambda holds a read-only copy of the captured value taken at creation;
+  // writing it would change the copy every call shares.
+  if (captured) {
+    return fail(
+      `Cannot assign to captured variable '${name}'`,
+      "the lambda holds a copy of its value taken when the function was created, and writing it would change the copy every call shares",
+      `assign '${name}' outside the lambda, or pass the new value in as a parameter`,
+      span,
+    );
+  }
+  if (!info.mutable) {
+    return fail(
+      `Cannot assign to immutable variable '${name}'`,
+      "it was declared without 'mut'",
+      `declare it as 'let mut ${name}'`,
+      span,
+    );
+  }
+  return Ok(info);
 }
 
 /**

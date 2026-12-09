@@ -17,6 +17,7 @@ import type {
   ForNode,
   FunctionDeclNode,
   IsTypeNode,
+  LambdaNode,
   MatchNode,
   PatternNode,
   ProgramNode,
@@ -38,6 +39,7 @@ import {
   createEnvironment,
   isBreakSignal,
   isContinueSignal,
+  isLambdaValue,
   fieldValue,
   findCell,
   isCell,
@@ -57,6 +59,7 @@ import {
   evalStructRecord,
   type StructEvalCore,
 } from "./structs.ts";
+import { evalLambda, evalLambdaCall, type LambdaEvalCore } from "./lambdas.ts";
 
 /** The evaluator callbacks struct evaluation needs; its functions hoist. */
 const structCore: StructEvalCore = { evalPlace, evaluate };
@@ -66,6 +69,9 @@ const arrayCore: ArrayEvalCore = { evalPlace, evaluate };
 
 /** The evaluator callbacks tuple evaluation needs; its functions hoist. */
 const tupleCore: TupleEvalCore = { evalPlace, evaluate };
+
+/** The evaluator callbacks lambda evaluation needs; its functions hoist. */
+const lambdaCore: LambdaEvalCore = { evaluate };
 
 /**
  * Evaluates a binary expression. References compare by target, and a
@@ -273,6 +279,18 @@ function evalCall(
   // same precedence reads use: the text a function value stores is the
   // function's name in the flat namespace.
   const cell = findCell(env, node.callee);
+  // A lambda value calls through its own frame instead: the captured copies
+  // sit beneath the arguments, sealed exactly as a named function's frame is.
+  if (cell !== undefined && isLambdaValue(cell.value)) {
+    const args: Value[] = [];
+    for (const arg of node.args) {
+      const value = rejectUnwindInValue(evaluate(arg, env, folded), node.span);
+      if (!value.ok) return value;
+      args.push(value.value);
+    }
+    const result = evalLambdaCall(lambdaCore, cell.value, args, folded);
+    return rejectUnwindInValue(result, node.span);
+  }
   const decl =
     cell !== undefined
       ? typeof cell.value === "string"
@@ -518,6 +536,8 @@ function evaluateValueNode(
         slot.value.tuple[slot.value.position] = written;
         return Ok(undefined);
       });
+    case "lambda":
+      return evalLambda(node, env);
   }
 }
 
@@ -659,6 +679,9 @@ function evaluate(
  * @param floatDivision - The checker's float-division sites, shared by
  * reference with every environment so a recorded division computes its
  * quotient without truncation.
+ * @param lambdaCaptures - The checker's capture lists, shared by reference
+ * with every environment: creating a lambda value copies the names its body
+ * captured.
  * @returns The exit code or a runtime diagnostic.
  */
 export function evaluateProgram(
@@ -667,6 +690,7 @@ export function evaluateProgram(
   functions: ReadonlyMap<string, FunctionDeclNode>,
   argv: readonly string[],
   floatDivision: ReadonlySet<BinaryNode | CompoundAssignNode>,
+  lambdaCaptures: ReadonlyMap<LambdaNode, readonly string[]>,
 ): Result<number, Diagnostic> {
   const root = createEnvironment();
   root.functions = new Map(functions);
@@ -676,6 +700,7 @@ export function evaluateProgram(
   // body ever reaches a caller's bindings.
   root.builtins = new Map([["args", makeCell([...argv])]]);
   root.floatDivision = floatDivision;
+  root.lambdaCaptures = lambdaCaptures;
   const result = evalSequence(program, root, folded);
   return result.ok ? Ok(Number(result.value ?? 0)) : result;
 }

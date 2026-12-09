@@ -127,7 +127,7 @@ function emitCompoundAssign(node: CompoundAssignNode, ctx: EmissionContext): str
   return [
     `const ${temp} = ${rhs};`,
     `const ${place} = ${placeCell};`,
-    `${place}.value = ${emitArith(node.operator, `${place}.value`, temp, ctx.floatDivision.has(node))};`,
+    `${place}.value = ${emitArith(node.operator, `${place}.value`, temp, ctx.facts.floatDivision.has(node))};`,
   ].join("\n");
 }
 
@@ -158,7 +158,7 @@ function emitIndexCompound(
     `const ${temp} = ${rhs};`,
     `const ${array} = ${stored};`,
     `const ${index} = ${indexExpr};`,
-    `${array}[${index}] = ${emitArith(node.operator, `${array}[${index}]`, temp, ctx.floatDivision.has(node))};`,
+    `${array}[${index}] = ${emitArith(node.operator, `${array}[${index}]`, temp, ctx.facts.floatDivision.has(node))};`,
   ].join("\n");
 }
 
@@ -185,7 +185,7 @@ function emitFieldCompound(
   return [
     `const ${temp} = ${rhs};`,
     `const ${record} = ${base};`,
-    `${record}[${field}] = ${emitArith(node.operator, `${record}[${field}]`, temp, ctx.floatDivision.has(node))};`,
+    `${record}[${field}] = ${emitArith(node.operator, `${record}[${field}]`, temp, ctx.facts.floatDivision.has(node))};`,
   ].join("\n");
 }
 
@@ -211,7 +211,7 @@ function emitTupleCompound(
   return [
     `const ${temp} = ${rhs};`,
     `const ${tuple} = ${base};`,
-    `${tuple}[${target.index}] = ${emitArith(node.operator, `${tuple}[${target.index}]`, temp, ctx.floatDivision.has(node))};`,
+    `${tuple}[${target.index}] = ${emitArith(node.operator, `${tuple}[${target.index}]`, temp, ctx.facts.floatDivision.has(node))};`,
   ].join("\n");
 }
 

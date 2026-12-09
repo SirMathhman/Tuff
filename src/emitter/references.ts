@@ -59,5 +59,5 @@ export function emitStored(node: AstNode, ctx: EmissionContext): string {
  */
 export function emitStorage(node: AstNode, ctx: EmissionContext): string {
   const stored = emitStored(node, ctx);
-  return ctx.borrowedBases.has(node) ? `${stored}.value` : stored;
+  return ctx.facts.borrowedBases.has(node) ? `${stored}.value` : stored;
 }

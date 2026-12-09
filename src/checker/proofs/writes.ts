@@ -16,6 +16,7 @@ function expressionChildren(
     case "stringLiteral":
     case "variableRef":
     case "ref":
+    case "lambda":
       return [];
     case "unary":
     case "deref":
@@ -45,8 +46,11 @@ function expressionChildren(
  */
 function children(node: StatementNode): StatementNode[] {
   switch (node.kind) {
-    // A function body cannot reach the variables around its declaration.
+    // A function body cannot reach the variables around its declaration, and
+    // a lambda body writes nothing that reaches around it: captured names are
+    // read-only copies, so neither body contributes written names here.
     case "functionDecl":
+    case "lambda":
     case "structDecl":
     case "typeAlias":
     case "break":

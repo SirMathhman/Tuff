@@ -1,7 +1,7 @@
 import { Ok } from "../../result.ts";
 import { forget } from "../proofs/proofs.ts";
 import type { RefNode } from "../../parser/ast.ts";
-import { emit, lookup, newLocal } from "../core/context.ts";
+import { emit, lookupClassified, newLocal } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
 import { fail, type Checked } from "../core/shared.ts";
 import type { RefOrigin } from "../core/ir.ts";
@@ -15,9 +15,20 @@ import type { RefOrigin } from "../core/ir.ts";
  * @returns The value or a diagnostic.
  */
 export function checkRef(context: CheckContext, node: RefNode): Checked {
-  const found = lookup(context, node.name, node.span);
+  const found = lookupClassified(context, node.name, node.span);
   if (!found.ok) return found;
-  const { local, type, mutable } = found.value;
+  const { info, captured } = found.value;
+  const { local, type, mutable } = info;
+  // The lambda holds a copy of the captured value taken when the function was
+  // created; a reference to that copy would outlive the call reading it.
+  if (captured) {
+    return fail(
+      `Cannot take a reference to captured variable '${node.name}'`,
+      "the lambda holds a copy of its value taken when the function was created, and a reference to that copy would outlive the call that reads it",
+      `use '${node.name}' directly inside the lambda, or read it outside`,
+      node.span,
+    );
+  }
   if (node.mutable && !mutable) {
     return fail(
       `Cannot create mutable reference to immutable variable '${node.name}'`,
@@ -29,15 +40,15 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
   // A '*Str[N]' binding's length is proven on every direct write; a write
   // through a mutable reference bypasses that path, so the reference is
   // refused rather than the fact left unenforced.
-  if (node.mutable && found.value.strLength !== undefined) {
+  if (node.mutable && info.strLength !== undefined) {
     return fail(
       `Cannot take a mutable reference to '${node.name}'`,
-      `its '*Str[${found.value.strLength}]' annotation demands a string of ${found.value.strLength} code points, and a write through a mutable reference bypasses the proof every direct assignment goes through`,
+      `its '*Str[${info.strLength}]' annotation demands a string of ${info.strLength} code points, and a write through a mutable reference bypasses the proof every direct assignment goes through`,
       `assign through '${node.name}' directly, or declare it '*Str' without a length`,
       node.span,
     );
   }
-  if (node.mutable) forget(context, found.value);
+  if (node.mutable) forget(context, info);
   if (type.kind === "array") {
     // '&array' borrows the array's storage as a slice: the slice type carries
     // the array's element type and the borrow's mutability, and the borrow
@@ -50,7 +61,9 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
       mutable: node.mutable,
       span: node.span,
     });
-    const origin: RefOrigin = context.position.fnDepth > 0 ? "local" : "caller";
+    // A reference created inside a lambda body dies when the call returns.
+    const origin: RefOrigin =
+      context.position.fnDepth > 0 || context.position.lambdaScopes.length > 0 ? "local" : "caller";
     return Ok({
       type: { kind: "slice", mutable: node.mutable, element: type.element },
       temp,
@@ -68,7 +81,9 @@ export function checkRef(context: CheckContext, node: RefNode): Checked {
   const temp = newLocal(context);
   const { span } = node;
   emit(context, { kind: "borrow", dst: temp, target: local, mutable: node.mutable, span });
-  const origin: RefOrigin = context.position.fnDepth > 0 ? "local" : "caller";
+  // A reference created inside a lambda body dies when the call returns.
+  const origin: RefOrigin =
+    context.position.fnDepth > 0 || context.position.lambdaScopes.length > 0 ? "local" : "caller";
   return Ok({
     type: { kind: "ref", mutable: node.mutable, inner: type },
     temp,

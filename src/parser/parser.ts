@@ -14,7 +14,7 @@ import {
   type ParserState,
 } from "./state.ts";
 import { parseMatch } from "./match.ts";
-import { parseCallArguments, scanTypeArgs } from "./function.ts";
+import { parseCallArguments, parseLambda, scanTypeArgs, startsLambda } from "./function.ts";
 import { parseArrayLiteral } from "./arrays.ts";
 import { parseTupleLiteralTail } from "./tuples.ts";
 import { parseMemberTail, parseStructLiteral } from "./structs.ts";
@@ -46,7 +46,7 @@ function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
 
 /**
  * Parses a primary expression followed by any postfix member chains:
- * number | boolean | identifier | array literal | struct literal | if-else | match | "(" expression ")" | "{" block "}",
+ * number | boolean | identifier | array literal | struct literal | if-else | match | "(" expression ")" | anonymous function | "{" block "}",
  * then zero or more '[' index ']' and '.' field suffixes binding tightest.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
@@ -147,6 +147,9 @@ function parsePrimaryCore(state: ParserState): Result<AstNode, Diagnostic> {
   }
   if (token.kind === "leftBracket") return parseArrayLiteral(state);
   if (token.kind === "if") return parseIfValue(state);
+  // A '(' opening a parameter list followed by '=>' begins an anonymous
+  // function; the shape test consumes nothing unless the whole shape matches.
+  if (token.kind === "leftParen" && startsLambda(state)) return parseLambda(state);
   if (token.kind === "leftParen") return parseParenGroup(state);
   if (token.kind === "match") return parseMatch(state);
   if (token.kind === "leftBrace") return parseBlock(state);

@@ -223,6 +223,19 @@ function prepareWrite(
       target.span,
     );
   }
+  // The lambda holds a read-only copy of the captured tuple; writing it would
+  // change the copy every call shares.
+  if (resolved.value.place.captured === true) {
+    const named = target.target.kind === "variableRef" ? target.target.name : undefined;
+    return fail(
+      named === undefined
+        ? "Cannot assign to an element of a captured variable"
+        : `Cannot assign to an element of captured variable '${named}'`,
+      "the lambda holds a copy of its value taken when the function was created, and writing it would change the copy every call shares",
+      "assign outside the lambda, or pass the new value in as a parameter",
+      target.span,
+    );
+  }
   if (!resolved.value.place.writable) {
     const named = target.target.kind === "variableRef" ? target.target.name : undefined;
     return fail(

@@ -165,6 +165,7 @@ function interpretTuff(
       front.value.checked.functions,
       argv,
       front.value.checked.floatDivision,
+      front.value.checked.lambdaCaptures,
     ),
   );
 }

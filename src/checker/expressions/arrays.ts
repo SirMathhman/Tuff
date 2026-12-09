@@ -256,6 +256,19 @@ function prepareWrite(
   const resolved = resolveIndexed(core, context, target);
   if (!resolved.ok) return resolved;
   const { place, target: indexed } = resolved.value;
+  // The lambda holds a read-only copy of the captured storage; writing it
+  // would change the copy every call shares.
+  if (place.captured === true) {
+    const named = target.target.kind === "variableRef" ? target.target.name : undefined;
+    return fail(
+      named === undefined
+        ? "Cannot assign through a captured variable"
+        : `Cannot assign through captured variable '${named}'`,
+      "the lambda holds a copy of its value taken when the function was created, and writing it would change the copy every call shares",
+      "assign outside the lambda, or pass the new value in as a parameter",
+      target.span,
+    );
+  }
   const writable = indexed.kind === "slice" ? indexed.mutable : place.writable;
   if (!writable) {
     if (indexed.kind === "slice") {

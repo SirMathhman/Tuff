@@ -1,7 +1,7 @@
 import { Err, Ok, type Result } from "../../result.ts";
 import type { Diagnostic } from "../../diagnostic/diagnostic.ts";
 import type { CallNode } from "../../parser/ast.ts";
-import { emit, link, lookup, newBlock } from "../core/context.ts";
+import { emit, link, lookup, lookupClassified, newBlock } from "../core/context.ts";
 import type { CheckContext } from "../core/context.ts";
 import { resolveAnnotationType } from "../core/annotations.ts";
 import { fail, failCoded, type Checked } from "../core/shared.ts";
@@ -149,7 +149,9 @@ export function checkCall(context: CheckContext, node: CallNode, core: LiteralCo
  * @returns The call's result value or a diagnostic.
  */
 function checkValueCall(context: CheckContext, node: CallNode, core: LiteralCore): Checked {
-  const variable = lookup(context, node.callee, node.span);
+  // The classified lookup records the callee as a capture when a lambda body
+  // calls a stored function value around it: the call frame must bind it.
+  const variable = lookupClassified(context, node.callee, node.span);
   if (!variable.ok) {
     return failCoded(
       "type.undefinedFunction",
@@ -159,7 +161,7 @@ function checkValueCall(context: CheckContext, node: CallNode, core: LiteralCore
       node.span,
     );
   }
-  const type = variable.value.type;
+  const type = variable.value.info.type;
   if (type.kind !== "fn") {
     return failCoded(
       "type.mismatch",

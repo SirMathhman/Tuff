@@ -475,41 +475,44 @@ export function walkDeclarations(
  * yet, and a reference or slice whose storage lives in the call's own scope
  * would dangle after the return. An array crosses by value — reading it copies
  * — so its result never aliases the frame, and a string handle is exempt,
- * since a handle points at no storage and cannot dangle.
- * @param sig - The signature whose body produced the result.
+ * since a handle points at no storage and cannot dangle. Shared by named
+ * functions and lambda bodies, so both reject the same results the same way.
+ * @param subject - Names the returning construct in the diagnostic, e.g. "Function 'f'" or "a lambda".
+ * @param span - Where the body is written, for the diagnostic.
  * @param type - The body's result type.
  * @param origin - Which frame the result's storage came from, when it has one.
  * @returns Success when the result may cross, or the rejection diagnostic.
  */
-function rejectBoundaryResult(
-  sig: FunctionSignature,
+export function rejectBoundaryResult(
+  subject: string,
+  span: SourceSpan,
   type: Type,
   origin: RefOrigin | undefined,
 ): Result<void, Diagnostic> {
   if (type.kind === "tuple") {
     return fail(
-      `Function '${sig.node.name}' cannot return a tuple`,
-      "a function's result crosses the call boundary as a scalar, reference, or array, which tuples are not yet",
+      `${subject} cannot return a tuple`,
+      "a result crosses the call boundary as a scalar, reference, or array, which tuples are not yet",
       "return one element of the tuple instead, like 't.0'",
-      sig.node.body.span,
+      span,
     );
   }
   if (type.kind === "ref" && origin !== "caller" && !isStringHandle(type)) {
     return failCoded(
       "type.referenceEscape",
-      `Function '${sig.node.name}' cannot return a reference into its own scope`,
+      `${subject} cannot return a reference into its own scope`,
       "a reference created inside the call points at storage that ends when the call returns",
       "return a reference received from a caller, or a scalar value",
-      sig.node.body.span,
+      span,
     );
   }
   if (type.kind === "slice" && origin !== "caller") {
     return failCoded(
       "type.referenceEscape",
-      `Function '${sig.node.name}' cannot return a slice into its own scope`,
+      `${subject} cannot return a slice into its own scope`,
       "a slice created inside the call points at storage that ends when the call returns",
       "return a slice received from a caller, or a scalar value",
-      sig.node.body.span,
+      span,
     );
   }
   return Ok(undefined);
@@ -591,7 +594,12 @@ export function lowerFunction(
     return body;
   }
   const { type, temp, origin } = body.value;
-  const rejected = rejectBoundaryResult(sig, type, origin);
+  const rejected = rejectBoundaryResult(
+    `Function '${sig.node.name}'`,
+    sig.node.body.span,
+    type,
+    origin,
+  );
   if (!rejected.ok) {
     restore();
     return Err(rejected.error);

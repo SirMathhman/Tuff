@@ -32,6 +32,9 @@ export interface PlaceValue {
   writable: boolean;
   /** Which frame a reference target lives in, present only on references. */
   origin?: RefOrigin;
+  /** True when the location names a binding captured by the enclosing lambda
+   * body: reads take its value, and writes through it are refused. */
+  captured?: boolean;
 }
 
 /** A checked value or a diagnostic. */

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import type { BinaryNode, CompoundAssignNode, FunctionDeclNode } from "../parser/ast.ts";
+import type {
+  BinaryNode,
+  CompoundAssignNode,
+  FunctionDeclNode,
+  LambdaNode,
+} from "../parser/ast.ts";
 import { Err, type Result } from "../result.ts";
 import { diagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 
@@ -37,6 +42,24 @@ export const breakSignal: unique symbol = Symbol("tuff.break");
 /** The marker a 'continue' statement evaluates to while unwinding to its loop. */
 export const continueSignal: unique symbol = Symbol("tuff.continue");
 
+/** The marker separating anonymous-function values from every other object. */
+const lambdaTag: unique symbol = Symbol("tuff.lambda");
+
+/** An anonymous function value: the body each call evaluates, the copies of
+ * the bindings it captured when the value was created, and the environment
+ * the creation happened in, through which the call frame resolves the flat
+ * function table and the builtins. */
+export interface LambdaValue {
+  /** The marker separating anonymous-function values from every other object. */
+  [lambdaTag]: true;
+  /** The lambda node whose body each call evaluates. */
+  lambda: LambdaNode;
+  /** Copies of the captured bindings, taken when the value was created. */
+  captures: ReadonlyMap<string, Value>;
+  /** The environment the value was created in. */
+  defEnv: Environment;
+}
+
 /** A runtime value; undefined stands for "no value". A string is a plain JS string. */
 export type Value =
   | number
@@ -46,6 +69,7 @@ export type Value =
   | ArrayValue
   | StructValue
   | TupleValue
+  | LambdaValue
   | typeof breakSignal
   | typeof continueSignal
   | undefined;
@@ -113,6 +137,31 @@ export function makeStructValue(): StructValue {
  */
 export function isStructValue(value: Value): value is StructValue {
   return typeof value === "object" && value !== null && structTag in value;
+}
+
+/**
+ * Tests whether a runtime value is an anonymous-function value. Only the
+ * brand every lambda value is created with marks it, never the object's shape.
+ * @param value - The runtime value to test.
+ * @returns True when the value is an anonymous function's.
+ */
+export function isLambdaValue(value: Value): value is LambdaValue {
+  return typeof value === "object" && value !== null && lambdaTag in value;
+}
+
+/**
+ * Creates an anonymous-function value carrying the captured bindings' copies.
+ * @param lambda - The lambda node whose body each call evaluates.
+ * @param captures - Copies of the captured bindings, in capture order.
+ * @param defEnv - The environment the value was created in.
+ * @returns The lambda value.
+ */
+export function makeLambdaValue(
+  lambda: LambdaNode,
+  captures: ReadonlyMap<string, Value>,
+  defEnv: Environment,
+): LambdaValue {
+  return { [lambdaTag]: true, lambda, captures, defEnv };
 }
 
 /**
@@ -209,6 +258,10 @@ export interface Environment {
    * environment: a recorded division site computes its quotient without
    * truncation in both execution strategies. */
   floatDivision?: ReadonlySet<BinaryNode | CompoundAssignNode>;
+  /** The checker's capture lists, shared by reference with every environment:
+   * creating a lambda value copies the names its body captured, and a nested
+   * lambda created inside a body reads them from the frame's chain. */
+  lambdaCaptures?: ReadonlyMap<LambdaNode, readonly string[]>;
 }
 
 /**
@@ -217,7 +270,12 @@ export interface Environment {
  * @returns A fresh environment with no variables.
  */
 export function createEnvironment(parent?: Environment): Environment {
-  return { variables: new Map(), parent, floatDivision: parent?.floatDivision };
+  return {
+    variables: new Map(),
+    parent,
+    floatDivision: parent?.floatDivision,
+    lambdaCaptures: parent?.lambdaCaptures,
+  };
 }
 
 /**
@@ -238,6 +296,7 @@ export function createCallFrame(parent: Environment): Environment {
     frame: true,
     builtins: rootEnv.builtins,
     floatDivision: rootEnv.floatDivision,
+    lambdaCaptures: rootEnv.lambdaCaptures,
   };
 }
 
@@ -250,6 +309,30 @@ export function createCallFrame(parent: Environment): Environment {
  */
 export function lookupCell(env: Environment, name: string): Cell {
   const cell = findCell(env, name);
+  assert(cell !== undefined, `Internal fault: variable '${name}' has no storage in this scope`);
+  return cell;
+}
+
+/**
+ * Finds the cell a lambda capture names: the walk follows the lexical chain
+ * past any call frame, because a lambda captures the names around where it is
+ * written — the checker resolved them there — and an intermediate frame seals
+ * only a named function body's reads, never a capture taken inside it. The
+ * builtins are never captures, so the walk consults no builtin fallback.
+ * @param env - The environment the lambda expression stands in.
+ * @param name - The captured name.
+ * @returns The cell the capture copies from.
+ */
+export function lookupCellCaptured(env: Environment, name: string): Cell {
+  let cell: Cell | undefined;
+  for (
+    let current: Environment | undefined = env;
+    current !== undefined;
+    current = current.parent
+  ) {
+    cell = current.variables.get(name);
+    if (cell !== undefined) break;
+  }
   assert(cell !== undefined, `Internal fault: variable '${name}' has no storage in this scope`);
   return cell;
 }

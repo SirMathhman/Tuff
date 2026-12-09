@@ -35,7 +35,7 @@ import type {
 } from "../parser/ast.ts";
 import { isPlaceNode } from "../parser/ast.ts";
 
-import { emit, lookup, newLocal } from "./core/context.ts";
+import { emit, lookup, lookupClassified, newLocal } from "./core/context.ts";
 
 import type { CheckContext } from "./core/context.ts";
 import {
@@ -71,6 +71,7 @@ import { checkIsType } from "./expressions/is-types.ts";
 import { checkLogicalNot, checkLogicalPair } from "./expressions/logic.ts";
 
 import { checkCall } from "./declarations/calls.ts";
+import { checkLambda } from "./declarations/lambdas.ts";
 import {
   checkArrayLiteral,
   checkIndexAssign,
@@ -181,6 +182,17 @@ function functionValue(context: CheckContext, name: string, span: SourceSpan): C
 }
 
 /**
+ * Tests whether a captured binding holds a view into storage the closure does
+ * not own: a reference or a slice. A string handle is exempt — it points at no
+ * storage and cannot dangle, so capturing one is a value copy like any other.
+ * @param type - The captured binding's type.
+ * @returns True when capturing it would copy a view that cannot outlive its target.
+ */
+function isCapturedView(type: Type): boolean {
+  return type.kind === "slice" || (type.kind === "ref" && !isStringHandle(type));
+}
+
+/**
  * Checks a variable or dereference path without reading it.
  * @param context - The checking context.
  * @param node - The path expression.
@@ -188,14 +200,26 @@ function functionValue(context: CheckContext, name: string, span: SourceSpan): C
  */
 function checkPlace(context: CheckContext, node: AstNode): Result<PlaceValue, Diagnostic> {
   if (node.kind === "variableRef") {
-    const found = lookup(context, node.name, node.span);
+    const found = lookupClassified(context, node.name, node.span);
     if (!found.ok) return found;
-    const { local, type, mutable, origin } = found.value;
+    const { info, captured } = found.value;
+    const { local, type, mutable, origin } = info;
+    // A captured reference or slice copies a view into storage whose lifetime
+    // the closure does not own; a string handle is a value, not a view.
+    if (captured && isCapturedView(type)) {
+      return fail(
+        `Variable '${node.name}' cannot be captured`,
+        "it holds a reference or slice — a view into storage whose lifetime the closure does not own, and the copy a capture takes cannot keep the target alive",
+        `read through it outside the lambda and capture the value instead, e.g. 'let v = *${node.name}; let f = () => v'`,
+        node.span,
+      );
+    }
     return Ok({
       place: { local, derefs: 0 },
       type,
       writable: mutable,
       ...(origin === undefined ? {} : { origin }),
+      ...(captured ? { captured } : {}),
     });
   }
   if (node.kind !== "deref") {
@@ -497,6 +521,8 @@ function checkValueExpression(context: CheckContext, node: ValueExpression): Che
       return checkIsType(context, node, checkOperand);
     case "call":
       return checkCall(context, node, literalCore);
+    case "lambda":
+      return checkLambda(literalCore, context, node);
   }
 }
 

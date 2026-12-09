@@ -7,6 +7,7 @@ import type {
   CompoundAssignNode,
   FunctionDeclNode,
   IsTypeNode,
+  LambdaNode,
   Sequence,
   StatementNode,
 } from "../parser/ast.ts";
@@ -52,20 +53,11 @@ export interface EmitterCore {
   statement: (node: StatementNode, ctx: EmissionContext) => string;
 }
 
-/**
- * The state one emission walk carries: the scope stack mirroring the
- * evaluator's environment chain, the checker's static facts, the fresh-name
- * counter, the open-loop depth, and the loop depth recorded at each value
- * position IIFE entry so unwinding markers know when a native 'break' can
- * still reach a JavaScript loop.
- */
-export interface EmissionContext {
-  /** One binding map per scope, outermost first; the last entry is innermost. */
-  scopes: Map<string, string>[];
+/** The checker's static facts, every one keyed by a syntax node: emission
+ * consumes them where runtime values carry no types. */
+export interface EmissionFacts {
   /** The statically folded 'is' test results, keyed by their syntax node. */
   folded: ReadonlyMap<IsTypeNode, boolean>;
-  /** Every declared function, flat by name, for hoisting and dispatch. */
-  functions: ReadonlyMap<string, FunctionDeclNode>;
   /** The bases whose storage is a borrowed array's cell, so their reads step
    * through one more storage level, keyed by their syntax node. */
   borrowedBases: ReadonlySet<AstNode>;
@@ -76,6 +68,26 @@ export interface EmissionContext {
    * or compound assignment, keyed by their syntax node: their arithmetic call
    * carries the float flag. */
   floatDivision: ReadonlySet<BinaryNode | CompoundAssignNode>;
+  /** The names each lambda body captures from the names around it, keyed by
+   * its node: emission copies those bindings into fresh cells when the value
+   * is created, so a capture reads the value the checker saw. */
+  lambdaCaptures: ReadonlyMap<LambdaNode, readonly string[]>;
+}
+
+/**
+ * The state one emission walk carries: the scope stack mirroring the
+ * evaluator's environment chain, the checker's static facts, the fresh-name
+ * counter, the open-loop depth, and the loop depth recorded at each value
+ * position IIFE entry so unwinding markers know when a native 'break' can
+ * still reach a JavaScript loop.
+ */
+export interface EmissionContext {
+  /** One binding map per scope, outermost first; the last entry is innermost. */
+  scopes: Map<string, string>[];
+  /** The checker's static facts, shared by reference with every emission. */
+  facts: EmissionFacts;
+  /** Every declared function, flat by name, for hoisting and dispatch. */
+  functions: ReadonlyMap<string, FunctionDeclNode>;
   /** The shared fresh-name counter behind every generated binding. */
   counter: number;
   /** How many JavaScript loops are currently open in the emission. */
@@ -96,11 +108,14 @@ export interface EmissionContext {
 export function createEmissionContext(checked: CheckedProgram): EmissionContext {
   return {
     scopes: [new Map()],
-    folded: checked.folded,
+    facts: {
+      folded: checked.folded,
+      borrowedBases: checked.borrowedBases,
+      stringBases: checked.stringBases,
+      floatDivision: checked.floatDivision,
+      lambdaCaptures: checked.lambdaCaptures,
+    },
     functions: checked.functions,
-    borrowedBases: checked.borrowedBases,
-    stringBases: checked.stringBases,
-    floatDivision: checked.floatDivision,
     counter: 0,
     loopDepth: 0,
     iifeBases: [],

@@ -500,6 +500,21 @@ export interface FunctionDeclNode extends NodeBase {
   body: AstNode;
 }
 
+/** An AST node representing an anonymous function: '(params) [: ret] => body'.
+ * The parameter list parses exactly as a named function's; the body captures
+ * surrounding names by value, read-only. */
+export interface LambdaNode extends NodeBase {
+  /** The discriminant tag for this node type. */
+  kind: "lambda";
+  /** The declared parameters, in order. */
+  params: FunctionParameter[];
+  /** The declared return type written after ')', or undefined when omitted. */
+  ret: DeclarationAnnotation | undefined;
+  /** The body expression after '=>'; a braced block works because a block is
+   * an expression. */
+  body: AstNode;
+}
+
 /** An AST node calling a declared function by name. */
 export interface CallNode extends NodeBase {
   /** The discriminant tag for this node type. */
@@ -553,7 +568,8 @@ export type ExpressionNode =
   | IfNode
   | MatchNode
   | IsTypeNode
-  | CallNode;
+  | CallNode
+  | LambdaNode;
 
 /** A statement in the AST. */
 export type StatementNode =

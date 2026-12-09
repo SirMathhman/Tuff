@@ -5,6 +5,7 @@ import type {
   CompoundAssignNode,
   FunctionDeclNode,
   IsTypeNode,
+  LambdaNode,
 } from "../../parser/ast.ts";
 
 /**
@@ -121,4 +122,8 @@ export interface CheckedProgram {
    * or compound assignment, keyed by their node: evaluation and emission both
    * compute their quotients without truncating. */
   floatDivision: Set<BinaryNode | CompoundAssignNode>;
+  /** The names each checked lambda body captures from the names around it,
+   * keyed by its node: both strategies copy those bindings when the value is
+   * created, so a capture reads the value the checker saw. */
+  lambdaCaptures: Map<LambdaNode, readonly string[]>;
 }

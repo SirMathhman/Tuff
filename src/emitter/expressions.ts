@@ -4,6 +4,7 @@ import type {
   CallNode,
   IfNode,
   IndexNode,
+  LambdaNode,
   MatchNode,
   StatementNode,
   StructLiteralNode,
@@ -17,6 +18,8 @@ import {
   leaveScope,
   resolve,
   functionBinding,
+  currentScope,
+  parameterBinding,
   type EmissionContext,
 } from "./core.ts";
 import { emitCellForName, emitPlaceCell, emitStorage, emitStored } from "./references.ts";
@@ -63,10 +66,10 @@ export function emitValue(node: StatementNode, ctx: EmissionContext): string {
 
 /**
  * Emits the structural value shapes — indexed, field, and tuple reads, the
- * composite literals, if, match, the folded 'is' test, calls, and value
- * position blocks. Any statement shape the checker keeps out of value
- * positions falls back to an IIFE that runs it and yields undefined, which
- * mirrors the evaluator returning no value for those nodes.
+ * composite literals, if, match, the folded 'is' test, calls, anonymous
+ * functions, and value position blocks. Any statement shape the checker keeps
+ * out of value positions falls back to an IIFE that runs it and yields
+ * undefined, which mirrors the evaluator returning no value for those nodes.
  * @param node - The node to emit.
  * @param ctx - The emission context.
  * @returns The JavaScript expression producing the node's value.
@@ -79,7 +82,7 @@ function emitStructuralValue(node: StatementNode, ctx: EmissionContext): string 
       // A string base's '.length' spreads to count code points; every other
       // base reads the member straight off the storage, which covers struct
       // fields, array lengths, and stepped slice lengths in one shape.
-      return ctx.stringBases.has(node.target)
+      return ctx.facts.stringBases.has(node.target)
         ? `[...${emitStored(node.target, ctx)}].length`
         : `${emitStorage(node.target, ctx)}[${JSON.stringify(node.field)}]`;
     case "tupleAccess":
@@ -94,14 +97,60 @@ function emitStructuralValue(node: StatementNode, ctx: EmissionContext): string 
     case "match":
       return emitMatch(node, ctx);
     case "isType":
-      return `(${ctx.core.value(node.operand, ctx)}, ${ctx.folded.get(node) === true})`;
+      return `(${ctx.core.value(node.operand, ctx)}, ${ctx.facts.folded.get(node) === true})`;
     case "call":
       return emitCall(node, ctx);
+    case "lambda":
+      return emitLambda(node, ctx);
     case "block":
       return emitBlockValue(node, ctx);
     default:
       return emitFallbackValue(node, ctx);
   }
+}
+
+/**
+ * Emits a lambda expression as a JavaScript arrow value. The captures copy
+ * into fresh cells inside an immediately-invoked wrapper, so every call reads
+ * the value the bindings held when the function was created; the parameters
+ * bind into fresh cells per call, exactly as a named function's frame does.
+ * @param node - The lambda node to emit.
+ * @param ctx - The emission context.
+ * @returns The JavaScript expression producing the lambda value.
+ */
+function emitLambda(node: LambdaNode, ctx: EmissionContext): string {
+  ctx.iifeBases.push(ctx.loopDepth);
+  enterScope(ctx);
+  const copies: string[] = [];
+  for (const name of ctx.facts.lambdaCaptures.get(node) ?? []) {
+    // The outer cell resolves before the copy binding shadows the name, so
+    // the copy reads the capture around the lambda, never itself.
+    const cell = emitCellForName(name, ctx);
+    const binding = fresh(ctx, "v");
+    currentScope(ctx).set(name, binding);
+    copies.push(`let ${binding} = $rt.values.cell($rt.values.copy(${cell}.value));`);
+  }
+  const params = node.params.map((param) => parameterBinding(param.name));
+  enterScope(ctx);
+  const lines: string[] = [];
+  for (const param of node.params) {
+    const binding = fresh(ctx, "v");
+    currentScope(ctx).set(param.name, binding);
+    lines.push(`let ${binding} = $rt.values.cell(${parameterBinding(param.name)});`);
+  }
+  const body = node.body;
+  if (body.kind === "block") {
+    enterScope(ctx);
+    emitSequence(body, ctx, lines);
+    if (!body.hasTail) lines.push("return undefined;");
+    leaveScope(ctx);
+  } else {
+    lines.push(`return ${ctx.core.value(body, ctx)};`);
+  }
+  leaveScope(ctx);
+  leaveScope(ctx);
+  ctx.iifeBases.pop();
+  return `(() => {\n${copies.join("\n")}\nreturn (${params.join(", ")}) => {\n${lines.join("\n")}\n};\n})()`;
 }
 
 /**
@@ -133,7 +182,7 @@ function emitBinary(node: BinaryNode, ctx: EmissionContext): string {
     case "||":
       return `(${left} || ${right})`;
     default:
-      return emitArith(node.operator, left, right, ctx.floatDivision.has(node));
+      return emitArith(node.operator, left, right, ctx.facts.floatDivision.has(node));
   }
 }
 
@@ -165,7 +214,7 @@ function emitVariableValue(node: VariableRefNode, ctx: EmissionContext): string 
  */
 function emitIndexRead(node: IndexNode, ctx: EmissionContext): string {
   const index = ctx.core.value(node.index, ctx);
-  return ctx.stringBases.has(node.target)
+  return ctx.facts.stringBases.has(node.target)
     ? `[...${emitStored(node.target, ctx)}][${index}].codePointAt(0)`
     : `${emitStorage(node.target, ctx)}[${index}]`;
 }
@@ -236,15 +285,19 @@ function emitCall(node: CallNode, ctx: EmissionContext): string {
 
 /**
  * Resolves a call's callee the way the evaluator's evalCall does: a scope
- * variable holding a name string dispatches through the function table, and
- * a declared function compiles to its direct binding.
+ * variable holding a stored function value dispatches on it — a name string
+ * through the function table, a lambda's arrow function called directly —
+ * and a declared function compiles to its direct binding.
  * @param callee - The written callee name.
  * @param ctx - The emission context.
  * @returns The JavaScript expression naming the function to invoke.
  */
 function emitCallTarget(callee: string, ctx: EmissionContext): string {
   const resolution = resolve(ctx, callee);
-  if (resolution.kind === "local") return `$rt.functions.get(${resolution.binding}.value)`;
+  if (resolution.kind === "local") {
+    const stored = `${resolution.binding}.value`;
+    return `((typeof ${stored} === "string") ? $rt.functions.get(${stored}) : ${stored})`;
+  }
   if (resolution.kind === "builtin") return "$rt.functions.get($rt.args.value)";
   return functionBinding(callee);
 }

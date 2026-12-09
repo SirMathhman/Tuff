@@ -5,6 +5,7 @@ import type {
   DeclarationAnnotation,
   FunctionDeclNode,
   FunctionParameter,
+  LambdaNode,
   TypeAliasDeclNode,
 } from "./ast.ts";
 import { isTypeName, parseTypeName } from "./typename.ts";
@@ -176,6 +177,70 @@ export function parseTypeParams(state: ParserState): Result<string[], Diagnostic
       ),
     );
   }
+}
+
+/**
+ * Tests whether the '(' at the parser's position opens an anonymous function:
+ * an empty parameter list followed by '=>', an identifier followed by ':' (the
+ * first parameter's demanded type), or a lone identifier followed by ')' and
+ * '=>' — the last shape commits so the parameter parser reports the missing
+ * ':' rather than a confusing error after the group. No expression shape
+ * writes ':' or '=>' after a parenthesized group, so no valid program changes
+ * meaning; nothing is consumed unless the shape matches.
+ * @param state - The parser state, positioned at '('.
+ * @returns True when an anonymous function starts here.
+ */
+export function startsLambda(state: ParserState): boolean {
+  const [open, first, second, third] = state.tokens.slice(state.pos, state.pos + 4);
+  if (!open || open.kind !== "leftParen") return false;
+  if (!first) return false;
+  if (first.kind === "rightParen") return second?.kind === "arrow";
+  if (first.kind !== "identifier") return false;
+  if (second?.kind === "colon") return true;
+  return second?.kind === "rightParen" && third?.kind === "arrow";
+}
+
+/**
+ * Parses an anonymous function: '(' params ')' [':' typeName] '=>' expression.
+ * The parameter list parses exactly as a named function's; the body is an
+ * expression, and a braced block works because a block is an expression.
+ * @param state - The parser state, positioned at '('.
+ * @returns The parsed lambda node or a diagnostic error.
+ */
+export function parseLambda(state: ParserState): Result<LambdaNode, Diagnostic> {
+  const first = state.pos;
+  state.pos++; // consume '('
+  const params = parseParameters(state);
+  if (!params.ok) return params;
+  let ret: DeclarationAnnotation | undefined;
+  if (peek(state)?.kind === "colon") {
+    state.pos++;
+    // Struct names parse like in parameters; the checker rejects them with a
+    // real diagnostic naming the call boundary.
+    const annotation = parseTypeName(state, true);
+    if (!annotation.ok) return annotation;
+    ret = annotation.value;
+  }
+  if (peek(state)?.kind !== "arrow") {
+    return Err(
+      errorAtCurrent(
+        state,
+        "Expected '=>' after the anonymous function's signature",
+        "an expression-body function separates its signature from the body with '=>'",
+        "add '=>' followed by the body expression",
+      ),
+    );
+  }
+  state.pos++;
+  const body = state.dispatch.expression(state);
+  if (!body.ok) return body;
+  return Ok({
+    kind: "lambda",
+    params: params.value,
+    ret,
+    body: body.value,
+    span: spanFrom(state, first),
+  });
 }
 
 /**
