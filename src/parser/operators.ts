@@ -150,7 +150,7 @@ function parseSliceIsTest(
   const element = typeName.slice!;
   // A literal-type element '100U8' inside a slice shape has no static test
   // form; reject it rather than drop the value and test the bare width.
-  if (element.refinements !== undefined && element.refinements.length > 0) {
+  if (element.literalType !== undefined) {
     return Err(
       errorAtCurrent(
         state,
@@ -270,18 +270,27 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
       ),
     );
   }
-  // In an 'is' test the only refinements come from a literal type 'NUM W' — a
-  // plain width takes no condition here — so a refinement is the value demanded.
-  const refinements = typeName.value.refinements;
-  const literal =
-    refinements !== undefined && refinements.length > 0 ? refinements[0]!.value : undefined;
+  const literalType = typeName.value.literalType;
+  // A literal type demands one scalar value. A pointer level around it points
+  // at storage whose pointee value has no static test form, so reject rather
+  // than drop the value and test the bare width.
+  if (literalType !== undefined && typeName.value.pointers.length > 0) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "'is' cannot test a literal type through a pointer",
+        "a literal type demands one scalar value, and a pointer level points at storage whose pointee value the checker has no static form to prove",
+        "test the pointee's width with 'is *U8', or read through the pointer and test the value on the read",
+      ),
+    );
+  }
   return Ok({
     kind: "isType",
     operand: operand.value,
     pointers: typeName.value.pointers,
     name: typeName.value.name,
     ...(typeName.value.array === undefined ? {} : { array: typeName.value.array }),
-    ...(literal === undefined ? {} : { literal }),
+    ...(literalType === undefined ? {} : { literal: literalType }),
     span: spanFrom(state, first),
   });
 }

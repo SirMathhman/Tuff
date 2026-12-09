@@ -106,24 +106,25 @@ function checkLiteralTest(
   value: Value,
 ): Result<boolean, Diagnostic> {
   const literal = node.literal!;
+  const demanded = literal.value;
   // A literal type demands the exact width; the value rides the name.
   if (!isNamed(value.type, node.name)) return Ok(false);
   // A constant operand — a literal, folded arithmetic, or an immutable binding
   // whose initializer folded — compares directly against the demanded value.
   const constant = constantValue(context, node.operand);
-  if (constant !== undefined) return Ok(constant === literal);
+  if (constant !== undefined) return Ok(constant === demanded);
   // Otherwise the operand's range must prove the value or rule it out.
   const range = evaluatedRange(context, node.operand, value.type);
   if (range !== undefined) {
-    const condition: Refinement = { operator: "==", value: literal, span: node.span };
+    const condition: Refinement = { operator: "==", value: demanded, span: literal.span };
     if (satisfies(range, condition)) return Ok(true);
-    if (!contains(range, literal)) return Ok(false);
+    if (!contains(range, demanded)) return Ok(false);
   }
   return failCoded(
     "type.refinement",
-    `The operand of 'is ${literal}${node.name}' is not proven to be that value`,
+    `The operand of 'is ${demanded}${node.name}' is not proven to be that value`,
     "the operand is not a constant and no guard pins its value, so the checker cannot fold the test",
-    `guard the operand with an equality check, e.g. 'if (x == ${literal}) { ... }', or test the width alone with 'is ${node.name}'`,
+    `guard the operand with an equality check, e.g. 'if (x == ${demanded}) { ... }', or test the width alone with 'is ${node.name}'`,
     node.span,
   );
 }

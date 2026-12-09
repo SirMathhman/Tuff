@@ -442,6 +442,14 @@ export function isPlaceNode(node: AstNode): boolean {
   return node.kind === "variableRef" || node.kind === "deref";
 }
 
+/** A literal type '100U8' written in a type position: the value it demands and where it was written. */
+export interface LiteralType {
+  /** The single value every inhabitant of the literal type has. */
+  value: number;
+  /** The source span of the written literal. */
+  span: SourceSpan;
+}
+
 /** An AST node testing whether its operand has a named type. */
 export interface IsTypeNode extends NodeBase {
   /** The discriminant tag for this node type. */
@@ -458,8 +466,8 @@ export interface IsTypeNode extends NodeBase {
   slice?: boolean;
   /** Whether the element is an immutable string handle written '*Str'; a slice test only. */
   handle?: boolean;
-  /** The value a literal type test 'is 100U8' demands, with 'name' the width; undefined for a plain width test. */
-  literal?: number;
+  /** The literal type test 'is 100U8' written against 'name'; undefined for a plain width test. */
+  literal?: LiteralType;
 }
 
 /** One parameter of a function declaration: a name with its demanded type. */

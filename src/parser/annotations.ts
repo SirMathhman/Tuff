@@ -1,7 +1,13 @@
 import { Err, Ok, type Result } from "../result.ts";
 import { codedDiagnostic, type Diagnostic, type SourceSpan } from "../diagnostic/diagnostic.ts";
 import { BASE_TYPE_NAMES, INTEGER_RANGES, isIntegerTypeName } from "../type-names.ts";
-import type { AstNode, ComparisonOperator, Refinement, TypePointerLevel } from "./ast.ts";
+import type {
+  AstNode,
+  ComparisonOperator,
+  LiteralType,
+  Refinement,
+  TypePointerLevel,
+} from "./ast.ts";
 import {
   currentSpan,
   errorAtCurrent,
@@ -266,6 +272,42 @@ function isTagFollowedByType(state: ParserState): boolean {
 }
 
 /**
+ * Parses a suffixed integer literal written in a type position as a literal
+ * type: '100U8' is the width 'U8' whose every value equals 100. Only an integer
+ * width carries a literal type; a float-form or unsuffixed number names no type
+ * and leaves its token for the base-name parser. An 'is' test keeps the literal
+ * explicit, so the value proof reads it directly; an annotation desugars it to
+ * the refined width 'U8 == 100' that the condition machinery already proves.
+ * @param state - The parser state, positioned at the token.
+ * @param pointers - The pointer levels already parsed, outermost first.
+ * @returns The literal type, or undefined when the token is not one.
+ */
+function parseLiteralTypeName(
+  state: ParserState,
+  pointers: TypePointerLevel[],
+): Result<ParsedTypeName, Diagnostic> | undefined {
+  const token = peek(state);
+  if (
+    token?.kind !== "number" ||
+    token.isFloat === true ||
+    token.suffix === undefined ||
+    !isIntegerTypeName(token.suffix)
+  ) {
+    return undefined;
+  }
+  state.pos++;
+  const span = { start: token.start, end: token.end };
+  if (state.testingType) {
+    return Ok({ pointers, name: token.suffix, literalType: { value: token.value, span } });
+  }
+  return Ok({
+    pointers,
+    name: token.suffix,
+    refinements: [{ operator: "==", value: token.value, span }],
+  });
+}
+
+/**
  * Parses the base name written after the pointer chain: a base type name, or
  * with allowStructNames a type parameter of the enclosing function — pointer
  * levels allowed, as in '*mut T' — or, with no pointer levels, a struct or
@@ -282,30 +324,9 @@ function parseBaseName(
   allowStructNames: boolean,
   pointers: TypePointerLevel[],
 ): Result<ParsedTypeName, Diagnostic> {
+  const literal = parseLiteralTypeName(state, pointers);
+  if (literal !== undefined) return literal;
   const token = peek(state);
-  // A suffixed integer literal in a type position writes a literal type: '100U8'
-  // is the width 'U8' whose every value equals 100, so it stands as the refined
-  // type 'U8 == 100'. Only an integer width carries a literal type; a float-form
-  // or unsuffixed number names no type.
-  if (
-    token?.kind === "number" &&
-    token.isFloat !== true &&
-    token.suffix !== undefined &&
-    isIntegerTypeName(token.suffix)
-  ) {
-    state.pos++;
-    return Ok({
-      pointers,
-      name: token.suffix,
-      refinements: [
-        {
-          operator: "==",
-          value: token.value,
-          span: { start: token.start, end: token.end },
-        },
-      ],
-    });
-  }
   const known =
     token?.kind === "identifier" &&
     (isTypeName(token.name) ||
@@ -417,7 +438,14 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
   const handle = element.value.handle;
   const conditionedElement = parseElementConditions(state, element.value);
   if (!conditionedElement.ok) return conditionedElement;
-  const { refinements } = conditionedElement.value;
+  // A literal element carries its '== value' condition ahead of any condition
+  // written on the element name.
+  const literal = element.value.literal;
+  const conditions = conditionedElement.value.refinements ?? [];
+  const refinements: Refinement[] =
+    literal !== undefined
+      ? [{ operator: "==", value: literal.value, span: literal.span }, ...conditions]
+      : conditions;
   const separator = peek(state);
   if (!separator || separator.kind !== "semicolon") {
     return Err(
@@ -463,7 +491,7 @@ function parseArrayName(state: ParserState): Result<ParsedTypeName, Diagnostic> 
   return Ok({
     pointers: [],
     name,
-    refinements,
+    refinements: refinements.length > 0 ? refinements : undefined,
     array: { length: lengthToken.value, ...(handle ? { handle: true } : {}) },
   });
 }
@@ -511,6 +539,8 @@ interface ArrayElement {
   name: string;
   /** Whether the element is an immutable string handle '*Str'. */
   handle: boolean;
+  /** The literal type '100U8' written as the element; undefined for a plain name. */
+  literal?: LiteralType | undefined;
 }
 
 /**
@@ -522,6 +552,32 @@ interface ArrayElement {
  */
 function parseArrayElement(state: ParserState): Result<ArrayElement, Diagnostic> {
   const element = peek(state);
+  // A suffixed integer literal element writes a literal type, which an
+  // annotation carries as the element's condition; an 'is' array test has no
+  // static form for the value, so it is rejected rather than silently dropped.
+  if (
+    element?.kind === "number" &&
+    element.isFloat !== true &&
+    element.suffix !== undefined &&
+    isIntegerTypeName(element.suffix)
+  ) {
+    if (state.testingType) {
+      return Err(
+        errorAtCurrent(
+          state,
+          "'is' array tests accept a plain element name only",
+          "'is' tests an array shape against one scalar element name and its length; a literal type inside the brackets has no static test form",
+          "write 'is [name; length]', like 'is [I32; 2]', or test the element's value outside the array",
+        ),
+      );
+    }
+    state.pos++;
+    return Ok({
+      name: element.suffix,
+      handle: false,
+      literal: { value: element.value, span: { start: element.start, end: element.end } },
+    });
+  }
   if (element && element.kind === "operator" && element.operator === "*") {
     state.pos++;
     let mutable = false;

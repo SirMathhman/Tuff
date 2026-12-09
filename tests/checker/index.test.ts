@@ -516,6 +516,16 @@ describe("executeTuff literal types", () => {
   test("rejects an unsuffixed literal as a type", () => {
     expect(executeTuff("100 is 100").ok).toBe(false);
   });
+
+  test("rejects a literal type combined with a pointer level", () => {
+    expect(executeTuff("let x = 100U8; x is *100U8").ok).toBe(false);
+    expect(executeTuff("let x = 100U8; x is **100U8").ok).toBe(false);
+    expect(executeTuff("let x = 100U8; x is *mut 100U8").ok).toBe(false);
+  });
+
+  test("still folds a plain width tested under a pointer", () => {
+    expect(executeTuff("let x = 7U8; let r = &x; r is *U8")).toEqual({ ok: true, value: 1 });
+  });
 });
 
 describe("executeTuff logical operators", () => {

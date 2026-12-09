@@ -19,7 +19,7 @@ This document describes the architecture Tuff, a statically checked language int
 - Types are static: the integer widths, the float widths `F32` and `F64`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
-- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
+- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, a literal type, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
 - Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus struct and type-alias names declared in the program. A name known to one stage but not another is a soundness hole.
 - A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, slices, structs, tuples, and functions cannot be results.
 
@@ -67,6 +67,16 @@ An integer type may carry comparisons with a constant, such as `I32 != 0`, and `
 - A value that cannot be written back through, such as an immutable reference or slice or a copied array or tuple, may forget a condition. Anywhere else nested conditions match exactly, and no condition implies another.
 
 One compatibility function decides whether a type may stand where another is expected. Every site uses it, including branch and arm joins.
+
+### Literal types
+
+A suffixed integer literal written where a type is expected — `100U8` after `is` or `:` — names a literal type: the width whose every value equals that literal. It denotes exactly the type the condition `U8 == 100` denotes, so every annotation position reuses the condition proofs unchanged, and an unsound literal such as `300U8` is rejected as a condition no value of the width meets.
+
+- A literal type stands wherever a type name stands: bindings, parameters, returns, fields, array and slice elements, and `is` tests.
+- Only an integer width carries one. A float-form literal or an unsuffixed number names no type.
+- `is` against a literal type folds the operand's value, not only its width. A constant operand compares directly; otherwise the operand's range must pin the value to the literal or rule it out.
+- A value neither proven nor ruled out — a parameter, or a mutable binding no guard pins — is a static error, because the checker folds the test once and runtime values carry no types.
+- Pointer levels, array shapes and slice shapes do not combine with a literal type in an `is` test. Each is rejected rather than silently dropped, since dropping it would fold the test from a shape the program never wrote.
 
 ### Expected widths
 

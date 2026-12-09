@@ -1,4 +1,10 @@
-import type { ArrayShape, FunctionTypeAnnotation, Refinement, TypePointerLevel } from "./ast.ts";
+import type {
+  ArrayShape,
+  FunctionTypeAnnotation,
+  LiteralType,
+  Refinement,
+  TypePointerLevel,
+} from "./ast.ts";
 
 export { isTypeName, parseTypeName, parseWidthLimit } from "./annotations.ts";
 
@@ -6,6 +12,8 @@ export { isTypeName, parseTypeName, parseWidthLimit } from "./annotations.ts";
 export interface ParsedTypeName {
   /** The conditions written after the type, where allowed; every one must hold. */
   refinements?: Refinement[] | undefined;
+  /** The literal type '100U8' written in an 'is' test, where the value is demanded; undefined otherwise. */
+  literalType?: LiteralType | undefined;
   /** The pointer levels written before the base name, outermost first. Empty for arrays, tuples, and function types. */
   pointers: TypePointerLevel[];
   /** The base type name or a declared struct name; for an array annotation, the element type name; empty for a slice, tuple, or function type. */
