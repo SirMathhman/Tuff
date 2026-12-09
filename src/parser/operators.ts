@@ -125,9 +125,10 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
  */
 function binaryNode(operator: OperatorToken, left: AstNode, right: AstNode): AstNode {
   const span = { start: left.span.start, end: right.span.end };
-  // '!' is the one operator that never reaches a binary node — it is prefix
-  // unary — so every operator built here is arithmetic, comparison, or logical.
+  // '!' and '|' never reach a binary node: '!' is prefix unary, and '|' joins
+  // the members of an 'is' union, which are combined with '||' instead.
   assert(operator !== "!", "Internal fault: a binary node was built from the unary '!'");
+  assert(operator !== "|", "Internal fault: a binary node was built from the union '|'");
   return { kind: "binary", operator, left, right, span };
 }
 
@@ -224,7 +225,9 @@ function parseSliceIsTest(
 /**
  * Parses a unary expression, then an optional postfix 'is' type test. The 'is'
  * binds tightest, so it applies to the whole unary operand, including '&', '*'
- * and '-' prefixes.
+ * and '-' prefixes. A '|' joins further type names into the same test, so
+ * 'e is U8 | U16' tests the operand against each name and combines the tests
+ * with logical or — the same result the explicit disjunction has.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
@@ -233,11 +236,53 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
   const operand = parseUnaryOperand(state);
   if (!operand.ok || peek(state)?.kind !== "is") return operand;
   state.pos++;
+  const typeName = parseIsTypeName(state);
+  if (!typeName.ok) return typeName;
+  const member = parseIsTestNode(state, operand.value, typeName.value, first);
+  if (!member.ok) return member;
+  let node = member.value;
+  while (isOperator(state, "|")) {
+    state.pos++;
+    const next = parseIsTypeName(state);
+    if (!next.ok) return next;
+    const nextMember = parseIsTestNode(state, operand.value, next.value, first);
+    if (!nextMember.ok) return nextMember;
+    node = binaryNode("||", node, nextMember.value);
+  }
+  return Ok(node);
+}
+
+/**
+ * Parses one type name of an 'is' test or union member. The testing flag
+ * suppresses conditions, since a comparison after the name belongs to the
+ * expression rather than to the type.
+ * @param state - The parser state, positioned at the type name.
+ * @returns The parsed type name, or a diagnostic error.
+ */
+function parseIsTypeName(state: ParserState): Result<ParsedTypeName, Diagnostic> {
   state.testingType = true;
   const typeName = parseTypeName(state);
   state.testingType = false;
-  if (!typeName.ok) return typeName;
-  if (typeName.value.tuple !== undefined) {
+  return typeName;
+}
+
+/**
+ * Builds one 'is' test node for a single union member: the operand tested
+ * against the parsed type name. Shapes 'is' cannot test, and a literal type
+ * under pointer levels, are rejected here rather than silently downgraded.
+ * @param state - The parser state.
+ * @param operand - The operand the test applies to.
+ * @param typeName - The parsed type name of one member.
+ * @param first - The token index where the 'is' expression began.
+ * @returns The is-type node, or a diagnostic error.
+ */
+function parseIsTestNode(
+  state: ParserState,
+  operand: AstNode,
+  typeName: ParsedTypeName,
+  first: number,
+): Result<AstNode, Diagnostic> {
+  if (typeName.tuple !== undefined) {
     return Err(
       errorAtCurrent(
         state,
@@ -247,7 +292,7 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
       ),
     );
   }
-  if (typeName.value.fn !== undefined) {
+  if (typeName.fn !== undefined) {
     return Err(
       errorAtCurrent(
         state,
@@ -257,24 +302,24 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
       ),
     );
   }
-  if (typeName.value.slice !== undefined) {
-    return parseSliceIsTest(state, operand.value, typeName.value, first);
+  if (typeName.slice !== undefined) {
+    return parseSliceIsTest(state, operand, typeName, first);
   }
-  if (!isBaseTypeName(typeName.value.name)) {
+  if (!isBaseTypeName(typeName.name)) {
     return Err(
       errorAtCurrent(
         state,
-        `'${typeName.value.name}' is not a type 'is' can test`,
+        `'${typeName.name}' is not a type 'is' can test`,
         "'is' tests base scalar names, pointer levels, and array shapes only — struct values have no static type to test against here",
         "test against 'Bool', 'Int', a width like 'U8', '*' / '*mut', or an array shape '[name; length]'",
       ),
     );
   }
-  const literalType = typeName.value.literalType;
+  const literalType = typeName.literalType;
   // A literal type demands one scalar value. A pointer level around it points
   // at storage whose pointee value has no static test form, so reject rather
   // than drop the value and test the bare width.
-  if (literalType !== undefined && typeName.value.pointers.length > 0) {
+  if (literalType !== undefined && typeName.pointers.length > 0) {
     return Err(
       errorAtCurrent(
         state,
@@ -286,10 +331,10 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
   }
   return Ok({
     kind: "isType",
-    operand: operand.value,
-    pointers: typeName.value.pointers,
-    name: typeName.value.name,
-    ...(typeName.value.array === undefined ? {} : { array: typeName.value.array }),
+    operand,
+    pointers: typeName.pointers,
+    name: typeName.name,
+    ...(typeName.array === undefined ? {} : { array: typeName.array }),
     ...(literalType === undefined ? {} : { literal: literalType }),
     span: spanFrom(state, first),
   });

@@ -21,6 +21,7 @@ const SINGLE_CHAR_OPERATORS: Record<string, OperatorToken> = {
   "<": "<",
   ">": ">",
   "!": "!",
+  "|": "|",
 };
 
 /** Mapping from two-character operator sequences to their token values. */

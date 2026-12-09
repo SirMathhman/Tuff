@@ -2,7 +2,7 @@ import type { NumericTypeName } from "../type-names.ts";
 
 /** The set of operator characters recognized by the lexer. */
 export type OperatorToken =
-  "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" | "!";
+  "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" | "!" | "|";
 
 /** A token representing a numeric literal. */
 export interface NumberToken {

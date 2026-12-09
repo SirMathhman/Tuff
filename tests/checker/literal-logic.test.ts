@@ -106,3 +106,26 @@ describe("executeTuff logical operators", () => {
     expect(executeTuff(`${diverge}true || diverge()`)).toEqual({ ok: true, value: 1 });
   });
 });
+
+describe("executeTuff is type unions", () => {
+  test("tests the operand against each member of a union", () => {
+    expect(executeTuff("1U8 is U8 | U16")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("1U16 is U8 | I32")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("chains more than two members", () => {
+    expect(executeTuff("let x = 1U8; x is U8 | U16 | U32")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("accepts every shape a single is test accepts as a member", () => {
+    expect(executeTuff("let x = 7U8; let r = &x; r is *U8 | I32")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("let x = 100U8; x is 100U8 | 200U8")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("leaves a lone pipe an unexpected token outside is tests", () => {
+    expect(executeTuff("5 | 3").ok).toBe(false);
+  });
+});
