@@ -96,7 +96,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - `Str` is a pointee, not a writable scalar: no value ever has type `Str`, so a bare `Str` annotation is a static error, and neither it nor a mutable reference can fill an array element, tuple element, or struct field.
 - A string literal denotes an immutable string handle, statically `&Str`, obtained without writing `&`. This deliberately bends the reference model: a handle's storage is the literal's own, and `&s` refers to the handle, not the string.
 - `.length` is the only member: it yields a `USize` count, the code points of a string or the elements of an array or slice. Any other member is a static error; indexing and ordering stay errors; `==` and `!=` compare content.
-- `*Str[N]` pins a binding to a string of N code points: the initializer must be a literal or immutable let folding to one, direct writes re-prove it, and `&mut` to the binding is refused. Elsewhere the suffix reports `type.strLengthUnsupported`.
+- `*Str[N]` pins a binding to a string of N code points: the initializer must be a literal or immutable let folding to one, direct writes re-prove it, and `&mut` to the binding is refused. Every other position rejects the suffix.
 - Handles cross the call boundary like references: parameters and caller-derived returns work, and a returned literal is a value, not an escaping reference, since a handle carries no storage that could dangle.
 - Surfaces a handle cannot cross yet — tuple elements, annotations, struct fields, and program results — report ordinary rejections. Array elements cross as `*Str`. Indexing and slicing wait on member reads becoming typed places.
 
@@ -299,6 +299,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 
 1. Composites crossing boundaries — tuples (arrays and structs cross by value; slices cross as parameters and caller-derived returns): parameters, returns, comparisons, and references into elements or fields — once element and field addressing live in the flow graph; strings follow with indexing, slicing, content equality, and iteration.
 2. Replace guard patterns with value-range analysis over the flow graph: facts attach to places, flow along edges, merge at joins and die at writes, so any condition implying a bound proves it. The same ranges prove an index inside a known array length.
+3. A pinned '*Str[N]' length proves like every other written fact: the binding's `.length` reads fold statically, and the length feeds guards and ranges, so a written fact benefits the program, not only its own enforcement.
 
 ### Nonfunctional requirements
 
