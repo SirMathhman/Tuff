@@ -48,6 +48,31 @@ describe("executeTuff match expressions", () => {
     });
   });
 
+  test("matches character patterns", () => {
+    expect(executeTuff("let c = 'a'; match (c) { case 'a' => 1; case _ => 0; }")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("let c = 'b'; match (c) { case 'a' => 1; case _ => 0; }")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("rejects a char pattern that disagrees with the scrutinee type", () => {
+    const result = executeTuff("match (1) { case 'a' => 1; case _ => 0; }");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.detail).toBe("match.patternTypeMismatch");
+  });
+
+  test("rejects a duplicate character arm", () => {
+    const result = executeTuff(
+      "let c = 'a'; match (c) { case 'a' => 1; case 'a' => 2; case _ => 0; }",
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.detail).toBe("match.duplicateArm");
+  });
+
   test("rejects patterns that disagree with the scrutinee type", () => {
     const result = executeTuff("match (1) { case true => 1; case _ => 2; }");
     expect(result.ok).toBe(false);

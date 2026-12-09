@@ -6,14 +6,6 @@ Every case ran through `executeTuff` on master at `4175967d` (2026-12-08); that 
 
 ## Docs promise what the implementation rejects
 
-### Char patterns are invalid
-
-```tuff
-let c = 'a'; match (c) { case 'a' => 1; case _ => 0; }
-```
-
-"Invalid match pattern". The rules say the pattern literal set "should span every scalar kind, `Char` included"; float patterns work, char patterns do not.
-
 ### Compound writes to fields and elements are unprovable
 
 ```tuff

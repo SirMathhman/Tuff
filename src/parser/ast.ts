@@ -386,8 +386,10 @@ export interface ContinueNode extends NodeBase {
 export interface LiteralPatternNode {
   /** The discriminant tag for this pattern type. */
   kind: "literalPattern";
-  /** The literal value the pattern matches. */
+  /** The literal value the pattern matches: a number, a boolean, or — when isChar is set — the character's code point. */
   value: number | boolean;
+  /** Whether the pattern was written as a character literal, such as 'a'. */
+  isChar?: boolean | undefined;
 }
 
 /** A pattern in a match arm that matches any value. */

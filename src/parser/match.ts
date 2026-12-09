@@ -4,7 +4,9 @@ import type { MatchArmNode, MatchNode, PatternNode } from "./ast.ts";
 import { endOfInputError, errorAtCurrent, peek, spanFrom, type ParserState } from "./state.ts";
 
 /**
- * Parses a match pattern: a number or boolean literal, or the '_' wildcard.
+ * Parses a match pattern: a number, boolean, or character literal, or the '_'
+ * wildcard. A character pattern carries the character's code point, the same
+ * representation a char literal expression uses.
  * @param state - The parser state.
  * @returns The parsed pattern or a diagnostic error.
  */
@@ -19,6 +21,10 @@ export function parsePattern(state: ParserState): Result<PatternNode, Diagnostic
     state.pos++;
     return Ok({ kind: "literalPattern", value: token.value });
   }
+  if (token.kind === "char") {
+    state.pos++;
+    return Ok({ kind: "literalPattern", value: token.value, isChar: true });
+  }
   if (token.kind === "wildcard") {
     state.pos++;
     return Ok({ kind: "wildcardPattern" });
@@ -27,7 +33,7 @@ export function parsePattern(state: ParserState): Result<PatternNode, Diagnostic
     errorAtCurrent(
       state,
       "Invalid match pattern",
-      "patterns are number literals, boolean literals, or '_'",
+      "patterns are number literals, boolean literals, character literals, or '_'",
       "write a literal value or '_'",
     ),
   );

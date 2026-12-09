@@ -15,10 +15,11 @@ export type CheckNodeFn = (context: CheckContext, node: StatementNode) => Checke
 /**
  * The static type a pattern matches against, or null for the wildcard.
  * @param pattern - The pattern.
- * @returns 'number', 'bool', or null when the pattern is '_'.
+ * @returns 'number', 'bool', 'char', or null when the pattern is '_'.
  */
-function patternType(pattern: PatternNode): "number" | "bool" | null {
+function patternType(pattern: PatternNode): "number" | "bool" | "char" | null {
   if (pattern.kind === "wildcardPattern") return null;
+  if (pattern.isChar === true) return "char";
   return typeof pattern.value === "boolean" ? "bool" : "number";
 }
 
@@ -34,12 +35,17 @@ function checkPatternType(arm: MatchArmNode, scrutinee: Type): Checked {
   if (scrutinee.kind === "ref") {
     return fail(
       "Match pattern does not apply to a reference",
-      `the scrutinee has type ${typeName(scrutinee)}, but patterns match numbers and booleans`,
-      "match on a number or boolean expression",
+      `the scrutinee has type ${typeName(scrutinee)}, but patterns match numbers, booleans, and characters`,
+      "match on a number, boolean, or character expression",
       arm.span,
     );
   }
-  const matchesKind = expected === "bool" ? scrutinee.kind === "bool" : isNumeric(scrutinee);
+  const matchesKind =
+    expected === "bool"
+      ? scrutinee.kind === "bool"
+      : expected === "char"
+        ? scrutinee.kind === "char"
+        : isNumeric(scrutinee);
   if (!matchesKind) {
     return failCoded(
       "match.patternTypeMismatch",
@@ -75,23 +81,29 @@ function isExhaustive(arms: MatchArmNode[], scrutineeType: Type): boolean {
 }
 
 /**
- * Renders a pattern for diagnostics: '_' for the wildcard, the literal's
- * value otherwise.
+ * Renders a pattern for diagnostics: '_' for the wildcard, the character as
+ * written, and any other literal's value. Callers quote the result.
  * @param pattern - The pattern to render.
  * @returns The pattern's text.
  */
 function patternText(pattern: PatternNode): string {
-  return pattern.kind === "wildcardPattern" ? "_" : String(pattern.value);
+  if (pattern.kind === "wildcardPattern") return "_";
+  if (pattern.isChar === true && typeof pattern.value === "number") {
+    return String.fromCodePoint(pattern.value);
+  }
+  return String(pattern.value);
 }
 
 /**
- * Builds the key a pattern is deduplicated by: the wildcard is its own key,
- * and a boolean and a number never collide even at the same value.
+ * Builds the key a pattern is deduplicated by: the wildcard is its own key, a
+ * character keys under 'char:' at its code point, and a boolean and a number
+ * never collide even at the same value.
  * @param pattern - The pattern to key.
  * @returns The pattern's deduplication key.
  */
 function patternKey(pattern: PatternNode): string {
   if (pattern.kind === "wildcardPattern") return "_";
+  if (pattern.isChar === true) return `char:${pattern.value}`;
   return typeof pattern.value === "boolean" ? `bool:${pattern.value}` : `num:${pattern.value}`;
 }
 
