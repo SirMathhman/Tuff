@@ -70,14 +70,15 @@ export function rejectUnprovenDivisor(
 }
 
 /**
- * Resolves an operand a guard can name: a variable, or a constant written in
- * place.
+ * Resolves an operand a guard can name: a variable, or a constant — written
+ * in place or folded through immutable lets.
  * @param context - The checking context.
  * @param node - The operand.
  * @returns The variable or constant, or undefined for any other expression.
  */
 export function operand(context: CheckContext, node: AstNode): VariableInfo | number | undefined {
-  if (writtenInPlace(node)) return constantValue(context, node);
+  const folded = constantValue(context, node);
+  if (folded !== undefined) return folded;
   if (node.kind !== "variableRef") return undefined;
   const found = lookup(context, node.name, node.span);
   return found.ok ? found.value : undefined;
@@ -226,14 +227,16 @@ function rangeFacts(context: CheckContext, condition: StatementNode): Fact[] {
 }
 
 /**
- * Finds the number a guard compares against: a constant written in place, or
- * the length of an array, which its type fixes.
+ * Finds the number a guard compares against: a constant — written in place or
+ * folded through immutable lets — or the length of an array, which its type
+ * fixes.
  * @param context - The checking context.
  * @param node - The right side of the comparison.
  * @returns The number, or undefined.
  */
 function comparedValue(context: CheckContext, node: AstNode): number | undefined {
-  return writtenInPlace(node) ? constantValue(context, node) : arrayLength(context, node);
+  const folded = constantValue(context, node);
+  return folded !== undefined ? folded : arrayLength(context, node);
 }
 
 /**
@@ -302,7 +305,9 @@ function patternFacts(context: CheckContext, condition: StatementNode): Fact[] {
     const fact = boundFact(context, left, operator, condition.right);
     return fact ? [fact] : [];
   }
-  if (operator !== "!=" || typeof left === "number" || !writtenInPlace(condition.right)) return [];
+  // The constant side folds whether written in place or bound to an immutable
+  // let; only a fold to zero establishes the nonzero fact.
+  if (operator !== "!=" || typeof left === "number") return [];
   const against = constantValue(context, condition.right);
   return against === 0 ? [{ op: "nonzero", left }] : [];
 }

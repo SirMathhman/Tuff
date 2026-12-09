@@ -82,6 +82,18 @@ describe("proving divisors nonzero", () => {
       expect(executeTuff(source)).toMatchObject({ ok: false, error: { detail: "type.overflow" } });
     }
   });
+
+  test("proves guards whose constant side folds through an immutable let", () => {
+    // The same guard in two spellings: a folded constant proves like one
+    // written in place, so the bound and the nonzero fact are established
+    // either way.
+    expect(
+      executeTuff("let z = 100U8; let mut x = 50U8; if (x <= z) { x + x } else { 0U8 }"),
+    ).toEqual({ ok: true, value: 100 });
+    expect(
+      executeTuff("let z = 0U8; let mut x = 5U8; if (x != z) { 10 / x } else { 0U8 }"),
+    ).toEqual({ ok: true, value: 2 });
+  });
 });
 
 describe("overflow proofs stay sound", () => {

@@ -40,7 +40,7 @@ This document describes the architecture Tuff, a statically checked language int
 
 ### Proven arithmetic
 
-No checked program divides by zero or leaves a width. `/`, `%`, `+`, `-`, `*`, negation and their compounds are accepted only with proof. A constant expression written in place is its own proof, and is an error when any step leaves the width or the safe-integer range. Otherwise an enclosing `if` must guard the then-branch:
+No checked program divides by zero or leaves a width. `/`, `%`, `+`, `-`, `*`, negation and their compounds are accepted only with proof. A constant expression is its own proof — written in place, or folded through immutable bindings — and is an error when any step leaves the width or the safe-integer range. Otherwise an enclosing `if` must guard the then-branch:
 
 - `b != 0` for division by `b`.
 - `a <= max<T>() - b` for `a + b`, with `b` not negative.
@@ -50,11 +50,11 @@ No checked program divides by zero or leaves a width. `/`, `%`, `+`, `-`, `*`, n
 
 Not negative means a constant, an unsigned type, or a `b >= 0` guard. A guard names variables and constants only; it holds until a named variable is assigned or mutably borrowed, and a loop drops it for every variable the loop writes. Signed `min / -1` leaves the width, so signed `a / b` also needs `b` not negative or a constant other than -1, or `a != min<T>()`. The type stage alone decides proofs; the run-time re-checks none of them, because it is total.
 
-A guard comparing a variable with any constant also narrows that variable's range, and a `while` condition's guards hold inside its body. Ranges, from guards and declared conditions, prove any of these operations whose every possible result is safe; an initializer's value never narrows a variable.
+A guard comparing a variable with any constant also narrows that variable's range, and a `while` condition's guards hold inside its body. Ranges, from guards and declared conditions, prove any of these operations whose every possible result is safe; only a mutable initializer's value fails to narrow.
 
 #### Proven indices
 
-Every index must be proven below its array's length, from a literal, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable. A guard holds only until its variable or slice is assigned, directly or through a reference. Because the checker proves every index before compilation, no run-time bounds check remains and the generated code indexes directly. Reading a slice's length is an access, so a live reference to the slice conflicts with it. A USize known below a slice's length may be incremented by one, since every length fits in USize.
+Every index must be proven below its array's length, from a literal, a folded constant, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable. A guard holds only until its variable or slice is assigned, directly or through a reference. Because the checker proves every index before compilation, no run-time bounds check remains and the generated code indexes directly. Reading a slice's length is an access, so a live reference to the slice conflicts with it. A USize known below a slice's length may be incremented by one, since every length fits in USize.
 
 ### Conditions on types
 
