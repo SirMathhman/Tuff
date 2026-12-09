@@ -53,13 +53,25 @@ function checkPatternType(arm: MatchArmNode, scrutinee: Type): Checked {
 }
 
 /**
- * Checks whether a set of patterns covers every value of the scrutinee type.
- * Only a '_' wildcard makes a match exhaustive; literal patterns never do.
+ * Checks whether a set of arms covers every value of the scrutinee type. A
+ * '_' wildcard always covers; a Bool scrutinee is covered by arms carrying
+ * both of its two literal values, in any order. Every other domain — the
+ * numeric widths and Char — has values the language does not enumerate, so
+ * only a wildcard covers it.
  * @param arms - The match arms.
- * @returns True when some arm is the wildcard.
+ * @param scrutineeType - The scrutinee's type.
+ * @returns True when every value of the scrutinee type is covered.
  */
-function isExhaustive(arms: MatchArmNode[]): boolean {
-  return arms.some((arm) => arm.pattern.kind === "wildcardPattern");
+function isExhaustive(arms: MatchArmNode[], scrutineeType: Type): boolean {
+  if (arms.some((arm) => arm.pattern.kind === "wildcardPattern")) return true;
+  if (scrutineeType.kind !== "bool") return false;
+  const covered = new Set<boolean>();
+  for (const arm of arms) {
+    if (arm.pattern.kind === "literalPattern" && typeof arm.pattern.value === "boolean") {
+      covered.add(arm.pattern.value);
+    }
+  }
+  return covered.has(true) && covered.has(false);
 }
 
 /**
@@ -235,7 +247,7 @@ export function checkMatch(
     }
   }
 
-  if (!isExhaustive(node.arms)) {
+  if (!isExhaustive(node.arms, scrutineeType)) {
     return failCoded(
       "match.notExhaustive",
       "Match is not exhaustive",

@@ -33,6 +33,21 @@ describe("executeTuff match expressions", () => {
     }
   });
 
+  test("accepts both bool cases as exhaustive", () => {
+    expect(executeTuff("let b = true; match (b) { case true => 1; case false => 0; }")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("match (true) { case true => 1; case false => 0; }")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("let b = true; match (b) { case false => 1; case true => 0; }")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
   test("rejects patterns that disagree with the scrutinee type", () => {
     const result = executeTuff("match (1) { case true => 1; case _ => 2; }");
     expect(result.ok).toBe(false);

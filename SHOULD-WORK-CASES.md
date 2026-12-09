@@ -6,14 +6,6 @@ Every case ran through `executeTuff` on master at `4175967d` (2026-12-08); that 
 
 ## Docs promise what the implementation rejects
 
-### Bool is not exhaustive with its own two cases
-
-```tuff
-let b = true; match (b) { case true => 1; case false => 0; }
-```
-
-"Match is not exhaustive", though Bool has exactly two values; even `match (true)` with both cases fails. Every accepted match in the tests and probes ends with a `_` arm, so exhaustiveness appears to mean "carries a wildcard".
-
 ### Char patterns are invalid
 
 ```tuff
