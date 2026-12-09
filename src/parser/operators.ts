@@ -109,6 +109,18 @@ function parseSliceIsTest(
   first: number,
 ): Result<AstNode, Diagnostic> {
   const element = typeName.slice!;
+  // A literal-type element '100U8' inside a slice shape has no static test
+  // form; reject it rather than drop the value and test the bare width.
+  if (element.refinements !== undefined && element.refinements.length > 0) {
+    return Err(
+      errorAtCurrent(
+        state,
+        "'is' slice tests accept a plain element name only",
+        "'is' tests a slice shape against one scalar element name; a literal type inside the slice's brackets has no static test form",
+        "write 'is *[name]', like 'is *[I32]', or test the element's value outside the slice",
+      ),
+    );
+  }
   // A slice element is a plain scalar name, or an immutable string handle
   // '*Str' — the one reference an element may be. Anything else nested
   // inside the slice's brackets has no static test form.
@@ -219,12 +231,18 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
       ),
     );
   }
+  // In an 'is' test the only refinements come from a literal type 'NUM W' — a
+  // plain width takes no condition here — so a refinement is the value demanded.
+  const refinements = typeName.value.refinements;
+  const literal =
+    refinements !== undefined && refinements.length > 0 ? refinements[0]!.value : undefined;
   return Ok({
     kind: "isType",
     operand: operand.value,
     pointers: typeName.value.pointers,
     name: typeName.value.name,
     ...(typeName.value.array === undefined ? {} : { array: typeName.value.array }),
+    ...(literal === undefined ? {} : { literal }),
     span: spanFrom(state, first),
   });
 }

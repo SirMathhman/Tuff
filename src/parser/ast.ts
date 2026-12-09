@@ -455,6 +455,8 @@ export interface IsTypeNode extends NodeBase {
   slice?: boolean;
   /** Whether the element is an immutable string handle written '*Str'; a slice test only. */
   handle?: boolean;
+  /** The value a literal type test 'is 100U8' demands, with 'name' the width; undefined for a plain width test. */
+  literal?: number;
 }
 
 /** One parameter of a function declaration: a name with its demanded type. */

@@ -283,6 +283,29 @@ function parseBaseName(
   pointers: TypePointerLevel[],
 ): Result<ParsedTypeName, Diagnostic> {
   const token = peek(state);
+  // A suffixed integer literal in a type position writes a literal type: '100U8'
+  // is the width 'U8' whose every value equals 100, so it stands as the refined
+  // type 'U8 == 100'. Only an integer width carries a literal type; a float-form
+  // or unsuffixed number names no type.
+  if (
+    token?.kind === "number" &&
+    token.isFloat !== true &&
+    token.suffix !== undefined &&
+    isIntegerTypeName(token.suffix)
+  ) {
+    state.pos++;
+    return Ok({
+      pointers,
+      name: token.suffix,
+      refinements: [
+        {
+          operator: "==",
+          value: token.value,
+          span: { start: token.start, end: token.end },
+        },
+      ],
+    });
+  }
   const known =
     token?.kind === "identifier" &&
     (isTypeName(token.name) ||

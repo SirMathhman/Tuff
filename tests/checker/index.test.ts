@@ -480,6 +480,44 @@ describe("executeTuff suffixed integer literals", () => {
   });
 });
 
+describe("executeTuff literal types", () => {
+  test("tests a suffixed literal as a type against a matching operand", () => {
+    expect(executeTuff("100U8 is 100U8")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("(100U8 + 0) is 100U8")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("folds false when the operand is provably a different value or width", () => {
+    expect(executeTuff("let y = 200U8; y is 100U8")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("100U8 is 100I32")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("rejects an operand whose value is not provable", () => {
+    const result = executeTuff("fn f(x : U8) => x is 100U8");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.detail).toBe("type.refinement");
+    }
+  });
+
+  test("proves the value under an equality guard", () => {
+    const source = "fn f(x : U8) : Bool => { if (x == 100) { x is 100U8 } else { false } }";
+    expect(executeTuff(`${source}; f(100)`)).toEqual({ ok: true, value: 1 });
+    expect(executeTuff(`${source}; f(50)`)).toEqual({ ok: true, value: 0 });
+  });
+
+  test("accepts a literal type as an annotation when the value satisfies it", () => {
+    expect(executeTuff("let x : 100U8 = 100; x")).toEqual({ ok: true, value: 100 });
+  });
+
+  test("rejects an annotation whose initializer does not satisfy the literal", () => {
+    expect(executeTuff("let x : 100U8 = 5").ok).toBe(false);
+  });
+
+  test("rejects an unsuffixed literal as a type", () => {
+    expect(executeTuff("100 is 100").ok).toBe(false);
+  });
+});
+
 describe("executeTuff annotated declarations", () => {
   test("evaluates an annotated declaration of its initializer", () => {
     expect(executeTuff("let x : U8 = 100U8; x")).toEqual({ ok: true, value: 100 });
