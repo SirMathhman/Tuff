@@ -518,6 +518,47 @@ describe("executeTuff literal types", () => {
   });
 });
 
+describe("executeTuff logical operators", () => {
+  test("combines two is tests over suffixed literals", () => {
+    expect(executeTuff("let x = 1U8; let y = 2U8; x is 1U8 && y is 2U8")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("evaluates and, or, and not over booleans", () => {
+    expect(executeTuff("true && true")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("true && false")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("false || true")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("!true")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("!false")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("binds not tighter than and, and and tighter than or", () => {
+    expect(executeTuff("!true && false")).toEqual({ ok: true, value: 0 });
+    expect(executeTuff("true || false && false")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("works inside an if condition", () => {
+    expect(executeTuff("let a = true; let b = false; if (a && b) { 1 } else { 0 }")).toEqual({
+      ok: true,
+      value: 0,
+    });
+    expect(executeTuff("let a = true; let b = false; if (a || b) { 1 } else { 0 }")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("rejects a non-bool operand", () => {
+    const result = executeTuff("1 && 2");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.detail).toBe("type.mismatch");
+    }
+  });
+});
+
 describe("executeTuff annotated declarations", () => {
   test("evaluates an annotated declaration of its initializer", () => {
     expect(executeTuff("let x : U8 = 100U8; x")).toEqual({ ok: true, value: 100 });

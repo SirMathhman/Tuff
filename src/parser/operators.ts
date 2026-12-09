@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { Err, Ok, type Result } from "../result.ts";
 import type { Diagnostic } from "../diagnostic/diagnostic.ts";
 import type { AstNode } from "./ast.ts";
@@ -38,6 +39,41 @@ export function parseComparison(state: ParserState): Result<AstNode, Diagnostic>
     );
   }
   return Ok(binaryNode(op, left.value, right.value));
+}
+
+/**
+ * Parses a logical-or expression: logicalAnd (("||") logicalAnd)*. '||' is the
+ * loosest operator, so it binds only after every comparison and arithmetic term.
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+export function parseLogicalOr(state: ParserState): Result<AstNode, Diagnostic> {
+  let left = parseLogicalAnd(state);
+  while (left.ok && isOperator(state, "||")) {
+    const op = consumeOperator(state);
+    const right = parseLogicalAnd(state);
+    if (!right.ok) return right;
+    left = Ok(binaryNode(op, left.value, right.value));
+  }
+  return left;
+}
+
+/**
+ * Parses a logical-and expression: comparison (("&&") comparison)*. '&&' binds
+ * tighter than '||' but looser than every comparison, so 'a || b && c' groups
+ * as 'a || (b && c)'.
+ * @param state - The parser state.
+ * @returns The parsed AST node or a diagnostic error.
+ */
+function parseLogicalAnd(state: ParserState): Result<AstNode, Diagnostic> {
+  let left = parseComparison(state);
+  while (left.ok && isOperator(state, "&&")) {
+    const op = consumeOperator(state);
+    const right = parseComparison(state);
+    if (!right.ok) return right;
+    left = Ok(binaryNode(op, left.value, right.value));
+  }
+  return left;
 }
 
 /**
@@ -89,6 +125,9 @@ function parseTerm(state: ParserState): Result<AstNode, Diagnostic> {
  */
 function binaryNode(operator: OperatorToken, left: AstNode, right: AstNode): AstNode {
   const span = { start: left.span.start, end: right.span.end };
+  // '!' is the one operator that never reaches a binary node — it is prefix
+  // unary — so every operator built here is arithmetic, comparison, or logical.
+  assert(operator !== "!", "Internal fault: a binary node was built from the unary '!'");
   return { kind: "binary", operator, left, right, span };
 }
 
@@ -255,13 +294,14 @@ function parseUnary(state: ParserState): Result<AstNode, Diagnostic> {
  */
 function parseUnaryOperand(state: ParserState): Result<AstNode, Diagnostic> {
   const first = state.pos;
-  if (peekOperator(state) === "-") {
+  const prefix = peekOperator(state);
+  if (prefix === "-" || prefix === "!") {
     state.pos++;
     const operand = parseUnary(state);
     if (!operand.ok) return operand;
     return Ok({
       kind: "unary",
-      operator: "-",
+      operator: prefix,
       operand: operand.value,
       span: spanFrom(state, first),
     });

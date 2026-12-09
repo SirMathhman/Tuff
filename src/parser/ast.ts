@@ -43,13 +43,13 @@ export interface StringLiteralNode extends NodeBase {
   value: string;
 }
 
-/** An AST node representing a unary negation operation. */
+/** An AST node representing a unary operation: negation or logical not. */
 export interface UnaryNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "unary";
-  /** The unary operator (always negation). */
-  operator: "-";
-  /** The operand to negate. */
+  /** The unary operator: '-' negates a number, '!' negates a bool. */
+  operator: "-" | "!";
+  /** The operand. */
   operand: AstNode;
 }
 
@@ -59,12 +59,15 @@ export type ArithmeticOperator = "+" | "-" | "*" | "/" | "%";
 /** The comparison operators. */
 export type ComparisonOperator = "==" | "!=" | "<" | "<=" | ">" | ">=";
 
+/** The logical operators, which combine or short-circuit two bool operands. */
+export type LogicalOperator = "&&" | "||";
+
 /** An AST node representing a binary operation. */
 export interface BinaryNode extends NodeBase {
   /** The discriminant tag for this node type. */
   kind: "binary";
   /** The binary operator. */
-  operator: ArithmeticOperator | ComparisonOperator;
+  operator: ArithmeticOperator | ComparisonOperator | LogicalOperator;
   /** The left operand. */
   left: AstNode;
   /** The right operand. */

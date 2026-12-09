@@ -20,6 +20,7 @@ const SINGLE_CHAR_OPERATORS: Record<string, OperatorToken> = {
   "%": "%",
   "<": "<",
   ">": ">",
+  "!": "!",
 };
 
 /** Mapping from two-character operator sequences to their token values. */
@@ -28,6 +29,8 @@ const TWO_CHAR_OPERATORS: Record<string, OperatorToken> = {
   "!=": "!=",
   "<=": "<=",
   ">=": ">=",
+  "&&": "&&",
+  "||": "||",
 };
 
 /** Mapping from two-character punctuation sequences to their token kinds. */

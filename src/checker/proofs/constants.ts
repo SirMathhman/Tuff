@@ -27,6 +27,8 @@ export function constantValue(
     case "literal":
       return node.value;
     case "unary": {
+      // Logical not negates a bool, never a numeric constant.
+      if (node.operator === "!") return undefined;
       const inner = constantValue(context, node.operand, locals);
       return inner === undefined ? undefined : -inner;
     }

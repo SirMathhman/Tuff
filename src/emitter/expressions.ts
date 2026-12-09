@@ -41,7 +41,9 @@ export function emitValue(node: StatementNode, ctx: EmissionContext): string {
     case "stringLiteral":
       return JSON.stringify(node.value);
     case "unary":
-      return `(0 - (${ctx.core.value(node.operand, ctx)}))`;
+      return node.operator === "!"
+        ? `(!(${ctx.core.value(node.operand, ctx)}))`
+        : `(0 - (${ctx.core.value(node.operand, ctx)}))`;
     case "binary":
       return emitBinary(node, ctx);
     case "variableRef":
@@ -126,6 +128,10 @@ function emitBinary(node: BinaryNode, ctx: EmissionContext): string {
       return `(${left} > ${right})`;
     case ">=":
       return `(${left} >= ${right})`;
+    case "&&":
+      return `(${left} && ${right})`;
+    case "||":
+      return `(${left} || ${right})`;
     default:
       return emitArith(node.operator, left, right, ctx.floatDivision.has(node));
   }

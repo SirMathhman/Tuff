@@ -250,7 +250,7 @@ export function adoptCompoundOperand(
   target: Type,
 ): Result<Value, Diagnostic> | undefined {
   if (!(
-    node.kind === "unary" ||
+    (node.kind === "unary" && node.operator === "-") ||
     (node.kind === "binary" && ARITHMETIC_OPERATORS.includes(node.operator))
   )) {
     return undefined;

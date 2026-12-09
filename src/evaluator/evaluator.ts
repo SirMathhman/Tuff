@@ -100,6 +100,10 @@ function evalBinary(
       return Ok(numberValue(a) > numberValue(b));
     case ">=":
       return Ok(numberValue(a) >= numberValue(b));
+    case "&&":
+      return Ok(a && b);
+    case "||":
+      return Ok(a || b);
     default:
       return Ok(
         arithmetic(node.operator, numberValue(a), numberValue(b), env.floatDivision?.has(node)),
@@ -464,7 +468,9 @@ function evaluateValueNode(
     case "stringLiteral":
       return Ok(node.value);
     case "unary":
-      return evalStore(node.operand, env, folded, (value) => Ok(0 - numberValue(value)));
+      return node.operator === "!"
+        ? evalStore(node.operand, env, folded, (value) => Ok(!value))
+        : evalStore(node.operand, env, folded, (value) => Ok(0 - numberValue(value)));
     case "binary":
       return evalBinary(node, env, folded);
     case "if":

@@ -68,6 +68,7 @@ import { checkRef } from "./expressions/references.ts";
 import { checkFor, checkSequence, checkTransfer, checkWhile } from "./statements/flow.ts";
 
 import { checkIsType } from "./expressions/is-types.ts";
+import { checkLogicalNot, checkLogicalPair } from "./expressions/logic.ts";
 
 import { checkCall } from "./declarations/calls.ts";
 import {
@@ -371,6 +372,11 @@ function unsupportedCompare(
  */
 function checkBinary(context: CheckContext, node: BinaryNode): Checked {
   const { operator, span } = node;
+  // Logical operators combine bools and demand no numeric width, so they bypass
+  // the demand collection and the arithmetic and comparison paths entirely.
+  if (operator === "&&" || operator === "||") {
+    return checkLogicalPair(context, node, checkOperand);
+  }
   const [first, second] = collectDemands(context, [node.left, node.right]);
   if (first !== undefined && second !== undefined) return incompatibleWidths(first, second, span);
 
@@ -478,7 +484,9 @@ function checkValueExpression(context: CheckContext, node: ValueExpression): Che
     case "stringLiteral":
       return Ok({ type: STRING_HANDLE });
     case "unary":
-      return checkNegation(literalCore, context, node);
+      return node.operator === "!"
+        ? checkLogicalNot(context, node, checkOperand)
+        : checkNegation(literalCore, context, node);
     case "binary":
       return checkBinary(context, node);
     case "if":

@@ -18,7 +18,7 @@ import { parseCallArguments, scanTypeArgs } from "./function.ts";
 import { parseArrayLiteral } from "./arrays.ts";
 import { parseTupleLiteralTail } from "./tuples.ts";
 import { parseMemberTail, parseStructLiteral } from "./structs.ts";
-import { parseComparison } from "./operators.ts";
+import { parseLogicalOr } from "./operators.ts";
 import { parseBlock, parseIf, parseSequence } from "./statements.ts";
 
 /**
@@ -35,13 +35,13 @@ export function parse(tokens: Token[]): Result<ProgramNode, Diagnostic> {
 }
 
 /**
- * Parses an expression: additive [comparisonOp additive]. Comparisons do not chain.
+ * Parses an expression from the looseest level down: logical-or, then logical
+ * and, then comparison, arithmetic, and unary. Comparisons do not chain.
  * @param state - The parser state.
  * @returns The parsed AST node or a diagnostic error.
  */
 function parseExpression(state: ParserState): Result<AstNode, Diagnostic> {
-  const result = parseComparison(state);
-  return result;
+  return parseLogicalOr(state);
 }
 
 /**

@@ -319,7 +319,7 @@ export function incompatibleWidths(
 export function adoptable(node: AstNode): boolean {
   return (
     (node.kind === "literal" && node.suffix === undefined) ||
-    node.kind === "unary" ||
+    (node.kind === "unary" && node.operator === "-") ||
     (node.kind === "binary" && ARITHMETIC_OPERATORS.includes(node.operator))
   );
 }
