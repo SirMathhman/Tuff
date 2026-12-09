@@ -2,7 +2,7 @@
 
 Tuff rejects far more programs than it runs, and most rejections are deliberate. This register collects the other direction: programs that should compile — because a document in this repository promises them, or because every similar language accepts them — and do not. It complements [UNDEFINED-BEHAVIOR.md](UNDEFINED-BEHAVIOR.md), which tracks behavior not yet pinned down, and [RUNTIME-ERROR-CASES.md](RUNTIME-ERROR-CASES.md), which tracks what can still fail at run time.
 
-Every case ran through `executeTuff` on master at `4175967d` (2026-12-08); that entry point cross-checks the interpreter against the compiled strategy, so each result holds under both. Each fence below runs verbatim through `bun run tuff --eval` or as a file. Like the other registers, this document is living: update it as gaps close.
+Every case ran through `executeTuff` on master at `c1504fdf` (2026-12-08); that entry point cross-checks the interpreter against the compiled strategy, so each result holds under both. Each fence below runs verbatim through `bun run tuff --eval` or as a file. Like the other registers, this document is living: update it as gaps close.
 
 ## Docs promise what the implementation rejects
 
@@ -18,7 +18,7 @@ Each reports "Overflow of I32 is not ruled out for '+'" — the third with a ful
 
 ## Basic programs that do not compile
 
-Guards are matched by fixed written shapes, so equivalent conditions prove nothing, and a mutable variable's initializer never proves its later values. Constants folded through immutable lets now prove on their own — the constant-let arithmetic and index cases that used to sit here are closed. The workarounds below exist and are tested, but each is longer than the program it fixes.
+Guards are matched by fixed written shapes, so a mirrored condition proves nothing, and a mutable variable's initializer never proves its later values. Constants folded through immutable lets now prove on their own — operands and a guard's constant side alike; the constant-let arithmetic and index cases that used to sit here are closed. The workarounds below exist and are tested, but each is longer than the program it fixes.
 
 ### Loop counters and accumulators need explicit guards
 
@@ -48,14 +48,6 @@ let a = [1, 2, 3]; let i = 1; a[i]
 The slice index fails because a slice carries no compile-time length, even for a written-in-place literal: `if (0USize < s.length) { s[0] } else { 0 }` passes, while Rust, Go, C, and Zig make a literal slice index always type-legal. The unsuffixed array index fails on width first ("Array index has type I32"). An index folded through an immutable let now proves on its own: `let i : USize = 1; a[i]` compiles.
 
 ## Works in similar languages, missing here
-
-### The expression grammar carries no logic
-
-```tuff
-let a = true; let b = false; if (a && b) { 1 } else { 0 }
-```
-
-`&&`, `||`, and `!` are syntax errors, and `&` joins conditions only inside type refinements — `if (a & b)` fails to parse too. There is no way to write AND, OR, or NOT in an expression; only nested ifs remain.
 
 ### There are no bitwise or shift operators
 
@@ -127,7 +119,7 @@ fn f(mut x : I32) => x
 let café = 1
 ```
 
-"Unexpected character" for each: the ternary operator, the mutable parameter, and the Unicode identifier.
+The ternary operator and the Unicode identifier answer "Unexpected character"; the mutable parameter instead answers "Expected a parameter name" — `mut` lexes as a keyword, so that gap is grammatical, not lexical.
 
 ## Deliberate rejections, for the record
 
