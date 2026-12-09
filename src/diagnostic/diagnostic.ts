@@ -21,6 +21,8 @@ export type DiagnosticDetail =
   | "match.notExhaustive"
   | "match.patternTypeMismatch"
   | "match.armTypeMismatch"
+  | "match.duplicateArm"
+  | "match.unreachableArm"
   | "type.mismatch"
   | "type.widthConflict"
   | "type.undefinedFunction"

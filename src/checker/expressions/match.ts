@@ -63,6 +63,59 @@ function isExhaustive(arms: MatchArmNode[]): boolean {
 }
 
 /**
+ * Renders a pattern for diagnostics: '_' for the wildcard, the literal's
+ * value otherwise.
+ * @param pattern - The pattern to render.
+ * @returns The pattern's text.
+ */
+function patternText(pattern: PatternNode): string {
+  return pattern.kind === "wildcardPattern" ? "_" : String(pattern.value);
+}
+
+/**
+ * Builds the key a pattern is deduplicated by: the wildcard is its own key,
+ * and a boolean and a number never collide even at the same value.
+ * @param pattern - The pattern to key.
+ * @returns The pattern's deduplication key.
+ */
+function patternKey(pattern: PatternNode): string {
+  if (pattern.kind === "wildcardPattern") return "_";
+  return typeof pattern.value === "boolean" ? `bool:${pattern.value}` : `num:${pattern.value}`;
+}
+
+/**
+ * Checks that an arm can still match: an earlier arm carrying the same
+ * pattern duplicates it, and any arm after a wildcard arm can never run.
+ * Both are diagnostics, never silent, because the duplicated arm is dead
+ * code the reader cannot see.
+ * @param arm - The arm whose pattern is checked.
+ * @param seen - The pattern keys of the arms before this one, '_' included.
+ * @returns Success or the arm's diagnostic.
+ */
+function checkArmCoverage(arm: MatchArmNode, seen: Set<string>): Result<void, Diagnostic> {
+  const key = patternKey(arm.pattern);
+  if (seen.has(key)) {
+    return failCoded(
+      "match.duplicateArm",
+      `Duplicate match arm for '${patternText(arm.pattern)}'`,
+      `an earlier arm already carries the pattern '${patternText(arm.pattern)}', so this arm can never match`,
+      "remove this arm, or change its pattern so every arm is distinct",
+      arm.span,
+    );
+  }
+  if (seen.has("_")) {
+    return failCoded(
+      "match.unreachableArm",
+      `Unreachable match arm for '${patternText(arm.pattern)}'`,
+      "the earlier '_' arm matches every value, so this arm can never match",
+      "remove this arm, or move it before the wildcard arm",
+      arm.span,
+    );
+  }
+  return Ok(undefined);
+}
+
+/**
  * Checks one arm's pattern against the scrutinee. Inside an inference window
  * a placeholder scrutinee defers the whole match until inference pins it.
  * @param context - The checking context.
@@ -123,10 +176,10 @@ function joinRanges(ranges: (Range | undefined)[]): Range | undefined {
 }
 
 /**
- * Checks a match expression: the scrutinee, each arm's pattern and body, the
- * shared result type, and exhaustiveness. A reference result is copied into a
- * shared temporary so borrow checking sees it live past the match, exactly as
- * an if-else does.
+ * Checks a match expression: the scrutinee, each arm's pattern, reachability,
+ * and body, the shared result type, and exhaustiveness. A reference result is
+ * copied into a shared temporary so borrow checking sees it live past the
+ * match, exactly as an if-else does.
  * @param context - The checking context.
  * @param node - The match node.
  * @param core - The core checker callbacks.
@@ -148,9 +201,13 @@ export function checkMatch(
   let resultType: Type | undefined;
   let escapes: boolean | undefined;
   const ranges: (Range | undefined)[] = [];
+  const seen: Set<string> = new Set();
   for (const arm of node.arms) {
     const patternCheck = checkArmPattern(context, arm, scrutineeType);
     if (!patternCheck.ok) return patternCheck;
+    const coverage = checkArmCoverage(arm, seen);
+    if (!coverage.ok) return coverage;
+    seen.add(patternKey(arm.pattern));
     // A match is a value construct, so every arm body is a value position
     // where a break is rejected: each arm must produce a value.
     const outerValuePosition = context.position.valuePosition;

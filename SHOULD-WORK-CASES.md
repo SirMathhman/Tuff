@@ -6,15 +6,6 @@ Every case ran through `executeTuff` on master at `4175967d` (2026-12-08); that 
 
 ## Docs promise what the implementation rejects
 
-### Duplicate and unreachable match arms pass silently
-
-```tuff
-let c : I32 = 1; match (c) { case 1 => 1; case 1 => 2; case _ => 0; }
-let c : I32 = 1; match (c) { case _ => 1; case 1 => 2; }
-```
-
-Both compile; the first returns the first arm's value. The match rules say "duplicate and unreachable arms are diagnostics, never silent". No test covers either shape.
-
 ### Bool is not exhaustive with its own two cases
 
 ```tuff

@@ -45,6 +45,26 @@ describe("executeTuff match expressions", () => {
     if (!result.ok) expect(result.error.detail).toBe("match.armTypeMismatch");
   });
 
+  test("rejects a duplicate arm", () => {
+    const result = executeTuff(
+      "let c : I32 = 1; match (c) { case 1 => 1; case 1 => 2; case _ => 0; }",
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.detail).toBe("match.duplicateArm");
+      expect(result.error.message).toContain("Duplicate match arm");
+    }
+  });
+
+  test("rejects an arm after the wildcard", () => {
+    const result = executeTuff("let c : I32 = 1; match (c) { case _ => 1; case 1 => 2; }");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.detail).toBe("match.unreachableArm");
+      expect(result.error.message).toContain("Unreachable match arm");
+    }
+  });
+
   test("requires at least one arm", () => {
     expect(executeTuff("match (1) { }").ok).toBe(false);
   });
