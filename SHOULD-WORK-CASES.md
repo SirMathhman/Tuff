@@ -65,7 +65,7 @@ let s = "foo" + "bar"
 let mut n : USize = 0; for (c in "hello") { n = n }
 ```
 
-Slicing is a parse error, `+` rejects a `&Str` operand, and iteration answers "Only arrays and slices can be iterated". Indexing used to answer "Only arrays and slices can be indexed"; a string of proven length — a `*Str[N]` pin or an immutable let folding to a literal — now indexes by code point, reading a `Char` at an index proven below the length. Future Work item 1 defers slicing and iteration until member reads become typed places; concatenation is not promised anywhere.
+Slicing is a parse error, `+` rejects a `&Str` operand, and iteration answers "Only arrays and slices can be iterated". Indexing used to answer "Only arrays and slices can be indexed"; a string of proven length — a `*Str[N]` pin, an immutable let folding to a literal, or a literal base — now indexes by code point, reading a `Char` at an index proven below the length. Future Work item 1 defers slicing and iteration until member reads become typed places; concatenation is not promised anywhere.
 
 ### Float literals have no exponent form
 

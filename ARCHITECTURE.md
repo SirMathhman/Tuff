@@ -54,7 +54,7 @@ A guard comparing a variable with any constant also narrows that variable's rang
 
 #### Proven indices
 
-Every index must be proven below its array's length, from a literal, a folded constant, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable. A guard holds only until its variable or slice is assigned, directly or through a reference. Because the checker proves every index before compilation, no run-time bounds check remains and the generated code indexes directly. Reading a slice's length is an access, so a live reference to the slice conflicts with it. A USize known below a slice's length may be incremented by one, since every length fits in USize.
+Every index must be proven below its array's length, from a literal, a folded constant, a range, or a guard `i < xs.length`. A slice has no compile-time length, so each slice index needs a guard `i < s.length` on the same variable. A string of proven length indexes the same way, below its code-point count; a guard against its `.length` proves nothing, for the read does not fold. A guard holds only until its variable or slice is assigned, directly or through a reference. Because the checker proves every index before compilation, no run-time bounds check remains and the generated code indexes directly. Reading a slice's length is an access, so a live reference to the slice conflicts with it. A USize known below a slice's length may be incremented by one, since every length fits in USize.
 
 ### Conditions on types
 
@@ -97,7 +97,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - A string literal denotes an immutable string handle, statically `&Str`, obtained without `&`: its storage is the literal's own, and `&s` refers to the handle, not the string.
 - `.length` is the only member: it yields a `USize` count, the code points of a string or the elements of an array or slice. Any other member is a static error; ordering stays an error; `==` and `!=` compare content.
 - `*Str[N]` pins a binding to a string of N code points: the initializer must be a literal or immutable let folding to one, direct writes re-prove it, and `&mut` to the binding is refused. Every other position rejects the suffix.
-- Strings of proven length — pin or folded let — index by code point: a below-length index reads a `Char`; writes stay errors.
+- Strings of proven length — pin, folded let, or literal — index by code point: a below-length index reads a `Char`; writes stay errors.
 - Handles cross the call boundary like references: parameters and caller-derived returns work, and a returned literal is a value, not an escaping reference, since a handle carries no dangling storage.
 - Surfaces a handle cannot cross yet — tuple elements, annotations, struct fields, and program results — report ordinary rejections. Array elements cross as `*Str`. Slicing waits on member reads becoming typed places.
 
@@ -292,7 +292,7 @@ Diagnostics may quote source text. A host that forwards them to a log or a model
 - Name lookup through scope chains disappears once symbols map to slots.
 - Dispatch over the flow graph is enough until profiling shows otherwise.
 - Reading an array, struct, or tuple copies its storage — tuples copy recursively at every nesting depth: loops should index elements, which touch storage, while whole-record assignment copies all of it. Array and struct arguments copy at every call, so hot loops pass elements, fields, or slices instead.
-- `.length` walks the string's code points on every read: hoist it out of loop conditions.
+- `.length` and a proven-length index each walk the string's code points: hoist them out of loop conditions.
 
 ## Future Work
 
