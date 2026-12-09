@@ -18,9 +18,9 @@ This document describes the architecture Tuff, a statically checked language int
 
 - Types are static: the integer widths, the float widths `F32` and `F64`, `bool`, `Char`, `[T; N]`, `(T, U)`, `(T) => R`, `&T`, `&mut T`, a slice `*[T]` or `*mut [T]`, and an internal no-value type. A variable's type never changes.
 - Conditions are `bool` only. Ordering needs numbers or chars. Comparisons do not chain. `==` on references asks whether they share a target.
-- `&&`, `||`, and `!` combine and negate bools; a non-bool operand is a static error. `||` is looser than `&&`, both looser than comparisons, and `!` a prefix beside negation. Both strategies short-circuit, so a diverging right operand is reached identically under either.
+- `&&`, `||`, and `!` combine and negate bools; a non-bool operand is a static error. `||` is looser than `&&`, both looser than comparisons, and `!` a prefix beside negation. Both strategies short-circuit, reaching a diverging operand identically.
 - A `let` annotation demands that type: unsuffixed literals and arithmetic adopt its narrow width; conflicting widths are errors.
-- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, a literal type, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. Annotations share the grammar; only annotations accept function shapes.
+- `is` tests a static type against a name — `Bool`, `Int`, an array shape `[name; length]`, a slice shape `*[name]`, a literal type, or pointer levels (`*`, `*mut`) over one — folding statically; a mismatch is false. `|` joins names into one test, true when any member matches. Annotations share the grammar; only they accept function shapes.
 - Type names come from one shared table every stage consumes: the grammar accepts exactly its names, plus struct and type-alias names declared in the program. A name known to one stage but not another is a soundness hole.
 - A program's result is its exit code: `Bool` maps to 0 or 1, `Char` to its code point; ending without a value exits 0, and references, arrays, slices, structs, tuples, and functions cannot be results.
 
