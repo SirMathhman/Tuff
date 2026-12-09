@@ -158,12 +158,12 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 
 ### Functions
 
-- A declaration reads `fn name(p : T, ...) [: R] => expr`: one expression-bodied function in the single flat namespace every stage shares. Declarations may appear in any order and inside blocks, may recurse, and duplicate names are static errors.
-- An anonymous function `(params) [: R] => expr` is a value wherever an expression stands. Its body captures surrounding names by value (a copy taken at creation) and refuses to write or borrow them; references and slices cannot be captured.
-- The return annotation `: R` is optional. Omitted, the checker infers `R` from the body: any path that pins a concrete type makes it inferable, recursion anchors on its pinned paths, and nothing pins it requires the annotation (`type.returnTypeUnknown`). Checking ends with every signature concrete — a placeholder never reaches lowering, borrowing, or execution.
-- A named body sees only its parameters, the builtins, and other functions. It captures no surrounding locals, because a recursive call re-enters one lowered region that has no single outer scope.
+- A declaration reads `fn name(p : T, ...) [: R] => expr`: one expression-bodied function in the flat namespace every stage shares. Declarations may appear in any order and inside blocks, may recurse, and duplicate names are static errors.
+- An anonymous function `(params) [: R] => expr` is a value wherever an expression stands. Its body captures surrounding names by value (a copy taken at creation) and refuses to write or borrow them; references and slices cannot be captured, a string handle excepted as a value.
+- The return annotation `: R` is optional. Omitted, the checker infers `R` from the body: any path that pins a concrete type makes it inferable, recursion anchors on pinned paths, and an unpinned body requires the annotation (`type.returnTypeUnknown`). Checking ends with every signature concrete — a placeholder never reaches lowering, borrowing, or execution.
+- A named body sees only its parameters, the builtins, and other functions: a recursive call re-enters one lowered region that has no single outer scope, so it captures nothing.
 - Each argument adopts its parameter's demanded width like a `let` initializer, and arity must match exactly.
-- Only caller-derived references and slices may be returned: storage created inside the body ends with the frame, so returning it is `type.referenceEscape`. Reference and slice arguments share the caller's storage, so writes through them reach the caller. Arrays and structs cross by value, never sharing storage.
+- Only caller-derived references and slices may be returned: body-created storage ends with the frame, so returning it is `type.referenceEscape`. Reference and slice arguments share the caller's storage, so writes through them reach the caller. Arrays and structs cross by value, never sharing storage.
 - Calls execute as frames nested inside the caller. There is no call-depth cap: runaway recursion runs until the host's stack runs out.
 
 ### Generic functions
@@ -179,7 +179,7 @@ A demanded width flows downward through every value construct — blocks, `if`, 
 - A bare function name denotes the function itself, a value of its own signature type; using it as a value needs no annotation.
 - `(T, U) => R` is the function-type annotation: the group's elements are the parameters, the type after `=>` the result, and `() => R` the zero-parameter form. Without `=>` a parenthesized group stays a tuple. The grammar is fully recursive: parameters and results accept any annotation, nested function types included.
 - Function values pass as arguments, return from functions, store in variables, and reassign only among same-typed values; `==` asks whether two values denote the same function. A variable shadows a function name in reads and calls alike.
-- A call through a variable checks arity and argument widths against the stored signature, and the runtime resolves the stored name through the same flat function table every stage shares. A callee is always a plain name, never an index, a field, or another call's result.
+- A call through a variable checks arity and argument widths against the stored signature: the runtime resolves a stored name through the same flat function table every stage shares, and calls an anonymous function's value directly. A callee is always a plain name, never an index, a field, or another call's result.
 - Signature rules flatten nested function annotations, so tuples stay rejected at every depth; width mixing follows the scalar rule, so an `I32`-parameter function never satisfies a `(I32) => I32` annotation.
 - Surfaces a function value cannot cross yet — struct fields, array elements, `is` tests, and program results — report ordinary rejections.
 
