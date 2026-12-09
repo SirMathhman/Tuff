@@ -18,23 +18,7 @@ Each reports "Overflow of I32 is not ruled out for '+'" — the third with a ful
 
 ## Basic programs that do not compile
 
-Two rules drive every case here: an initializer's value never narrows a variable, and guards are matched by fixed written shapes, so equivalent conditions prove nothing. The workarounds exist and are tested, but each is longer than the program it fixes.
-
-### Constant lets prove no arithmetic
-
-```tuff
-let a = 1; let b = 2; a + b
-```
-
-"Overflow of I32 is not ruled out for '+'" at every width — I32, I8, USize, suffixed, and annotated alike. The literal form `1 + 2` works, and an enclosing guard proves the let form (`if (a <= max<I32>() - b) { a + b } else { 0 }`), but binding numbers to variables before adding them is the default way to write arithmetic.
-
-### The same shape fails differently at narrow widths
-
-```tuff
-let a : I8 = 100; let b : I8 = 100; a + b
-```
-
-"Constant 200 does not fit I8". The constant fold range-checks its result, yet a fold that fits still does not satisfy the overflow proof (`let a : I8 = 1; let b : I8 = 2; a + b` reports the overflow instead). One rule, two error messages, depending on width.
+Guards are matched by fixed written shapes, so equivalent conditions prove nothing, and a mutable variable's initializer never proves its later values. Constants folded through immutable lets now prove on their own — the constant-let arithmetic and index cases that used to sit here are closed. The workarounds below exist and are tested, but each is longer than the program it fixes.
 
 ### Loop counters and accumulators need explicit guards
 
@@ -49,19 +33,19 @@ All three report "Overflow ... is not ruled out". The loops section proves the l
 ### Else branches do not inherit negation
 
 ```tuff
-let n : USize = 5; if (n == 0) { 0 } else { n - 1 }
+fn f(n : USize) : USize => if (n == 0) { 0 } else { n - 1 }
 ```
 
-"Overflow of USize is not ruled out for '-'", while the flipped form `if (n != 0) { n - 1 } else { 0 }` proves. Guards bind the then branch only, so the natural recursive shape — base case on `== 0`, recursion in the else — must be written inverted.
+"Overflow of USize is not ruled out for '-'", while the flipped form `if (n != 0) { n - 1 } else { 0 }` proves. Guards bind the then branch only, so the natural recursive shape — base case on `== 0`, recursion in the else — must be written inverted. A constant `let` needs no inversion: its fold proves the else branch, so `let n : USize = 5; if (n == 0) { 0 } else { n - 1 }` compiles.
 
-### Constant and literal indices still need proofs
+### Slice indices and unsuffixed index widths still need proofs
 
 ```tuff
-let a = [1, 2, 3]; let i : USize = 1; a[i]
 let a = [1, 2]; let s : *[I32] = &a; s[0]
+let a = [1, 2, 3]; let i = 1; a[i]
 ```
 
-"Index is not proven inside the array or slice" for both. Only a literal index written in place (`a[1]`) or a guarded variable (`if (i < a.length) { a[i] } else { 0 }`) is proven; an initializer never narrows, and unsuffixed `let i = 1` fails on width first ("Array index has type I32"). For slices, `if (0USize < s.length) { s[0] } else { 0 }` passes; Rust, Go, C, and Zig make a literal slice index always type-legal.
+The slice index fails because a slice carries no compile-time length, even for a written-in-place literal: `if (0USize < s.length) { s[0] } else { 0 }` passes, while Rust, Go, C, and Zig make a literal slice index always type-legal. The unsuffixed array index fails on width first ("Array index has type I32"). An index folded through an immutable let now proves on its own: `let i : USize = 1; a[i]` compiles.
 
 ## Works in similar languages, missing here
 

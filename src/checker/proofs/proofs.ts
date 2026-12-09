@@ -33,8 +33,8 @@ function constantZeroDivisor(operator: "/" | "%", span: SourceSpan): Result<neve
 
 /**
  * Rejects a '/' or '%' whose divisor is the constant zero or is not proven
- * nonzero: only a nonzero constant written in place, or a variable
- * inside 'if (name != 0)', is proof.
+ * nonzero: a nonzero folded constant, a variable inside 'if (name != 0)', or
+ * a known range that excludes zero is proof.
  * @param context - The checking context.
  * @param operator - The '/' or '%' operator the operation uses.
  * @param divisor - The right side of the operation.
@@ -416,9 +416,9 @@ function belowSomeSlice(context: CheckContext, value: VariableInfo | number): bo
 }
 
 /**
- * Rejects arithmetic that is not proven to stay inside its width: it must be
- * written wholly from constants, compute a guard's bound, or sit inside the
- * mirrored guard.
+ * Rejects arithmetic that is not proven to stay inside its width: it must fold
+ * wholly from constants, compute a guard's bound, or sit inside the mirrored
+ * guard.
  * @param context - The checking context.
  * @param operation - The operation.
  * @returns The diagnostic, or undefined when the operation is proven.

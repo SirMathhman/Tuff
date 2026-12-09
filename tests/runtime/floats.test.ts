@@ -79,11 +79,8 @@ describe("float divisor rule", () => {
     expect(result.error.detail).toBe("type.divisionByZero");
   });
 
-  test("rejects an unproven float divisor", () => {
-    const result = executeTuff("let x = 1.0; let y = 2.0; x / y");
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.detail).toBe("type.divisionByZero");
+  test("proves a float divisor folded through an immutable let", () => {
+    expect(executeTuff("let x = 1.0; let y = 2.0; x / y")).toEqual({ ok: true, value: 0.5 });
   });
 });
 

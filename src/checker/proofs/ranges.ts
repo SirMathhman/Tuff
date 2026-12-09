@@ -140,8 +140,11 @@ export function combine(operator: "+" | "-" | "*", left: Range, right: Range): R
 }
 
 /**
- * Finds what a checked expression evaluates to: the range carried by its
- * checked value, or the constant written in place.
+ * Finds what a checked expression evaluates to: the constant it folds to — a
+ * written-in-place constant, an immutable binding whose initializer folded, or
+ * an expression built from those — or else the range its checked value carries.
+ * A fold is exact proof of the value; the carried range stands in when nothing
+ * folds, since a mutable or unfolded read may hold anything its type allows.
  * @param context - The checking context.
  * @param node - The expression.
  * @param carried - The range its checked value carries, if any.
@@ -152,9 +155,9 @@ export function known(
   node: StatementNode,
   carried: Range | undefined,
 ): Range | undefined {
-  if (carried || !writtenInPlace(node)) return carried;
   const constant = constantValue(context, node);
-  return constant === undefined ? undefined : point(constant);
+  if (constant !== undefined) return point(constant);
+  return carried;
 }
 
 /**

@@ -7,6 +7,14 @@ describe("executeTuff literal types", () => {
     expect(executeTuff("(100U8 + 0) is 100U8")).toEqual({ ok: true, value: 1 });
   });
 
+  test("tests arithmetic folded through constant lets against a literal type", () => {
+    expect(executeTuff("let x = 1U8; let y = 2U8; (x + y) is 3U8")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff("let x = 1U8; let y = 2U8; x + y")).toEqual({ ok: true, value: 3 });
+  });
+
   test("folds false when the operand is provably a different value or width", () => {
     expect(executeTuff("let y = 200U8; y is 100U8")).toEqual({ ok: true, value: 0 });
     expect(executeTuff("100U8 is 100I32")).toEqual({ ok: true, value: 0 });

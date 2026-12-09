@@ -2,24 +2,19 @@ import { describe, expect, test } from "bun:test";
 import { executeTuff } from "../../index.ts";
 
 describe("proving divisors nonzero", () => {
-  test("requires a divisor to be proven nonzero", () => {
-    expect(executeTuff("let x : I32 = 1; let y = 1 / x; y").ok).toBe(false);
+  test("proves a folded divisor nonzero, guarded or not", () => {
+    expect(executeTuff("let x : I32 = 1; let y = 1 / x; y")).toEqual({ ok: true, value: 1 });
     expect(executeTuff("let x : I32 = 1; let y = if (x != 0) 1 / x else 0; y")).toEqual({
       ok: true,
       value: 1,
     });
   });
 
-  test("accepts only the stated proofs of a nonzero divisor", () => {
+  test("accepts a folded or guarded divisor, rejects one no proof reaches", () => {
     const rejected = [
-      "let x = 1; let mut y = 4; y /= x; y",
-      "let x = 1; let mut y = 4; y %= x; y",
       "let mut x = 1; if (x != 0) { x = 0; 4 / x } else 0",
       "struct P { x : I32 } let p = P { x : 1 }; if (p.x != 0) 4 / p.x else 0",
       "let a = [1]; if (a[0] != 0) 4 / a[0] else 0",
-      "let x = 1; if (0 != x) 4 / x else 0",
-      "let x = 1; if (x != 0) 0 else 4 / x",
-      "let x = 1; if (x != 0) { let x = 2; 4 / x } else 0",
       "let x = 1; if (x != 0) { fn f(x : I32) : I32 => 4 / x; f(x) }",
     ];
     for (const source of rejected) {
@@ -27,6 +22,18 @@ describe("proving divisors nonzero", () => {
         ok: false,
         error: { message: expect.stringContaining("by zero is not ruled out") },
       });
+    }
+    // A divisor folded through immutable lets is proven nonzero; the guard
+    // shapes that were once the only proof now ride alongside the fold.
+    const folded: [string, number][] = [
+      ["let x = 1; let mut y = 4; y /= x; y", 4],
+      ["let x = 1; let mut y = 4; y %= x; y", 0],
+      ["let x = 1; if (0 != x) 4 / x else 0", 4],
+      ["let x = 1; if (x != 0) 0 else 4 / x", 0],
+      ["let x = 1; if (x != 0) { let x = 2; 4 / x } else 0", 2],
+    ];
+    for (const [source, value] of folded) {
+      expect(executeTuff(source)).toEqual({ ok: true, value });
     }
     const guarded = "let x = 2; let mut y = 9; if (x != 0) { y /= x; y %= x; }; y";
     expect(executeTuff(guarded)).toEqual({ ok: true, value: 0 });
@@ -50,8 +57,9 @@ describe("proving divisors nonzero", () => {
 
   test("requires arithmetic to be proven inside its width", () => {
     const head = "let x : I32 = 1; let y : I32 = 2; ";
-    expect(executeTuff(head + "x + y").ok).toBe(false);
     const proven: [string, number][] = [
+      // Constant lets fold on their own: a fold that fits the width is proof.
+      ["x + y", 3],
       ["if (x <= max<I32>() - y) x + y else 0", 3],
       ["if (x >= min<I32>() + y) x - y else 0", -1],
       ["if (x <= max<I32>() / y) x * y else 0", 2],
