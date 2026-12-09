@@ -70,7 +70,10 @@ const tupleCore: TupleEvalCore = { evalPlace, evaluate };
 /**
  * Evaluates a binary expression. References compare by target, and a
  * division the checker recorded as float width keeps its quotient's fraction
- * instead of truncating it.
+ * instead of truncating it. The logical operators short-circuit exactly as the
+ * emitter's JavaScript '&&' / '||' do: a left operand that already decides the
+ * result is returned without evaluating the right, so a diverging right operand
+ * is unreachable under both strategies.
  * @param node - The binary node.
  * @param env - Variable bindings.
  * @param folded - The statically folded 'is' results.
@@ -83,6 +86,15 @@ function evalBinary(
 ): Evaluated {
   const left = evaluate(node.left, env, folded);
   if (!left.ok) return left;
+  // '&&' decides on a false left, '||' on a true left; either way the right is
+  // skipped, matching the generated JavaScript's short-circuit.
+  if (node.operator === "&&" || node.operator === "||") {
+    const decides = node.operator === "&&" ? !left.value : left.value;
+    if (decides) return Ok(left.value);
+    const right = evaluate(node.right, env, folded);
+    if (!right.ok) return right;
+    return Ok(right.value);
+  }
   const right = evaluate(node.right, env, folded);
   if (!right.ok) return right;
   const a = left.value;
@@ -100,10 +112,6 @@ function evalBinary(
       return Ok(numberValue(a) > numberValue(b));
     case ">=":
       return Ok(numberValue(a) >= numberValue(b));
-    case "&&":
-      return Ok(a && b);
-    case "||":
-      return Ok(a || b);
     default:
       return Ok(
         arithmetic(node.operator, numberValue(a), numberValue(b), env.floatDivision?.has(node)),
