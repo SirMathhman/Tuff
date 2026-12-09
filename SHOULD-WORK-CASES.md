@@ -102,13 +102,13 @@ let a = [1, 2]; &a[0]
 
 Array elements are scalars or `*Str` handles only, so nested arrays, structs in arrays, and slices in arrays reject; whole comparisons report `type.arrayUnsupported`, `type.structUnsupported`, or `type.tupleUnsupported`; `&` takes bare names only, so `&a[0]` and `&p.x` do not parse. Taking `&` of a slice binds, but the result has no value form — nested slice shapes have no construction path. Element and field addressing is the prerequisite.
 
-### Functions are values only by bare name
+### Anonymous functions exist; capture is by value only
 
 ```tuff
-let f = (x : I32) => x
+let mut n = 0; let f = () => n; n = 5; f()
 ```
 
-A parse failure ("Expected closing parenthesis"). Function values pass, return, store, and compare — but only as bare names; there is no anonymous-function syntax, and function bodies capture no enclosing locals, a deliberate isolation. Closures are standard in similar languages.
+`(params) [: R] => body` now parses as a lambda value in every expression position — the original bare-name-only case, `let f = (x : I32) => x`, used to fail parsing ("Expected closing parenthesis"). The body captures surrounding names by value: this program reads 0, because the copy is taken at creation, while a JavaScript-style closure reads 5. Writes and borrows of captured names refuse, references and slices cannot be captured (a string handle can — it is a value), and self-reference stays undefined: the `let` binds after its initializer. Named bodies remain isolated; live capture is the open direction.
 
 ### Small syntax gaps
 

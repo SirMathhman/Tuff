@@ -128,3 +128,72 @@ describe("architectural review fixes for function values", () => {
     expect(shared.ok).toBe(false);
   });
 });
+
+describe("anonymous functions capture by value", () => {
+  test("calls a lambda value stored in a variable", () => {
+    expect(executeTuff("let f = (x : I32) => x; f(1)")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let f = () => 42; f()")).toEqual({ ok: true, value: 42 });
+    expect(executeTuff("let f = (x : I32) : I32 => x; f(2)")).toEqual({ ok: true, value: 2 });
+    expect(executeTuff("let f = () => { let a = 1; a }; f()")).toEqual({ ok: true, value: 1 });
+  });
+
+  test("captures surrounding names as copies taken at creation", () => {
+    expect(executeTuff("let n = 5; let f = (x : I32) => x == n; f(5)")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    // The copy is taken when the value is created: a later change is invisible.
+    expect(executeTuff("let mut n = 0; let f = () => n; n = 5; f()")).toEqual({
+      ok: true,
+      value: 0,
+    });
+    expect(executeTuff("let mut arr = [1, 2]; let f = () => arr[0]; arr[0] = 9; f()")).toEqual({
+      ok: true,
+      value: 1,
+    });
+  });
+
+  test("captures through nesting and named-function frames", () => {
+    expect(
+      executeTuff("let n = 1; let f = (x : I32) => (y : I32) => x == n; let g = f(1); g(1)"),
+    ).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("fn g(x : I32) => { let f = (y : I32) => x == y; f(3) }; g(3)")).toEqual({
+      ok: true,
+      value: 1,
+    });
+    expect(executeTuff(`let s = "hi"; let f = () => s.length; f()`)).toEqual({
+      ok: true,
+      value: 2,
+    });
+  });
+
+  test("passes, returns, and compares lambda values like named ones", () => {
+    expect(
+      executeTuff("fn apply(g : (I32) => I32, x : I32) => g(x); apply((y : I32) => y, 5)"),
+    ).toEqual({ ok: true, value: 5 });
+    expect(executeTuff("fn mk() : (I32) => I32 => (x : I32) => x; let m = mk(); m(3)")).toEqual({
+      ok: true,
+      value: 3,
+    });
+    expect(executeTuff("let f = (x : I32) => x; f == f")).toEqual({ ok: true, value: 1 });
+    expect(executeTuff("let f = (x : I32) => x; let g = (y : I32) => y; f == g")).toEqual({
+      ok: true,
+      value: 0,
+    });
+  });
+
+  test("refuses writes, borrows, views, and self-reference of captured names", () => {
+    const rejected = [
+      "let mut n = 0; let f = () => { n = 5; n }; f()",
+      "let mut n = 0; let f = () => { n += 1 }; f()",
+      "let mut arr = [1]; let f = () => { arr[0] = 9 }; f()",
+      "let mut n = 0; let f = () => &mut n; f()",
+      "let x = 5; let r = &x; let f = () => *r; f()",
+      "let f = (x : I32) => f(x)",
+      "let f = (x) => x",
+    ];
+    for (const source of rejected) {
+      expect(executeTuff(source)).toMatchObject({ ok: false });
+    }
+  });
+});
