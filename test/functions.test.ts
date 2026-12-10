@@ -159,3 +159,9 @@ test("executeTuff('fn foo() : I32 => { out let bar = 1; bar } foo()') => Err (a 
     expect(result.error.message).toContain("annotates the return type");
   }
 });
+test("executeTuff('let x = 1; fn get() => x; get()') => 1 (a function reads the top-level let declared before it)", () => {
+  expect(executeTuff("let x = 1; fn get() => x; get()")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
