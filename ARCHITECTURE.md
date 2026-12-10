@@ -15,7 +15,7 @@
 
 ### Structs
 
-- A declaration `struct Name { [mut] field : Type, ... }` contributes no value. Struct names live in a program-wide, hoisted type namespace — unlike `fn` names, they are not scope-local. A name declared twice, or a field name repeated within one declaration, is a defect.
+- A declaration `struct Name { [mut] field : Type, ... }` contributes no value. Struct names live in a program-wide, hoisted type namespace — unlike `fn` names, they are not scope-local. A name declared twice, or a field name repeated within one declaration, is a defect. A type parameter list may stand between the name and the field list — see Struct type parameters.
 - A literal `Name { field : value, ... }` initializes every declared field exactly once: no unknown field, no field twice, no field missing; each value satisfies its field's declared type.
 - A field declared `mut` is assignable through a struct value held by a `let mut` binding, and the assigned value must satisfy the field's declared type; a field declared without `mut` is read-only. A member access naming a field the value's struct does not declare is a compile error. A reference pointee type or an array element type cannot name a struct or alias yet; see Future Work.
 - A struct annotation accepts any expression whose value is that struct — a literal, a variable, a call, a dereference, or a branch — resolving struct-ness through the expression, not through three fixed syntactic forms.
@@ -126,8 +126,8 @@
 
 ### Generics
 
-- A type parameter list stands between the fn name and the parameter list — `fn pass<T>(value : T)` — comma-separated bare names, with no bounds and no defaults.
-- A type parameter is a type only inside its own declaration's parameter and return annotations: the prepass exempts those names from the struct demand, and a T-annotated parameter records no struct, so member reads through it stay unchecked like any other untypeable annotation. Every other annotation position still demands a resolvable type — a body `let` or a function type carrying T is an unknown-struct error, and an array element or reference pointee rejects the name at parse time.
+- A type parameter list stands between the fn name and the parameter list — `fn pass<T>(value : T)` — and between a struct's name and its field list — `struct Box<T> { value : T }` — comma-separated bare names, with no bounds and no defaults.
+- A type parameter is a type only inside its own declaration's annotations — a fn's parameter and return annotations, a struct's field list: the prepass exempts those names from the struct demand, and a T-annotated parameter records no struct, so member reads through it stay unchecked like any other untypeable annotation. Every other annotation position still demands a resolvable type — a body `let` or a function type carrying T is an unknown-struct error, and an array element or reference pointee rejects the name at parse time.
 - The `: T` return annotation is the generic promise, the third of the annotation family beside Void and the record promise: the body value is neither checked nor typed at the declaration — each call site's instantiation types it instead.
 - Type parameters ride any fn, an out fn member of a record included: the record machinery knows nothing of them, and the member instantiates like any other generic call.
 
@@ -144,6 +144,21 @@
 - The checker stamps the substituted return on the call once the substitution resolved every type parameter inside it, and the tag, kind, and inference readers take the stamp in preference to the declaration's return type.
 - Emission is unchanged — a generic erases to the plain function it declares — and a fn value carries its declaration's type parameters, so `let f = id; f<I32>(5)` instantiates like the direct call.
 
+### Struct type parameters
+
+- The list instantiates at every literal: a type-argument list stands between the struct name and the braces — `Box<I32> { value : 5 }` — and parses by the same speculation as a call's, `<` committing only when the list closes with `>` immediately followed by `{`; otherwise the identifier stands and `<` stays the comparison, so the greedy misread extends to literals — `x < y > { ... }` reads as a literal whose name is no struct.
+- Explicit type arguments validate exactly as a call's: one concrete type name per parameter, a count mismatch a compile error, another declaration's parameter forwarding as nothing — the error's advice names the literal's inference, from its field initializers.
+- Without type arguments, each parameter infers from the field initializers: the first field declaring a parameter infers it — declaration-driven, so a parameter's place in the list is no matter — by the same tag-then-kind rule, and an initializer the checker cannot type leaves the parameter unresolved.
+- A field whose substituted type still contains an unresolved parameter stays unchecked, like any other untypeable position, and the stamp's place stands undefined.
+
+### Instantiated field reads
+
+- The literal's stamp rides its binding: a let initialized by a generic literal carries it — annotated or not — an identifier init copies the source binding's, and a move or an assignment carries it like the struct name; a parameter or any other non-carrying init carries none.
+- A member read of a struct value stamps the field's instantiated type: a plain declaration stamps the field's declared type — so a field read now satisfies an annotation its type fits, where the read was once untagged — and a generic declaration substitutes through the object's instantiation. A read whose substitution left a parameter unresolved, or whose object carries no instantiation — a call, a member read, a parameter of a generic struct — stays untagged.
+- The tag and kind readers take the stamp: Bool and Str annotations bind the read, an integer annotation accepts an integer-tagged field, and operand checks see the field's kind — a string field under arithmetic fails at check time where the lenient untagged rule once passed it to runtime.
+- Annotations carry no type arguments: a field's type cannot itself instantiate a struct, so nested generic fields are inexpressible, a parameter typed `Box` reads its fields untagged, and a fn over such a parameter is untagged unless another path types its body value.
+- Emission is unchanged: type arguments erase, and the brand keeps the base name — `is`, the record machinery, and the executor see the plain struct.
+
 ## Structure
 
 Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.
@@ -157,16 +172,21 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 - `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer and the recursive-descent parser producing the AST, desugaring the `this.` prefix, the `Global.this` and `X.this` forms as it parses; internal failures are `Result` values, converted to `Err` at the exported boundary.
 - `compiler/scopes.ts`, `compiler/annotations.ts` — the scope/binding model and the annotation checks.
 - `compiler/structs.ts` — the program-wide type tables: they collect every struct and alias, verify every type name resolves, resolve alias uses in place, and resolve the struct an expression is — one exhaustive shared traversal serves the three passes.
+
+### Stages
+
+The pipeline's stages and the entry that runs them:
+
 - `compiler/check/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, scope-view stamping, and return type inference.
-- `compiler/check/check-expressions.ts` — the expression dispatcher and per-kind checks; it takes the statement checker and function registrar as parameters (the block-expression bridge), keeping the graph acyclic.
-- `compiler/check/generics.ts` — the generics' pure machinery: the instantiation result, type-argument substitution (fresh nodes — declarations are never mutated), inference from arguments, and type-argument validity. It imports only leaf modules (ast types, kinds, scopes, structs), keeping the check family's graph acyclic.
+- `compiler/check/check-expressions.ts` — the expression dispatcher and its per-kind module-level helpers; the factory wires the statement checker and function registrar into a checker context threaded through the helpers that recurse through the dispatcher or check a block's statements (the block-expression bridge), keeping the graph acyclic.
+- `compiler/check/generics.ts` — the generics' pure machinery: the instantiation result, type-argument substitution (fresh nodes — declarations are never mutated), struct-literal instantiation, inference from arguments or struct field initializers, type-argument validity, and a member read's field substitution. It imports only leaf modules (ast types, kinds, scopes, structs), keeping the check family's graph acyclic.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), a function nested beyond the top level is prepended with its own scope-view declaration, compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
 - `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (runs emitted code with host bindings).
 - `index.ts` — the public `executeTuff` API only.
 
 ### Size and tooling
 
-TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). New top-level concerns belong in subdirectories: the tests live in `test/` as topical files, and `compiler/` grouped its check family into the `check/` subdirectory (checker, check-expressions, generics) — further modules group into stage subdirectories (parse and emit remain candidates) rather than joining the folder. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type. Standing `max-lines-per-function` warnings: the class ban's closure factories structurally trip the rule (it counts inner functions toward the container), so `createParser` and `createExpressionChecker` carry them — clearing them means threading state through parameters — and `emitExpression` is a flat exhaustive dispatcher whose cases run one to six lines each, which per-kind helpers mirroring `check-expressions.ts` would clear. Standing file-limit warnings: `check-expressions.ts`, `parser.ts`, plus `annotations.ts`, whose reference and pointee cluster would split cleanly into its own module once `compiler/` is grouped into subdirectories. `bun run lint` and `bunx tsc --noEmit` gate changes.
+TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). New top-level concerns belong in subdirectories: the tests live in `test/` as topical files, and `compiler/` grouped its check family into the `check/` subdirectory (checker, check-expressions, generics) — further modules group into stage subdirectories (parse and emit remain candidates) rather than joining the folder. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type. Standing `max-lines-per-function` warnings: the class ban's closure factories structurally trip the rule (it counts inner functions toward the container), so `createParser` still carries one — clearing it means threading state through parameters, the resolution `createExpressionChecker` took when its per-kind helpers moved to module level under a threaded checker context — and `emitExpression` is a flat exhaustive dispatcher whose cases run one to six lines each, which per-kind helpers mirroring `check-expressions.ts` would clear. Standing file-limit warnings: `check-expressions.ts`, `parser.ts`, plus `annotations.ts`, whose reference and pointee cluster would split cleanly into its own module once `compiler/` is grouped into subdirectories. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
 

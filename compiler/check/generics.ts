@@ -1,9 +1,16 @@
-import type { BaseType, Expression, FnType } from "../ast.ts";
+import type {
+  BaseType,
+  Expression,
+  FnType,
+  StructDeclaration,
+  StructField,
+  StructLiteral,
+} from "../ast.ts";
 import type { CheckResult } from "../kinds.ts";
 import type { Binding } from "../scopes.ts";
 import type { StructTable } from "../structs.ts";
 import { elementKind, fail, tagOf } from "../kinds.ts";
-import { callableLookup, lookup } from "../scopes.ts";
+import { callableLookup, lookup, structTypeArgsOf } from "../scopes.ts";
 
 /**
  * The instantiation a generic call resolves to: each type parameter's
@@ -164,4 +171,116 @@ export function validateTypeArg(
     `A type argument instantiates a type parameter and must be a name — an integer name, Bool, Str, or a struct the program declares — and ${described} names none`,
     `Pass a concrete type name as the type argument, or omit the type arguments so ${inferAdvice}`
   );
+}
+
+/**
+ * The field's instantiated type for a member read: the declared type
+ * itself when the struct declares no type parameters, the substituted
+ * type when the object's instantiation resolved every parameter inside
+ * the field's type, and undefined when a parameter stayed unresolved —
+ * an unchecked position, like a call's. The object's instantiation comes
+ * from a generic struct literal's stamp or the binding it initialized;
+ * anything else carries none, so a generic struct's field read stays
+ * untagged.
+ * @param object - the member read's object, whose instantiation the field's parameters substitute through
+ * @param field - the struct's declared field the read names
+ * @param decl - the struct declaration the field belongs to
+ * @param scopes - the scope stack, for the object's binding
+ * @returns the instantiated field type, or undefined when the read stays untagged
+ */
+export function instantiatedFieldType(
+  object: Expression,
+  field: StructField,
+  decl: StructDeclaration,
+  scopes: Map<string, Binding>[]
+): BaseType | FnType | undefined {
+  if (decl.typeParams.length === 0) return field.type;
+  const given = structTypeArgsOf(object, scopes);
+  if (given === undefined) return undefined;
+  const substituted = substituteTypeParams(
+    field.type,
+    decl.typeParams,
+    given
+  );
+  const unresolved = new Set(
+    decl.typeParams.filter((_, i) => given[i] === undefined)
+  );
+  return containsTypeParam(substituted, unresolved) ? undefined : substituted;
+}
+
+/**
+ * A generic struct literal's instantiation: the literal's explicit type
+ * arguments when it carries them — validated as concrete type names, one
+ * per declared parameter — or inference from the field initializers. The
+ * first field declaring a parameter infers it from its initializer; a
+ * parameter no initializer resolves infers nothing. A struct that
+ * declares no type parameters takes no type arguments at all.
+ * @param expression - the struct literal being checked
+ * @param decl - the struct declaration the literal constructs
+ * @param scopes - the scope stack, for the initializers' inference
+ * @param structs - the program's struct table, for the type arguments' validation
+ * @returns the instantiation, or a failure when the type arguments name no concrete type or miscount the parameters
+ */
+export function instantiateStructTypeParams(
+  expression: StructLiteral,
+  decl: StructDeclaration,
+  scopes: Map<string, Binding>[],
+  structs: StructTable
+): CheckResult<Instantiation> {
+  if (expression.typeArgs !== undefined && decl.typeParams.length === 0) {
+    const givenCount = expression.typeArgs.length;
+    const givenWord = givenCount === 1 ? "" : "s";
+    return fail(
+      `The Tuff program passes ${givenCount} type argument${givenWord} to '${decl.name}', which declares no type parameters`,
+      `'${decl.name}' declares a concrete field list — no type parameters — so a literal constructing it carries no type arguments`,
+      `Remove the type arguments from the literal, or declare type parameters on '${decl.name}'`
+    );
+  }
+  const given: (BaseType | undefined)[] = decl.typeParams.map(
+    () => undefined
+  );
+  const typeArgs = expression.typeArgs;
+  if (typeArgs !== undefined) {
+    if (typeArgs.length !== decl.typeParams.length) {
+      const givenCount = typeArgs.length;
+      const expected = decl.typeParams.length;
+      const givenWord = givenCount === 1 ? "" : "s";
+      const expectedWord = expected === 1 ? "" : "s";
+      return fail(
+        `The Tuff program passes ${givenCount} type argument${givenWord} to '${decl.name}', which declares ${expected} type parameter${expectedWord}`,
+        `'${decl.name}' declares ${expected} type parameter${expectedWord} — ${decl.typeParams.join(", ")} — and a struct literal supplies either one type argument per parameter or none at all, so the initializers can infer them`,
+        `Pass ${expected} type argument${expectedWord}, or omit the type arguments entirely`
+      );
+    }
+    for (let i = 0; i < typeArgs.length; i++) {
+      const valid = validateTypeArg(
+        typeArgs[i] as BaseType,
+        decl.name,
+        structs,
+        "the literal infers them from its field initializers"
+      );
+      if (!valid.isOk) return valid;
+      given[i] = typeArgs[i];
+    }
+  } else {
+    for (const field of decl.fields) {
+      if (
+        typeof field.type !== "string" &&
+        field.type.kind === "structType"
+      ) {
+        const index = decl.typeParams.indexOf(field.type.name);
+        if (index === -1 || given[index] !== undefined) continue;
+        const init = expression.fields.find(
+          (literalField) => literalField.name === field.name
+        );
+        if (init === undefined) continue;
+        const inferred = inferTypeFrom(init.value, scopes);
+        if (inferred !== undefined) given[index] = inferred;
+      }
+    }
+  }
+  const unresolved = new Set(
+    decl.typeParams.filter((_, i) => given[i] === undefined)
+  );
+  return { isOk: true, value: { given: given, unresolved: unresolved } };
 }
