@@ -18,6 +18,21 @@ test("executeTuff(\"'a'\") => 97 (ASCII of 'a')", () => {
   expect(executeTuff("'a'")).toEqual({ isOk: true, value: 97 });
 });
 
+test('executeTuff("10") => 10', () => {
+  expect(executeTuff("10")).toEqual({ isOk: true, value: 10 });
+});
+
+test('executeTuff("let seconds = 3600; seconds / 60") => 60', () => {
+  expect(executeTuff("let seconds = 3600; seconds / 60")).toEqual({
+    isOk: true,
+    value: 60,
+  });
+});
+
+test('executeTuff("process.exit(10)") => 10', () => {
+  expect(executeTuff("process.exit(10)")).toEqual({ isOk: true, value: 10 });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

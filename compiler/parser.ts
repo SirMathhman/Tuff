@@ -195,6 +195,9 @@ function tokenize(source: string): ParseResult<Token[]> {
     } else if (/[0-9]/.test(char)) {
       const start = pos;
       pos++;
+      while (pos < source.length && /[0-9]/.test(source[pos] as string)) {
+        pos++;
+      }
       if (source[pos] === "." && /[0-9]/.test(source[pos + 1] ?? "")) {
         pos++;
         while (pos < source.length && /[0-9]/.test(source[pos] as string)) {
