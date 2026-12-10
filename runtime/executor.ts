@@ -1,6 +1,7 @@
 import type { Error as TuffError, Result } from "../types.ts";
 import { err } from "../types.ts";
 import type { Host } from "./host.ts";
+import * as ts from "typescript";
 
 /**
  * Runs emitted JavaScript with the host bindings injected. The program's
@@ -10,11 +11,15 @@ import type { Host } from "./host.ts";
  * @param host - the host bindings to inject
  * @returns the program's raw value, or a runtime error
  */
-export function execute(program: string, host: Host): Result<unknown, TuffError> {
+export function execute(
+  program: string,
+  host: Host,
+): Result<unknown, TuffError> {
   try {
-    const programValue = new Function("process", "args", program)(
+    const transpiledJS = ts.transpile(program);
+    const programValue = new Function("process", "args", transpiledJS)(
       host.process,
-      host.args
+      host.args,
     );
     return { isOk: true, value: programValue };
   } catch (e) {
