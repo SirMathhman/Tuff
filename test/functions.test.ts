@@ -1,0 +1,133 @@
+import { test, expect } from "bun:test";
+
+import { executeTuff } from "../index.ts";
+
+test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+test('executeTuff("fn add(first : I32, second : I32) : I32 => { let x = first + second; x }; add(3, 4)") => 7 (a block body)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) : I32 => { let x = first + second; x }; add(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+test('executeTuff("fn factorial(n : I32) : I32 => if (n <= 1) { 1 } else { n * factorial(n - 1) }; factorial(5)") => 120 (recursion)', () => {
+  expect(
+    executeTuff(
+      "fn factorial(n : I32) : I32 => if (n <= 1) { 1 } else { n * factorial(n - 1) }; factorial(5)"
+    )
+  ).toEqual({ isOk: true, value: 120 });
+});
+test('executeTuff("fn isEven(n : I32) : Bool => if (n == 0) { true } else { isOdd(n - 1) }; fn isOdd(n : I32) : Bool => if (n == 0) { false } else { isEven(n - 1) }; isEven(4)") => 1 (mutual recursion)', () => {
+  expect(
+    executeTuff(
+      "fn isEven(n : I32) : Bool => if (n == 0) { true } else { isOdd(n - 1) }; fn isOdd(n : I32) : Bool => if (n == 0) { false } else { isEven(n - 1) }; isEven(4)"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("fn helper() : I32 => 42; fn main() : I32 => helper(); main()") => 42 (hoisting: call before declaration)', () => {
+  expect(
+    executeTuff(
+      "fn helper() : I32 => 42; fn main() : I32 => helper(); main()"
+    )
+  ).toEqual({ isOk: true, value: 42 });
+});
+test('executeTuff("fn add(first : I32, second : I32) => first + second; add(3, 4)") => 7 (optional return type defaults to Int)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; add(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+test('executeTuff("fn get() => [1, 2]; get() is [I32; 2]") => 1 (inferred array return type)', () => {
+  expect(executeTuff("fn get() => [1, 2]; get() is [I32; 2]")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+test('executeTuff("fn g() => 5; let x : I32 = g(); x") => 5 (the inferred return type types the call)', () => {
+  expect(executeTuff("fn g() => 5; let x : I32 = g(); x")).toEqual({
+    isOk: true,
+    value: 5,
+  });
+});
+test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4, 5)") => Err (arity mismatch)', () => {
+  const result = executeTuff(
+    "fn add(first : I32, second : I32) : I32 => first + second; add(3, 4, 5)"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(100U8, 2)") => Err (argument type mismatch)', () => {
+  const result = executeTuff(
+    "fn add(first : I32, second : I32) : I32 => first + second; add(100U8, 2)"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("fn f() : I32 => 100U8; f()") => Err (return type mismatch)', () => {
+  const result = executeTuff("fn f() : I32 => 100U8; f()");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => I32 = add; func(3, 4)") => 7 (the spec case: a function value through an annotated binding)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => I32 = add; func(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let f = add; f(3, 4)") => 7 (a function value needs no annotation)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; let f = add; f(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => I32 = add; func(3, 4, 5)") => Err (a call through a function value is checked like a direct call)', () => {
+  const result = executeTuff(
+    "fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => I32 = add; func(3, 4, 5)"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => U8 = add; 0") => Err (a function-type annotation checks the signature)', () => {
+  const result = executeTuff(
+    "fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => U8 = add; 0"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let func : (Int, Int) => Int = add; func(3, 4)") => 7 (Int in a function type accepts any integer name)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; let func : (Int, Int) => Int = add; func(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+test('executeTuff("fn add(first : I32, second : I32) => first + second; add is (I32, I32) => I32") => 1 (is checks a function type at runtime)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; add is (I32, I32) => I32"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("fn double(x : I32) => x + x; fn apply(f : (I32) => I32, x : I32) => f(x); apply(double, 3)") => 6 (a function-typed parameter calls through)', () => {
+  expect(
+    executeTuff(
+      "fn double(x : I32) => x + x; fn apply(f : (I32) => I32, x : I32) => f(x); apply(double, 3)"
+    )
+  ).toEqual({ isOk: true, value: 6 });
+});
+test('executeTuff("fn f1() => 100U8; fn f2() => 300I32; let mut g = f1; g = f2; g() is U8") => 0 (a reassigned function value carries the new function)', () => {
+  expect(
+    executeTuff(
+      "fn f1() => 100U8; fn f2() => 300I32; let mut g = f1; g = f2; g() is U8"
+    )
+  ).toEqual({ isOk: true, value: 0 });
+});

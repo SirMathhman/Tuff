@@ -1,0 +1,155 @@
+import { test, expect } from "bun:test";
+
+import { executeTuff } from "../index.ts";
+
+test('executeTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 };  pt.x + pt.y") => 7 (the spec case)', () => {
+  expect(
+    executeTuff(
+      "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 };  pt.x + pt.y"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+test('executeTuff("Foo { x : 1 }") => Err (unknown struct)', () => {
+  const result = executeTuff("Foo { x : 1 }");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct Point { x : I32, y : I32 } let p = Point { x : 3 }; 1") => Err (a literal must initialize every declared field)', () => {
+  const result = executeTuff(
+    "struct Point { x : I32, y : I32 } let p = Point { x : 3 }; 1"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct Point { x : I32 } let p = Point { x : true }; 1") => Err (a field value must satisfy its declared type)', () => {
+  const result = executeTuff(
+    "struct Point { x : I32 } let p = Point { x : true }; 1"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct A { x : I32 } fn make() : A => A { x : 1 }; let p = make(); let q : A = p; q.x") => 1 (struct-ness flows through a call-initialized binding)', () => {
+  expect(
+    executeTuff(
+      "struct A { x : I32 } fn make() : A => A { x : 1 }; let p = make(); let q : A = p; q.x"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct A { x : I32 } let mut p = A { x : 1 }; let r = &p; let s : A = *r; s.x") => 1 (struct-ness flows through a dereference)', () => {
+  expect(
+    executeTuff(
+      "struct A { x : I32 } let mut p = A { x : 1 }; let r = &p; let s : A = *r; s.x"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct A { x : I32 } let s : A = if (true) A { x : 1 } else A { x : 2 }; s.x") => 1 (a struct annotation accepts a branch)', () => {
+  expect(
+    executeTuff(
+      "struct A { x : I32 } let s : A = if (true) A { x : 1 } else A { x : 2 }; s.x"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct A { x : I32 } struct B { y : I32 } let a = A { x : 1 }; a is B") => 0 (is does not confuse structs)', () => {
+  expect(
+    executeTuff(
+      "struct A { x : I32 } struct B { y : I32 } let a = A { x : 1 }; a is B"
+    )
+  ).toEqual({ isOk: true, value: 0 });
+});
+test('executeTuff("struct A { x : I32 } fn make() : A => A { x : 1 }; make() is A") => 1 (a call result carries its struct brand)', () => {
+  expect(
+    executeTuff(
+      "struct A { x : I32 } fn make() : A => A { x : 1 }; make() is A"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct A { x : I32 } let pt = A { x : 3 }; &pt is A") => 0 (a reference box is not a struct)', () => {
+  expect(
+    executeTuff(
+      "struct A { x : I32 } let pt = A { x : 3 }; &pt is A"
+    )
+  ).toEqual({ isOk: true, value: 0 });
+});
+test('executeTuff("struct S { x : I32, x : Bool } 1") => Err (a field name is declared once per struct)', () => {
+  const result = executeTuff("struct S { x : I32, x : Bool } 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct A { x : I32 } let a = A { x : 1 }; a.z") => Err (a member access must name a declared field)', () => {
+  const result = executeTuff("struct A { x : I32 } let a = A { x : 1 }; a.z");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct A { x : I32 } let a = A { x : 1 }; a.x") => 1 (member access reads a declared field)', () => {
+  expect(
+    executeTuff("struct A { x : I32 } let a = A { x : 1 }; a.x")
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct P { x : I32 } struct P { y : I32 } 1") => Err (a struct name is declared once per program)', () => {
+  const result = executeTuff("struct P { x : I32 } struct P { y : I32 } 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("let p = P { x : 1 }; struct P { x : I32 } p.x") => 1 (struct names hoist program-wide)', () => {
+  expect(
+    executeTuff("let p = P { x : 1 }; struct P { x : I32 } p.x")
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct Wrapper { x : I32 } let mut foo = Wrapper { x : 3 } foo.x = 4; foo.x") => Err (the spec case: a field is assignable only when declared mut)', () => {
+  const result = executeTuff("struct Wrapper { x : I32 } let mut foo = Wrapper { x : 3 } foo.x = 4; foo.x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct Wrapper { mut x : I32 } let mut foo = Wrapper { x : 3 } foo.x = 4; foo.x") => 4 (the spec case: a mut field of a let mut value is assignable)', () => {
+  expect(
+    executeTuff("struct Wrapper { mut x : I32 } let mut foo = Wrapper { x : 3 } foo.x = 4; foo.x")
+  ).toEqual({ isOk: true, value: 4 });
+});
+test('executeTuff("struct Wrapper { mut x : I32 } let foo = Wrapper { x : 3 } foo.x = 4; foo.x") => Err (the variable holding the struct must be let mut)', () => {
+  const result = executeTuff("struct Wrapper { mut x : I32 } let foo = Wrapper { x : 3 } foo.x = 4; foo.x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct A { mut x : I32 } fn make() : A => A { x : 1 }; let mut a = A { x : 0 }; a = make(); a.x = 5; a.x") => 5 (a whole-struct assignment carries its struct)', () => {
+  expect(
+    executeTuff(
+      "struct A { mut x : I32 } fn make() : A => A { x : 1 }; let mut a = A { x : 0 }; a = make(); a.x = 5; a.x"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});
+test('executeTuff("struct A { x : I32 } fn make() : A => A { x : 1 }; let mut p = A { x : 0 }; p = make(); let q : A = p; q.x") => 1 (a reassigned binding keeps its struct for annotations)', () => {
+  expect(
+    executeTuff(
+      "struct A { x : I32 } fn make() : A => A { x : 1 }; let mut p = A { x : 0 }; p = make(); let q : A = p; q.x"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct Inner { v : I32 } struct Outer { i : Inner } let o = Outer { i : Inner { v : 1 } }; o.i.z") => Err (a nested member access must name a declared field)', () => {
+  const result = executeTuff(
+    "struct Inner { v : I32 } struct Outer { i : Inner } let o = Outer { i : Inner { v : 1 } }; o.i.z"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct Inner { mut v : I32 } struct Outer { i : Inner } let o = Outer { i : Inner { v : 1 } }; let mut c = o.i; c.v = 2; c.v") => 2 (struct-ness resolves through a field read)', () => {
+  expect(
+    executeTuff(
+      "struct Inner { mut v : I32 } struct Outer { i : Inner } let o = Outer { i : Inner { v : 1 } }; let mut c = o.i; c.v = 2; c.v"
+    )
+  ).toEqual({ isOk: true, value: 2 });
+});
+test('executeTuff("struct A { mut x : I32 } let mut a = A { x : 1 }; a.x = true; 1") => Err (the assigned value must satisfy the field type)', () => {
+  const result = executeTuff("struct A { mut x : I32 } let mut a = A { x : 1 }; a.x = true; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct A { mut x : I32 } let mut a = A { x : 1 }; a.z = 4; 1") => Err (assigning to an unknown field)', () => {
+  const result = executeTuff("struct A { mut x : I32 } let mut a = A { x : 1 }; a.z = 4; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct A { mut x : I32 } let mut n = 5; n.x = 4; 1") => Err (assigning to a field of a non-struct value)', () => {
+  const result = executeTuff("struct A { mut x : I32 } let mut n = 5; n.x = 4; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

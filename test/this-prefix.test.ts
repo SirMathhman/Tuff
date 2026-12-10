@@ -1,0 +1,87 @@
+import { test, expect } from "bun:test";
+
+import { executeTuff } from "../index.ts";
+
+test("executeTuff('let x = 1; this.x') => 1 (this is a transparent scope prefix)", () => {
+  expect(executeTuff("let x = 1; this.x")).toEqual({ isOk: true, value: 1 });
+});
+test("executeTuff('fn f(x : I32) => this.x; f(5)') => 5 (this.x inside a function reads the innermost binding)", () => {
+  expect(executeTuff("fn f(x : I32) => this.x; f(5)")).toEqual({
+    isOk: true,
+    value: 5,
+  });
+});
+test("executeTuff('fn f() => 7; this.f()') => 7 (a top-level function reads through this)", () => {
+  expect(
+    executeTuff("fn f() => 7; this.f()")
+  ).toEqual({ isOk: true, value: 7 });
+});
+test("executeTuff('fn get() => 1; this.get()') => 1 (a function named get calls through the prefix)", () => {
+  expect(executeTuff("fn get() => 1; this.get()")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+test("executeTuff('let mut x = 1; this.x = 2; this.x') => 2 (assignment through this assigns the binding)", () => {
+  expect(executeTuff("let mut x = 1; this.x = 2; this.x")).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+test("executeTuff('let x = 1; this.x = 2') => Err (an immutable binding stays immutable through this)", () => {
+  const result = executeTuff("let x = 1; this.x = 2");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test("executeTuff('let x = 1; this.y') => Err (an unresolvable member is the undefined-name defect)", () => {
+  const result = executeTuff("let x = 1; this.y");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test("executeTuff('let mut x = 1; let y = this; y.x') => 1 (bare this is the live top-level scope object)", () => {
+  expect(executeTuff("let mut x = 1; let y = this; y.x")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+test("executeTuff('let mut x = 0; let mut y = this; this.y = 1; x') => 0 (writing through this.y reaches y and leaves x alone)", () => {
+  expect(
+    executeTuff("let mut x = 0; let mut y = this; this.y = 1; x")
+  ).toEqual({ isOk: true, value: 0 });
+});
+test("executeTuff('fn f() => 7; let y = this; y.f()') => 7 (fn declarations are members of the scope object)", () => {
+  expect(executeTuff("fn f() => 7; let y = this; y.f()")).toEqual({
+    isOk: true,
+    value: 7,
+  });
+});
+test("executeTuff('let mut x = 1; let y = this; x = 2; y.x') => 2 (the scope object reads bindings live)", () => {
+  expect(executeTuff("let mut x = 1; let y = this; x = 2; y.x")).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+test("executeTuff('this[0]') => 0 (indexing the scope object follows the value: undefined exits 0)", () => {
+  expect(executeTuff("this[0]")).toEqual({ isOk: true, value: 0 });
+});
+test("executeTuff('this(1)') => Err (calling the scope object is the runtime not-a-function error)", () => {
+  const result = executeTuff("this(1)");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("runtime");
+});
+test("executeTuff('let x = 1; this = 1') => Err (this is the scope view, not a place to assign)", () => {
+  const result = executeTuff("let x = 1; this = 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+    expect(result.error.message).not.toContain("undefined name");
+  }
+});
+test("executeTuff('let x = 1; &mut this') => Err (this is the scope view, not a variable to alias)", () => {
+  const result = executeTuff("let x = 1; &mut this");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+    expect(result.error.message).not.toContain("undefined name");
+  }
+});
