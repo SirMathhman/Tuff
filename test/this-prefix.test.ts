@@ -11,6 +11,12 @@ test("executeTuff('fn f(x : I32) => this.x; f(5)') => 5 (this.x inside a functio
     value: 5,
   });
 });
+test("executeTuff('fn foo() => { let bar = 1; this.bar } foo()') => 1 (this.bar inside a block body reads the block-local binding)", () => {
+  expect(executeTuff("fn foo() => { let bar = 1; this.bar } foo()")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
 test("executeTuff('fn f() => 7; this.f()') => 7 (a top-level function reads through this)", () => {
   expect(
     executeTuff("fn f() => 7; this.f()")
