@@ -267,7 +267,6 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - Report multiple diagnostics per program instead of failing on the first defect.
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.
 - Sandboxed execution with capability injection, per the Security Concerns section.
-- A CLI entry point mapping `Err` to a nonzero exit plus printed diagnostics.
 - A `test` script running `bun test`.
 
 ## Performance

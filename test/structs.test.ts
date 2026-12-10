@@ -174,3 +174,8 @@ test('executeTuff("struct P { x : I32 } let p = P { x : 3 }; let y : I32 = p.x; 
     )
   ).toEqual({ isOk: true, value: 3 });
 });
+test('executeTuff("struct P { x : I32 } P { x : 2 }.x; 2") => 2 (a discarded member read over a struct literal wraps the finished statement, which the statement-start flag alone does not reach when the brace sits at a nested leftmost position)', () => {
+  expect(
+    executeTuff("struct P { x : I32 } P { x : 2 }.x; 2")
+  ).toEqual({ isOk: true, value: 2 });
+});

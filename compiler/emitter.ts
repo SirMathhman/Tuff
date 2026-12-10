@@ -847,13 +847,22 @@ function emitStatement(
       TIERS.sequence
     )};`;
   }
-  const expression = emitExpression(
+  let expression = emitExpression(
     statement.expression,
     env,
     fns,
     TIERS.sequence,
     true
   );
+  // The statement-start flag guards the top-level object literals, but
+  // a nested leftmost position — a member read, an index, or a binary
+  // operand over a struct literal or a box — can still leave the
+  // finished statement opening with a bare brace, which parses as a
+  // block. The wrap is a paren the position requires, so the rule
+  // spares it, and the check is depth-blind.
+  if (expression.startsWith("{")) {
+    expression = `(${expression})`;
+  }
   // A discarded expression statement must satisfy the generated code's
   // no-unused-expressions: the rule allows a call or an assignment, and
   // rejects any other shape — a literal, a member read, an if's ternary.
