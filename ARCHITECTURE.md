@@ -6,9 +6,9 @@
 - **Assignment**: an expression whose value is the assigned value; permitted only to `let mut` targets, so a program may end in one.
 - **Block expression**: `{ ... }` in expression position; its value is its final expression's value. Blocks compose in expression position.
 - **References**: `&E` borrows, `*E` dereferences. A reference to a block-local variable cannot outlive its block. A reference is never a valid program value.
-- **Exit code**: the finite integer a program evaluates to; anything else is a type error. A program with no value (e.g. ending in `process.exit`) exits with the code `process.exit` set, subject to the same contract.
+- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans, which convert C-style (true → 1, false → 0) at the value boundary. A program with no value exits with the code `process.exit` set, under the same contract.
 - **Result**: the `Ok<T> | Err<X>` monad. Every fallible function returns a `Result`; throw statements are banned project-wide, and exceptions must never cross a module boundary.
-- **TuffError**: a structured error carrying `kind`, `message` (what), `context` (where/what caused it), `purpose` (why it is an error), and `fix` (how to make it go away). An error missing any field is a defect.
+- **TuffError**: a structured error carrying `kind`, `message` (what), `context` (where/what caused it), `purpose` (why), and `fix` (how to fix it). An error missing any field is a defect.
 - **Compile vs runtime**: compile covers everything decided before execution (parse, then names, then references and types); runtime covers behavior during execution (throws, exit codes).
 - Invariants: the file-level import graph is a DAG; nothing imports `index.ts`; recursion within a file is fine, cycles between files are not.
 
@@ -41,6 +41,7 @@ Size and tooling: TypeScript files warn past 500 effective lines and functions p
 - Pathological nesting can overflow the stack in lexer, parser, checker, or emitter recursion; every boundary must convert that into `Err`.
 - One test still asserts against a dead stub's error message (`'=>' expected`); it should pin the real parse error instead.
 - The class ban's closure factories structurally trip `max-lines-per-function` — the rule counts inner functions toward the container — so `createParser` carries a standing warning; clearing it means threading parser state through parameters.
+- `true`/`false` are literals in expression position but not keywords elsewhere: `let true = 1` fails with a runtime JS SyntaxError instead of a compile error, `args.true` silently exits 0, and booleans coerce under JavaScript semantics in operations (`true + 1` => 2).
 
 ## Security Concerns
 
