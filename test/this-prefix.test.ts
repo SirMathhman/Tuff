@@ -17,6 +17,12 @@ test("executeTuff('fn foo() => { let bar = 1; this.bar } foo()') => 1 (this.bar 
     value: 1,
   });
 });
+test("executeTuff('fn foo(bar : I32) => { this.bar } foo(1)') => 1 (this.bar inside a block body reads the parameter)", () => {
+  expect(executeTuff("fn foo(bar : I32) => { this.bar } foo(1)")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
 test("executeTuff('fn f() => 7; this.f()') => 7 (a top-level function reads through this)", () => {
   expect(
     executeTuff("fn f() => 7; this.f()")
