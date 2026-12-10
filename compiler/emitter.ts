@@ -1,0 +1,62 @@
+import type { Expression, Statement } from "./parser.ts";
+
+// Emits the JavaScript function body for a checked Tuff program. The body
+// returns the program's value; references are boxed as `{ value }` objects
+// and dereferenced by reading `.value`.
+export function emitProgram(statements: Statement[]): string {
+  if (statements.length === 0) return "return 0";
+  return emitStatements(statements, true);
+}
+
+function emitStatements(statements: Statement[], lastReturns: boolean): string {
+  const parts: string[] = [];
+  statements.forEach((statement, index) => {
+    const isFinal = lastReturns && index === statements.length - 1;
+    parts.push(emitStatement(statement, isFinal));
+  });
+  return parts.join("\n");
+}
+
+function emitStatement(statement: Statement, isFinal: boolean): string {
+  if (statement.kind === "let") {
+    return `let ${statement.name} = ${emitExpression(statement.init)};`;
+  }
+  if (statement.kind === "block") {
+    // A block statement's value is discarded.
+    return `{ ${emitStatements(statement.statements, false)} }`;
+  }
+  const expression = emitExpression(statement.expression);
+  return isFinal ? `return (${expression});` : `${expression};`;
+}
+
+function emitExpression(expression: Expression): string {
+  switch (expression.kind) {
+    case "number":
+    case "template":
+      return expression.text;
+    case "identifier":
+      return expression.name;
+    case "borrow":
+      return `({ value: (${emitExpression(expression.operand)}) })`;
+    case "deref":
+      return `(${emitExpression(expression.operand)}).value`;
+    case "binary":
+      return `(${emitExpression(expression.left)} ${expression.op} ${emitExpression(
+        expression.right
+      )})`;
+    case "assign":
+      // The checker rejects every assignment; this branch is unreachable.
+      return `(${emitExpression(expression.target)} = ${emitExpression(
+        expression.value
+      )})`;
+    case "call":
+      return `(${emitExpression(expression.callee)})(${expression.args
+        .map((arg) => emitExpression(arg))
+        .join(", ")})`;
+    case "member":
+      return `(${emitExpression(expression.object)}).${expression.property}`;
+    case "blockExpr":
+      // A block expression's value is its final expression's value.
+      return `(function () { ${emitStatements(expression.statements, true)} }())`;
+  }
+}
