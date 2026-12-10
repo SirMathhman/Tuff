@@ -179,3 +179,11 @@ test("executeTuff('let mut counter = 0; fn add() : Void => { counter += 1; } add
     )
   ).toEqual({ isOk: true, value: 1 });
 });
+test("executeTuff('let v : Void = 1; 0') => Err (Void is not a type name outside a return annotation)", () => {
+  const result = executeTuff("let v : Void = 1; 0");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+    expect(result.error.message).toContain("unknown struct");
+  }
+});

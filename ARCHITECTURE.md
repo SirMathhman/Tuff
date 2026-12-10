@@ -43,6 +43,11 @@
 - A `Str` annotation accepts a string the checker can see or cannot type, mirroring `Bool`, and `is Str` is a string shape check, so a `Str` binding passes it.
 - A string literal is a pointer to its static data: `is *Str` asks whether the operand is a string itself, and a Tuff reference box fails the check; `is *mut Str` keeps the box semantics — a mutable reference wrapping a string. The pointer mechanics are future work.
 
+### Void return
+
+- `Void` is a return annotation that promises no value: the body is checked for its own defects, its value is neither checked nor typed, every call is untagged — operator operands suit it, integer-annotated positions reject it — and the emitted body value flows through at runtime.
+- The name is special-cased at the return annotation and nowhere else: elsewhere `Void` is no type — where identifiers are allowed it reads as one (a struct name the tables resolve, or the unknown-struct error), and the element position keeps its parse error. A struct named `Void` stays usable in every position but the return annotation; an out body rejects the annotation like any other.
+
 ### References
 
 - A reference type's pointee is a type name, an array type, or another reference — `*I32`, `*mut [I32; 3]`, `*[I32]`, `**I32`. An array pointee may omit its length; the unsized form belongs to pointees alone, and every other type site — a bare annotation, a parameter, a field, an `is` operand, an alias target — requires the length.
