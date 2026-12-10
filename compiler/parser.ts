@@ -147,10 +147,15 @@ function createParser(tokens: Token[]) {
     }
     const close = expectPunct(")");
     if (!close.isOk) return close;
-    const returnColon = expectPunct(":");
-    if (!returnColon.isOk) return returnColon;
-    const returnType = parseType();
-    if (!returnType.isOk) return returnType;
+    let returnType: TypeName | ArrayType | MutRefType | SharedRefType;
+    if (atPunct(":")) {
+      next(); // ":"
+      const parsed = parseType();
+      if (!parsed.isOk) return parsed;
+      returnType = parsed.value;
+    } else {
+      returnType = "Int";
+    }
     const arrow = expectPunct("=>");
     if (!arrow.isOk) return arrow;
     const body = parseExpression();
@@ -163,7 +168,7 @@ function createParser(tokens: Token[]) {
         kind: "fn",
         name: name.value.text,
         params: params,
-        returnType: returnType.value,
+        returnType: returnType,
         body: body.value,
       },
     };

@@ -762,6 +762,14 @@ test('executeTuff("fn helper() : I32 => 42; fn main() : I32 => helper(); main()"
   ).toEqual({ isOk: true, value: 42 });
 });
 
+test('executeTuff("fn add(first : I32, second : I32) => first + second; add(3, 4)") => 7 (optional return type defaults to Int)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; add(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4, 5)") => Err (arity mismatch)', () => {
   const result = executeTuff(
     "fn add(first : I32, second : I32) : I32 => first + second; add(3, 4, 5)"
