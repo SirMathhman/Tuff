@@ -79,7 +79,7 @@
 ### Nested views
 
 - A function nested beyond the program's top level stamps its view at the declaration point: the union of every scope-stack name there — enclosing functions' bindings, block-local lets and fns — host names excluded. The checker writes the list; the emitter prepends the function's own `const $this`, which shadows the program's inside the body, so bare `this` is per-function with no special-casing.
-- Membership is order-sensitive: lets register in order, so a name declared after the nested function is not in its view; fns hoist, so hoisted siblings — including the function itself — are.
+- Membership is order-sensitive: lets register in order, so a name declared after the nested function is not in its view; fns hoist, so hoisted siblings — including the function itself — are. Out fns are fns: one declared in a body block stamps like any other and closure-reads the block's lets.
 - Parameters: enclosing functions' parameters join the view, the function's own do not — the stamp precedes the parameter scope. A parameter is not a declared name, so is-forms never target one; parameter members are observable only through the view as a value.
 - The view is per-function, not per-site: bare `this` inside a block outside any function reads the program view; `Global.this` and `X.this` reach views by name from any depth (Naming views). A top-level function keeps the program view — its chain would list the same names, so shadowing nothing changes nothing.
 - A nested function's own body bindings are not in its view — they are declared deeper; the `this.x` desugar reaches them through JS closures, and the desugar and the view never meet.
