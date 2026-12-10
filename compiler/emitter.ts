@@ -1,4 +1,4 @@
-import type { Expression, Statement } from "./parser.ts";
+import type { Expression, Statement } from "./ast.ts";
 
 /**
  * Emits the JavaScript function body for a checked Tuff program. The body

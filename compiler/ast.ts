@@ -1,0 +1,115 @@
+/** A Tuff statement: a let binding, an expression statement, or a block. */
+export type Statement = LetStatement | ExpressionStatement | BlockStatement;
+
+/** A let binding: a name, an initializer, and whether the binding is mutable. */
+export interface LetStatement {
+  kind: "let";
+  name: string;
+  init: Expression;
+  mutable: boolean;
+}
+
+/** An expression statement; its value is discarded unless it is the final statement of a program or block. */
+export interface ExpressionStatement {
+  kind: "expr";
+  expression: Expression;
+}
+
+/** A block statement: nested statements whose value is discarded. */
+export interface BlockStatement {
+  kind: "block";
+  statements: Statement[];
+}
+
+/** Any Tuff expression. */
+export type Expression =
+  | NumberLiteral
+  | BooleanLiteral
+  | CharacterLiteral
+  | Identifier
+  | BlockExpression
+  | BorrowExpression
+  | DerefExpression
+  | BinaryExpression
+  | AssignExpression
+  | CallExpression
+  | MemberExpression
+  | IndexExpression;
+
+/** A numeric literal, kept as written in the source. */
+export interface NumberLiteral {
+  kind: "number";
+  text: string;
+}
+
+/** A true or false literal. */
+export interface BooleanLiteral {
+  kind: "boolean";
+  text: string;
+}
+
+/** A character literal; its value is the character's code point. */
+export interface CharacterLiteral {
+  kind: "character";
+  char: string;
+}
+
+/** A name: a let-declared variable or a runtime-provided name. */
+export interface Identifier {
+  kind: "identifier";
+  name: string;
+}
+
+/** A block in expression position; its value is its final expression's value. */
+export interface BlockExpression {
+  kind: "blockExpr";
+  statements: Statement[];
+}
+
+/** A borrow: &E creates a reference to its operand. */
+export interface BorrowExpression {
+  kind: "borrow";
+  operand: Expression;
+}
+
+/** A dereference: *E reads the value a reference points to. */
+export interface DerefExpression {
+  kind: "deref";
+  operand: Expression;
+}
+
+/** A binary operation: left op right. */
+export interface BinaryExpression {
+  kind: "binary";
+  op: string;
+  left: Expression;
+  right: Expression;
+}
+
+/** An assignment: target = value; only let mut targets are permitted. */
+export interface AssignExpression {
+  kind: "assign";
+  target: Expression;
+  value: Expression;
+}
+
+/** A call: the callee invoked with arguments. */
+export interface CallExpression {
+  kind: "call";
+  callee: Expression;
+  args: Expression[];
+}
+
+/** A member access: object.property. */
+export interface MemberExpression {
+  kind: "member";
+  object: Expression;
+  property: string;
+}
+
+/** An index access: object[index]. */
+export interface IndexExpression {
+  kind: "index";
+  object: Expression;
+  index: Expression;
+}

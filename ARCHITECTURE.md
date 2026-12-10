@@ -20,7 +20,9 @@ Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → 
 Modules:
 
 - `types.ts` — `Result`, `Ok`/`Err`, the `ok`/`err` constructors, and the error interface (rename to `TuffError`; see Future Work).
-- `compiler/parser.ts` — recursive-descent parser (with its tokenizer) producing the AST; internal failures are returned as `Result` values and converted to `Err` at the exported boundary.
+- `compiler/ast.ts` — the AST node interfaces.
+- `compiler/lexer.ts` — the tokenizer.
+- `compiler/parser.ts` — recursive-descent parser producing the AST; internal failures are `Result` values, converted to `Err` at the exported boundary.
 - `compiler/checker.ts` — scope tracking and name resolution, mutability rules (assignment only to `let mut` targets), reference and escape rules, program and block shape.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }`, block expressions as IIFEs, compound expressions fully parenthesized.
 - `runtime/host.ts` — the `process` stub and `args`.

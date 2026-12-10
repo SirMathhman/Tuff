@@ -1,5 +1,5 @@
 import type { Error, Result } from "../types.ts";
-import type { Expression, Statement } from "./parser.ts";
+import type { Expression, Statement } from "./ast.ts";
 import { err, ok } from "../types.ts";
 
 interface CheckError {
