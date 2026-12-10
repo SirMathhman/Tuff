@@ -26,7 +26,8 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 
 - The error interface is named `Error`, shadowing JavaScript's global; the `TuffError` union promised in Definitions is not yet the real type, and the shadow makes `instanceof Error` checks inside the runtime ambiguous.
 - The block-value rule is not compositional: a nested block (`{ { 1 } }`) is rejected as "not a single expression". The rule should be recursive — a block anywhere takes its value from its final expression — which a real emitter gets by emitting block statements as expressions instead of splicing preamble text.
-- One error (`notASingleExpression`) covers two distinct defects: a top-level program that is not one expression, and a block that does not end in one. The message misleads the second case; separate sub-kinds should report each.
+- One error (`notASingleExpression`) covers two distinct defects: a top-level program that is not one expression, and a block that does not end in one. The message misleads the second case; sub-kinds should report each.
+- The shape gate also hides parse defects: `createSourceFile` recovers from invalid syntax, so a program with both a syntax error and a broken shape (e.g. `let y = { let x = 1; &x }; *y`) reports "not a single expression" instead of its syntax error. Parse diagnostics must be checked before any shape gate, per the stage-boundary rule.
 - `transpileModule` diagnostics are syntactic only; semantic defects (undefined names, type mismatches) surface as runtime throws until a checker exists.
 - The generated code is transpiled twice per call (diagnostics pass, then execute pass); one transpile should serve both.
 - Empty `compilerOptions` leaves `target` at the compiler's old default; pin options explicitly to avoid silent downleveling.
