@@ -63,7 +63,7 @@
 - Bare `this` evaluates to the program's live top-level scope object — the view the emission builds: one lazy getter per top-level `let` and `fn` declaration, closing over the body's bindings. `$this` cannot collide: Tuff identifiers carry no `$`.
 - Members are the program's top-level declarations and nothing else. Reads are live — a rebinding shows through — and fn declarations read through even when declared later; block-local bindings are not members, so the view reads the top-level binding.
 - Host bindings are not members: the prefix reads scope names (`this.process` is `process`), while the view lists declarations — a view member named after a host binding is undefined.
-- The view is a value the checker cannot type: it suits every kind like any other untypeable operand, fails every `is` shape check, and as a program value is the object type error; `this[0]` and `this(...)` follow the value — undefined exits 0, the engine's not-a-function error.
+- The view is a value the checker cannot type: it suits every kind like any other untypeable operand, passes the member-exposure `is` form only for its own names and fails every other `is` check, and as a program value is the object type error; `this[0]` and `this(...)` follow the value — undefined exits 0, the engine's not-a-function error.
 - Read-only by construction: the view has no setters, and a member write is caught by the existing member-assignment rules before emission. `this` is not a place: assigning it or taking a mutable reference to it is a compile error that names the scope view.
 - The view is emitted for every non-empty program; a member read before its binding initializes is the engine's TDZ error mapped to `Err(runtime)` — liveness has no grace period.
 
@@ -88,6 +88,14 @@
 - An out fn's getter returns its hoisted declaration: the member is callable through the record (`foo().get()`), and a fn value is never a move source — moves otherwise apply inside the body as they do to any binding.
 - The body's final expression must still exist and is checked; its emitted code evaluates and discards the value — side effects preserved — and the record replaces it.
 - A record is no Tuff type: the return is never inferred, so a call to an out body is an untagged value — operator operands suit it, Bool and Str bind it, integer/array/struct checks reject it — and an explicit return annotation on an out body is a compile error: omit it or move the bindings.
+
+### Member exposure
+
+- `X is F` is legal when F is a bare name some `let` or `fn` declares, at any scope — the one exception to type positions demanding a struct or alias; a parameter or field name legalizes no target. A block-local name is legal too, though false unless the operand happens to expose it.
+- A struct name keeps its brand check and an alias name resolves away before checking, so a declared name never displaces an existing type meaning: the form fires only where the bare target was previously an unknown-struct error.
+- The check is an own-property question on the operand: the view exposes every top-level `let` and `fn`, an out record exposes its bindings, a struct value exposes its fields. Numbers, strings, booleans, and function values expose nothing, and an engine own property counts like any other — an array's `length` is a member.
+- The question is existence, not value: the view's lazy getters are never invoked, so an uninitialized name exposes without the TDZ error a member read raises, and the operand is bound once, side effects preserved.
+- The form adds no kind rule: the check stays untypeable, suits every kind, and its `is` body rides the existing untypeable-body allowance; the boolean result maps to the exit code like any other.
 
 ## Structure
 

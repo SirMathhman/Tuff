@@ -413,3 +413,8 @@ test('executeTuff("fn Outer() : Bool => { this is Outer } Outer()") => 1 (the me
     executeTuff("fn Outer() : Bool => { this is Outer } Outer()")
   ).toEqual({ isOk: true, value: 1 });
 });
+test('executeTuff("struct Outer { x : I32 } fn Outer() => 1; this is Outer") => 0 (a struct name keeps priority: the view is not a branded struct)', () => {
+  expect(
+    executeTuff("struct Outer { x : I32 } fn Outer() => 1; this is Outer")
+  ).toEqual({ isOk: true, value: 0 });
+});
