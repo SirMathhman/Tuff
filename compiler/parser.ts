@@ -5,6 +5,7 @@ import type {
   CaseClause,
   Expression,
   MatchPattern,
+  MutRefType,
   Statement,
   TypeName,
 } from "./ast.ts";
@@ -548,8 +549,9 @@ function createParser(tokens: Token[]) {
     );
   }
 
-  // The right side of is: a type name, or an array type [Name; length].
-  function parseType(): ParseResult<TypeName | ArrayType> {
+  // The right side of is: a type name, an array type [Name; length],
+  // or a mutable reference type *mut Name.
+  function parseType(): ParseResult<TypeName | ArrayType | MutRefType> {
     const token = peek();
     if (token.kind === "punct" && token.text === "[") {
       next(); // "["
@@ -580,6 +582,25 @@ function createParser(tokens: Token[]) {
           length: Number(lengthToken.text),
         },
       };
+    }
+    if (token.kind === "punct" && token.text === "*") {
+      next(); // "*"
+      const mutToken = peek();
+      if (!(mutToken.kind === "ident" && mutToken.text === "mut")) {
+        return fail(
+          `Expected 'mut' but found ${describe(mutToken)} at offset ${mutToken.offset}`
+        );
+      }
+      next();
+      const pointeeToken = peek();
+      const pointee = TYPE_NAMES.find((name) => name === pointeeToken.text);
+      if (pointee === undefined) {
+        return fail(
+          `Expected a type name but found ${describe(pointeeToken)} at offset ${pointeeToken.offset}`
+        );
+      }
+      next();
+      return { isOk: true, value: { kind: "mutRefType", pointee: pointee } };
     }
     const typeName = TYPE_NAMES.find((name) => name === token.text);
     if (typeName === undefined) {

@@ -117,9 +117,15 @@ function emitExpression(expression: Expression): string {
       if (typeof type === "string") {
         return `(${TYPE_CHECKS[type](operand)})`;
       }
-      // An array type reads the operand three times, so the IIFE binds
-      // it once; $is and $element cannot collide with Tuff names.
-      return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
+      if (type.kind === "arrayType") {
+        // An array type reads the operand three times, so the IIFE binds
+        // it once; $is and $element cannot collide with Tuff names.
+        return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
+      }
+      // A mutable reference type: $is must be a mutable reference box —
+      // an object whose value property is an accessor — and its pointee,
+      // read through the accessor, must satisfy the inner check.
+      return `(function () { const $is = ${operand}; if (typeof $is !== "object" || $is === null) return false; const $desc = Object.getOwnPropertyDescriptor($is, "value"); return $desc !== undefined && typeof $desc.get === "function" && ${TYPE_CHECKS[type.pointee]("$is.value")} }())`;
     }
     case "blockExpr":
       // A block expression's value is its final expression's value.

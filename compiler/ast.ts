@@ -178,11 +178,11 @@ export type MatchPattern =
   | CharacterLiteral
   | WildcardPattern;
 
-/** A type-check expression: the operand's runtime type against a type or array type. */
+/** A type-check expression: the operand's runtime type against a type name, array type, or mutable reference type. */
 export interface IsExpression {
   kind: "is";
   operand: Expression;
-  type: TypeName | ArrayType;
+  type: TypeName | ArrayType | MutRefType;
 }
 
 /** The type names the is operator recognizes. */
@@ -193,4 +193,10 @@ export interface ArrayType {
   kind: "arrayType";
   element: TypeName;
   length: number;
+}
+
+/** A mutable reference type: a reference whose pointee has the given type. */
+export interface MutRefType {
+  kind: "mutRefType";
+  pointee: TypeName;
 }

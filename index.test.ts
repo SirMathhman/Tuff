@@ -387,6 +387,35 @@ test('executeTuff("true is [Bool; 2]") => 0 (a non-array operand)', () => {
   });
 });
 
+test('executeTuff("let mut x = 0; let y = &mut x; y is *mut Int") => 1', () => {
+  expect(
+    executeTuff("let mut x = 0; let y = &mut x; y is *mut Int")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let mut x = true; let y = &mut x; y is *mut Int") => 0 (pointee must match)', () => {
+  expect(
+    executeTuff("let mut x = true; let y = &mut x; y is *mut Int")
+  ).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("let x = 1; let y = &x; y is *mut Int") => 0 (shared is not *mut)', () => {
+  expect(executeTuff("let x = 1; let y = &x; y is *mut Int")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+
+test('executeTuff("1 is *mut Int") => 0 (a non-reference operand)', () => {
+  expect(executeTuff("1 is *mut Int")).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("let mut x = true; let y = &mut x; y is *mut Bool") => 1', () => {
+  expect(
+    executeTuff("let mut x = true; let y = &mut x; y is *mut Bool")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
