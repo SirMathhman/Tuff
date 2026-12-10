@@ -147,6 +147,12 @@ export function createExpressionChecker(
       return checkBlockExpression(expression, scopes, structs);
     }
     if (expression.kind === "identifier") {
+      // The bare this reads the program's live top-level scope object —
+      // the view the emission builds — never a binding: a let, parameter,
+      // or fn named this does not read through it. The view is a value
+      // the checker cannot type, so it suits every kind like any other
+      // untypeable operand.
+      if (expression.name === "this") return { isOk: true, value: undefined };
       const binding = lookup(expression.name, scopes);
       if (binding === undefined) {
         return fail(

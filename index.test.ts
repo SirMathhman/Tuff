@@ -1068,10 +1068,41 @@ test("executeTuff('let x = 1; this.y') => Err (an unresolvable member is the und
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
 
-test("executeTuff('this') => Err (bare this stays the undefined name)", () => {
-  const result = executeTuff("this");
+test("executeTuff('let mut x = 1; let y = this; y.x') => 1 (bare this is the live top-level scope object)", () => {
+  expect(executeTuff("let mut x = 1; let y = this; y.x")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test("executeTuff('let mut x = 0; let mut y = this; this.y = 1; x') => 0 (writing through this.y reaches y and leaves x alone)", () => {
+  expect(
+    executeTuff("let mut x = 0; let mut y = this; this.y = 1; x")
+  ).toEqual({ isOk: true, value: 0 });
+});
+
+test("executeTuff('fn f() => 7; let y = this; y.f()') => 7 (fn declarations are members of the scope object)", () => {
+  expect(executeTuff("fn f() => 7; let y = this; y.f()")).toEqual({
+    isOk: true,
+    value: 7,
+  });
+});
+
+test("executeTuff('let mut x = 1; let y = this; x = 2; y.x') => 2 (the scope object reads bindings live)", () => {
+  expect(executeTuff("let mut x = 1; let y = this; x = 2; y.x")).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+
+test("executeTuff('this[0]') => 0 (indexing the scope object follows the value: undefined exits 0)", () => {
+  expect(executeTuff("this[0]")).toEqual({ isOk: true, value: 0 });
+});
+
+test("executeTuff('this(1)') => Err (calling the scope object is the runtime not-a-function error)", () => {
+  const result = executeTuff("this(1)");
   expect(result.isOk).toBe(false);
-  if (!result.isOk) expect(result.error.kind).toBe("compile");
+  if (!result.isOk) expect(result.error.kind).toBe("runtime");
 });
 
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {

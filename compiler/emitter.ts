@@ -180,15 +180,30 @@ function refTypeCheck(
 }
 
 /**
- * Emits the JavaScript function body for a checked Tuff program. The body
- * returns the program's value; references are boxed as `{ value }` objects
- * and dereferenced by reading `.value`.
+ * Emits the JavaScript function body for a checked Tuff program: the
+ * scope view a bare `this` reads, then the statements. The body returns
+ * the program's value; references are boxed as `{ value }` objects and
+ * dereferenced by reading `.value`.
  * @param statements - the checked statements
  * @returns the function body source
  */
 export function emitProgram(statements: Statement[]): string {
   if (statements.length === 0) return "return 0";
-  return emitStatements(statements, true, new Map(), new Map());
+  // The scope view: a live getter per top-level let and fn declaration,
+  // closing over the emitted body's bindings. The getters are lazy, so
+  // the const may precede the declarations it reads; reading one before
+  // its binding initializes is the engine's TDZ error. The view has no
+  // setters, so a write through it never reaches a binding — it reads
+  // only. $this cannot collide with a Tuff name: Tuff identifiers carry
+  // no $.
+  const members: string[] = [];
+  for (const statement of statements) {
+    if (statement.kind === "let" || statement.kind === "fn") {
+      members.push(`get ${statement.name}() { return ${statement.name} }`);
+    }
+  }
+  const view = `const $this = { ${members.join(", ")} };`;
+  return `${view}\n${emitStatements(statements, true, new Map(), new Map())}`;
 }
 
 function emitStatements(
@@ -340,6 +355,10 @@ function emitExpression(
       // characters all come out valid.
       return JSON.stringify(expression.text);
     case "identifier":
+      // The bare this reads the scope view the emission built; the
+      // parser's member desugar means the only `this` reaching emission
+      // is the bare form.
+      if (expression.name === "this") return "$this";
       return expression.name;
     case "borrow": {
       const operand = emitExpression(expression.operand, env, fns);
