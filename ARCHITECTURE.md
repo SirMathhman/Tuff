@@ -78,12 +78,16 @@
 
 ### Out bindings
 
-- `out let` is a contextual keyword valid only in a function body's statement list: such a body returns a record of exactly its out bindings as members — not the extended scope view — and every other position keeps `out` a plain identifier: top level, nested blocks, while and if bodies, and before anything but `let`.
+- `out` is a contextual keyword marking `let` or `fn` declarations, valid only in a function body's statement list: such a body returns a record of exactly its out bindings as members — not the extended scope view — and every other position keeps `out` a plain identifier: top level, nested blocks, while and if bodies, and before anything but `let` or `fn`.
 - A parenthesized block body (`=> ({ ... })`) goes through the expression grammar and is not a function body for this purpose: `out` stays an identifier there.
-- The record reads its bindings live through one lazy getter per out binding, in declaration order, under the raw identifier names — the scope-view shape — so a member read through the record is not a transfer point, and moves apply inside the body as they do to any binding.
-- The body's final expression must still exist and is checked; its emitted code evaluates and discards the value — side effects preserved — and the record replaces it.
-- A record is no Tuff type: the return is never inferred, a call to an out body suits every kind, and an explicit return annotation on an out body is a compile error — omit it or move the bindings.
 - `out` never shadows the identifier: a binding, parameter, fn, or field named `out` works unchanged beside the keyword.
+
+### Out record
+
+- The record reads its bindings live through one lazy getter per out binding, in declaration order, under the raw identifier names — the scope-view shape — so a member read through the record is not a transfer point.
+- An out fn's getter returns its hoisted declaration: the member is callable through the record (`foo().get()`), and a fn value is never a move source — moves otherwise apply inside the body as they do to any binding.
+- The body's final expression must still exist and is checked; its emitted code evaluates and discards the value — side effects preserved — and the record replaces it.
+- A record is no Tuff type: the return is never inferred, so a call to an out body is an untagged value — operator operands suit it, Bool and Str bind it, integer/array/struct checks reject it — and an explicit return annotation on an out body is a compile error: omit it or move the bindings.
 
 ## Structure
 
