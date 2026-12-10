@@ -1,4 +1,4 @@
-import type { Error, Result } from "../types.ts";
+import type { Error, Result } from "../../types.ts";
 import type {
   BaseType,
   Expression,
@@ -6,19 +6,19 @@ import type {
   FunctionDeclaration,
   Statement,
   TypeName,
-} from "./ast.ts";
-import type { CheckError, CheckResult } from "./kinds.ts";
-import type { Binding, ValueType } from "./scopes.ts";
-import type { StructTable } from "./structs.ts";
-import { prepareTypes, resolveTypeAliases, structOf } from "./structs.ts";
-import { err, ok } from "../types.ts";
-import { arrayElementKind, checkAnnotation } from "./annotations.ts";
+} from "../ast.ts";
+import type { CheckError, CheckResult } from "../kinds.ts";
+import type { Binding, ValueType } from "../scopes.ts";
+import type { StructTable } from "../structs.ts";
+import { prepareTypes, resolveTypeAliases, structOf } from "../structs.ts";
+import { err, ok } from "../../types.ts";
+import { arrayElementKind, checkAnnotation } from "../annotations.ts";
 import {
   callableLookup,
   isStringExpression,
   lookup,
   markMove,
-} from "./scopes.ts";
+} from "../scopes.ts";
 import {
   arrayKindOf,
   checkIfCondition,
@@ -28,7 +28,7 @@ import {
   isRefAnnotation,
   specificTagOf,
   tagOf,
-} from "./kinds.ts";
+} from "../kinds.ts";
 import { createExpressionChecker } from "./check-expressions.ts";
 
 // The expression checkers, wired to this module's statement checker and

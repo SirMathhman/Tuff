@@ -1,4 +1,4 @@
-import { checkProgram } from "./compiler/checker.ts";
+import { checkProgram } from "./compiler/check/checker.ts";
 import { emitProgram } from "./compiler/emitter.ts";
 import { parseTuff } from "./compiler/parser.ts";
 import { createHost } from "./runtime/host.ts";

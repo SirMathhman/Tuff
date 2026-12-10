@@ -124,6 +124,26 @@
 - The question is existence, not value: the view's lazy getters are never invoked, so an uninitialized name exposes without the TDZ error a member read raises, and the operand is bound once, side effects preserved.
 - The form adds no kind rule: the check stays untypeable, suits every kind, and its `is` body rides the existing untypeable-body allowance; the boolean result maps to the exit code like any other.
 
+### Generics
+
+- A type parameter list stands between the fn name and the parameter list — `fn pass<T>(value : T)` — comma-separated bare names, with no bounds and no defaults.
+- A type parameter is a type only inside its own declaration's parameter and return annotations: the prepass exempts those names from the struct demand, and a T-annotated parameter records no struct, so member reads through it stay unchecked like any other untypeable annotation. Every other annotation position still demands a resolvable type — a body `let` or a function type carrying T is an unknown-struct error, and an array element or reference pointee rejects the name at parse time.
+- The `: T` return annotation is the generic promise, the third of the annotation family beside Void and the record promise: the body value is neither checked nor typed at the declaration — each call site's instantiation types it instead.
+- Type parameters ride any fn, an out fn member of a record included: the record machinery knows nothing of them, and the member instantiates like any other generic call.
+
+### Instantiation
+
+- A call's type arguments parse by speculation: `<` commits only when a base-type list closes with `>` immediately followed by `(`, and otherwise stays the comparison operator. The greedy misread is inherent to the unparenthesized form — `x < y > (x)` reads as a call, not a comparison — so a program written with that shape fails loudly or compiles to a call the author did not write.
+- Explicit type arguments supply exactly one per declared parameter, or none at all — a count mismatch is a compile error — and each must be a concrete type name: an integer name, Bool, Str, or a struct the program declares. Another fn's type parameter forwards as nothing, and an array or reference type instantiates nothing.
+- Without type arguments, the first argument at a type-parameter position infers it — its tag when it carries one, else its kind mapped to a name (Bool, Str, Int), an array literal inferring its element type and length. A value the checker cannot type — a struct value, a call to an unannotated fn — infers nothing.
+- The arguments then check against the substituted signature. A parameter no argument resolved stays unresolved: its positions are unchecked like any other untypeable annotation, and the call stays untagged.
+
+### Stamps and erasure
+
+- Substitution produces fresh nodes — the declaration's own types are never mutated — so one declaration serves every instantiation.
+- The checker stamps the substituted return on the call once the substitution resolved every type parameter inside it, and the tag, kind, and inference readers take the stamp in preference to the declaration's return type.
+- Emission is unchanged — a generic erases to the plain function it declares — and a fn value carries its declaration's type parameters, so `let f = id; f<I32>(5)` instantiates like the direct call.
+
 ## Structure
 
 Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.
@@ -137,15 +157,16 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 - `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer and the recursive-descent parser producing the AST, desugaring the `this.` prefix, the `Global.this` and `X.this` forms as it parses; internal failures are `Result` values, converted to `Err` at the exported boundary.
 - `compiler/scopes.ts`, `compiler/annotations.ts` — the scope/binding model and the annotation checks.
 - `compiler/structs.ts` — the program-wide type tables: they collect every struct and alias, verify every type name resolves, resolve alias uses in place, and resolve the struct an expression is — one exhaustive shared traversal serves the three passes.
-- `compiler/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, scope-view stamping, and return type inference.
-- `compiler/check-expressions.ts` — the expression dispatcher and per-kind checks; it takes the statement checker and function registrar as parameters (the block-expression bridge), keeping the graph acyclic.
+- `compiler/check/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, scope-view stamping, and return type inference.
+- `compiler/check/check-expressions.ts` — the expression dispatcher and per-kind checks; it takes the statement checker and function registrar as parameters (the block-expression bridge), keeping the graph acyclic.
+- `compiler/check/generics.ts` — the generics' pure machinery: the instantiation result, type-argument substitution (fresh nodes — declarations are never mutated), inference from arguments, and type-argument validity. It imports only leaf modules (ast types, kinds, scopes, structs), keeping the check family's graph acyclic.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), a function nested beyond the top level is prepended with its own scope-view declaration, compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
 - `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (runs emitted code with host bindings).
 - `index.ts` — the public `executeTuff` API only.
 
 ### Size and tooling
 
-TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). New top-level concerns belong in subdirectories: the tests live in `test/` as topical files, and `compiler/` sits at the file limit, so its next module groups the folder into stage subdirectories (parse, check, emit) rather than joining it. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type. Standing `max-lines-per-function` warnings: the class ban's closure factories structurally trip the rule (it counts inner functions toward the container), so `createParser` and `createExpressionChecker` carry them — clearing them means threading state through parameters — and `emitExpression` is a flat exhaustive dispatcher whose cases run one to six lines each, which per-kind helpers mirroring `check-expressions.ts` would clear. Standing file-limit warnings: `check-expressions.ts`, `parser.ts`, plus `annotations.ts`, whose reference and pointee cluster would split cleanly into its own module once `compiler/` is grouped into subdirectories. `bun run lint` and `bunx tsc --noEmit` gate changes.
+TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). New top-level concerns belong in subdirectories: the tests live in `test/` as topical files, and `compiler/` grouped its check family into the `check/` subdirectory (checker, check-expressions, generics) — further modules group into stage subdirectories (parse and emit remain candidates) rather than joining the folder. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type. Standing `max-lines-per-function` warnings: the class ban's closure factories structurally trip the rule (it counts inner functions toward the container), so `createParser` and `createExpressionChecker` carry them — clearing them means threading state through parameters — and `emitExpression` is a flat exhaustive dispatcher whose cases run one to six lines each, which per-kind helpers mirroring `check-expressions.ts` would clear. Standing file-limit warnings: `check-expressions.ts`, `parser.ts`, plus `annotations.ts`, whose reference and pointee cluster would split cleanly into its own module once `compiler/` is grouped into subdirectories. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
 
