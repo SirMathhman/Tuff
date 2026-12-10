@@ -203,11 +203,14 @@ function emitStatement(
     });
     // A let bound to a function value inherits the function's return
     // type, so a call through the new name resolves to the tag a direct
-    // call would.
+    // call would; any other value leaves the name without callable
+    // tracking, shadowing a function of the same name if one existed.
     if (statement.init.kind === "identifier" && fns.has(statement.init.name)) {
       fns.set(statement.name, {
         returnType: fns.get(statement.init.name)?.returnType,
       });
+    } else {
+      fns.delete(statement.name);
     }
     return `let ${statement.name} = ${emitExpression(statement.init, env, fns)};`;
   }
@@ -303,6 +306,20 @@ function emitExpression(
           binding.tag = collapseTag(
             tagOf(expression.value, tagLookup(env), fnLookup(fns))
           );
+        }
+        // A function value carried through assignment rebinds the
+        // name's callable tracking, mirroring the checker's binding
+        // update: the assigned function's callable replaces it, and
+        // anything else leaves the name without one.
+        if (
+          expression.value.kind === "identifier" &&
+          fns.has(expression.value.name)
+        ) {
+          fns.set(expression.target.name, {
+            returnType: fns.get(expression.value.name)?.returnType,
+          });
+        } else {
+          fns.delete(expression.target.name);
         }
       }
       return `(${target} = ${value})`;

@@ -861,3 +861,11 @@ test('executeTuff("fn double(x : I32) => x + x; fn apply(f : (I32) => I32, x : I
     )
   ).toEqual({ isOk: true, value: 6 });
 });
+
+test('executeTuff("fn f1() => 100U8; fn f2() => 300I32; let mut g = f1; g = f2; g() is U8") => 0 (a reassigned function value carries the new function)', () => {
+  expect(
+    executeTuff(
+      "fn f1() => 100U8; fn f2() => 300I32; let mut g = f1; g = f2; g() is U8"
+    )
+  ).toEqual({ isOk: true, value: 0 });
+});
