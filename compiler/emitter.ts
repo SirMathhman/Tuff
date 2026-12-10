@@ -6,17 +6,19 @@ import type {
   Tag,
   TypeName,
 } from "./ast.ts";
-import { collapseTag, INTEGER_RANGES, tagOf } from "./kinds.ts";
+import { collapseTag, INTEGER_RANGES, specificTagOf, tagOf } from "./kinds.ts";
 
-// The tag environment: each binding contributes its own tag and the
-// variable it borrows, when its initializer was a borrow of a variable.
-// Scope-introducing constructs (blocks, block expressions, loop bodies)
-// copy the environment, so their bindings stay inside; an assignment
-// mutates the shared binding, which is correct — assignment updates the
-// binding itself.
+// The tag environment: each binding contributes its own tag, the variable
+// it borrows when its initializer was a borrow of a variable, and the tag
+// a specific integer annotation pins it to, if any. Scope-introducing
+// constructs (blocks, block expressions, loop bodies) copy the
+// environment, so their bindings stay inside; an assignment mutates the
+// shared binding, which is correct — assignment updates the binding
+// itself.
 interface TaggedBinding {
   tag: Tag | undefined;
   borrowedFrom: string | undefined;
+  pinnedTag: Tag | undefined;
 }
 
 type TagEnv = Map<string, TaggedBinding>;
@@ -129,17 +131,26 @@ function emitStatement(
   env: TagEnv
 ): string {
   if (statement.kind === "let") {
-    // The binding's tag collapses the initializer's: the generic Int
-    // becomes I32, and a borrow leaves the binding untagged. A borrow of
-    // a variable also records what it borrows, so a later reference check
-    // can decide its pointee's tag at compile time.
-    const tag = collapseTag(tagOf(statement.init, tagLookup(env)));
+    // A specific integer annotation pins the binding's tag to the
+    // annotation; every other annotation leaves the normal rule: the tag
+    // collapses the initializer's — the generic Int becomes I32, and a
+    // borrow leaves the binding untagged. A borrow of a variable also
+    // records what it borrows, so a later reference check can decide its
+    // pointee's tag at compile time.
+    const pinned = specificTagOf(
+      typeof statement.type === "string" ? statement.type : undefined
+    );
+    const tag = pinned ?? collapseTag(tagOf(statement.init, tagLookup(env)));
     const borrowedFrom =
       statement.init.kind === "borrow" &&
       statement.init.operand.kind === "identifier"
         ? statement.init.operand.name
         : undefined;
-    env.set(statement.name, { tag: tag, borrowedFrom: borrowedFrom });
+    env.set(statement.name, {
+      tag: tag,
+      borrowedFrom: borrowedFrom,
+      pinnedTag: pinned,
+    });
     return `let ${statement.name} = ${emitExpression(statement.init, env)};`;
   }
   if (statement.kind === "block") {
@@ -189,15 +200,15 @@ function emitExpression(expression: Expression, env: TagEnv): string {
         env
       )})`;
     case "assign": {
-      // The checker rejects every assignment; this branch is unreachable.
       const target = emitExpression(expression.target, env);
       const value = emitExpression(expression.value, env);
       // A plain-variable assignment updates the binding's tag to the
-      // value's; assignment through a reference (*y = v) cannot reach the
-      // aliased variable's tag, a disclosed limitation.
+      // value's, unless a specific integer annotation pins it; assignment
+      // through a reference (*y = v) cannot reach the aliased variable's
+      // tag, a disclosed limitation.
       if (expression.target.kind === "identifier") {
         const binding = env.get(expression.target.name);
-        if (binding !== undefined) {
+        if (binding !== undefined && binding.pinnedTag === undefined) {
           binding.tag = collapseTag(tagOf(expression.value, tagLookup(env)));
         }
       }

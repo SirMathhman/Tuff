@@ -5,12 +5,14 @@ export type Statement =
   | BlockStatement
   | WhileStatement;
 
-/** A let binding: a name, an initializer, and whether the binding is mutable. */
+/** A let binding: a name, an initializer, an optional type annotation, and whether the binding is mutable. */
 export interface LetStatement {
   kind: "let";
   name: string;
   init: Expression;
   mutable: boolean;
+  /** The annotation from `let x : T = ...`, or undefined when the binding is unannotated. */
+  type: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
 }
 
 /** An expression statement; its value is discarded unless it is the final statement of a program or block. */

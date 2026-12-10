@@ -651,3 +651,73 @@ test('executeTuff("let x = 0; let y = &x; let z = &y; &z is ***I32") => 1 (three
     executeTuff("let x = 0; let y = &x; let z = &y; &z is ***I32")
   ).toEqual({ isOk: true, value: 1 });
 });
+
+test('executeTuff("let x : U8 = 100U8; x") => 100', () => {
+  expect(executeTuff("let x : U8 = 100U8; x")).toEqual({
+    isOk: true,
+    value: 100,
+  });
+});
+
+test('executeTuff("let x : U8 = 100; x is U8") => 1 (a generic initializer adapts to the annotation)', () => {
+  expect(executeTuff("let x : U8 = 100; x is U8")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test('executeTuff("let x : U8 = 100U16;") => Err (a specific annotation requires the matching specific tag)', () => {
+  const result = executeTuff("let x : U8 = 100U16;");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let x : U8 = 300;") => Err (a generic initializer must fit the annotation range)', () => {
+  const result = executeTuff("let x : U8 = 300;");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let x : Int = 100U8; x is U8") => 1 (Int is the supertype of every integer tag)', () => {
+  expect(executeTuff("let x : Int = 100U8; x is U8")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test('executeTuff("let b : Bool = true; b is Bool") => 1', () => {
+  expect(executeTuff("let b : Bool = true; b is Bool")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test('executeTuff("let mut x : U8 = 100U8; x = 5; x is U8") => 1 (the annotation persists through assignment)', () => {
+  expect(
+    executeTuff("let mut x : U8 = 100U8; x = 5; x is U8")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let mut x : U8 = 100U8; x = 300U16;") => Err (an assignment must satisfy the annotation)', () => {
+  const result = executeTuff("let mut x : U8 = 100U8; x = 300U16;");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let a : [U8; 2] = [1, 2, 3];") => Err (an array annotation checks the element count)', () => {
+  const result = executeTuff("let a : [U8; 2] = [1, 2, 3];");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let mut x = 100U8; let y : *mut U8 = &mut x; y is *mut U8") => 1', () => {
+  expect(
+    executeTuff("let mut x = 100U8; let y : *mut U8 = &mut x; y is *mut U8")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let x = 100U8; let y : *mut U8 = &x;") => Err (a reference annotation checks mutability)', () => {
+  const result = executeTuff("let x = 100U8; let y : *mut U8 = &x;");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

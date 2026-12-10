@@ -123,6 +123,22 @@ export function collapseTag(tag: Tag | undefined): Tag | undefined {
 }
 
 /**
+ * The tag a specific integer type name pins a binding to, or undefined
+ * when the name does not pin one: Int is the supertype of every integer
+ * tag and never pins, Bool is not a numeric type, and array and reference
+ * annotations carry no numeric tag.
+ * @param name - the type name to inspect
+ * @returns the name as a tag when it is a specific integer type, otherwise undefined
+ */
+export function specificTagOf(
+  name: TypeName | undefined
+): IntTypeName | undefined {
+  return name !== undefined && intRange(name) !== undefined
+    ? (name as IntTypeName)
+    : undefined;
+}
+
+/**
  * The tag an expression's value carries, or undefined when the expression
  * produces no tagged number: suffixed and plain integer literals carry a
  * tag, an identifier read yields its binding's tag, and arithmetic merges

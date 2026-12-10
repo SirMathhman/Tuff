@@ -127,6 +127,14 @@ function createParser(tokens: Token[]) {
     }
     const name = expectIdent();
     if (!name.isOk) return name;
+    // An optional type annotation: let x : U8 = 100U8;
+    let annotation: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
+    if (atPunct(":")) {
+      next();
+      const parsed = parseType();
+      if (!parsed.isOk) return parsed;
+      annotation = parsed.value;
+    }
     const equals = expectPunct("=");
     if (!equals.isOk) return equals;
     const init = parseExpression();
@@ -140,6 +148,7 @@ function createParser(tokens: Token[]) {
         name: name.value.text,
         init: init.value,
         mutable: mutable,
+        type: annotation,
       },
     };
   }
