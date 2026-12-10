@@ -2,7 +2,7 @@
 
 ## Definitions
 
-- **Tuff program**: a statement sequence ending in an expression; a single-block program takes the block's statements. Statements are `let`/`let mut` bindings, blocks (value discarded), and expression statements; `;` is optional before `}` or end of program.
+- **Tuff program**: a statement sequence ending in an expression; a single-block program takes the block's statements. Statements are `let`/`let mut` bindings, blocks (value discarded), and expression statements; `;` is optional before `}`, end of program, or after `}`.
 - **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, and `let mut` array elements.
 - **Block and if expressions**: `{ ... }` takes its final expression's value; `if (c) a else b` selects a branch, else required (no unit value).
 - **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Kind rules: arithmetic and ordering on numbers, logical on booleans, equality and if branches on matching kinds, if conditions on boolean; untypeable operands suit every kind.
