@@ -28,7 +28,7 @@ Modules:
 
 The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, then names, then references and types), never by an accidental runtime throw.
 
-Size and tooling: TypeScript files warn past 500 effective lines and functions past 100 (`max-lines`, `max-lines-per-function` — warning level: the limits inform decisions, they do not force splits); every folder holds at most 10 direct files and 10 direct subdirectories, review-enforced because no linter rule expresses it. The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements and class declarations: failures are `Result` values; behavior uses plain functions and interfaces. `bun run lint` and `bunx tsc --noEmit` gate changes.
+Size and tooling: TypeScript files warn past 500 effective lines and functions past 100 (`max-lines`, `max-lines-per-function` — warning level: the limits inform decisions, they do not force splits); every folder holds at most 10 direct files and 10 direct subdirectories, review-enforced because no linter rule expresses it. The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements, class declarations, and exports missing JSDoc: failures are `Result` values; behavior uses plain functions and interfaces. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
 
