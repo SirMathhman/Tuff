@@ -60,7 +60,7 @@ export interface TypeAliasDeclaration {
   target: BaseType | FnType;
 }
 
-/** A let binding: a name, an initializer, an optional type annotation, and whether the binding is mutable. */
+/** A let binding: a name, an initializer, an optional type annotation, whether the binding is mutable, and whether it is an output binding. */
 export interface LetStatement {
   kind: "let";
   name: string;
@@ -68,6 +68,13 @@ export interface LetStatement {
   mutable: boolean;
   /** The annotation from `let x : T = ...`, or undefined when the binding is unannotated. */
   type: BaseType | FnType | undefined;
+  /**
+   * Whether the binding was declared `out let` in a function body's
+   * statement list: an out binding becomes a member of the record the
+   * function returns. Only that statement list admits the keyword;
+   * everywhere else `out` is a plain identifier.
+   */
+  out: boolean;
 }
 
 /** An expression statement; its value is discarded unless it is the final statement of a program or block. */

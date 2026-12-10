@@ -108,10 +108,25 @@ function createParser(tokens: Token[]) {
     );
   }
 
-  function parseStatement(): ParseResult<Statement> {
+  // The statement-list parser. allowOut opens the `out` keyword: only a
+  // function body's statement list passes it true, and there `out` is
+  // consumed only when it directly precedes `let` — elsewhere, or before
+  // anything other than `let`, it is a plain identifier like any other
+  // keyword-shaped name.
+  function parseStatement(allowOut: boolean): ParseResult<Statement> {
     const token = peek();
     if (token.kind === "ident" && token.text === "let") {
-      return parseLet();
+      return parseLet(false);
+    }
+    if (allowOut && token.kind === "ident" && token.text === "out") {
+      const following = tokens[pos + 1];
+      if (
+        following !== undefined &&
+        following.kind === "ident" &&
+        following.text === "let"
+      ) {
+        return parseLet(true);
+      }
     }
     if (token.kind === "ident" && token.text === "fn") {
       return parseFunction();
@@ -239,7 +254,24 @@ function createParser(tokens: Token[]) {
     }
     const arrow = expectPunct("=>");
     if (!arrow.isOk) return arrow;
-    const body = parseExpression();
+    // The function body block is the one statement list that admits
+    // `out let`: a body starting with `{` parses as the block expression
+    // directly, with the keyword open. Any other body shape goes through
+    // the expression grammar, where `out` stays a plain identifier — a
+    // parenthesized block body is therefore not a function body for this
+    // purpose.
+    let body: ParseResult<Expression>;
+    if (atPunct("{")) {
+      next(); // "{"
+      const statements = parseBlockStatements(true);
+      if (!statements.isOk) return statements;
+      body = {
+        isOk: true,
+        value: { kind: "blockExpr", statements: statements.value },
+      };
+    } else {
+      body = parseExpression();
+    }
     if (!body.isOk) return body;
     const end = expectStatementEnd();
     if (!end.isOk) return end;
@@ -255,7 +287,12 @@ function createParser(tokens: Token[]) {
     };
   }
 
-  function parseLet(): ParseResult<Statement> {
+  // A let binding: `let [mut] name [: Type] = init`. The out flag comes
+  // from the statement dispatch — parseStatement consumes the `out`
+  // keyword only where the flag is open and `let` follows, then calls
+  // here with it set; the parser consumes the two keywords itself.
+  function parseLet(out: boolean): ParseResult<Statement> {
+    if (out) next(); // "out"
     next(); // "let"
     let mutable = false;
     const maybeMut = peek();
@@ -287,6 +324,7 @@ function createParser(tokens: Token[]) {
         init: init.value,
         mutable: mutable,
         type: annotation,
+        out: out,
       },
     };
   }
@@ -294,7 +332,7 @@ function createParser(tokens: Token[]) {
   function parseBlockStatement(): ParseResult<Statement> {
     const open = expectPunct("{");
     if (!open.isOk) return open;
-    const statements = parseBlockStatements();
+    const statements = parseBlockStatements(false);
     if (!statements.isOk) return statements;
     return {
       isOk: true,
@@ -312,7 +350,7 @@ function createParser(tokens: Token[]) {
     if (!condition.isOk) return condition;
     const close = expectPunct(")");
     if (!close.isOk) return close;
-    const body = parseStatement();
+    const body = parseStatement(false);
     if (!body.isOk) return body;
     return {
       isOk: true,
@@ -320,7 +358,10 @@ function createParser(tokens: Token[]) {
     };
   }
 
-  function parseBlockStatements(): ParseResult<Statement[]> {
+  // A statement list up to and including the closing brace. allowOut is
+  // the statement dispatch's keyword flag, passed straight through; only
+  // a function body's list opens it.
+  function parseBlockStatements(allowOut: boolean): ParseResult<Statement[]> {
     const statements: Statement[] = [];
     while (!atPunct("}")) {
       if (peek().kind === "eof") {
@@ -329,7 +370,7 @@ function createParser(tokens: Token[]) {
           `Expected '}' but found end of program at offset ${token.offset}`
         );
       }
-      const statement = parseStatement();
+      const statement = parseStatement(allowOut);
       if (!statement.isOk) return statement;
       statements.push(statement.value);
     }
@@ -628,7 +669,7 @@ function createParser(tokens: Token[]) {
     }
     if (atPunct("{")) {
       next();
-      const statements = parseBlockStatements();
+      const statements = parseBlockStatements(false);
       if (!statements.isOk) return statements;
       return {
         isOk: true,
@@ -1010,7 +1051,7 @@ function createParser(tokens: Token[]) {
   function parseProgram(): ParseResult<Statement[]> {
     const statements: Statement[] = [];
     while (peek().kind !== "eof") {
-      const statement = parseStatement();
+      const statement = parseStatement(false);
       if (!statement.isOk) return statement;
       statements.push(statement.value);
     }

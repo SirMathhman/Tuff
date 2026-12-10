@@ -364,6 +364,22 @@ function checkFunction(
     scopes.pop();
     return bodyType;
   }
+  // A body that declares out bindings returns a record of them: a value
+  // no Tuff type can name. The return type is therefore never inferred,
+  // and an explicit annotation on the declaration is the visible defect —
+  // it claims a type the function cannot return.
+  if (declaresOutLets(statement.body)) {
+    if (statement.returnType !== undefined) {
+      scopes.pop();
+      return fail(
+        `The Tuff program annotates the return type of '${statement.name}', whose body declares out bindings`,
+        `A function body that declares out bindings returns a record of them, and a record is not a Tuff type — no annotation can name one, so '${statement.name}' carries a return type it cannot satisfy`,
+        `Omit the return type on '${statement.name}', or move the out bindings out of the body`
+      );
+    }
+    scopes.pop();
+    return { isOk: true, value: undefined };
+  }
   if (statement.returnType === undefined) {
     // An omitted return type is inferred from the body and recorded on
     // the declaration, so later call sites type the call's value; the
@@ -383,6 +399,17 @@ function checkFunction(
   scopes.pop();
   if (!returnCheck.isOk) return returnCheck;
   return { isOk: true, value: undefined };
+}
+
+// Whether a function body declares out bindings at its top level: the
+// parser admits `out let` only in a function body's statement list, so a
+// body with any is a record-returning one — its return value is a record
+// of the out bindings, which no Tuff type can name.
+function declaresOutLets(body: Expression): boolean {
+  if (body.kind !== "blockExpr") return false;
+  return body.statements.some(
+    (statement) => statement.kind === "let" && statement.out
+  );
 }
 
 // The return type inferred for a body whose declaration omitted the
