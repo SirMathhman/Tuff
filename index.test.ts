@@ -221,6 +221,12 @@ test('executeTuff("let mut x = 0; { x = 1; } x") => 1', () => {
   });
 });
 
+test('executeTuff("let mut x = 0; if (true) { x = 1; } else { x = 2; } x") => 1', () => {
+  expect(
+    executeTuff("let mut x = 0; if (true) { x = 1; } else { x = 2; } x")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

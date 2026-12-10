@@ -59,8 +59,9 @@ function createParser(tokens: Token[]) {
     return { isOk: true, value: next() };
   }
 
-  // A statement ends with ';'. The semicolon may be omitted only when the
-  // statement is the last in its block or program.
+  // A statement ends with ';'. The semicolon may be omitted when the
+  // statement is the last in its block or program, or when it ends with a
+  // closing brace — the same freedom block statements already have.
   function expectStatementEnd(): ParseResult<Token> {
     if (atPunct(";")) {
       return { isOk: true, value: next() };
@@ -69,6 +70,14 @@ function createParser(tokens: Token[]) {
     if (
       token.kind === "eof" ||
       (token.kind === "punct" && token.text === "}")
+    ) {
+      return { isOk: true, value: token };
+    }
+    const previous = tokens[pos - 1];
+    if (
+      previous !== undefined &&
+      previous.kind === "punct" &&
+      previous.text === "}"
     ) {
       return { isOk: true, value: token };
     }
