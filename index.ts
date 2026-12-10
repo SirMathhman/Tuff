@@ -66,7 +66,7 @@ const generatedHeader = [
   "",
   "let $exitCode = 0;",
   "const $hostProcess: ProcessStub = {",
-  "  exit(code) {",
+  "  exit(code: number) {",
   "    $exitCode = code;",
   "  },",
   "};",

@@ -18,7 +18,7 @@ test('compileTuff("let x = 1; x") wraps the emitted body in the self-running sha
       "",
       "let $exitCode = 0;",
       "const $hostProcess: ProcessStub = {",
-      "  exit(code) {",
+      "  exit(code: number) {",
       "    $exitCode = code;",
       "  },",
       "};",

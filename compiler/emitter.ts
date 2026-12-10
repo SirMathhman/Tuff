@@ -1,11 +1,14 @@
 import type {
   ArrayType,
+  BaseType,
   Expression,
+  FnType,
   FunctionDeclaration,
   IsExpression,
   MutRefType,
   SharedRefType,
   Statement,
+  StructDeclaration,
   Tag,
   TypeName,
 } from "./ast.ts";
@@ -197,18 +200,142 @@ function refTypeCheck(
   return `(function () { const $is = ${operand}; if (typeof $is !== "object" || $is === null) return false; const $desc = Object.getOwnPropertyDescriptor($is, "value"); return $desc !== undefined && typeof $desc.get ${comparison} "function" && ${inner} }())`;
 }
 
+// The struct declarations the scan collected, keyed by name: the
+// annotation mapping resolves a struct name's generality through them —
+// a generic struct annotated bare, annotations carrying no type
+// arguments, instantiates as its unknown-parameter form. Set by
+// emitProgram before the statements emit and read by the mapping at
+// each parameter and interface field; emission is a single synchronous
+// pass, so the map is written and read between programs without
+// overlap.
+let declaredStructs = new Map<string, StructDeclaration>();
+
+// The TypeScript counterpart of one Tuff type name: every integer name
+// and the generic Int are numbers; Bool, Str, and Void map to their
+// TypeScript counterparts.
+function mapTypeName(name: TypeName): string {
+  switch (name) {
+    case "Bool":
+      return "boolean";
+    case "Str":
+      return "string";
+    case "Void":
+      return "void";
+    case "Int":
+    case "U8":
+    case "U16":
+    case "U32":
+    case "I8":
+    case "I16":
+    case "I32":
+      return "number";
+  }
+  const unhandled: never = name;
+  return unhandled;
+}
+
+// The TypeScript form of a reference's pointee: a type name maps
+// directly, an array to its plain form — the length is a Tuff-level
+// guarantee the annotation does not need — and a nested reference to
+// the box interface again.
+function mapPointee(
+  pointee: TypeName | ArrayType | MutRefType | SharedRefType
+): string {
+  if (typeof pointee === "string") return mapTypeName(pointee);
+  if (pointee.kind === "arrayType") return `${mapTypeName(pointee.element)}[]`;
+  if (pointee.kind === "mutRefType" || pointee.kind === "sharedRefType") {
+    return `$TuffRef<${mapPointee(pointee.pointee)}>`;
+  }
+  const unvisited: never = pointee;
+  return unvisited;
+}
+
+// The TypeScript annotation for one Tuff annotation type: the emitted
+// fn signatures and struct interfaces carry them, and the project's
+// lint rules require an explicit type annotation on every parameter.
+// The enclosing declaration's type parameters pass through by name;
+// every other shape maps by form — a type name to its TypeScript
+// counterpart, an array to a plain array type, a reference to the box
+// interface, a struct to its interface name (a generic struct annotated
+// bare to its unknown-parameter instantiation), a function type to its
+// TypeScript form.
+function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
+  if (typeof type === "string") return mapTypeName(type);
+  if (type.kind === "arrayType") return `${mapTypeName(type.element)}[]`;
+  if (type.kind === "structType") {
+    if (typeParams.includes(type.name)) return type.name;
+    const declared = declaredStructs.get(type.name);
+    if (declared !== undefined && declared.typeParams.length > 0) {
+      return `${type.name}<unknown>`;
+    }
+    return type.name;
+  }
+  if (type.kind === "mutRefType" || type.kind === "sharedRefType") {
+    return `$TuffRef<${mapPointee(type.pointee)}>`;
+  }
+  if (type.kind === "fnType") {
+    const params = type.params
+      .map((param) => mapAnnotation(param, typeParams))
+      .join(", ");
+    return `(${params}) => ${mapAnnotation(type.returnType, typeParams)}`;
+  }
+  const unvisited: never = type;
+  return unvisited;
+}
+
+// Whether an annotation tree carries a reference anywhere: a fn
+// parameter or a struct field the emission maps needs the box
+// interface. A function type's parameters and return recurse; every
+// other shape bottoms out.
+function annotationHasRef(type: BaseType | FnType): boolean {
+  if (typeof type === "string") return false;
+  if (type.kind === "mutRefType" || type.kind === "sharedRefType") return true;
+  if (type.kind === "arrayType" || type.kind === "structType") return false;
+  return (
+    type.params.some(annotationHasRef) || annotationHasRef(type.returnType)
+  );
+}
+
+// The generic parameter list a fn declaration's signature carries,
+// empty when it declares none: the parameter annotations name the type
+// parameters, so TypeScript must see them declared on the signature.
+function typeParameterList(decl: FunctionDeclaration): string {
+  return decl.typeParams.length > 0
+    ? `<${decl.typeParams.join(", ")}>`
+    : "";
+}
+
+// The parameter list with its TypeScript annotations: each parameter
+// carries the mapped form of its Tuff annotation, resolved against the
+// declaration's own type parameters.
+function parameterList(decl: FunctionDeclaration): string {
+  return decl.params
+    .map(
+      (param) =>
+        `${param.name}: ${mapAnnotation(param.type, decl.typeParams)}`
+    )
+    .join(", ");
+}
+
 // The view references a program's emission makes, collected by the scan
 // below: whether a surviving bare this read reaches the program's own
 // view, whether a Global.this read or an unresolved named view reaches
 // $global, and which nested function declarations' own views a surviving
-// bare this read reaches. The project's lint rules apply to the generated
-// code like the project's own source, so a scaffolding piece no read
-// consumes is never emitted — a dead declaration is a lint defect in the
-// generated code.
+// bare this read reaches. The same walk collects the type declarations
+// the emission's annotations name. The project's lint rules apply to
+// the generated code like the project's own source, so a scaffolding
+// piece no read consumes is never emitted — a dead declaration is a
+// lint defect in the generated code.
 interface ViewRefs {
   needsThis: boolean;
   needsGlobal: boolean;
   consumedFns: Set<FunctionDeclaration>;
+  // Every struct declaration in the tree — hoisted and program-wide,
+  // wherever it stands — and whether any fn parameter or struct field
+  // carries a reference annotation, the one shape whose mapping names
+  // the box interface.
+  structs: StructDeclaration[];
+  needsRef: boolean;
 }
 
 // The nested function declarations whose own views a surviving bare this
@@ -230,6 +357,8 @@ function scanViewReferences(statements: Statement[]): ViewRefs {
     needsThis: false,
     needsGlobal: false,
     consumedFns: new Set(),
+    structs: [],
+    needsRef: false,
   };
   const fnStack: FunctionDeclaration[] = [];
   scanViewStatements(statements, true, undefined, refs, fnStack);
@@ -271,6 +400,11 @@ function scanViewStatement(
   }
   if (statement.kind === "fn") {
     fnStack.push(statement);
+    // A parameter's reference annotation is one the emission maps, so
+    // the walk raises the box-interface flag at the declaration.
+    if (statement.params.some((param) => annotationHasRef(param.type))) {
+      refs.needsRef = true;
+    }
     // A function declaring a view shadows the program's $this inside its
     // body; one that declares none — a top-level function — passes the
     // enclosing owner through, so its bare this reads reach the view the
@@ -314,9 +448,19 @@ function scanViewStatement(
     scanViewStatement(statement.body, false, owner, refs, fnStack);
     return;
   }
-  // A struct or type alias declaration holds types, not expressions —
-  // nothing in it reaches a view.
-  if (statement.kind === "struct" || statement.kind === "typeAlias") return;
+  // A struct declaration feeds the interfaces the generated annotations
+  // name — collected wherever it stands, its name being program-wide —
+  // and a reference annotation among its fields raises the
+  // box-interface flag. A type alias holds types, not expressions:
+  // nothing in it reaches a view, and its emission erases.
+  if (statement.kind === "struct") {
+    refs.structs.push(statement);
+    if (statement.fields.some((field) => annotationHasRef(field.type))) {
+      refs.needsRef = true;
+    }
+    return;
+  }
+  if (statement.kind === "typeAlias") return;
   // The tripwire the traversal philosophy sets: a new Statement kind
   // fails the build here instead of silently escaping the scan.
   const unvisited: never = statement;
@@ -429,13 +573,15 @@ function scanViewExpression(
 
 /**
  * Emits the JavaScript function body for a checked Tuff program: the
- * view scaffolding the program's own reads consume — a bare `this` reads
- * the scope view, `Global.this` reads the program view through $global —
- * then the statements. A scaffolding piece no read reaches is not
- * emitted: the generated code is held to the project's lint rules like
- * the project's own source. The body returns the program's value;
- * references are boxed as `{ value }` objects and dereferenced by
- * reading `.value`.
+ * type interfaces the generated annotations name — one per struct
+ * declaration, plus the shared box interface when a reference annotation
+ * appears — the view scaffolding the program's own reads consume, a bare
+ * `this` reading the scope view and `Global.this` the program view
+ * through $global — then the statements. A view scaffolding piece no read
+ * reaches is not emitted: the generated code is held to the project's
+ * lint rules like the project's own source. The body returns the
+ * program's value; references are boxed as `{ value }` objects and
+ * dereferenced by reading `.value`.
  * @param statements - the checked statements
  * @returns the function body source
  */
@@ -443,6 +589,31 @@ export function emitProgram(statements: Statement[]): string {
   if (statements.length === 0) return "return 0";
   const refs = scanViewReferences(statements);
   viewConsumers = refs.consumedFns;
+  declaredStructs = new Map(
+    refs.structs.map((decl): [string, StructDeclaration] => [decl.name, decl])
+  );
+  // The interfaces the generated annotations name: one per struct
+  // declaration — the brand member its literals carry, the fields
+  // mapped through the declaration's own type parameters — and, when a
+  // fn parameter or a struct field carries a reference annotation, the
+  // box interface that annotation maps to. An interface no annotation
+  // consumes draws the unused-vars rule, which the lint gate exempts;
+  // at runtime every interface erases.
+  const typeInterfaces: string[] = refs.structs.map((decl) => {
+    const generics =
+      decl.typeParams.length > 0 ? `<${decl.typeParams.join(", ")}>` : "";
+    const members = [
+      "$struct: string",
+      ...decl.fields.map(
+        (field) =>
+          `${field.name}: ${mapAnnotation(field.type, decl.typeParams)}`
+      ),
+    ];
+    return `interface ${decl.name}${generics} { ${members.join(", ")} }`;
+  });
+  if (refs.needsRef) {
+    typeInterfaces.push("interface $TuffRef<T> { value: T }");
+  }
   // The scope view: a live getter per top-level let and fn declaration,
   // closing over the emitted body's bindings. The getters are lazy, so
   // the const may precede the declarations it reads; reading one before
@@ -450,7 +621,7 @@ export function emitProgram(statements: Statement[]): string {
   // setters, so a write through it never reaches a binding — it reads
   // only. $this cannot collide with a Tuff name: Tuff identifiers carry
   // no $.
-  const scaffolding: string[] = [];
+  const scaffolding: string[] = [...typeInterfaces];
   if (refs.needsThis || refs.needsGlobal) {
     const members: string[] = [];
     for (const statement of statements) {
@@ -613,8 +784,7 @@ function emitStatement(
       const outFunction = emitOutRecordFunction(statement, inner, bodyFns);
       if (outFunction !== undefined) return outFunction;
       const body = emitExpression(statement.body, inner, bodyFns);
-      const paramList = statement.params.map((param) => param.name).join(", ");
-      return `function ${statement.name}(${paramList}) { ${scopeViewDecl(statement)}return (${body}); }`;
+      return `function ${statement.name}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}return (${body}); }`;
     } finally {
       fnFrames.pop();
     }
@@ -692,8 +862,7 @@ function emitOutRecordFunction(
   const members = outNames
     .map((name) => `get ${name}() { return ${name} }`)
     .join(", ");
-  const paramList = statement.params.map((param) => param.name).join(", ");
-  return `function ${statement.name}(${paramList}) { ${scopeViewDecl(statement)}${bodyStatements}\nreturn { ${members} }; }`;
+  return `function ${statement.name}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}${bodyStatements}\nreturn { ${members} }; }`;
 }
 
 // The out bindings a fn body declares at its top level: the names the

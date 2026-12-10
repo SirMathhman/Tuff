@@ -110,7 +110,11 @@ export default tseslint.config(
       // Failures are returned as Result values and converted at each
       // module's exported boundary; nothing may throw. Classes are banned:
       // use plain functions and object literals. Inline type literals are
-      // banned: declare a named interface instead.
+      // banned: declare a named interface instead. Parameters of function
+      // declarations, variable-bound functions, and methods carry an
+      // explicit type annotation — the generated code is held to the same
+      // discipline as the project's source, and the lint gate applies
+      // this config to it.
       "no-restricted-syntax": [
         "error",
         {
@@ -127,6 +131,11 @@ export default tseslint.config(
           selector: "TSTypeLiteral",
           message:
             "Inline type literals are banned; declare a named interface instead",
+        },
+        {
+          selector:
+            ":matches(FunctionDeclaration, FunctionExpression[id], VariableDeclarator > :function, MethodDefinition > FunctionExpression, PropertyDefinition > :function, Property[method=true] > FunctionExpression) > :matches(Identifier, ObjectPattern, ArrayPattern, RestElement).params:not([typeAnnotation])",
+          message: "Parameter needs an explicit type annotation.",
         },
       ],
       // Public API surface: every exported member is documented.
