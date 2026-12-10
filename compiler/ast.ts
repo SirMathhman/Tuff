@@ -287,14 +287,14 @@ export interface ArrayType {
   length: number;
 }
 
-/** A mutable reference type: a reference whose pointee is the given type name or another reference type. */
+/** A mutable reference type: a reference whose pointee is the given type name, an array type, or another reference type. */
 export interface MutRefType {
   kind: "mutRefType";
-  pointee: TypeName | MutRefType | SharedRefType;
+  pointee: TypeName | ArrayType | MutRefType | SharedRefType;
 }
 
-/** A shared reference type: a snapshot reference whose pointee is the given type name or another reference type. */
+/** A shared reference type: a snapshot reference whose pointee is the given type name, an array type, or another reference type. */
 export interface SharedRefType {
   kind: "sharedRefType";
-  pointee: TypeName | MutRefType | SharedRefType;
+  pointee: TypeName | ArrayType | MutRefType | SharedRefType;
 }

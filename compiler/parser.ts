@@ -1,6 +1,7 @@
 import type { Error, Result } from "../types.ts";
 import { err } from "../types.ts";
 import type {
+  ArrayType,
   BaseType,
   CaseClause,
   Expression,
@@ -831,36 +832,7 @@ function createParser(tokens: Token[]) {
   function parseBaseType(): ParseResult<BaseType> {
     const token = peek();
     if (token.kind === "punct" && token.text === "[") {
-      next(); // "["
-      const elementToken = peek();
-      const element = TYPE_NAMES.find((name) => name === elementToken.text);
-      if (element === undefined) {
-        return fail(
-          `Expected a type name but found ${describe(elementToken)} at offset ${elementToken.offset}`
-        );
-      }
-      next();
-      const semi = expectPunct(";");
-      if (!semi.isOk) return semi;
-      const lengthToken = peek();
-      // The length is a plain number: a suffixed or fractional token is
-      // not a length (Number("2U8") would silently be NaN).
-      if (lengthToken.kind !== "number" || !/^\d+$/.test(lengthToken.text)) {
-        return fail(
-          `Expected an array length but found ${describe(lengthToken)} at offset ${lengthToken.offset}`
-        );
-      }
-      next();
-      const close = expectPunct("]");
-      if (!close.isOk) return close;
-      return {
-        isOk: true,
-        value: {
-          kind: "arrayType",
-          element: element,
-          length: Number(lengthToken.text),
-        },
-      };
+      return parseArrayType();
     }
     if (token.kind === "punct" && token.text === "*") {
       return parseRefType();
@@ -881,8 +853,46 @@ function createParser(tokens: Token[]) {
     );
   }
 
-  // A reference type: *mut Name or *Name. The pointee is a type name or
-  // another reference type, so **I32 and *mut *I32 parse at any depth.
+  // An array type: [Element; Length]. The element is a type name and the
+  // length a plain number; every site that writes an array type — an
+  // annotation, a reference's pointee, an is operand — shares this
+  // grammar.
+  function parseArrayType(): ParseResult<ArrayType> {
+    next(); // "["
+    const elementToken = peek();
+    const element = TYPE_NAMES.find((name) => name === elementToken.text);
+    if (element === undefined) {
+      return fail(
+        `Expected a type name but found ${describe(elementToken)} at offset ${elementToken.offset}`
+      );
+    }
+    next();
+    const semi = expectPunct(";");
+    if (!semi.isOk) return semi;
+    const lengthToken = peek();
+    // The length is a plain number: a suffixed or fractional token is
+    // not a length (Number("2U8") would silently be NaN).
+    if (lengthToken.kind !== "number" || !/^\d+$/.test(lengthToken.text)) {
+      return fail(
+        `Expected an array length but found ${describe(lengthToken)} at offset ${lengthToken.offset}`
+      );
+    }
+    next();
+    const close = expectPunct("]");
+    if (!close.isOk) return close;
+    return {
+      isOk: true,
+      value: {
+        kind: "arrayType",
+        element: element,
+        length: Number(lengthToken.text),
+      },
+    };
+  }
+
+  // A reference type: *mut Name or *Name. The pointee is a type name, an
+  // array type, or another reference type, so **I32, *mut *I32, and
+  // *[I32; 3] parse at any depth.
   function parseRefType(): ParseResult<MutRefType | SharedRefType> {
     next(); // "*"
     // The mut keyword is optional: *mut Name is a mutable reference
@@ -894,11 +904,15 @@ function createParser(tokens: Token[]) {
       mutable = true;
     }
     const pointeeToken = peek();
-    let pointee: TypeName | MutRefType | SharedRefType;
+    let pointee: TypeName | ArrayType | MutRefType | SharedRefType;
     if (pointeeToken.kind === "punct" && pointeeToken.text === "*") {
       const nested = parseRefType();
       if (!nested.isOk) return nested;
       pointee = nested.value;
+    } else if (pointeeToken.kind === "punct" && pointeeToken.text === "[") {
+      const array = parseArrayType();
+      if (!array.isOk) return array;
+      pointee = array.value;
     } else {
       const name = TYPE_NAMES.find(
         (candidate) => candidate === pointeeToken.text

@@ -11,6 +11,7 @@ import type {
 } from "./ast.ts";
 import type { Binding, ValueType } from "./scopes.ts";
 import {
+  arrayKindOf,
   elementKind,
   fail,
   foldableValue,
@@ -472,11 +473,12 @@ function pointeeTagOf(
 }
 
 // Check the annotation's pointee chain against what the initializer
-// reveals. A type-name pointee is checked against the pointee's tag; a
-// nested reference pointee resolves the pointee site and recurses.
+// reveals. A type-name pointee is checked against the pointee's tag; an
+// array pointee against the pointee site's array kind; a nested reference
+// pointee resolves the pointee site and recurses.
 function checkPointeeChain(
   head: string,
-  pointee: TypeName | MutRefType | SharedRefType,
+  pointee: TypeName | ArrayType | MutRefType | SharedRefType,
   expr: Expression,
   type: ValueType,
   scopes: Map<string, Binding>[]
@@ -534,6 +536,39 @@ function checkPointeeChain(
       `${text} requires a ${pointee} pointee; the pointee carries the ${tag} tag`,
       `Point at a ${pointee} value, or annotate with the pointee's actual type`
     );
+  }
+  if (pointee.kind === "arrayType") {
+    // An array pointee must be a known array whose element kind matches
+    // the annotation's element type. The pointee site is statically
+    // visible only when the initializer borrows a variable or is a
+    // variable bound to a borrow; a pointee the checker cannot see is a
+    // defect it cannot verify the annotation against, mirroring the
+    // nested reference pointee's rule.
+    const site = pointeeSiteOf(expr, type, scopes);
+    if (site === undefined) {
+      return fail(
+        `${head} but the checker cannot see its pointee`,
+        `${text} expects an array pointee; the initializer reveals no pointee to check`,
+        "Initialize with a borrow of a variable, or a variable bound to a borrow"
+      );
+    }
+    const kind = arrayKindAtSite(site.expr, scopes);
+    if (kind === undefined) {
+      return fail(
+        `${head} but its pointee is not an array`,
+        `${text} expects an array pointee; the pointee is not a known array`,
+        "Point at an array value, or annotate with a pointee type the value fits"
+      );
+    }
+    const wanted = kindOfName(pointee.element);
+    if (kind !== wanted) {
+      return fail(
+        `${head} but its pointee is a ${kind} array`,
+        `${text} requires ${wanted} elements; the pointee is an array of ${kind} elements`,
+        `Point at an array of ${wanted} values, or annotate with the pointee's actual type`
+      );
+    }
+    return { isOk: true, value: undefined };
   }
   // A nested reference pointee: the pointee must itself be a reference of
   // matching mutability, and its pointee continues the chain. The pointee
@@ -599,4 +634,18 @@ function pointeeSiteOf(
     };
   }
   return undefined;
+}
+
+// The array kind the pointee site's value has, when statically visible:
+// a variable reveals its binding's array kind, an array literal reveals
+// its elements' kind, and anything else — a call, a host binding, a
+// member read — reveals none.
+function arrayKindAtSite(
+  expr: Expression,
+  scopes: Map<string, Binding>[]
+): ElementKind | undefined {
+  if (expr.kind === "identifier") {
+    return lookup(expr.name, scopes)?.arrayKind;
+  }
+  return arrayKindOf(expr);
 }

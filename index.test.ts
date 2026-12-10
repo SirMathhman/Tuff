@@ -722,6 +722,58 @@ test('executeTuff("let x = 100U8; let y : *mut U8 = &x;") => Err (a reference an
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
 
+test('executeTuff("let array = [1, 2, 3]; let ptr : *[I32; 3] = &array; ptr[0] + ptr[1] + ptr[2]") => 6', () => {
+  expect(
+    executeTuff(
+      "let array = [1, 2, 3]; let ptr : *[I32; 3] = &array; ptr[0] + ptr[1] + ptr[2]"
+    )
+  ).toEqual({ isOk: true, value: 6 });
+});
+
+test('executeTuff("let mut array = [1, 2, 3]; let ptr : *mut [I32; 3] = &mut array; ptr[0] + ptr[1] + ptr[2]") => 6 (a mutable reference to an array)', () => {
+  expect(
+    executeTuff(
+      "let mut array = [1, 2, 3]; let ptr : *mut [I32; 3] = &mut array; ptr[0] + ptr[1] + ptr[2]"
+    )
+  ).toEqual({ isOk: true, value: 6 });
+});
+
+test('executeTuff("fn sum3(ptr : *[I32; 3]) => ptr[0] + ptr[1] + ptr[2]; let array = [1, 2, 3]; sum3(&array)") => 6 (indexing through a reference parameter)', () => {
+  expect(
+    executeTuff(
+      "fn sum3(ptr : *[I32; 3]) => ptr[0] + ptr[1] + ptr[2]; let array = [1, 2, 3]; sum3(&array)"
+    )
+  ).toEqual({ isOk: true, value: 6 });
+});
+
+test('executeTuff("let array = [1, 2, 3]; let ptr : *[I32; 3] = &array; ptr is *[I32; 3]") => 1 (an is check against a reference to an array)', () => {
+  expect(
+    executeTuff(
+      "let array = [1, 2, 3]; let ptr : *[I32; 3] = &array; ptr is *[I32; 3]"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let array = [true, false, true]; let ptr : *[I32; 3] = &array; 0") => Err (the pointee kind must match the annotation)', () => {
+  const result = executeTuff(
+    "let array = [true, false, true]; let ptr : *[I32; 3] = &array; 0"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let x = 1; let ptr : *[I32; 3] = &x; 0") => Err (the pointee must be a known array)', () => {
+  const result = executeTuff("let x = 1; let ptr : *[I32; 3] = &x; 0");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let a = &[1, 2, 3]; let p : *[I32; 3] = a; 0") => Err (an invisible pointee is rejected)', () => {
+  const result = executeTuff("let a = &[1, 2, 3]; let p : *[I32; 3] = a; 0");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(

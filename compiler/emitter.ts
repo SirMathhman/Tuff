@@ -1,5 +1,8 @@
 import type {
+  ArrayType,
+  BaseType,
   Expression,
+  FnType,
   IsExpression,
   MutRefType,
   SharedRefType,
@@ -11,16 +14,43 @@ import type { Callable } from "./kinds.ts";
 import { collapseTag, INTEGER_RANGES, specificTagOf, tagOf } from "./kinds.ts";
 
 // The tag environment: each binding contributes its own tag, the variable
-// it borrows when its initializer was a borrow of a variable, and the tag
-// a specific integer annotation pins it to, if any. Scope-introducing
-// constructs (blocks, block expressions, loop bodies) copy the
-// environment, so their bindings stay inside; an assignment mutates the
-// shared binding, which is correct — assignment updates the binding
+// it borrows when its initializer was a borrow of a variable, the tag
+// a specific integer annotation pins it to, if any, and whether it holds
+// a reference box, so an index through the name auto-derefs. Scope-
+// introducing constructs (blocks, block expressions, loop bodies) copy
+// the environment, so their bindings stay inside; an assignment mutates
+// the shared binding, which is correct — assignment updates the binding
 // itself.
 interface TaggedBinding {
   tag: Tag | undefined;
   borrowedFrom: string | undefined;
   pinnedTag: Tag | undefined;
+  // Whether the binding holds a reference box: set from the initializer's
+  // shape (a borrow) or a reference-type annotation. An assignment does
+  // not update it, mirroring borrowedFrom's staleness.
+  isRef: boolean;
+}
+
+// Whether an annotation is a reference type: a *T or *mut T annotation
+// binds its name to a reference box even when the initializer is not a
+// borrow expression, so an index through the name auto-derefs.
+function isRefAnnotation(type: BaseType | FnType | undefined): boolean {
+  return (
+    type !== undefined &&
+    typeof type !== "string" &&
+    (type.kind === "mutRefType" || type.kind === "sharedRefType")
+  );
+}
+
+// Whether an expression's value is a reference box: a name the
+// environment records as a reference, or a borrow expression, which
+// always produces one. An index through such a value auto-derefs.
+function isReferenceObject(expression: Expression, env: TagEnv): boolean {
+  if (expression.kind === "borrow") return true;
+  if (expression.kind === "identifier") {
+    return env.get(expression.name)?.isRef === true;
+  }
+  return false;
 }
 
 type TagEnv = Map<string, TaggedBinding>;
@@ -107,7 +137,7 @@ const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
 // Paths below the outermost binding are pure property chains of a box,
 // so nested levels inline their box check without a binding of their own.
 function pointeeCheckAt(
-  pointee: TypeName | MutRefType | SharedRefType,
+  pointee: TypeName | ArrayType | MutRefType | SharedRefType,
   path: string,
   pointeeTag: Tag | undefined
 ): string {
@@ -116,6 +146,13 @@ function pointeeCheckAt(
       return tagSatisfies(pointeeTag, pointee) ? "true" : "false";
     }
     return TYPE_CHECKS[pointee](path);
+  }
+  if (pointee.kind === "arrayType") {
+    // An array pointee: the path must hold an array of the annotation's
+    // length whose every element satisfies the element type. The path is
+    // a pure property chain, so the reads inline without a binding;
+    // $element cannot collide with a Tuff name.
+    return `(Array.isArray(${path}) && ${path}.length === ${pointee.length} && ${path}.every(($element) => ${TYPE_CHECKS[pointee.element]("$element")}))`;
   }
   const comparison = pointee.kind === "mutRefType" ? "===" : "!==";
   return `(typeof ${path} === "object" && ${path} !== null && typeof Object.getOwnPropertyDescriptor(${path}, "value")?.get ${comparison} "function" && ${pointeeCheckAt(
@@ -129,9 +166,9 @@ function pointeeCheckAt(
 // with an accessor on "value" for a mutable box or a data property for a
 // shared snapshot box, and its pointee must satisfy the inner type. The
 // operand can carry side effects, so the outermost level binds it once in
-// an IIFE; nested levels read pure property paths of that binding. This
-// is the one place the box shapes the emitter produces are relied on;
-// the borrow emission and these checks must stay in step.
+// an IIFE; nested levels read pure property paths of that binding. The
+// borrow emission, the index auto-deref, and these checks all rely on
+// the box shapes the emitter produces; they must stay in step.
 function refTypeCheck(
   operand: string,
   type: MutRefType | SharedRefType,
@@ -202,6 +239,12 @@ function emitStatement(
       tag: tag,
       borrowedFrom: borrowedFrom,
       pinnedTag: pinned,
+      // A borrow initializer produces a box directly; a reference-type
+      // annotation does too, even when the initializer is a name bound
+      // to a reference.
+      isRef:
+        statement.init.kind === "borrow" ||
+        isRefAnnotation(statement.type),
     });
     // A let bound to a function value inherits the function's return
     // type, so a call through the new name resolves to the tag a direct
@@ -258,6 +301,9 @@ function emitStatement(
         tag: pinned,
         borrowedFrom: undefined,
         pinnedTag: pinned,
+        // A reference-type annotation binds the parameter to a box, so
+        // an index through the parameter auto-derefs it.
+        isRef: isRefAnnotation(param.type),
       });
       // A parameter annotated with a function type is callable in the
       // body, and its annotation's return type tags the body's calls.
@@ -347,12 +393,17 @@ function emitExpression(
         .join(", ")})`;
     case "member":
       return `(${emitExpression(expression.object, env, fns)}).${expression.property}`;
-    case "index":
-      return `(${emitExpression(expression.object, env, fns)})[${emitExpression(
-        expression.index,
-        env,
-        fns
-      )}]`;
+    case "index": {
+      const object = emitExpression(expression.object, env, fns);
+      const index = emitExpression(expression.index, env, fns);
+      // Indexing through a reference reads its pointee: the box is
+      // dereferenced so the index reaches the value it points at — an
+      // array in the pointer-to-array case.
+      if (isReferenceObject(expression.object, env)) {
+        return `(${object}.value)[${index}]`;
+      }
+      return `(${object})[${index}]`;
+    }
     case "array":
       return `[${expression.elements
         .map((element) => emitExpression(element, env, fns))
