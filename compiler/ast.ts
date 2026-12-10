@@ -165,6 +165,16 @@ export interface StringLiteral {
 export interface Identifier {
   kind: "identifier";
   name: string;
+  /**
+   * Whether this identifier is the parser's desugar of `Global.this`:
+   * the explicit reference to the program's global scope view. It rides
+   * a name-"this" identifier so every check that special-cases the view
+   * sees it, and the flag distinguishes it from bare `this` at
+   * emission, where a function nested beyond the top level shadows the
+   * program's view name. Bare `this` and every other identifier leave
+   * it undefined.
+   */
+  global?: boolean;
 }
 
 /** A block in expression position; its value is its final expression's value. */

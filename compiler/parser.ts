@@ -519,17 +519,36 @@ function createParser(tokens: Token[]) {
         next();
         const property = expectIdent();
         if (!property.isOk) return property;
-        // this is a transparent scope prefix: this.x is exactly x, so
-        // a member whose object is the name this desugars to the plain
-        // identifier. Every rule downstream — name resolution,
-        // mutability, compound assignment, borrow, deref, tags, the
-        // string and struct member rules — then sees the identifier
-        // the prefix would have wrapped, and bare this stays the
-        // undefined name it always was.
+        // Global.this is the explicit global scope reference: a member
+        // whose object is the name Global and whose property is this
+        // desugars to the global view identifier — a name-"this"
+        // identifier flagged global. Every check that special-cases the
+        // view sees the view it names, and the flag keeps the
+        // transparent prefix below from desugaring later members away:
+        // Global.this.x reads the view's x live, never a closure's.
+        // Global is contextual like out — an ordinary identifier
+        // everywhere the form does not apply.
         if (
           expression.value.kind === "identifier" &&
-          expression.value.name === "this"
+          expression.value.name === "Global" &&
+          property.value.text === "this"
         ) {
+          expression = {
+            isOk: true,
+            value: { kind: "identifier", name: "this", global: true },
+          };
+        } else if (
+          expression.value.kind === "identifier" &&
+          expression.value.name === "this" &&
+          expression.value.global !== true
+        ) {
+          // this is a transparent scope prefix: this.x is exactly x, so
+          // a member whose object is the name this desugars to the plain
+          // identifier. Every rule downstream — name resolution,
+          // mutability, compound assignment, borrow, deref, tags, the
+          // string and struct member rules — then sees the identifier
+          // the prefix would have wrapped, and bare this stays the
+          // undefined name it always was.
           expression = {
             isOk: true,
             value: { kind: "identifier", name: property.value.text },

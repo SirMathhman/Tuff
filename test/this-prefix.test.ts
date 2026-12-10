@@ -108,3 +108,14 @@ test("executeTuff('fn Outer() => { fn Inner() => this is Inner; Inner() } Outer(
     executeTuff("fn Outer() => { fn Inner() => this is Inner; Inner() } Outer()")
   ).toEqual({ isOk: true, value: 1 });
 });
+test("executeTuff('let x = 1; Global.this.x') => 1 (Global.this is the explicit global scope reference)", () => {
+  expect(executeTuff("let x = 1; Global.this.x")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+test("executeTuff('let x = 1; Global.x') => Err (Global means nothing outside the Global.this form)", () => {
+  const result = executeTuff("let x = 1; Global.x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
