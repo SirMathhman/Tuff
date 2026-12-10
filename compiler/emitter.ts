@@ -6,6 +6,20 @@ const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
   Bool: (operand) => `typeof ${operand} === "boolean"`,
 };
 
+// A reference-type check: $is must be a non-null object with a "value"
+// property — an accessor for a mutable box, a data property for a shared
+// snapshot box — and its pointee must satisfy the inner type's check.
+// This is the one place the box shapes the emitter produces are relied
+// on; the borrow emission and these checks must stay in step.
+function refTypeCheck(
+  operand: string,
+  pointee: TypeName,
+  accessor: boolean
+): string {
+  const comparison = accessor ? "===" : "!==";
+  return `(function () { const $is = ${operand}; if (typeof $is !== "object" || $is === null) return false; const $desc = Object.getOwnPropertyDescriptor($is, "value"); return $desc !== undefined && typeof $desc.get ${comparison} "function" && ${TYPE_CHECKS[pointee]("$is.value")} }())`;
+}
+
 /**
  * Emits the JavaScript function body for a checked Tuff program. The body
  * returns the program's value; references are boxed as `{ value }` objects
@@ -122,10 +136,10 @@ function emitExpression(expression: Expression): string {
         // it once; $is and $element cannot collide with Tuff names.
         return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
       }
-      // A mutable reference type: $is must be a mutable reference box —
-      // an object whose value property is an accessor — and its pointee,
-      // read through the accessor, must satisfy the inner check.
-      return `(function () { const $is = ${operand}; if (typeof $is !== "object" || $is === null) return false; const $desc = Object.getOwnPropertyDescriptor($is, "value"); return $desc !== undefined && typeof $desc.get === "function" && ${TYPE_CHECKS[type.pointee]("$is.value")} }())`;
+      // A reference type: mutable boxes carry an accessor on value,
+      // shared snapshot boxes a data property; the pointee is read
+      // through .value either way.
+      return refTypeCheck(operand, type.pointee, type.kind === "mutRefType");
     }
     case "blockExpr":
       // A block expression's value is its final expression's value.

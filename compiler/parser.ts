@@ -6,6 +6,7 @@ import type {
   Expression,
   MatchPattern,
   MutRefType,
+  SharedRefType,
   Statement,
   TypeName,
 } from "./ast.ts";
@@ -549,9 +550,11 @@ function createParser(tokens: Token[]) {
     );
   }
 
-  // The right side of is: a type name, an array type [Name; length],
-  // or a mutable reference type *mut Name.
-  function parseType(): ParseResult<TypeName | ArrayType | MutRefType> {
+  // The right side of is: a type name, an array type [Name; length], or
+  // a reference type — *mut Name for mutable, *Name for shared.
+  function parseType(): ParseResult<
+    TypeName | ArrayType | MutRefType | SharedRefType
+  > {
     const token = peek();
     if (token.kind === "punct" && token.text === "[") {
       next(); // "["
@@ -585,13 +588,14 @@ function createParser(tokens: Token[]) {
     }
     if (token.kind === "punct" && token.text === "*") {
       next(); // "*"
+      // The mut keyword is optional: *mut Name is a mutable reference
+      // type; *Name is a shared one.
+      let mutable = false;
       const mutToken = peek();
-      if (!(mutToken.kind === "ident" && mutToken.text === "mut")) {
-        return fail(
-          `Expected 'mut' but found ${describe(mutToken)} at offset ${mutToken.offset}`
-        );
+      if (mutToken.kind === "ident" && mutToken.text === "mut") {
+        next();
+        mutable = true;
       }
-      next();
       const pointeeToken = peek();
       const pointee = TYPE_NAMES.find((name) => name === pointeeToken.text);
       if (pointee === undefined) {
@@ -600,7 +604,12 @@ function createParser(tokens: Token[]) {
         );
       }
       next();
-      return { isOk: true, value: { kind: "mutRefType", pointee: pointee } };
+      return {
+        isOk: true,
+        value: mutable
+          ? { kind: "mutRefType", pointee: pointee }
+          : { kind: "sharedRefType", pointee: pointee },
+      };
     }
     const typeName = TYPE_NAMES.find((name) => name === token.text);
     if (typeName === undefined) {
