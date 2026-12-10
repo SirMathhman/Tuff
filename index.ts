@@ -21,14 +21,13 @@ export function executeTuff(
   if (!ran.isOk) return err(ran.error);
 
   const programValue = ran.value;
-  if (typeof programValue === "number" && Number.isInteger(programValue))
-    return ok(programValue);
   // A program with no value exits with the code process.exit set.
-  if (programValue === undefined) return ok(host.getExitCode());
+  const value = programValue === undefined ? host.getExitCode() : programValue;
+  if (typeof value === "number" && Number.isInteger(value)) return ok(value);
   const evaluated =
-    typeof programValue === "number"
-      ? String(programValue)
-      : `a value of type ${typeof programValue}`;
+    typeof value === "number"
+      ? String(value)
+      : `a value of type ${typeof value}`;
   return err({
     kind: "type",
     message: `The Tuff program's value must be a finite integer, but it evaluated to ${evaluated}`,

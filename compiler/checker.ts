@@ -19,6 +19,16 @@ interface Binding {
   type: ValueType;
 }
 
+// Names the runtime provides beyond let declarations: the host bindings
+// and the numeric globals. A reference to one of them never dies.
+function globalScope(): Map<string, Binding> {
+  const scope = new Map<string, Binding>();
+  for (const name of ["process", "args", "NaN", "Infinity"]) {
+    scope.set(name, { depth: -1, type: null });
+  }
+  return scope;
+}
+
 export function checkProgram(
   tuffSource: string,
   statements: Statement[]
@@ -30,7 +40,7 @@ export function checkProgram(
     if (program.length === 1 && sole !== undefined && sole.kind === "block") {
       program = sole.statements;
     }
-    const scopes: Map<string, Binding>[] = [new Map()];
+    const scopes: Map<string, Binding>[] = [globalScope()];
     checkStatements(program, scopes, true);
     return ok(program);
   } catch (e) {
@@ -88,7 +98,16 @@ function checkStatement(statement: Statement, scopes: Map<string, Binding>[]): v
       );
     }
     const scope = scopes[scopes.length - 1];
-    if (scope !== undefined) scope.set(statement.name, { depth, type: initType });
+    if (scope !== undefined) {
+      if (scope.has(statement.name)) {
+        throw new CheckError(
+          `The Tuff program declares '${statement.name}' twice in the same scope`,
+          "A name declared with let cannot be declared again in the same scope; the second declaration would collide with the first",
+          "Use a different name, or declare the second binding in a nested block"
+        );
+      }
+      scope.set(statement.name, { depth, type: initType });
+    }
     return;
   }
   if (statement.kind === "block") {
@@ -161,7 +180,14 @@ function checkExpression(expression: Expression, scopes: Map<string, Binding>[])
   }
   if (expression.kind === "identifier") {
     const binding = lookup(expression.name, scopes);
-    return binding !== undefined ? binding.type : null;
+    if (binding === undefined) {
+      throw new CheckError(
+        `The Tuff program refers to an undefined name: '${expression.name}'`,
+        "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+        "Declare the name with let before using it, or replace it with a name that resolves"
+      );
+    }
+    return binding.type;
   }
   if (expression.kind === "binary") {
     checkExpression(expression.left, scopes);

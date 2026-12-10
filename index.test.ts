@@ -55,6 +55,18 @@ test('executeTuff("let x = 1; let  y = { &x }; *y") => 1', () => {
   });
 });
 
+test('executeTuff("undefinedThing") => Err (undefined name, compile)', () => {
+  const result = executeTuff("undefinedThing");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let x = 1; let x = 2; x") => Err (duplicate binding, compile)', () => {
+  const result = executeTuff("let x = 1; let x = 2; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
 test('executeTuff("{ a: 1 }") is not mistaken for a block', () => {
   const result = executeTuff("{ a: 1 }");
   // An object literal is an expression, not a block: it must not be
@@ -89,4 +101,16 @@ test('executeTuff("Infinity") => Err (non-finite exit code)', () => {
 
 test('executeTuff("process.exit(3)") => 3 still works', () => {
   expect(executeTuff("process.exit(3)")).toEqual({ isOk: true, value: 3 });
+});
+
+test('executeTuff("process.exit(1.5)") => Err (exit code must be a finite integer)', () => {
+  const result = executeTuff("process.exit(1.5)");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("type");
+});
+
+test('executeTuff("{ let x = 1; process.exit(&x) }") => Err (reference is not an exit code)', () => {
+  const result = executeTuff("{ let x = 1; process.exit(&x) }");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("type");
 });
