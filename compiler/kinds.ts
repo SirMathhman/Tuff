@@ -306,7 +306,9 @@ export function elementKind(
         return undefined;
       }
       const decl = functionLookup(expression.callee.name);
-      if (decl === undefined) return undefined;
+      if (decl === undefined || decl.returnType === undefined) {
+        return undefined;
+      }
       if (typeof decl.returnType === "string") {
         return decl.returnType === "Bool" ? "boolean" : "number";
       }

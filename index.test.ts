@@ -770,6 +770,20 @@ test('executeTuff("fn add(first : I32, second : I32) => first + second; add(3, 4
   ).toEqual({ isOk: true, value: 7 });
 });
 
+test('executeTuff("fn get() => [1, 2]; get() is [I32; 2]") => 1 (inferred array return type)', () => {
+  expect(executeTuff("fn get() => [1, 2]; get() is [I32; 2]")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test('executeTuff("fn g() => 5; let x : I32 = g(); x") => 5 (the inferred return type types the call)', () => {
+  expect(executeTuff("fn g() => 5; let x : I32 = g(); x")).toEqual({
+    isOk: true,
+    value: 5,
+  });
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4, 5)") => Err (arity mismatch)', () => {
   const result = executeTuff(
     "fn add(first : I32, second : I32) : I32 => first + second; add(3, 4, 5)"

@@ -12,12 +12,17 @@ export interface Parameter {
   type: TypeName | ArrayType | MutRefType | SharedRefType;
 }
 
-/** A function declaration: a name, annotated parameters, a return type, and an expression body. */
+/** A function declaration: a name, annotated parameters, an optional return type, and an expression body. */
 export interface FunctionDeclaration {
   kind: "fn";
   name: string;
   params: Parameter[];
-  returnType: TypeName | ArrayType | MutRefType | SharedRefType;
+  /**
+   * The return type annotation, or undefined when the declaration omitted
+   * it: the checker then infers a type from the body when it can, and
+   * leaves the declaration unchecked when it cannot.
+   */
+  returnType: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
   body: Expression;
 }
 

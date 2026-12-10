@@ -16,6 +16,7 @@ import type {
   MemberExpression,
   Parameter,
   Statement,
+  TypeName,
   UnaryExpression,
 } from "./ast.ts";
 import type { CheckError, CheckResult, ElementKind } from "./kinds.ts";
@@ -720,9 +721,18 @@ function checkFunction(
     scopes.pop();
     return bodyType;
   }
+  if (statement.returnType === undefined) {
+    // An omitted return type is inferred from the body and recorded on
+    // the declaration, so later call sites type the call's value; the
+    // body defines the type, so no return check runs.
+    statement.returnType = inferReturnType(statement.body, scopes);
+    scopes.pop();
+    return { isOk: true, value: undefined };
+  }
+  const returnType = statement.returnType;
   const returnCheck = checkReturnAnnotation(
     statement.name,
-    statement.returnType,
+    returnType,
     statement.body,
     bodyType.value,
     scopes
@@ -730,6 +740,51 @@ function checkFunction(
   scopes.pop();
   if (!returnCheck.isOk) return returnCheck;
   return { isOk: true, value: undefined };
+}
+
+// The return type inferred for a body whose declaration omitted the
+// return type: the tag the body carries (an integer name or Bool), an
+// array literal's element type and length, a block's final expression's
+// inference, or a call to a function whose own return type is known.
+// Anything else is not inferrable, and the declaration's return type
+// stays undefined and unchecked.
+function inferReturnType(
+  body: Expression,
+  scopes: Map<string, Binding>[]
+): FunctionDeclaration["returnType"] {
+  if (body.kind === "blockExpr") {
+    const last = body.statements[body.statements.length - 1];
+    return last !== undefined && last.kind === "expr"
+      ? inferReturnType(last.expression, scopes)
+      : undefined;
+  }
+  if (body.kind === "boolean") return "Bool";
+  if (body.kind === "array") {
+    const first = body.elements[0];
+    if (first === undefined) return undefined;
+    const tag = tagOf(
+      first,
+      (n) => lookup(n, scopes)?.tag,
+      (n) => lookup(n, scopes)?.functionDecl
+    );
+    const element: TypeName =
+      tag ?? (elementKind(first) === "boolean" ? "Bool" : "Int");
+    return {
+      kind: "arrayType",
+      element: element,
+      length: body.elements.length,
+    };
+  }
+  if (body.kind === "call") {
+    if (body.callee.kind !== "identifier") return undefined;
+    const binding = lookup(body.callee.name, scopes);
+    return binding?.functionDecl?.returnType;
+  }
+  return tagOf(
+    body,
+    (n) => lookup(n, scopes)?.tag,
+    (n) => lookup(n, scopes)?.functionDecl
+  );
 }
 
 // Check a function body against the return type. A body whose tag and
@@ -740,7 +795,7 @@ function checkFunction(
 // nested calls are checked.
 function checkReturnAnnotation(
   name: string,
-  returnType: FunctionDeclaration["returnType"],
+  returnType: NonNullable<FunctionDeclaration["returnType"]>,
   body: Expression,
   bodyType: ValueType,
   scopes: Map<string, Binding>[]

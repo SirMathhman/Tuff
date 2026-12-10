@@ -124,7 +124,9 @@ function createParser(tokens: Token[]) {
   // A function declaration: fn name(param : Type, ...) : ReturnType => body;
   // The body is an expression — a block expression is already an expression,
   // so `=> { ... }` parses as one. Parameters and the return type take the
-  // same type grammar the is operator and let annotations use.
+  // same type grammar the is operator and let annotations use. The return
+  // type is optional; when it is omitted the declaration's returnType is
+  // undefined and the checker infers a type from the body.
   function parseFunction(): ParseResult<Statement> {
     next(); // "fn"
     const name = expectIdent();
@@ -147,14 +149,12 @@ function createParser(tokens: Token[]) {
     }
     const close = expectPunct(")");
     if (!close.isOk) return close;
-    let returnType: TypeName | ArrayType | MutRefType | SharedRefType;
+    let returnType: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
     if (atPunct(":")) {
       next(); // ":"
       const parsed = parseType();
       if (!parsed.isOk) return parsed;
       returnType = parsed.value;
-    } else {
-      returnType = "Int";
     }
     const arrow = expectPunct("=>");
     if (!arrow.isOk) return arrow;
