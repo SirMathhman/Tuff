@@ -13,7 +13,12 @@ import type { StructTable } from "./structs.ts";
 import { prepareTypes, resolveTypeAliases, structOf } from "./structs.ts";
 import { err, ok } from "../types.ts";
 import { arrayElementKind, checkAnnotation } from "./annotations.ts";
-import { callableLookup, isStringExpression, lookup } from "./scopes.ts";
+import {
+  callableLookup,
+  isStringExpression,
+  lookup,
+  markMove,
+} from "./scopes.ts";
 import {
   arrayKindOf,
   checkIfCondition,
@@ -47,6 +52,7 @@ function globalScope(): Map<string, Binding> {
       annotation: undefined,
       functionDecl: undefined,
       structName: undefined,
+      movedInto: undefined,
     });
   }
   return scope;
@@ -234,7 +240,24 @@ function checkStatement(
         annotation: statement.type,
         functionDecl: initDecl,
         structName: structNameOf(statement.type, statement.init, scopes, structs),
+        movedInto: undefined,
       });
+      // An initializer that names a binding holding a movable value — an
+      // array or a struct — transfers it: the source moves into the new
+      // name, and the new name carries the moved value's kind metadata,
+      // so the next hop sees a movable source too.
+      const moved = markMove(statement.init, statement.name, scopes);
+      if (moved !== undefined) {
+        const created = scope.get(statement.name);
+        if (created !== undefined) {
+          if (created.arrayKind === undefined) {
+            created.arrayKind = moved.arrayKind;
+          }
+          if (created.structName === undefined) {
+            created.structName = moved.structName;
+          }
+        }
+      }
     }
     return { isOk: true, value: undefined };
   }
@@ -330,6 +353,7 @@ function checkFunction(
         typeof param.type !== "string" && param.type.kind === "structType"
           ? param.type.name
           : undefined,
+      movedInto: undefined,
     });
   }
   scopes.push(paramScope);
@@ -477,6 +501,7 @@ function registerFunction(
     annotation: undefined,
     functionDecl: decl,
     structName: undefined,
+    movedInto: undefined,
   });
   return { isOk: true, value: undefined };
 }

@@ -59,6 +59,13 @@ export interface Binding {
    * through this to its struct.
    */
   structName: string | undefined;
+  /**
+   * The name this binding moved its array or struct into — a let
+   * initializer, an assignment target, or a call it was passed to — or
+   * undefined while the binding holds its value. A moved binding is
+   * dead: every use is a compile error until reassignment revives it.
+   */
+  movedInto: string | undefined;
 }
 
 /**
@@ -78,6 +85,35 @@ export function lookup(
     if (binding !== undefined) return binding;
   }
   return undefined;
+}
+
+/**
+ * One transfer point's move marking. When the expression is an identifier
+ * naming — at another name than the destination — a binding that holds a
+ * movable value, an array or a struct, and has not moved yet, the source
+ * records the destination it moved into. The moved binding is returned so
+ * the destination can carry the moved value's kind metadata; a move's
+ * kinds are what make the next hop see a movable source.
+ * @param expression - the transfer's source expression
+ * @param into - the destination name, for the diagnostic
+ * @param scopes - the scope stack, innermost last
+ * @returns the source binding when a move was recorded, otherwise undefined
+ */
+export function markMove(
+  expression: Expression,
+  into: string,
+  scopes: Map<string, Binding>[]
+): Binding | undefined {
+  if (expression.kind !== "identifier") return undefined;
+  if (expression.name === into) return undefined;
+  const source = lookup(expression.name, scopes);
+  if (source === undefined) return undefined;
+  if (source.movedInto !== undefined) return undefined;
+  if (source.arrayKind === undefined && source.structName === undefined) {
+    return undefined;
+  }
+  source.movedInto = into;
+  return source;
 }
 
 /**

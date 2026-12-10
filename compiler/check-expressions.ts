@@ -33,7 +33,12 @@ import {
   checkAssignmentAnnotation,
   arrayElementKind,
 } from "./annotations.ts";
-import { callableLookup, isStringExpression, lookup } from "./scopes.ts";
+import {
+  callableLookup,
+  isStringExpression,
+  lookup,
+  markMove,
+} from "./scopes.ts";
 import {
   arrayKindOf,
   checkEqualityOperands,
@@ -133,6 +138,21 @@ function thisIsNotAVariable(): CheckResult<never> {
   );
 }
 
+// The use-after-move failure: a binding that transferred its array or
+// struct into another name holds nothing, and every use of it — read,
+// borrow, place, or pass — is this defect until reassignment revives it.
+function useOfMoved(
+  name: string,
+  movedInto: string,
+  action: string
+): CheckResult<never> {
+  return fail(
+    `The Tuff program ${action} '${name}' after it moved into '${movedInto}'`,
+    `Arrays and structs move: a let, an assignment, or a call transfers the value to its destination, and '${name}' holds nothing afterward — a moved binding is dead until it is reassigned`,
+    `Read the value through '${movedInto}', which received it, or reassign '${name}' under a let mut to revive it`
+  );
+}
+
 /**
  * Creates the expression checkers, wired to checker.ts's statement checker
  * and function registrar. The block-expression bridge: a block expression's
@@ -180,6 +200,11 @@ export function createExpressionChecker(
           "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
           "Declare the name with let before using it, or replace it with a name that resolves"
         );
+      }
+      // A binding that moved its array or struct into another name holds
+      // nothing: every read of it is the use-after-move defect.
+      if (binding.movedInto !== undefined) {
+        return useOfMoved(expression.name, binding.movedInto, "uses");
       }
       // A function name reads as a plain value: a function value carries
       // no tag and is not a reference, so its value type is undefined.
@@ -289,6 +314,10 @@ export function createExpressionChecker(
         scopes,
         structs
       );
+      // An assignment from a name transfers a movable value: the source
+      // moves into the target that received it. The target's own moved
+      // record was already cleared by its revival.
+      markMove(expression.value, target.name, scopes);
     }
     return { isOk: true, value: undefined };
   }
@@ -327,6 +356,15 @@ export function createExpressionChecker(
     if (target.name === "this") return thisIsNotAPlace();
     const binding = lookup(target.name, scopes);
     if (binding === undefined) return undefinedPlaceName(target.name);
+    // A moved binding is revived by reassignment: the assignment
+    // re-initializes it and it holds a value again. An immutable
+    // binding cannot be revived, so the move's defect is reported.
+    if (binding.movedInto !== undefined) {
+      if (!binding.mutable) {
+        return useOfMoved(target.name, binding.movedInto, "assigns to");
+      }
+      binding.movedInto = undefined;
+    }
     if (!binding.mutable) return immutableVariable(target.name);
     return { isOk: true, value: undefined };
   }
@@ -348,6 +386,15 @@ export function createExpressionChecker(
     if (object.name === "this") return thisIsNotAPlace();
     const binding = lookup(object.name, scopes);
     if (binding === undefined) return undefinedPlaceName(object.name);
+    // An element write cannot revive a moved binding: only a whole
+    // reassignment re-initializes it.
+    if (binding.movedInto !== undefined) {
+      return useOfMoved(
+        object.name,
+        binding.movedInto,
+        "assigns to an element of"
+      );
+    }
     if (binding.type !== undefined) {
       if (!binding.type.mutable) {
         return fail(
@@ -406,6 +453,13 @@ export function createExpressionChecker(
     if (object.kind !== "identifier") return notAVariable();
     const binding = lookup(object.name, scopes);
     if (binding === undefined) return undefinedPlaceName(object.name);
+    if (binding.movedInto !== undefined) {
+      return useOfMoved(
+        object.name,
+        binding.movedInto,
+        "assigns to a field of"
+      );
+    }
     if (!binding.mutable) return immutablePlace(object.name, "field");
     const structName = structOf(object, scopes, structs);
     const decl =
@@ -496,6 +550,13 @@ export function createExpressionChecker(
           `The Tuff program takes a mutable reference to an undefined name: '${expression.operand.name}'`,
           "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
           "Declare the name with let before using it, or replace it with a name that resolves"
+        );
+      }
+      if (binding.movedInto !== undefined) {
+        return useOfMoved(
+          expression.operand.name,
+          binding.movedInto,
+          "takes a mutable reference to"
         );
       }
       if (!binding.mutable) {
@@ -667,13 +728,30 @@ export function createExpressionChecker(
     );
   }
 
+  // A call passes its arguments by transfer: once the call checks, each
+  // identifier argument of a movable kind moves into the call. A
+  // non-identifier callee names no destination, so it records no move.
+  function checkCallExpression(
+    expression: CallExpression,
+    scopes: Map<string, Binding>[],
+    structs: StructTable
+  ): CheckResult<ValueType> {
+    const call = checkCalleeAndArgs(expression, scopes, structs);
+    if (call.isOk && expression.callee.kind === "identifier") {
+      for (const arg of expression.args) {
+        markMove(arg, expression.callee.name, scopes);
+      }
+    }
+    return call;
+  }
+
   // A call: an identifier callee that names a function — a registered
   // declaration or a binding carrying a function value — is a function
   // call: arity and argument types are checked against the signature the
   // callee carries, whether from its declaration or a function-type
   // annotation. Any other callee (a host member call, a plain variable) is
   // walked as before.
-  function checkCallExpression(
+  function checkCalleeAndArgs(
     expression: CallExpression,
     scopes: Map<string, Binding>[],
     structs: StructTable
