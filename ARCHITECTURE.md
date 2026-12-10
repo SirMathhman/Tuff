@@ -2,15 +2,15 @@
 
 ## Definitions
 
-- **Tuff program**: a statement sequence ending in an expression; a single-block program takes the block's statements. Statements are `let`/`let mut` bindings, block statements (value discarded), and expression statements; `;` is optional before `}` or end of program.
+- **Tuff program**: a statement sequence ending in an expression; a single-block program takes the block's statements. Statements are `let`/`let mut` bindings, blocks (value discarded), and expression statements; `;` is optional before `}` or end of program.
 - **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, and `let mut` array elements.
-- **Block expression**: `{ ... }` in expression position; its value is its final expression.
-- **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Operators check operand kinds: arithmetic and ordering on numbers, logical on booleans, equality on matching kinds; untypeable operands suit every kind.
-- **References**: `&E` borrows (a snapshot), `&mut E` aliases a mutable variable (supporting `*y = v`), `*E` dereferences. A block-local reference cannot outlive its block; a reference is never a valid program value.
-- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans (true → 1, false → 0). A program with no value exits with `process.exit`'s code.
-- **Result**: the `Ok<T> | Err<X>` monad every fallible function returns; throw statements are banned project-wide, and exceptions must never cross a module boundary.
-- **TuffError**: a structured error carrying `kind`, `message` (what), `context` (cause), `purpose` (why), and `fix` (how). An error missing any field is a defect.
-- **Compile vs runtime**: compile covers everything decided before execution (parse, names, references, types); runtime covers behavior during execution (throws, exit codes).
+- **Block and if expressions**: `{ ... }` takes its final expression's value; `if (c) a else b` selects a branch, else required (no unit value).
+- **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Kind rules: arithmetic and ordering on numbers, logical on booleans, equality and if branches on matching kinds, if conditions on boolean; untypeable operands suit every kind.
+- **References**: `&E` borrows (a snapshot), `&mut E` aliases a mutable variable (supporting `*y = v`), `*E` dereferences. Block-local references cannot outlive their blocks; references are never valid program values.
+- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans (true → 1, false → 0). A valueless program exits with `process.exit`'s code.
+- **Result**: the `Ok<T> | Err<X>` monad every fallible function returns; throw statements are banned project-wide; exceptions must never cross a module boundary.
+- **TuffError**: a structured error carrying `kind`, `message` (what), `context` (cause), `purpose` (why), `fix` (how); missing any field is a defect.
+- **Compile vs runtime**: compile covers everything decided before execution; runtime covers behavior during execution.
 - Invariants: the file-level import graph is a DAG; nothing imports `index.ts`; within-file recursion is fine, cross-file cycles are not.
 
 ## Structure
@@ -36,7 +36,7 @@ Size and tooling: TypeScript files warn past 500 effective lines and functions p
 
 ## Potential Problems
 
-- Escape checking runs only at `let` initialization; references flowing through call arguments, binary operands, or array elements are unchecked.
+- Escape checking runs only at `let` initialization; references flowing through call arguments, binary operands, array elements, or if branches are unchecked.
 - The duplicate-binding message claims a name was declared twice even when the first binding is runtime-provided: `let process = 1` reports that `process` is declared twice.
 - The shape check runs before statement checking, so an inner defect is masked; the checker reports only its first defect.
 - The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias to keep `instanceof Error` pointing at the global.

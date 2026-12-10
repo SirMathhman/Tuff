@@ -163,6 +163,53 @@ export function checkEqualityOperands(
 }
 
 /**
+ * Check an if condition: it must be a known boolean. Conditions the
+ * checker cannot type suit every kind.
+ * @param condition - the condition expression
+ * @returns a failure when the condition is a known non-boolean, otherwise success
+ */
+export function checkIfCondition(
+  condition: Expression
+): CheckResult<undefined> {
+  const kind = elementKind(condition);
+  if (kind !== undefined && kind !== "boolean") {
+    return fail(
+      `The Tuff program tests a value of type ${kind} as an if condition`,
+      `An if condition must be a boolean; a value of type ${kind} is not a boolean`,
+      "Make the condition a boolean, or remove the if"
+    );
+  }
+  return { isOk: true, value: undefined };
+}
+
+/**
+ * Check an if's two branches: their known kinds must match. Branches the
+ * checker cannot type suit every kind.
+ * @param then - the then-branch expression
+ * @param alternative - the else-branch expression
+ * @returns a failure when the known kinds differ, otherwise success
+ */
+export function checkIfBranches(
+  then: Expression,
+  alternative: Expression
+): CheckResult<undefined> {
+  const thenKind = elementKind(then);
+  const alternativeKind = elementKind(alternative);
+  if (
+    thenKind !== undefined &&
+    alternativeKind !== undefined &&
+    thenKind !== alternativeKind
+  ) {
+    return fail(
+      `The Tuff program's if branches have different types: ${thenKind} and ${alternativeKind}`,
+      "An if expression takes its value from one branch, so both branches must share one type; here they differ",
+      "Give both branches values of the same type, or restructure the if"
+    );
+  }
+  return { isOk: true, value: undefined };
+}
+
+/**
  * The element kind of an array literal; homogeneity is already checked
  * before a literal is bound, so the first known kind is the kind.
  * @param expression - the expression to inspect

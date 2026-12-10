@@ -19,6 +19,8 @@ import { err, ok } from "../types.ts";
 import {
   arrayKindOf,
   checkEqualityOperands,
+  checkIfBranches,
+  checkIfCondition,
   checkOperandKinds,
   elementKind,
   fail,
@@ -542,8 +544,9 @@ function checkArrayExpression(
   return { isOk: true, value: undefined };
 }
 
-// An if expression: the condition must be a known boolean, and the two
-// branches must share one known kind; all three parts are walked first.
+// An if expression: the three parts are walked first (first-defect
+// policy), then the kind rules in kinds.ts check the condition and the
+// branches.
 function checkIfExpression(
   expression: IfExpression,
   scopes: Map<string, Binding>[]
@@ -554,27 +557,13 @@ function checkIfExpression(
   if (!then.isOk) return then;
   const alternative = checkExpression(expression.alternative, scopes);
   if (!alternative.isOk) return alternative;
-  const conditionKind = elementKind(expression.condition);
-  if (conditionKind !== undefined && conditionKind !== "boolean") {
-    return fail(
-      `The Tuff program tests a value of type ${conditionKind} as an if condition`,
-      `An if condition must be a boolean; a value of type ${conditionKind} is not a boolean`,
-      "Make the condition a boolean, or remove the if"
-    );
-  }
-  const thenKind = elementKind(expression.then);
-  const alternativeKind = elementKind(expression.alternative);
-  if (
-    thenKind !== undefined &&
-    alternativeKind !== undefined &&
-    thenKind !== alternativeKind
-  ) {
-    return fail(
-      `The Tuff program's if branches have different types: ${thenKind} and ${alternativeKind}`,
-      "An if expression takes its value from one branch, so both branches must share one type; here they differ",
-      "Give both branches values of the same type, or restructure the if"
-    );
-  }
+  const conditionChecked = checkIfCondition(expression.condition);
+  if (!conditionChecked.isOk) return conditionChecked;
+  const branchesChecked = checkIfBranches(
+    expression.then,
+    expression.alternative
+  );
+  if (!branchesChecked.isOk) return branchesChecked;
   return { isOk: true, value: undefined };
 }
 
