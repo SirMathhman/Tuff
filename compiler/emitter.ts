@@ -1,9 +1,26 @@
 import type { Expression, Statement, TypeName } from "./ast.ts";
+import { INTEGER_RANGES } from "./kinds.ts";
 
-// The runtime shape check for one type name, applied to its operand.
+// A range check for one suffixed integer type. The check reads the
+// operand three times, so the IIFE binds it once; $value cannot collide
+// with a Tuff name, nor with the $is or $element a surrounding array or
+// reference check binds when this check runs inside one.
+function intCheck(operand: string, min: number, max: number): string {
+  return `(function () { const $value = ${operand}; return Number.isInteger($value) && $value >= ${min} && $value <= ${max} }())`;
+}
+
+// The runtime shape check for one type name, applied to its operand. A
+// suffixed integer type range-checks its operand against INTEGER_RANGES,
+// the same table the parser validates literal suffixes against.
 const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
   Int: (operand) => `Number.isInteger(${operand})`,
   Bool: (operand) => `typeof ${operand} === "boolean"`,
+  U8: (operand) => intCheck(operand, ...INTEGER_RANGES.U8),
+  U16: (operand) => intCheck(operand, ...INTEGER_RANGES.U16),
+  U32: (operand) => intCheck(operand, ...INTEGER_RANGES.U32),
+  I8: (operand) => intCheck(operand, ...INTEGER_RANGES.I8),
+  I16: (operand) => intCheck(operand, ...INTEGER_RANGES.I16),
+  I32: (operand) => intCheck(operand, ...INTEGER_RANGES.I32),
 };
 
 // A reference-type check: $is must be a non-null object with a "value"

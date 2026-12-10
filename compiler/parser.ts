@@ -6,11 +6,12 @@ import type {
   Expression,
   MatchPattern,
   MutRefType,
+  NumberLiteral,
   SharedRefType,
   Statement,
   TypeName,
 } from "./ast.ts";
-import { TYPE_NAMES } from "./kinds.ts";
+import { intRange, TYPE_NAMES } from "./kinds.ts";
 import type { ParseResult, Token } from "./lexer.ts";
 import { fail, tokenize } from "./lexer.ts";
 
@@ -368,11 +369,44 @@ function createParser(tokens: Token[]) {
     }
   }
 
+  // A numeric literal token: an attached type suffix is validated against
+  // its type's range and stripped — at runtime every number is plain, so
+  // the suffix carries compile-time information only. Patterns share this
+  // helper, so a suffixed literal in a case is the plain number it names.
+  function parseNumber(): ParseResult<NumberLiteral> {
+    const token = next();
+    const literal = /^(\d+(?:\.\d+)?)([A-Za-z_][A-Za-z0-9_]*)?$/.exec(
+      token.text
+    );
+    if (literal === null) {
+      return fail(
+        `Expected a numeric literal but found '${token.text}' at offset ${token.offset}`
+      );
+    }
+    const text = literal[1] as string;
+    const suffix = literal[2];
+    if (suffix !== undefined) {
+      const range = intRange(suffix);
+      if (range === undefined) {
+        return fail(
+          `The numeric literal '${token.text}' has an unknown type suffix '${suffix}' at offset ${token.offset}`
+        );
+      }
+      const value = Number(text);
+      const [min, max] = range;
+      if (!Number.isInteger(value) || value < min || value > max) {
+        return fail(
+          `The numeric literal '${token.text}' does not fit type ${suffix}: ${suffix} values are integers from ${min} to ${max} at offset ${token.offset}`
+        );
+      }
+    }
+    return { isOk: true, value: { kind: "number", text: text } };
+  }
+
   function parsePrimary(): ParseResult<Expression> {
     const token = peek();
     if (token.kind === "number") {
-      next();
-      return { isOk: true, value: { kind: "number", text: token.text } };
+      return parseNumber();
     }
     if (token.kind === "char") {
       next();
@@ -526,8 +560,7 @@ function createParser(tokens: Token[]) {
       return { isOk: true, value: { kind: "wildcard" } };
     }
     if (token.kind === "number") {
-      next();
-      return { isOk: true, value: { kind: "number", text: token.text } };
+      return parseNumber();
     }
     if (token.kind === "char") {
       next();
@@ -569,7 +602,9 @@ function createParser(tokens: Token[]) {
       const semi = expectPunct(";");
       if (!semi.isOk) return semi;
       const lengthToken = peek();
-      if (lengthToken.kind !== "number") {
+      // The length is a plain number: a suffixed or fractional token is
+      // not a length (Number("2U8") would silently be NaN).
+      if (lengthToken.kind !== "number" || !/^\d+$/.test(lengthToken.text)) {
         return fail(
           `Expected an array length but found ${describe(lengthToken)} at offset ${lengthToken.offset}`
         );

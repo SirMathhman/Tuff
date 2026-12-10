@@ -1,5 +1,10 @@
 import type { Result } from "../types.ts";
-import type { CaseClause, Expression, TypeName } from "./ast.ts";
+import type {
+  CaseClause,
+  Expression,
+  IntTypeName,
+  TypeName,
+} from "./ast.ts";
 
 /**
  * An internal check defect: what went wrong (message), why it occurred
@@ -46,7 +51,43 @@ export type ElementKind = "number" | "boolean" | "array";
  * name against this set; the emitter maps each name to its runtime
  * shape check.
  */
-export const TYPE_NAMES: TypeName[] = ["Int", "Bool"];
+export const TYPE_NAMES: TypeName[] = [
+  "Int",
+  "Bool",
+  "U8",
+  "U16",
+  "U32",
+  "I8",
+  "I16",
+  "I32",
+];
+
+/**
+ * The value range each suffixed integer type accepts. A numeric literal
+ * with an attached suffix must be an integer inside its type's range; the
+ * is operator range-checks any value against the same table.
+ */
+export const INTEGER_RANGES: Record<IntTypeName, [number, number]> = {
+  U8: [0, 255],
+  U16: [0, 65535],
+  U32: [0, 4294967295],
+  I8: [-128, 127],
+  I16: [-32768, 32767],
+  I32: [-2147483648, 2147483647],
+};
+
+/**
+ * The value range a suffixed integer name accepts, or undefined when the
+ * name takes no literal suffix. The cast is guarded: only names present
+ * in INTEGER_RANGES are cast and looked up.
+ * @param name - the name to look up
+ * @returns its [min, max] range, or undefined
+ */
+export function intRange(name: string): [number, number] | undefined {
+  return Object.hasOwn(INTEGER_RANGES, name)
+    ? INTEGER_RANGES[name as IntTypeName]
+    : undefined;
+}
 
 // The operator families the error messages name: the noun each family's
 // operators work on, and the operator list each family names.

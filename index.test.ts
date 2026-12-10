@@ -563,3 +563,35 @@ test('executeTuff("{ let x = 1; process.exit(&x) }") => Err (reference is not an
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("type");
 });
+
+test('executeTuff("100U8 is U8") => 1', () => {
+  expect(executeTuff("100U8 is U8")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("100 is U8") => 1 (plain value inside the range)', () => {
+  expect(executeTuff("100 is U8")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("300 is U8") => 0 (plain value outside the range)', () => {
+  expect(executeTuff("300 is U8")).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("300U8") => Err (suffix range-checked at compile time)', () => {
+  const result = executeTuff("300U8");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("100U8") => 100 (the suffix is stripped; the value is plain)', () => {
+  expect(executeTuff("100U8")).toEqual({ isOk: true, value: 100 });
+});
+
+test('executeTuff("-5 is I8") => 1 (signed range check)', () => {
+  expect(executeTuff("-5 is I8")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let mut x = 100; let y = &mut x; y is *mut U8") => 1 (range check inside a reference)', () => {
+  expect(
+    executeTuff("let mut x = 100; let y = &mut x; y is *mut U8")
+  ).toEqual({ isOk: true, value: 1 });
+});

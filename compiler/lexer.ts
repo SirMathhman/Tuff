@@ -106,6 +106,17 @@ export function tokenize(source: string): ParseResult<Token[]> {
           pos++;
         }
       }
+      // An attached type suffix belongs to the literal: 100U8 lexes as one
+      // token; the parser validates the suffix against its type and strips it.
+      if (pos < source.length && /[A-Za-z_]/.test(source[pos] as string)) {
+        pos++;
+        while (
+          pos < source.length &&
+          /[A-Za-z0-9_]/.test(source[pos] as string)
+        ) {
+          pos++;
+        }
+      }
       tokens.push({
         kind: "number",
         text: source.slice(start, pos),

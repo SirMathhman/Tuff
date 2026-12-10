@@ -52,7 +52,7 @@ export type Expression =
   | MatchExpression
   | IsExpression;
 
-/** A numeric literal, kept as written in the source. */
+/** A numeric literal; an attached type suffix is validated at compile time and stripped, so the text is the plain number. */
 export interface NumberLiteral {
   kind: "number";
   text: string;
@@ -186,7 +186,10 @@ export interface IsExpression {
 }
 
 /** The type names the is operator recognizes. */
-export type TypeName = "Int" | "Bool";
+export type TypeName = "Int" | "Bool" | IntTypeName;
+
+/** The integer type names: each accepts a numeric literal suffix and carries a value range. */
+export type IntTypeName = "U8" | "U16" | "U32" | "I8" | "I16" | "I32";
 
 /** An array type: elements of one type name with an exact length. */
 export interface ArrayType {
