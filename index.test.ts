@@ -1032,6 +1032,42 @@ test("executeTuff('fn g(p : Str) => p.length; g(\"x\")') => 1 (the string member
   ).toEqual({ isOk: true, value: 1 });
 });
 
+test("executeTuff('let x = 1; this.x') => 1 (this is a transparent scope prefix)", () => {
+  expect(executeTuff("let x = 1; this.x")).toEqual({ isOk: true, value: 1 });
+});
+
+test("executeTuff('fn f(x : I32) => this.x; f(5)') => 5 (this.x inside a function reads the innermost binding)", () => {
+  expect(executeTuff("fn f(x : I32) => this.x; f(5)")).toEqual({
+    isOk: true,
+    value: 5,
+  });
+});
+
+test("executeTuff('fn f() => 7; this.f()') => 7 (a top-level function reads through this)", () => {
+  expect(
+    executeTuff("fn f() => 7; this.f()")
+  ).toEqual({ isOk: true, value: 7 });
+});
+
+test("executeTuff('let mut x = 1; this.x = 2; this.x') => 2 (assignment through this assigns the binding)", () => {
+  expect(executeTuff("let mut x = 1; this.x = 2; this.x")).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+
+test("executeTuff('let x = 1; this.x = 2') => Err (an immutable binding stays immutable through this)", () => {
+  const result = executeTuff("let x = 1; this.x = 2");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test("executeTuff('let x = 1; this.y') => Err (an unresolvable member is the undefined-name defect)", () => {
+  const result = executeTuff("let x = 1; this.y");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(

@@ -471,14 +471,31 @@ function createParser(tokens: Token[]) {
         next();
         const property = expectIdent();
         if (!property.isOk) return property;
-        expression = {
-          isOk: true,
-          value: {
-            kind: "member",
-            object: expression.value,
-            property: property.value.text,
-          },
-        };
+        // this is a transparent scope prefix: this.x is exactly x, so
+        // a member whose object is the name this desugars to the plain
+        // identifier. Every rule downstream — name resolution,
+        // mutability, compound assignment, borrow, deref, tags, the
+        // string and struct member rules — then sees the identifier
+        // the prefix would have wrapped, and bare this stays the
+        // undefined name it always was.
+        if (
+          expression.value.kind === "identifier" &&
+          expression.value.name === "this"
+        ) {
+          expression = {
+            isOk: true,
+            value: { kind: "identifier", name: property.value.text },
+          };
+        } else {
+          expression = {
+            isOk: true,
+            value: {
+              kind: "member",
+              object: expression.value,
+              property: property.value.text,
+            },
+          };
+        }
       } else if (atPunct("(")) {
         next();
         const args: Expression[] = [];
