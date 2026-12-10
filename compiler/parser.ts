@@ -310,6 +310,22 @@ function createParser(tokens: Token[]) {
         value: { kind: "blockExpr", statements: statements.value },
       };
     }
+    if (atPunct("[")) {
+      next();
+      const elements: Expression[] = [];
+      if (!atPunct("]")) {
+        for (;;) {
+          const element = parseExpression();
+          if (!element.isOk) return element;
+          elements.push(element.value);
+          if (!atPunct(",")) break;
+          next();
+        }
+      }
+      const close = expectPunct("]");
+      if (!close.isOk) return close;
+      return { isOk: true, value: { kind: "array", elements: elements } };
+    }
     return fail(
       `Expected an expression but found ${describe(token)} at offset ${token.offset}`
     );

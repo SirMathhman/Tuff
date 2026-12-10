@@ -34,7 +34,8 @@ export type Expression =
   | AssignExpression
   | CallExpression
   | MemberExpression
-  | IndexExpression;
+  | IndexExpression
+  | ArrayLiteral;
 
 /** A numeric literal, kept as written in the source. */
 export interface NumberLiteral {
@@ -113,4 +114,10 @@ export interface IndexExpression {
   kind: "index";
   object: Expression;
   index: Expression;
+}
+
+/** An array literal: a comma-separated list of elements. */
+export interface ArrayLiteral {
+  kind: "array";
+  elements: Expression[];
 }

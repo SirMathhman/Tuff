@@ -72,6 +72,10 @@ function emitExpression(expression: Expression): string {
       return `(${emitExpression(expression.object)})[${emitExpression(
         expression.index
       )}]`;
+    case "array":
+      return `[${expression.elements
+        .map((element) => emitExpression(element))
+        .join(", ")}]`;
     case "blockExpr":
       // A block expression's value is its final expression's value.
       return `(function () { ${emitStatements(expression.statements, true)} }())`;

@@ -40,6 +40,12 @@ test('executeTuff("args[1].length", "foo") => 3', () => {
   });
 });
 
+test('executeTuff("let array = [1, 2, 3]; array[0] + array[1] + array[2]") => 6', () => {
+  expect(
+    executeTuff("let array = [1, 2, 3]; array[0] + array[1] + array[2]")
+  ).toEqual({ isOk: true, value: 6 });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

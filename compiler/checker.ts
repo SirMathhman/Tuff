@@ -358,6 +358,13 @@ function checkExpression(
     if (!index.isOk) return index;
     return { isOk: true, value: null };
   }
+  if (expression.kind === "array") {
+    for (const element of expression.elements) {
+      const checked = checkExpression(element, scopes);
+      if (!checked.isOk) return checked;
+    }
+    return { isOk: true, value: null };
+  }
   return { isOk: true, value: null };
 }
 
