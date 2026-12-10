@@ -1,6 +1,13 @@
 import type { Error, Result } from "../types.ts";
 import { err } from "../types.ts";
-import type { CaseClause, Expression, MatchPattern, Statement } from "./ast.ts";
+import type {
+  ArrayType,
+  CaseClause,
+  Expression,
+  MatchPattern,
+  Statement,
+  TypeName,
+} from "./ast.ts";
 import { TYPE_NAMES } from "./kinds.ts";
 import type { ParseResult, Token } from "./lexer.ts";
 import { fail, tokenize } from "./lexer.ts";
@@ -247,18 +254,13 @@ function createParser(tokens: Token[]) {
       if (!operators.includes(text)) return left;
       next();
       if (text === "is") {
-        // is takes a type name on its right, not an expression.
-        const typeToken = peek();
-        const typeName = TYPE_NAMES.find((name) => name === typeToken.text);
-        if (typeName === undefined) {
-          return fail(
-            `Expected a type name but found ${describe(typeToken)} at offset ${typeToken.offset}`
-          );
-        }
-        next();
+        // is takes a type on its right — a type name or an array type —
+        // not an expression.
+        const typeExpr = parseType();
+        if (!typeExpr.isOk) return typeExpr;
         left = {
           isOk: true,
-          value: { kind: "is", operand: left.value, type: typeName },
+          value: { kind: "is", operand: left.value, type: typeExpr.value },
         };
         continue;
       }
@@ -544,6 +546,49 @@ function createParser(tokens: Token[]) {
     return fail(
       `Expected a literal pattern or '_' but found ${describe(token)} at offset ${token.offset}`
     );
+  }
+
+  // The right side of is: a type name, or an array type [Name; length].
+  function parseType(): ParseResult<TypeName | ArrayType> {
+    const token = peek();
+    if (token.kind === "punct" && token.text === "[") {
+      next(); // "["
+      const elementToken = peek();
+      const element = TYPE_NAMES.find((name) => name === elementToken.text);
+      if (element === undefined) {
+        return fail(
+          `Expected a type name but found ${describe(elementToken)} at offset ${elementToken.offset}`
+        );
+      }
+      next();
+      const semi = expectPunct(";");
+      if (!semi.isOk) return semi;
+      const lengthToken = peek();
+      if (lengthToken.kind !== "number") {
+        return fail(
+          `Expected an array length but found ${describe(lengthToken)} at offset ${lengthToken.offset}`
+        );
+      }
+      next();
+      const close = expectPunct("]");
+      if (!close.isOk) return close;
+      return {
+        isOk: true,
+        value: {
+          kind: "arrayType",
+          element: element,
+          length: Number(lengthToken.text),
+        },
+      };
+    }
+    const typeName = TYPE_NAMES.find((name) => name === token.text);
+    if (typeName === undefined) {
+      return fail(
+        `Expected a type name but found ${describe(token)} at offset ${token.offset}`
+      );
+    }
+    next();
+    return { isOk: true, value: typeName };
   }
 
   function parseProgram(): ParseResult<Statement[]> {

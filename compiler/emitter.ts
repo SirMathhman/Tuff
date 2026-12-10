@@ -1,4 +1,10 @@
-import type { Expression, Statement } from "./ast.ts";
+import type { Expression, Statement, TypeName } from "./ast.ts";
+
+// The runtime shape check for one type name, applied to its operand.
+const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
+  Int: (operand) => `Number.isInteger(${operand})`,
+  Bool: (operand) => `typeof ${operand} === "boolean"`,
+};
 
 /**
  * Emits the JavaScript function body for a checked Tuff program. The body
@@ -107,11 +113,13 @@ function emitExpression(expression: Expression): string {
     case "is": {
       // The type check is a runtime predicate on the operand's JS shape.
       const operand = emitExpression(expression.operand);
-      if (expression.type === "Int") {
-        return `(Number.isInteger(${operand}))`;
+      const type = expression.type;
+      if (typeof type === "string") {
+        return `(${TYPE_CHECKS[type](operand)})`;
       }
-      // Bool is the only other type name.
-      return `(typeof ${operand} === "boolean")`;
+      // An array type reads the operand three times, so the IIFE binds
+      // it once; $is and $element cannot collide with Tuff names.
+      return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
     }
     case "blockExpr":
       // A block expression's value is its final expression's value.

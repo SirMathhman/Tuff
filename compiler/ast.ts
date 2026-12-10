@@ -178,12 +178,19 @@ export type MatchPattern =
   | CharacterLiteral
   | WildcardPattern;
 
-/** A type-check expression: the operand's runtime type against a type name. */
+/** A type-check expression: the operand's runtime type against a type or array type. */
 export interface IsExpression {
   kind: "is";
   operand: Expression;
-  type: TypeName;
+  type: TypeName | ArrayType;
 }
 
 /** The type names the is operator recognizes. */
 export type TypeName = "Int" | "Bool";
+
+/** An array type: elements of one type name with an exact length. */
+export interface ArrayType {
+  kind: "arrayType";
+  element: TypeName;
+  length: number;
+}

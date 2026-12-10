@@ -352,6 +352,41 @@ test('executeTuff("100 is Foo") => Err (unknown type name)', () => {
   }
 });
 
+test('executeTuff("[true, true] is [Bool; 2]") => 1', () => {
+  expect(executeTuff("[true, true] is [Bool; 2]")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test('executeTuff("[true, true] is [Int; 2]") => 0 (elements must be integers)', () => {
+  expect(executeTuff("[true, true] is [Int; 2]")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+
+test('executeTuff("[true] is [Bool; 2]") => 0 (length is exact)', () => {
+  expect(executeTuff("[true] is [Bool; 2]")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+
+test('executeTuff("[true, true, true] is [Bool; 2]") => 0 (too long is still a miss)', () => {
+  expect(executeTuff("[true, true, true] is [Bool; 2]")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+
+test('executeTuff("true is [Bool; 2]") => 0 (a non-array operand)', () => {
+  expect(executeTuff("true is [Bool; 2]")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
