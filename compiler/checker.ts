@@ -10,6 +10,7 @@ import type {
   Expression,
   IfExpression,
   IndexExpression,
+  IsExpression,
   MatchExpression,
   MemberExpression,
   Statement,
@@ -262,6 +263,9 @@ function checkExpression(
   }
   if (expression.kind === "match") {
     return checkMatchExpression(expression, scopes);
+  }
+  if (expression.kind === "is") {
+    return checkIsExpression(expression, scopes);
   }
   return { isOk: true, value: undefined };
 }
@@ -619,6 +623,18 @@ function checkMatchExpression(
     expression.cases
   );
   if (!exhaustive.isOk) return exhaustive;
+  return { isOk: true, value: undefined };
+}
+
+// An is type-check: the operand is walked. The check itself is a runtime
+// predicate, so no kind rule applies — every operand kind suits every
+// type name, and an untypeable operand is checked when the program runs.
+function checkIsExpression(
+  expression: IsExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const operand = checkExpression(expression.operand, scopes);
+  if (!operand.isOk) return operand;
   return { isOk: true, value: undefined };
 }
 

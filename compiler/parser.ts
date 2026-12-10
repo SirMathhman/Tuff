@@ -1,6 +1,7 @@
 import type { Error, Result } from "../types.ts";
 import { err } from "../types.ts";
 import type { CaseClause, Expression, MatchPattern, Statement } from "./ast.ts";
+import { TYPE_NAMES } from "./kinds.ts";
 import type { ParseResult, Token } from "./lexer.ts";
 import { fail, tokenize } from "./lexer.ts";
 
@@ -9,7 +10,7 @@ const TIERS: string[][] = [
   ["||"],
   ["&&"],
   ["==", "!="],
-  ["<", ">", "<=", ">="],
+  ["<", ">", "<=", ">=", "is"],
   ["+", "-"],
   ["*", "/", "%"],
 ];
@@ -233,21 +234,46 @@ function createParser(tokens: Token[]) {
     if (operators === undefined) return parseUnary();
     let left = parseBinary(tier + 1);
     if (!left.isOk) return left;
-    while (operators.includes(peek().kind === "punct" ? peek().text : "")) {
-      const op = next().text;
+    for (;;) {
+      const token = peek();
+      // "is" is an identifier token that acts as an operator only in the
+      // tier whose operator list contains it (the comparison tier).
+      const text =
+        token.kind === "punct"
+          ? token.text
+          : token.kind === "ident" && token.text === "is"
+            ? "is"
+            : "";
+      if (!operators.includes(text)) return left;
+      next();
+      if (text === "is") {
+        // is takes a type name on its right, not an expression.
+        const typeToken = peek();
+        const typeName = TYPE_NAMES.find((name) => name === typeToken.text);
+        if (typeName === undefined) {
+          return fail(
+            `Expected a type name but found ${describe(typeToken)} at offset ${typeToken.offset}`
+          );
+        }
+        next();
+        left = {
+          isOk: true,
+          value: { kind: "is", operand: left.value, type: typeName },
+        };
+        continue;
+      }
       const right = parseBinary(tier + 1);
       if (!right.isOk) return right;
       left = {
         isOk: true,
         value: {
           kind: "binary",
-          op: op,
+          op: text,
           left: left.value,
           right: right.value,
         },
       };
     }
-    return left;
   }
 
   function parseUnary(): ParseResult<Expression> {

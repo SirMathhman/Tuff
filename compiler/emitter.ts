@@ -104,6 +104,15 @@ function emitExpression(expression: Expression): string {
         expression.scrutinee
       )}; ${arms.join(" ")} }())`;
     }
+    case "is": {
+      // The type check is a runtime predicate on the operand's JS shape.
+      const operand = emitExpression(expression.operand);
+      if (expression.type === "Int") {
+        return `(Number.isInteger(${operand}))`;
+      }
+      // Bool is the only other type name.
+      return `(typeof ${operand} === "boolean")`;
+    }
     case "blockExpr":
       // A block expression's value is its final expression's value.
       return `(function () { ${emitStatements(expression.statements, true)} }())`;

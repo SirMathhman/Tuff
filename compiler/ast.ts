@@ -49,7 +49,8 @@ export type Expression =
   | IndexExpression
   | ArrayLiteral
   | IfExpression
-  | MatchExpression;
+  | MatchExpression
+  | IsExpression;
 
 /** A numeric literal, kept as written in the source. */
 export interface NumberLiteral {
@@ -176,3 +177,13 @@ export type MatchPattern =
   | BooleanLiteral
   | CharacterLiteral
   | WildcardPattern;
+
+/** A type-check expression: the operand's runtime type against a type name. */
+export interface IsExpression {
+  kind: "is";
+  operand: Expression;
+  type: TypeName;
+}
+
+/** The type names the is operator recognizes. */
+export type TypeName = "Int" | "Bool";

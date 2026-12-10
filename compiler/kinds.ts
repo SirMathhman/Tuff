@@ -1,5 +1,5 @@
 import type { Result } from "../types.ts";
-import type { CaseClause, Expression } from "./ast.ts";
+import type { CaseClause, Expression, TypeName } from "./ast.ts";
 
 /**
  * An internal check defect: what went wrong (message), why it occurred
@@ -40,6 +40,13 @@ export function fail(
  * can see.
  */
 export type ElementKind = "number" | "boolean" | "array";
+
+/**
+ * The type names the is operator recognizes. The parser validates a
+ * name against this set; the emitter maps each name to its runtime
+ * shape check.
+ */
+export const TYPE_NAMES: TypeName[] = ["Int", "Bool"];
 
 // The operator families the error messages name: the noun each family's
 // operators work on, and the operator list each family names.

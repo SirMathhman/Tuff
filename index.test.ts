@@ -328,6 +328,30 @@ test('executeTuff("match (true) { case true => 1; }") => Err (wildcard required 
   }
 });
 
+test('executeTuff("100 is Int") => 1', () => {
+  expect(executeTuff("100 is Int")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("1.5 is Int") => 0 (Int means an integer)', () => {
+  expect(executeTuff("1.5 is Int")).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("true is Int") => 0 (a failed check is a value, not an error)', () => {
+  expect(executeTuff("true is Int")).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("true is Bool") => 1', () => {
+  expect(executeTuff("true is Bool")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("100 is Foo") => Err (unknown type name)', () => {
+  const result = executeTuff("100 is Foo");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
