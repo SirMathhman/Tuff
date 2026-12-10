@@ -121,6 +121,9 @@ function createParser(tokens: Token[]) {
     if (token.kind === "ident" && token.text === "struct") {
       return parseStruct();
     }
+    if (token.kind === "ident" && token.text === "type") {
+      return parseTypeAlias();
+    }
     if (atPunct("{")) {
       return parseBlockStatement();
     }
@@ -173,6 +176,28 @@ function createParser(tokens: Token[]) {
     return {
       isOk: true,
       value: { kind: "struct", name: name.value.text, fields: fields },
+    };
+  }
+
+  // A type alias declaration: type Name = Type. The keyword is an
+  // identifier token; the target takes the same type grammar annotations
+  // use. Alias names are program-wide and hoisted, like struct names: a
+  // resolution pass substitutes every use with the target type before
+  // checking, so the declaration contributes no value and registers
+  // nothing at runtime.
+  function parseTypeAlias(): ParseResult<Statement> {
+    next(); // "type"
+    const name = expectIdent();
+    if (!name.isOk) return name;
+    const equals = expectPunct("=");
+    if (!equals.isOk) return equals;
+    const target = parseType();
+    if (!target.isOk) return target;
+    const end = expectStatementEnd();
+    if (!end.isOk) return end;
+    return {
+      isOk: true,
+      value: { kind: "typeAlias", name: name.value.text, target: target.value },
     };
   }
 

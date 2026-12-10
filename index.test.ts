@@ -1045,3 +1045,27 @@ test('executeTuff("struct A { mut x : I32 } let mut n = 5; n.x = 4; 1") => Err (
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+
+test('executeTuff("type MyAlias = I32; let temp = 100; temp is I32 && temp is MyAlias") => 1 (the spec case: an alias in an is check)', () => {
+  expect(
+    executeTuff("type MyAlias = I32; let temp = 100; temp is I32 && temp is MyAlias")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("type MyAlias = I32; let temp : MyAlias = 100; temp is I32 && temp is MyAlias") => 1 (the spec case: an alias in an annotation)', () => {
+  expect(
+    executeTuff("type MyAlias = I32; let temp : MyAlias = 100; temp is I32 && temp is MyAlias")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("type A = I32; type A = Bool; 1") => Err (a type alias name is declared once per program)', () => {
+  const result = executeTuff("type A = I32; type A = Bool; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("type A = B; type B = A; 1") => Err (a chain of type aliases cannot cycle back on itself)', () => {
+  const result = executeTuff("type A = B; type B = A; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

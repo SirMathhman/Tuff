@@ -3,6 +3,7 @@ export type Statement =
   | LetStatement
   | FunctionDeclaration
   | StructDeclaration
+  | TypeAliasDeclaration
   | ExpressionStatement
   | BlockStatement
   | WhileStatement;
@@ -50,6 +51,13 @@ export interface StructField {
   type: BaseType | FnType;
   /** Whether the field is declared with `mut`, making it assignable through a struct value. */
   mutable: boolean;
+}
+
+/** A type alias declaration: a name and the type it stands for. Like struct names, alias names are program-wide and hoisted; a resolution pass substitutes every use with the target before checking, so the declaration contributes no value. */
+export interface TypeAliasDeclaration {
+  kind: "typeAlias";
+  name: string;
+  target: BaseType | FnType;
 }
 
 /** A let binding: a name, an initializer, an optional type annotation, and whether the binding is mutable. */

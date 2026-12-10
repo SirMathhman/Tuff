@@ -219,6 +219,11 @@ function emitStatement(
     // compile time, and its values are plain JavaScript objects.
     return "";
   }
+  if (statement.kind === "typeAlias") {
+    // A type alias emits nothing: every use of its name was resolved to
+    // the target type before emission.
+    return "";
+  }
   if (statement.kind === "block") {
     // A block statement's value is discarded; its bindings stay inside.
     const inner: TagEnv = new Map(env);

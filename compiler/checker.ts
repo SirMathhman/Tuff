@@ -10,7 +10,7 @@ import type {
 import type { CheckError, CheckResult } from "./kinds.ts";
 import type { Binding, ValueType } from "./scopes.ts";
 import type { StructTable } from "./structs.ts";
-import { prepareStructs, structOf } from "./structs.ts";
+import { prepareTypes, resolveTypeAliases, structOf } from "./structs.ts";
 import { err, ok } from "../types.ts";
 import { arrayElementKind, checkAnnotation } from "./annotations.ts";
 import { callableLookup, lookup } from "./scopes.ts";
@@ -61,11 +61,15 @@ export function checkProgram(
   statements: Statement[]
 ): Result<Statement[], Error> {
   try {
-    // The struct table is prepared first: every struct declaration in the
-    // program is collected, and every struct name the program writes is
-    // checked to resolve, before a single statement is checked.
-    const structs = prepareStructs(statements);
-    if (!structs.isOk) return checkError(structs.error, tuffSource);
+    // The type declarations are prepared first: every struct and type
+    // alias declaration is collected, every type name the program writes
+    // is checked to resolve, and every alias use is resolved to its
+    // target — all before a single statement is checked.
+    const prepared = prepareTypes(statements);
+    if (!prepared.isOk) return checkError(prepared.error, tuffSource);
+    const resolved = resolveTypeAliases(statements, prepared.value.aliases);
+    if (!resolved.isOk) return checkError(resolved.error, tuffSource);
+    const structs = prepared.value.structs;
     // A program that is a single block takes its value from the block.
     let program = statements;
     const sole = program[0];
@@ -73,7 +77,7 @@ export function checkProgram(
       program = sole.statements;
     }
     const scopes: Map<string, Binding>[] = [globalScope()];
-    const checked = checkStatements(program, scopes, true, structs.value);
+    const checked = checkStatements(program, scopes, true, structs);
     if (!checked.isOk) return checkError(checked.error, tuffSource);
     return ok(program);
   } catch (e) {
@@ -155,6 +159,11 @@ function checkStatement(
   if (statement.kind === "struct") {
     // A struct declaration contributes no value; its name is already
     // registered (hoisting), so there is nothing here to check.
+    return { isOk: true, value: undefined };
+  }
+  if (statement.kind === "typeAlias") {
+    // A type alias declaration contributes no value; every use of its
+    // name was resolved to the target type before checking began.
     return { isOk: true, value: undefined };
   }
   if (statement.kind === "let") {
