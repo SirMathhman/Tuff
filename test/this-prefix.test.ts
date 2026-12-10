@@ -34,6 +34,12 @@ test("executeTuff('fn get() => 1; this.get()') => 1 (a function named get calls 
     value: 1,
   });
 });
+test("executeTuff('fn foo() => { fn get() => 1; this.get() } foo()') => 1 (a function declared in a block body calls through the prefix)", () => {
+  expect(executeTuff("fn foo() => { fn get() => 1; this.get() } foo()")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
 test("executeTuff('let mut x = 1; this.x = 2; this.x') => 2 (assignment through this assigns the binding)", () => {
   expect(executeTuff("let mut x = 1; this.x = 2; this.x")).toEqual({
     isOk: true,
