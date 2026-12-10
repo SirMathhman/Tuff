@@ -9,8 +9,6 @@ export interface Token {
 }
 
 const PUNCTUATION = [
-  "===",
-  "!==",
   "<=",
   ">=",
   "==",

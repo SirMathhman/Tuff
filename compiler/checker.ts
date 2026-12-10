@@ -44,11 +44,22 @@ type ValueType = undefined | { depth: number; mutable: boolean };
 // kind — the checker rejects only defects it can see.
 type ElementKind = "number" | "boolean" | "array";
 
-// The operand kind each checked operator requires, and the family the error
-// message names. Operators outside this table (the comparisons) are unchecked.
+// The operator families the error messages name: the noun each family's
+// operators work on, and the operator list each family names.
+type OperatorGroup = "arithmetic" | "logical" | "comparison";
+
+const GROUP_WORDS: Record<OperatorGroup, { noun: string; family: string }> = {
+  arithmetic: { noun: "number", family: "+, -, *, /, %" },
+  logical: { noun: "boolean", family: "||, &&, !" },
+  comparison: { noun: "number", family: "<, >, <=, >=" },
+};
+
+// The operand kind each table operator requires. The equality operators
+// (==, !=) sit outside the table: their operands must share one known
+// kind rather than share one required kind.
 const OPERAND_KINDS: Record<
   string,
-  { kind: ElementKind; group: "arithmetic" | "logical" }
+  { kind: ElementKind; group: OperatorGroup }
 > = {
   "+": { kind: "number", group: "arithmetic" },
   "-": { kind: "number", group: "arithmetic" },
@@ -58,6 +69,10 @@ const OPERAND_KINDS: Record<
   "!": { kind: "boolean", group: "logical" },
   "||": { kind: "boolean", group: "logical" },
   "&&": { kind: "boolean", group: "logical" },
+  "<": { kind: "number", group: "comparison" },
+  ">": { kind: "number", group: "comparison" },
+  "<=": { kind: "number", group: "comparison" },
+  ">=": { kind: "number", group: "comparison" },
 };
 
 function elementKind(expression: Expression): ElementKind | undefined {
@@ -78,10 +93,9 @@ function elementKind(expression: Expression): ElementKind | undefined {
 function operandDefect(
   op: string,
   kind: ElementKind,
-  group: "arithmetic" | "logical"
+  group: OperatorGroup
 ): CheckResult<never> {
-  const noun = group === "arithmetic" ? "number" : "boolean";
-  const family = group === "arithmetic" ? "+, -, *, /, %" : "||, &&, !";
+  const { noun, family } = GROUP_WORDS[group];
   return fail(
     `The Tuff program applies ${op} to a value of type ${kind}`,
     `Tuff's ${group} operators (${family}) work on ${noun}s; a value of type ${kind} is not a ${noun}`,
@@ -103,6 +117,32 @@ function checkOperandKinds(
     if (kind !== undefined && kind !== rule.kind) {
       return operandDefect(op, kind, rule.group);
     }
+  }
+  return { isOk: true, value: undefined };
+}
+
+// The equality operators (==, !=) require both operands' known kinds to
+// match; operands the checker cannot type suit every kind.
+const EQUALITY_OPS = ["==", "!="];
+
+function checkEqualityOperands(
+  op: string,
+  left: Expression,
+  right: Expression
+): CheckResult<undefined> {
+  if (!EQUALITY_OPS.includes(op)) return { isOk: true, value: undefined };
+  const leftKind = elementKind(left);
+  const rightKind = elementKind(right);
+  if (
+    leftKind !== undefined &&
+    rightKind !== undefined &&
+    leftKind !== rightKind
+  ) {
+    return fail(
+      `The Tuff program compares a value of type ${leftKind} with one of type ${rightKind}`,
+      `Tuff's equality operators (==, !=) require both operands to share one type; this comparison pairs a value of type ${leftKind} with one of type ${rightKind}`,
+      "Give the operator operands of one type, or remove the comparison"
+    );
   }
   return { isOk: true, value: undefined };
 }
@@ -540,8 +580,9 @@ function checkUnaryExpression(
   return { isOk: true, value: undefined };
 }
 
-// A binary operation: both operands are walked, and the operator checks
-// their kinds against the operator table.
+// A binary operation: both operands are walked, equality requires their
+// known kinds to match, and the operator checks their kinds against the
+// operator table.
 function checkBinaryExpression(
   expression: BinaryExpression,
   scopes: Map<string, Binding>[]
@@ -550,6 +591,12 @@ function checkBinaryExpression(
   if (!left.isOk) return left;
   const right = checkExpression(expression.right, scopes);
   if (!right.isOk) return right;
+  const equality = checkEqualityOperands(
+    expression.op,
+    expression.left,
+    expression.right
+  );
+  if (!equality.isOk) return equality;
   const kinds = checkOperandKinds(expression.op, [
     expression.left,
     expression.right,

@@ -144,6 +144,38 @@ test('executeTuff("2 != 1") => 1', () => {
   expect(executeTuff("2 != 1")).toEqual({ isOk: true, value: 1 });
 });
 
+test('executeTuff("1 == 1") => 1', () => {
+  expect(executeTuff("1 == 1")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("1 == true") => Err (equality requires matching kinds)', () => {
+  const result = executeTuff("1 == true");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("1 < true") => Err (ordering requires numbers)', () => {
+  const result = executeTuff("1 < true");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test("executeTuff(\"'a' < 'b'\") => 1 (character is a number)", () => {
+  expect(executeTuff("'a' < 'b'")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("1 === 2") => Err (=== is not a Tuff operator)', () => {
+  const result = executeTuff("1 === 2");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
