@@ -90,6 +90,20 @@ function emitExpression(expression: Expression): string {
       return `(${emitExpression(expression.condition)} ? ${emitExpression(
         expression.then
       )} : ${emitExpression(expression.alternative)})`;
+    case "match": {
+      // The scrutinee is evaluated once and bound to $match — a name no
+      // Tuff identifier can collide with; the first matching case wins.
+      // The checker guarantees a matching case exists: a _ case, or
+      // patterns covering every value of a boolean scrutinee.
+      const arms = expression.cases.map((clause) => {
+        const body = emitExpression(clause.body);
+        if (clause.pattern.kind === "wildcard") return `return ${body};`;
+        return `if ($match === ${emitExpression(clause.pattern)}) return ${body};`;
+      });
+      return `(function () { const $match = ${emitExpression(
+        expression.scrutinee
+      )}; ${arms.join(" ")} }())`;
+    }
     case "blockExpr":
       // A block expression's value is its final expression's value.
       return `(function () { ${emitStatements(expression.statements, true)} }())`;

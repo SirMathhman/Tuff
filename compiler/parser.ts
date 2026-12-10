@@ -1,6 +1,6 @@
 import type { Error, Result } from "../types.ts";
 import { err } from "../types.ts";
-import type { Expression, Statement } from "./ast.ts";
+import type { CaseClause, Expression, MatchPattern, Statement } from "./ast.ts";
 import type { ParseResult, Token } from "./lexer.ts";
 import { fail, tokenize } from "./lexer.ts";
 
@@ -357,6 +357,9 @@ function createParser(tokens: Token[]) {
       if (token.text === "if") {
         return parseIf();
       }
+      if (token.text === "match") {
+        return parseMatch();
+      }
       next();
       if (token.text === "true" || token.text === "false") {
         return { isOk: true, value: { kind: "boolean", text: token.text } };
@@ -432,6 +435,89 @@ function createParser(tokens: Token[]) {
         alternative: alternative.value,
       },
     };
+  }
+
+  // A match expression: match (scrutinee) { case pattern => body; ... }.
+  // The keyword is an identifier token; at least one case is required,
+  // and every case body is terminated with ';'.
+  function parseMatch(): ParseResult<Expression> {
+    next(); // "match"
+    const open = expectPunct("(");
+    if (!open.isOk) return open;
+    const scrutinee = parseExpression();
+    if (!scrutinee.isOk) return scrutinee;
+    const closeParen = expectPunct(")");
+    if (!closeParen.isOk) return closeParen;
+    const openBrace = expectPunct("{");
+    if (!openBrace.isOk) return openBrace;
+    const cases: CaseClause[] = [];
+    const first = parseCase();
+    if (!first.isOk) return first;
+    cases.push(first.value);
+    while (!atPunct("}")) {
+      const clause = parseCase();
+      if (!clause.isOk) return clause;
+      cases.push(clause.value);
+    }
+    const closeBrace = expectPunct("}");
+    if (!closeBrace.isOk) return closeBrace;
+    return {
+      isOk: true,
+      value: { kind: "match", scrutinee: scrutinee.value, cases: cases },
+    };
+  }
+
+  function parseCase(): ParseResult<CaseClause> {
+    const token = peek();
+    if (!(token.kind === "ident" && token.text === "case")) {
+      return fail(
+        `Expected 'case' but found ${describe(token)} at offset ${token.offset}`
+      );
+    }
+    next(); // "case"
+    const pattern = parsePattern();
+    if (!pattern.isOk) return pattern;
+    const arrow = expectPunct("=>");
+    if (!arrow.isOk) return arrow;
+    const body = parseExpression();
+    if (!body.isOk) return body;
+    const end = expectPunct(";");
+    if (!end.isOk) return end;
+    return {
+      isOk: true,
+      value: { kind: "case", pattern: pattern.value, body: body.value },
+    };
+  }
+
+  function parsePattern(): ParseResult<MatchPattern> {
+    const token = peek();
+    if (token.kind === "ident" && token.text === "_") {
+      next();
+      return { isOk: true, value: { kind: "wildcard" } };
+    }
+    if (token.kind === "number") {
+      next();
+      return { isOk: true, value: { kind: "number", text: token.text } };
+    }
+    if (token.kind === "char") {
+      next();
+      if (token.text.length !== 1) {
+        return fail(
+          `Expected a single character inside the character literal at offset ${token.offset}, but found '${token.text}'`
+        );
+      }
+      return { isOk: true, value: { kind: "character", char: token.text } };
+    }
+    if (
+      token.kind === "ident" &&
+      (token.text === "true" || token.text === "false")
+    ) {
+      next();
+      return { isOk: true, value: { kind: "boolean", text: token.text } };
+    }
+    return fail(
+      `Expected a literal pattern or '_' but found ${describe(token)} at offset ${token.offset}`
+    );
   }
 
   function parseProgram(): ParseResult<Statement[]> {

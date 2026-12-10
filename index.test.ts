@@ -286,6 +286,48 @@ test('executeTuff("while (1) { } 1") => Err (condition must be boolean)', () => 
   }
 });
 
+test('executeTuff("let x = match (true) { case true => 1; case _ => 2; }; x") => 1', () => {
+  expect(
+    executeTuff("let x = match (true) { case true => 1; case _ => 2; }; x")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("match (false) { case true => 1; case _ => 2; }") => 2', () => {
+  expect(
+    executeTuff("match (false) { case true => 1; case _ => 2; }")
+  ).toEqual({ isOk: true, value: 2 });
+});
+
+test('executeTuff("match (true) { case true => 1; case false => 2; }") => 1 (exhaustive, no wildcard)', () => {
+  expect(
+    executeTuff("match (true) { case true => 1; case false => 2; }")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("match (true) { case true => 1; case _ => true; }") => Err (arms must share a kind)', () => {
+  const result = executeTuff("match (true) { case true => 1; case _ => true; }");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("match (1) { case true => 1; case _ => 2; }") => Err (pattern kind must match scrutinee)', () => {
+  const result = executeTuff("match (1) { case true => 1; case _ => 2; }");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("match (true) { case true => 1; }") => Err (wildcard required when not exhaustive)', () => {
+  const result = executeTuff("match (true) { case true => 1; }");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

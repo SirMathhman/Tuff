@@ -10,6 +10,7 @@ import type {
   Expression,
   IfExpression,
   IndexExpression,
+  MatchExpression,
   MemberExpression,
   Statement,
   UnaryExpression,
@@ -21,6 +22,9 @@ import {
   checkEqualityOperands,
   checkIfBranches,
   checkIfCondition,
+  checkMatchArms,
+  checkMatchExhaustive,
+  checkMatchPatterns,
   checkOperandKinds,
   elementKind,
   fail,
@@ -255,6 +259,9 @@ function checkExpression(
   }
   if (expression.kind === "if") {
     return checkIfExpression(expression, scopes);
+  }
+  if (expression.kind === "match") {
+    return checkMatchExpression(expression, scopes);
   }
   return { isOk: true, value: undefined };
 }
@@ -585,6 +592,33 @@ function checkIfExpression(
     expression.alternative
   );
   if (!branchesChecked.isOk) return branchesChecked;
+  return { isOk: true, value: undefined };
+}
+
+// A match expression: the scrutinee and every case body are walked first
+// (first-defect policy), then the kind rules in kinds.ts check the
+// patterns against the scrutinee, the arms' shared kind, and the
+// wildcard requirement. Patterns are closed nodes with no names to
+// resolve.
+function checkMatchExpression(
+  expression: MatchExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const scrutinee = checkExpression(expression.scrutinee, scopes);
+  if (!scrutinee.isOk) return scrutinee;
+  for (const clause of expression.cases) {
+    const body = checkExpression(clause.body, scopes);
+    if (!body.isOk) return body;
+  }
+  const patterns = checkMatchPatterns(expression.scrutinee, expression.cases);
+  if (!patterns.isOk) return patterns;
+  const arms = checkMatchArms(expression.cases);
+  if (!arms.isOk) return arms;
+  const exhaustive = checkMatchExhaustive(
+    expression.scrutinee,
+    expression.cases
+  );
+  if (!exhaustive.isOk) return exhaustive;
   return { isOk: true, value: undefined };
 }
 

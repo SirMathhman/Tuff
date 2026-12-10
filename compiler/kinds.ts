@@ -1,5 +1,5 @@
 import type { Result } from "../types.ts";
-import type { Expression } from "./ast.ts";
+import type { CaseClause, Expression } from "./ast.ts";
 
 /**
  * An internal check defect: what went wrong (message), why it occurred
@@ -219,6 +219,93 @@ export function checkIfBranches(
     );
   }
   return { isOk: true, value: undefined };
+}
+
+/**
+ * Check each case pattern against the scrutinee: when both are known
+ * literals their kinds must match; the _ wildcard suits every kind.
+ * @param scrutinee - the matched expression
+ * @param cases - the match's case clauses
+ * @returns a failure on the first known mismatch, otherwise success
+ */
+export function checkMatchPatterns(
+  scrutinee: Expression,
+  cases: CaseClause[]
+): CheckResult<undefined> {
+  const scrutineeKind = elementKind(scrutinee);
+  for (const clause of cases) {
+    if (clause.pattern.kind === "wildcard") continue;
+    const patternKind = elementKind(clause.pattern);
+    if (
+      scrutineeKind !== undefined &&
+      patternKind !== undefined &&
+      scrutineeKind !== patternKind
+    ) {
+      return fail(
+        `The Tuff program matches a value of type ${scrutineeKind} against a pattern of type ${patternKind}`,
+        `A match case's pattern must share the scrutinee's type when both are known; this case pairs a value of type ${scrutineeKind} with a pattern of type ${patternKind}`,
+        "Give the case a pattern of the scrutinee's type, or remove the case"
+      );
+    }
+  }
+  return { isOk: true, value: undefined };
+}
+
+/**
+ * Check a match's case bodies: their known kinds must share one kind,
+ * like the branches of an if.
+ * @param cases - the match's case clauses
+ * @returns a failure when two known body kinds differ, otherwise success
+ */
+export function checkMatchArms(cases: CaseClause[]): CheckResult<undefined> {
+  let firstKind: ElementKind | undefined;
+  for (const clause of cases) {
+    const kind = elementKind(clause.body);
+    if (kind === undefined) continue;
+    if (firstKind === undefined) {
+      firstKind = kind;
+    } else if (kind !== firstKind) {
+      return fail(
+        `The Tuff program's match arms have different types: ${firstKind} and ${kind}`,
+        "A match takes its value from one arm, so every arm must share one type; here they differ",
+        "Give every arm a value of the same type, or restructure the match"
+      );
+    }
+  }
+  return { isOk: true, value: undefined };
+}
+
+/**
+ * Check the wildcard requirement: a match must include a _ case unless
+ * its patterns cover every value of the scrutinee's kind. Only boolean
+ * scrutinees can be covered without a wildcard, because booleans are
+ * the only kind with finitely many values.
+ * @param scrutinee - the matched expression
+ * @param cases - the match's case clauses
+ * @returns a failure when no _ case exists and coverage is incomplete, otherwise success
+ */
+export function checkMatchExhaustive(
+  scrutinee: Expression,
+  cases: CaseClause[]
+): CheckResult<undefined> {
+  for (const clause of cases) {
+    if (clause.pattern.kind === "wildcard") return { isOk: true, value: undefined };
+  }
+  if (elementKind(scrutinee) === "boolean") {
+    let hasTrue = false;
+    let hasFalse = false;
+    for (const clause of cases) {
+      if (clause.pattern.kind !== "boolean") continue;
+      if (clause.pattern.text === "true") hasTrue = true;
+      if (clause.pattern.text === "false") hasFalse = true;
+    }
+    if (hasTrue && hasFalse) return { isOk: true, value: undefined };
+  }
+  return fail(
+    "The Tuff program's match is not exhaustive and has no _ case",
+    "A match with no matching case has no value; unless the patterns cover every value of the scrutinee's kind, a _ case guarantees one",
+    "Add a _ case, or cover every value of the scrutinee's kind"
+  );
 }
 
 /**

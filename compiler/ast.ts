@@ -48,7 +48,8 @@ export type Expression =
   | MemberExpression
   | IndexExpression
   | ArrayLiteral
-  | IfExpression;
+  | IfExpression
+  | MatchExpression;
 
 /** A numeric literal, kept as written in the source. */
 export interface NumberLiteral {
@@ -149,3 +150,29 @@ export interface IfExpression {
   then: Expression;
   alternative: Expression;
 }
+
+/** A match expression: a scrutinee and case clauses; the first matching case wins. */
+export interface MatchExpression {
+  kind: "match";
+  scrutinee: Expression;
+  cases: CaseClause[];
+}
+
+/** A match case: a pattern and the body expression that produces its value. */
+export interface CaseClause {
+  kind: "case";
+  pattern: MatchPattern;
+  body: Expression;
+}
+
+/** A _ wildcard pattern: matches any scrutinee value. */
+export interface WildcardPattern {
+  kind: "wildcard";
+}
+
+/** A match pattern: a literal value or the _ wildcard. */
+export type MatchPattern =
+  | NumberLiteral
+  | BooleanLiteral
+  | CharacterLiteral
+  | WildcardPattern;
