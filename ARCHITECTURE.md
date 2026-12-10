@@ -180,9 +180,17 @@ The pipeline's stages and the entry that runs them:
 - `compiler/check/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, scope-view stamping, and return type inference.
 - `compiler/check/check-expressions.ts` — the expression dispatcher and its per-kind module-level helpers; the factory wires the statement checker and function registrar into a checker context threaded through the helpers that recurse through the dispatcher or check a block's statements (the block-expression bridge), keeping the graph acyclic.
 - `compiler/check/generics.ts` — the generics' pure machinery: the instantiation result, type-argument substitution (fresh nodes — declarations are never mutated), struct-literal instantiation, inference from arguments or struct field initializers, type-argument validity, and a member read's field substitution. It imports only leaf modules (ast types, kinds, scopes, structs), keeping the check family's graph acyclic.
-- `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), a function nested beyond the top level is prepended with its own scope-view declaration, compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
-- `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (runs emitted code with host bindings).
+- `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), the view scaffolding emits only when the program's own reads consume it — a scan mirroring the emission's view routing decides — compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand. Its alignment to the generated code's lint rules is the next section's subject.
+- `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (lints the emitted code against the project's own ESLint rules before it runs the code with the host bindings).
 - `index.ts` — the public `executeTuff` API only.
+
+### The lint gate
+
+- Generated code is held to the project's own rules: `executor.ts` lints the emitted body before running it — the project's flat config, the single source the command-line lint reads, under a TypeScript filename, wrapped in the function shape it runs in. A severity-2 failure becomes a four-field runtime error naming the rule and message with a count of the rest: the source checked cleanly, so the defect is in what emission produced.
+- The transpile target is pinned to ESNext — the gate lints the TypeScript as emitted, and the run executes it as written rather than downleveled.
+- The emitter aligns what alignment reaches: non-mut bindings emit as `const` (the checker rejects every reassignment), mut-let lines and discarded non-call statements carry targeted disable pragmas, and a bare `this` in a discarded position emits nothing.
+- Four rules are exempt: `@typescript-eslint/no-unused-vars`, `no-useless-assignment`, `no-constant-binary-expression`, and `no-constant-condition` — valid Tuff shapes the emitter mirrors faithfully trip them (write-only and shadowed bindings, overwritten initializers, literal conditions and operands); the first two judge data flow no pragma reaches, and replicating the constant rules in the emitter would be a sync liability.
+- The gate enforces what the config enables: a rule the config does not enable, or typescript-eslint disables for TypeScript files — base `no-undef`, for one — gates nothing, and the suite is the net for emission defects such rules would have caught. Running any program therefore carries the lint tooling as a runtime dependency.
 
 ### Size and tooling
 
@@ -246,5 +254,5 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 ## Performance
 
 - `new Function` compiles per call; if the API grows to run many programs, cache compiled modules keyed by source text.
-- Views are emitted whether the code reads `this` or not — the program's and its `$global` alias for every non-empty program, plus one per function nested beyond the top level; lazy construction at the first read is the direction if per-run view building ever matters beside the `new Function` compile.
+- The lint gate runs the project's full rule set per execution — a few milliseconds per program, plus a one-time load of the lint stack when the runtime is imported; if executions become a REPL or many small programs, the direction is a gate that loads lazily or runs under a flag, decided with a profiler.
 - Lexer, parser, checker, and emitter should be linear in source size; deep nesting risks stack overflow, so prefer an explicit work stack over deep recursion where depth is unbounded.
