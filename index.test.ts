@@ -568,8 +568,8 @@ test('executeTuff("100U8 is U8") => 1', () => {
   expect(executeTuff("100U8 is U8")).toEqual({ isOk: true, value: 1 });
 });
 
-test('executeTuff("100 is U8") => 1 (plain value inside the range)', () => {
-  expect(executeTuff("100 is U8")).toEqual({ isOk: true, value: 1 });
+test('executeTuff("100 is U8") => 0 (a plain integer is the generic Int, not U8)', () => {
+  expect(executeTuff("100 is U8")).toEqual({ isOk: true, value: 0 });
 });
 
 test('executeTuff("300 is U8") => 0 (plain value outside the range)', () => {
@@ -586,12 +586,36 @@ test('executeTuff("100U8") => 100 (the suffix is stripped; the value is plain)',
   expect(executeTuff("100U8")).toEqual({ isOk: true, value: 100 });
 });
 
-test('executeTuff("-5 is I8") => 1 (signed range check)', () => {
-  expect(executeTuff("-5 is I8")).toEqual({ isOk: true, value: 1 });
+test('executeTuff("-5 is I8") => 0 (a plain integer collapses to I32, not I8)', () => {
+  expect(executeTuff("-5 is I8")).toEqual({ isOk: true, value: 0 });
 });
 
-test('executeTuff("let mut x = 100; let y = &mut x; y is *mut U8") => 1 (range check inside a reference)', () => {
+test('executeTuff("let mut x = 100; let y = &mut x; y is *mut U8") => 0 (the pointee tag decides, not its value range)', () => {
   expect(
     executeTuff("let mut x = 100; let y = &mut x; y is *mut U8")
+  ).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("let x = 100U8; x is Int && x is U8 && !(x is I32)") => 1', () => {
+  expect(
+    executeTuff("let x = 100U8; x is Int && x is U8 && !(x is I32)")
   ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("1 is I32") => 1 (the generic Int collapses to I32)', () => {
+  expect(executeTuff("1 is I32")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("100U8 + 200U8") => Err (tagged literal arithmetic is checked at compile time)', () => {
+  const result = executeTuff("100U8 + 200U8");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("100U8 + 1 is U8") => 1 (U8 + Int becomes U8)', () => {
+  expect(executeTuff("100U8 + 1 is U8")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("[1, 2] is [U8; 2]") => 0 (element tags decide: a plain integer is not U8)', () => {
+  expect(executeTuff("[1, 2] is [U8; 2]")).toEqual({ isOk: true, value: 0 });
 });

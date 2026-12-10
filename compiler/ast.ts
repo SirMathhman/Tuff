@@ -52,10 +52,11 @@ export type Expression =
   | MatchExpression
   | IsExpression;
 
-/** A numeric literal; an attached type suffix is validated at compile time and stripped, so the text is the plain number. */
+/** A numeric literal: the text is the plain number; the tag records the validated type suffix, the generic Int for a plain integer, or undefined for a float. */
 export interface NumberLiteral {
   kind: "number";
   text: string;
+  tag: Tag | undefined;
 }
 
 /** A true or false literal. */
@@ -190,6 +191,9 @@ export type TypeName = "Int" | "Bool" | IntTypeName;
 
 /** The integer type names: each accepts a numeric literal suffix and carries a value range. */
 export type IntTypeName = "U8" | "U16" | "U32" | "I8" | "I16" | "I32";
+
+/** The tag a numeric value carries: the generic Int, or one specific integer type. */
+export type Tag = "Int" | IntTypeName;
 
 /** An array type: elements of one type name with an exact length. */
 export interface ArrayType {

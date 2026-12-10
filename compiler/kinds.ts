@@ -3,6 +3,7 @@ import type {
   CaseClause,
   Expression,
   IntTypeName,
+  Tag,
   TypeName,
 } from "./ast.ts";
 
@@ -87,6 +88,73 @@ export function intRange(name: string): [number, number] | undefined {
   return Object.hasOwn(INTEGER_RANGES, name)
     ? INTEGER_RANGES[name as IntTypeName]
     : undefined;
+}
+
+/** The arithmetic operators: the only operators whose result can carry a numeric tag. */
+export const ARITHMETIC_OPS = ["+", "-", "*", "/", "%"];
+
+/**
+ * Merge two operand tags into an operation's result tag: a specific type
+ * wins over the generic Int; two different specific types collapse to the
+ * left operand's; either side untagged leaves the result untagged.
+ * @param left - the left operand's tag
+ * @param right - the right operand's tag
+ * @returns the merged tag, or undefined
+ */
+export function mergeTags(
+  left: Tag | undefined,
+  right: Tag | undefined
+): Tag | undefined {
+  if (left === undefined || right === undefined) return undefined;
+  if (left === right) return left;
+  if (left === "Int") return right;
+  if (right === "Int") return left;
+  return left;
+}
+
+/**
+ * Collapse a tag to the concrete type a definite type needs: the generic
+ * Int becomes I32; every other tag is already concrete.
+ * @param tag - the tag to collapse
+ * @returns I32 for the generic Int, the tag itself otherwise
+ */
+export function collapseTag(tag: Tag | undefined): Tag | undefined {
+  return tag === "Int" ? "I32" : tag;
+}
+
+/**
+ * The tag an expression's value carries, or undefined when the expression
+ * produces no tagged number: suffixed and plain integer literals carry a
+ * tag, an identifier read yields its binding's tag, and arithmetic merges
+ * its operands' tags. The lookup supplies binding tags, by name, when
+ * bindings are in scope.
+ * @param expression - the expression to inspect
+ * @param lookup - the binding-tag lookup, when bindings are in scope
+ * @returns the value's tag, or undefined
+ */
+export function tagOf(
+  expression: Expression,
+  lookup?: (name: string) => Tag | undefined
+): Tag | undefined {
+  switch (expression.kind) {
+    case "number":
+      return expression.tag;
+    case "identifier":
+      return lookup?.(expression.name);
+    case "unary":
+      return expression.op === "+" || expression.op === "-"
+        ? tagOf(expression.operand, lookup)
+        : undefined;
+    case "binary":
+      return ARITHMETIC_OPS.includes(expression.op)
+        ? mergeTags(
+            tagOf(expression.left, lookup),
+            tagOf(expression.right, lookup)
+          )
+        : undefined;
+    default:
+      return undefined;
+  }
 }
 
 // The operator families the error messages name: the noun each family's

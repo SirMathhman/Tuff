@@ -4,6 +4,7 @@ import type {
   ArrayType,
   CaseClause,
   Expression,
+  IntTypeName,
   MatchPattern,
   MutRefType,
   NumberLiteral,
@@ -399,8 +400,21 @@ function createParser(tokens: Token[]) {
           `The numeric literal '${token.text}' does not fit type ${suffix}: ${suffix} values are integers from ${min} to ${max} at offset ${token.offset}`
         );
       }
+      return {
+        isOk: true,
+        value: { kind: "number", text: text, tag: suffix as IntTypeName },
+      };
     }
-    return { isOk: true, value: { kind: "number", text: text } };
+    // A plain integer literal carries the generic Int tag; a float is
+    // untagged until a float type exists.
+    return {
+      isOk: true,
+      value: {
+        kind: "number",
+        text: text,
+        tag: text.includes(".") ? undefined : "Int",
+      },
+    };
   }
 
   function parsePrimary(): ParseResult<Expression> {

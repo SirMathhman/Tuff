@@ -14,11 +14,13 @@ import type {
   MatchExpression,
   MemberExpression,
   Statement,
+  Tag,
   UnaryExpression,
 } from "./ast.ts";
 import type { CheckError, CheckResult, ElementKind } from "./kinds.ts";
 import { err, ok } from "../types.ts";
 import {
+  ARITHMETIC_OPS,
   arrayKindOf,
   checkEqualityOperands,
   checkIfBranches,
@@ -27,8 +29,11 @@ import {
   checkMatchExhaustive,
   checkMatchPatterns,
   checkOperandKinds,
+  collapseTag,
   elementKind,
   fail,
+  INTEGER_RANGES,
+  tagOf,
 } from "./kinds.ts";
 
 // A reference to a variable at some scope depth (-1 for host/global
@@ -47,6 +52,7 @@ interface Binding {
   type: ValueType;
   mutable: boolean;
   arrayKind: ElementKind | undefined;
+  tag: Tag | undefined;
 }
 
 // Names the runtime provides beyond let declarations: the host bindings
@@ -59,6 +65,7 @@ function globalScope(): Map<string, Binding> {
       type: undefined,
       mutable: false,
       arrayKind: undefined,
+      tag: undefined,
     });
   }
   return scope;
@@ -180,6 +187,9 @@ function checkStatement(
         type: init.value,
         mutable: statement.mutable,
         arrayKind: arrayKindOf(statement.init),
+        // The binding's tag collapses the initializer's: the generic Int
+        // becomes I32, and anything untagged stays untagged.
+        tag: collapseTag(tagOf(statement.init, (name) => lookup(name, scopes)?.tag)),
       });
     }
     return { isOk: true, value: undefined };
@@ -357,11 +367,14 @@ function checkAssignExpression(
   if (!value.isOk) return value;
   if (target.kind === "identifier") {
     // Keep the binding's type current: rebinding a variable must not
-    // leave a stale mutable type or array kind behind.
+    // leave a stale mutable type, array kind, or tag behind.
     const binding = lookup(target.name, scopes);
     if (binding !== undefined) {
       binding.type = value.value;
       binding.arrayKind = arrayKindOf(expression.value);
+      binding.tag = collapseTag(
+        tagOf(expression.value, (name) => lookup(name, scopes)?.tag)
+      );
     }
   }
   return { isOk: true, value: undefined };
@@ -484,6 +497,8 @@ function checkUnaryExpression(
   if (!operand.isOk) return operand;
   const kinds = checkOperandKinds(expression.op, [expression.operand]);
   if (!kinds.isOk) return kinds;
+  const overflow = checkLiteralOverflow(expression);
+  if (!overflow.isOk) return overflow;
   return { isOk: true, value: undefined };
 }
 
@@ -509,7 +524,66 @@ function checkBinaryExpression(
     expression.right,
   ]);
   if (!kinds.isOk) return kinds;
+  const overflow = checkLiteralOverflow(expression);
+  if (!overflow.isOk) return overflow;
   return { isOk: true, value: undefined };
+}
+
+// The value a literal-only arithmetic expression evaluates to, or
+// undefined when any part is not a literal. Static evaluation exists so
+// tagged arithmetic that cannot fit its type is a compile error.
+function foldableValue(expression: Expression): number | undefined {
+  if (expression.kind === "number") return Number(expression.text);
+  if (expression.kind === "unary") {
+    if (expression.op !== "-" && expression.op !== "+") return undefined;
+    const operand = foldableValue(expression.operand);
+    if (operand === undefined) return undefined;
+    return expression.op === "-" ? -operand : operand;
+  }
+  if (expression.kind === "binary" && ARITHMETIC_OPS.includes(expression.op)) {
+    const left = foldableValue(expression.left);
+    const right = foldableValue(expression.right);
+    if (left === undefined || right === undefined) return undefined;
+    switch (expression.op) {
+      case "+":
+        return left + right;
+      case "-":
+        return left - right;
+      case "*":
+        return left * right;
+      case "/":
+        return left / right;
+      default:
+        return left % right;
+    }
+  }
+  return undefined;
+}
+
+// Tagged literal arithmetic is checked at compile time: when an arithmetic
+// expression evaluates entirely from literals and its merged tag is a
+// specific type, the folded value must be an integer inside that type's
+// range. The generic Int tag has no range, and untagged arithmetic has
+// nothing to check.
+function checkLiteralOverflow(
+  expression: Expression
+): CheckResult<undefined> {
+  const value = foldableValue(expression);
+  if (value === undefined) return { isOk: true, value: undefined };
+  const tag = tagOf(expression);
+  if (tag === undefined || tag === "Int") {
+    return { isOk: true, value: undefined };
+  }
+  const [min, max] = INTEGER_RANGES[tag];
+  if (Number.isInteger(value) && value >= min && value <= max) {
+    return { isOk: true, value: undefined };
+  }
+  const an = tag.startsWith("I");
+  return fail(
+    `The Tuff program's literal arithmetic evaluates to ${value}, which ${an ? "an" : "a"} ${tag} value cannot be`,
+    `${an ? "An" : "A"} ${tag} value is an integer from ${min} to ${max}; this expression evaluates from literals alone, so its value is known at compile time, and it is ${value}`,
+    "Give the operands a wider type's suffix, or use operands whose result fits the type"
+  );
 }
 
 // A call: the callee and every argument are walked.
