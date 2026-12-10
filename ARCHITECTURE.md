@@ -159,6 +159,13 @@
 - Annotations carry no type arguments: a field's type cannot itself instantiate a struct, so nested generic fields are inexpressible, a parameter typed `Box` reads its fields untagged, and a fn over such a parameter is untagged unless another path types its body value.
 - Emission is unchanged: type arguments erase, and the brand keeps the base name — `is`, the record machinery, and the executor see the plain struct.
 
+### is checks
+
+- `is` decides by type form. Bool, Str, and function types are always runtime shape checks — booleans and strings carry no tag, and a function value is a JavaScript function and nothing else is. The member-exposure form (`X is F`) adds its own question beside these: existence, not value (Member exposure).
+- An integer check is tag-decided when the operand carries a tag — any integer tag satisfies Int — and falls back to the runtime shape, Number.isInteger, when it does not. A suffixed name is tag-decided alone: the operand's tag, collapsed to its concrete type, must equal the name, and an untagged operand satisfies no suffixed type — the check is the constant false.
+- A tag is known when the checker can type the operand: literals, stamped bindings, arithmetic over tagged operands, field reads carrying their field's stamp, and calls whose callee is a declared fn or a let-bound fn value, its return annotation or inference deciding. A call through a record member resolves no tag — a suffixed check on one is the constant false while an Int check rides the shape fallback.
+- A pure operand may be dropped in favor of its constant verdict; an impure one keeps its evaluation in comma form — the verdict decides without losing side effects.
+
 ## Structure
 
 Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.
