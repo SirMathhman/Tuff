@@ -856,6 +856,50 @@ test('executeTuff("fn f(p : *[I32; 3]) => { let q = p; q[0] }; let array = [1, 2
   ).toEqual({ isOk: true, value: 1 });
 });
 
+test('executeTuff("let array = [1, 2, 3]; let ptr : *[I32] = &array; ptr[0] + ptr[1] + ptr[2]") => 6', () => {
+  expect(
+    executeTuff(
+      "let array = [1, 2, 3]; let ptr : *[I32] = &array; ptr[0] + ptr[1] + ptr[2]"
+    )
+  ).toEqual({ isOk: true, value: 6 });
+});
+
+test('executeTuff("let ptr : *[I32] = &[1, 2, 3]; ptr[0] + ptr[1] + ptr[2]") => 6 (an unsized pointee over a literal site)', () => {
+  expect(
+    executeTuff("let ptr : *[I32] = &[1, 2, 3]; ptr[0] + ptr[1] + ptr[2]")
+  ).toEqual({ isOk: true, value: 6 });
+});
+
+test('executeTuff("let array = [true, false, true]; let ptr : *[I32] = &array; 0") => Err (the element kind is still enforced)', () => {
+  const result = executeTuff(
+    "let array = [true, false, true]; let ptr : *[I32] = &array; 0"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let array = [1, 2, 3]; let ptr : *[I32] = &array; ptr is *[I32]") => 1 (an is check against an unsized pointee)', () => {
+  expect(
+    executeTuff(
+      "let array = [1, 2, 3]; let ptr : *[I32] = &array; ptr is *[I32]"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let array = [1, 2]; let ptr : *[I32] = &array; ptr is *[I32]") => 1 (an unsized pointee constrains no length)', () => {
+  expect(
+    executeTuff(
+      "let array = [1, 2]; let ptr : *[I32] = &array; ptr is *[I32]"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let a : [I32] = [1, 2, 3]; 0") => Err (the unsized form belongs to pointees alone)', () => {
+  const result = executeTuff("let a : [I32] = [1, 2, 3]; 0");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(

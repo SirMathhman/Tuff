@@ -832,7 +832,9 @@ function createParser(tokens: Token[]) {
   function parseBaseType(): ParseResult<BaseType> {
     const token = peek();
     if (token.kind === "punct" && token.text === "[") {
-      return parseArrayType();
+      // The unsized form is a pointee's alone: a bare annotation site
+      // requires the length.
+      return parseArrayType(false);
     }
     if (token.kind === "punct" && token.text === "*") {
       return parseRefType();
@@ -853,11 +855,11 @@ function createParser(tokens: Token[]) {
     );
   }
 
-  // An array type: [Element; Length]. The element is a type name and the
-  // length a plain number; every site that writes an array type — an
-  // annotation, a reference's pointee, an is operand — shares this
-  // grammar.
-  function parseArrayType(): ParseResult<ArrayType> {
+  // An array type: [Element; Length], or — only where a reference
+  // pointee is parsed — [Element] with no length at all. The element is
+  // a type name; everywhere else the length is required, and a missing
+  // ';' is the defect expectPunct reports.
+  function parseArrayType(allowUnsized: boolean): ParseResult<ArrayType> {
     next(); // "["
     const elementToken = peek();
     const element = TYPE_NAMES.find((name) => name === elementToken.text);
@@ -867,6 +869,18 @@ function createParser(tokens: Token[]) {
       );
     }
     next();
+    // The unsized form belongs to reference pointees alone.
+    if (allowUnsized && atPunct("]")) {
+      next();
+      return {
+        isOk: true,
+        value: {
+          kind: "arrayType",
+          element: element,
+          length: undefined,
+        },
+      };
+    }
     const semi = expectPunct(";");
     if (!semi.isOk) return semi;
     const lengthToken = peek();
@@ -891,8 +905,9 @@ function createParser(tokens: Token[]) {
   }
 
   // A reference type: *mut Name or *Name. The pointee is a type name, an
-  // array type, or another reference type, so **I32, *mut *I32, and
-  // *[I32; 3] parse at any depth.
+  // array type — sized or, alone among type sites, unsized — or another
+  // reference type, so **I32, *mut *I32, *[I32; 3], and *[I32] parse at
+  // any depth.
   function parseRefType(): ParseResult<MutRefType | SharedRefType> {
     next(); // "*"
     // The mut keyword is optional: *mut Name is a mutable reference
@@ -910,7 +925,9 @@ function createParser(tokens: Token[]) {
       if (!nested.isOk) return nested;
       pointee = nested.value;
     } else if (pointeeToken.kind === "punct" && pointeeToken.text === "[") {
-      const array = parseArrayType();
+      // A pointee may omit the length: *[I32] points at an array the
+      // type does not size.
+      const array = parseArrayType(true);
       if (!array.isOk) return array;
       pointee = array.value;
     } else {

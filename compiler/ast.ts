@@ -280,11 +280,12 @@ export type IntTypeName = "U8" | "U16" | "U32" | "I8" | "I16" | "I32";
 /** The tag a numeric value carries: the generic Int, or one specific integer type. */
 export type Tag = "Int" | IntTypeName;
 
-/** An array type: elements of one type name with an exact length. */
+/** An array type: elements of one type name with an exact length, or no length at all when a reference pointee omits it ([I32]). */
 export interface ArrayType {
   kind: "arrayType";
   element: TypeName;
-  length: number;
+  /** The exact length the type pins, or undefined when the pointee grammar wrote none. */
+  length: number | undefined;
 }
 
 /** A mutable reference type: a reference whose pointee is the given type name, an array type, or another reference type. */

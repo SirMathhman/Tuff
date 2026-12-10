@@ -26,7 +26,10 @@ import { structOf } from "./structs.ts";
 function annotationText(annotation: BaseType | FnType): string {
   if (typeof annotation === "string") return annotation;
   if (annotation.kind === "arrayType") {
-    return `[${annotation.element}; ${annotation.length}]`;
+    // An unsized pointee's array carries no length: it renders [I32].
+    return annotation.length !== undefined
+      ? `[${annotation.element}; ${annotation.length}]`
+      : `[${annotation.element}]`;
   }
   if (annotation.kind === "fnType") {
     const params = annotation.params.map(annotationText).join(", ");
@@ -575,11 +578,12 @@ function checkPointeeChain(
 // Check an array pointee against the annotation's array type: the
 // pointee site must be a known array whose element kind matches the
 // annotation's element type, and whose length matches the annotation's
-// when the site is an array literal, whose length is statically visible
-// there — a variable site reveals only the binding's array kind, not
-// its length, mirroring the array annotation's rule for a variable
-// initializer. A pointee the checker cannot see is a defect it cannot
-// verify the annotation against, mirroring the nested reference
+// when the type carries one and the site is an array literal, whose
+// length is statically visible there — an unsized pointee carries no
+// length to match, and a variable site reveals only the binding's array
+// kind, not its length, mirroring the array annotation's rule for a
+// variable initializer. A pointee the checker cannot see is a defect it
+// cannot verify the annotation against, mirroring the nested reference
 // pointee's rule.
 function checkArrayPointee(
   head: string,
@@ -613,7 +617,10 @@ function checkArrayPointee(
       `Point at an array of ${wanted} values, or annotate with the pointee's actual type`
     );
   }
+  // An unsized pointee carries no length to match; a sized one matches
+  // a literal site's visible length, and only a literal site's.
   if (
+    pointee.length !== undefined &&
     site.expr.kind === "array" &&
     site.expr.elements.length !== pointee.length
   ) {

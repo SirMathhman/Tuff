@@ -142,11 +142,16 @@ function pointeeCheckAt(
     return TYPE_CHECKS[pointee](path);
   }
   if (pointee.kind === "arrayType") {
-    // An array pointee: the path must hold an array of the annotation's
-    // length whose every element satisfies the element type. The path is
-    // a pure property chain, so the reads inline without a binding;
+    // An array pointee: the path must hold an array whose every element
+    // satisfies the element type, and — when the type carries a length,
+    // which an unsized pointee omits — of that length. The path is a
+    // pure property chain, so the reads inline without a binding;
     // $element cannot collide with a Tuff name.
-    return `(Array.isArray(${path}) && ${path}.length === ${pointee.length} && ${path}.every(($element) => ${TYPE_CHECKS[pointee.element]("$element")}))`;
+    const lengthClause =
+      pointee.length !== undefined
+        ? ` && ${path}.length === ${pointee.length}`
+        : "";
+    return `(Array.isArray(${path})${lengthClause} && ${path}.every(($element) => ${TYPE_CHECKS[pointee.element]("$element")}))`;
   }
   const comparison = pointee.kind === "mutRefType" ? "===" : "!==";
   return `(typeof ${path} === "object" && ${path} !== null && typeof Object.getOwnPropertyDescriptor(${path}, "value")?.get ${comparison} "function" && ${pointeeCheckAt(
@@ -504,7 +509,9 @@ function emitIsCheck(
       }
     }
     // An array type reads the operand three times, so the IIFE binds
-    // it once; $is and $element cannot collide with Tuff names.
+    // it once; $is and $element cannot collide with Tuff names. The
+    // length is always present here: an is operand's type is parsed at
+    // a strict site, and the unsized form belongs to pointees alone.
     return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
   }
   if (type.kind === "fnType") {
