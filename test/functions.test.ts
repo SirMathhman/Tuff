@@ -194,3 +194,10 @@ test("executeTuff('fn Counter() => { let mut amount = 1; out fn add() : Void => 
     )
   ).toEqual({ isOk: true, value: 3 });
 });
+test("executeTuff('fn Outer() => { out let x = 5; out fn Inner() : Outer => Outer.this; this } Outer().Inner().x') => 5 (X.this inside X's out fn member reads X's record, and the record-return annotation promises it)", () => {
+  expect(
+    executeTuff(
+      "fn Outer() => { out let x = 5; out fn Inner() : Outer => Outer.this; this } Outer().Inner().x"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});

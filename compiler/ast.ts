@@ -179,13 +179,16 @@ export interface Identifier {
 }
 
 /**
- * `X.this`: the view bare `this` reads inside the body of the function
- * named X — the program's view for a top-level function, the function's
- * stamped chain view for one nested beyond the top level. The parser
- * stamps the name and leaves viewOf undefined; the checker resolves the
- * name to its function declaration and stamps it, so the emitter reads
- * the view list after every stamp is written — whichever order the
- * reference and the declaration were checked in.
+ * `X.this`: inside an out fn member of X, the record X's body declares
+ * out bindings for — the record the member belongs to. Everywhere
+ * else, the view bare `this` reads inside the body of the function
+ * named X — the program's view for a top-level function, the
+ * function's stamped chain view for one nested beyond the top level.
+ * The parser stamps the name and leaves viewOf undefined; the checker
+ * resolves the name to its function declaration and stamps it, so the
+ * emitter reads the view list or the record's out bindings after every
+ * stamp is written — whichever order the reference and the declaration
+ * were checked in.
  */
 export interface NamedViewExpression {
   kind: "namedView";
@@ -193,10 +196,12 @@ export interface NamedViewExpression {
   name: string;
   /**
    * The declaration the checker resolved the name to. The emitter
-   * reads its viewNames: undefined — a top-level function carries no
-   * list — reads the program's view; a stamped list emits the same
-   * lazy-getter object the function's own view uses, resolved where
-   * the reference stands.
+   * reads it where the reference stands: inside an out fn member of
+   * the declaration itself, the declaration body's out bindings emit
+   * the record the member belongs to; otherwise its viewNames decide —
+   * undefined, a top-level function carries no list, reads the
+   * program's view; a stamped list emits the same lazy-getter object
+   * the function's own view uses.
    */
   viewOf: FunctionDeclaration | undefined;
 }

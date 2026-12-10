@@ -388,7 +388,22 @@ function validatePass(
           if (!checked.isOk) return checked;
         }
         if (statement.returnType !== undefined) {
-          return validateType(statement.returnType, table, aliases);
+          // The record-return promise: a return annotation may name a
+          // declared fn — the record its body declares out bindings
+          // for is the value a member returns, and the checker owns
+          // the name's validity. Every other type position still
+          // demands a struct or an alias.
+          const returnType = statement.returnType;
+          const isRecordPromise =
+            typeof returnType !== "string" &&
+            returnType.kind === "structType" &&
+            !table.has(returnType.name) &&
+            !aliases.has(returnType.name) &&
+            declared.has(returnType.name);
+          if (!isRecordPromise) {
+            const checked = validateType(returnType, table, aliases);
+            if (!checked.isOk) return checked;
+          }
         }
         return { isOk: true, value: undefined };
       }

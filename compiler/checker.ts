@@ -397,6 +397,15 @@ function checkFunction(
     scopes.pop();
     return { isOk: true, value: undefined };
   }
+  // A record-return promise: the annotation may name an out-record
+  // fn — the record its body declares is the value a member returns.
+  // A record is no Tuff type, so like Void the body value is neither
+  // checked nor typed; the name's validity is the promise's own work.
+  const promise = checkRecordPromise(statement, scopes, structs);
+  if (promise !== undefined) {
+    scopes.pop();
+    return promise;
+  }
   // A Void return annotation promises no value: the body was checked
   // above for its own defects, and its value is neither checked nor
   // typed — the declaration keeps Void, every call is untypeable like
@@ -437,6 +446,48 @@ function declaresOutBindings(body: Expression): boolean {
     (statement) =>
       (statement.kind === "let" || statement.kind === "fn") && statement.out
   );
+}
+
+// The record-return promise: a ': X' return annotation whose X names
+// no struct promises the body returns the record of X — the record
+// X's body declares out bindings for, which a member returns through
+// X.this. A record is no Tuff type, so like Void the body value is
+// neither checked nor typed; what this check owns is the name: it
+// must resolve to the declaration of a function whose body declares
+// out bindings. Undefined when the annotation is not a promise — no
+// annotation, a plain type name, a struct, or an alias target — so
+// the normal return check runs.
+function checkRecordPromise(
+  statement: FunctionDeclaration,
+  scopes: Map<string, Binding>[],
+  structs: StructTable
+): CheckResult<undefined> | undefined {
+  const returnType = statement.returnType;
+  if (
+    returnType === undefined ||
+    typeof returnType === "string" ||
+    returnType.kind !== "structType" ||
+    structs.has(returnType.name)
+  ) {
+    return undefined;
+  }
+  const name = returnType.name;
+  const decl = lookup(name, scopes)?.functionDecl;
+  if (decl === undefined || decl.name !== name) {
+    return fail(
+      `The Tuff program annotates the return type of '${statement.name}' with '${name}', which is not a function`,
+      `A ': X' return annotation promises the body returns the record of X, and a record belongs to a function whose body declares out bindings — '${name}' resolves to no function declaration`,
+      `Name a declared function in the annotation, or omit the return type`
+    );
+  }
+  if (!declaresOutBindings(decl.body)) {
+    return fail(
+      `The Tuff program annotates the return type of '${statement.name}' as the record of '${name}', which declares no record`,
+      `A record is the out bindings a fn body declares, and '${name}' declares none — no record exists for the annotation to name`,
+      `Name a function whose body declares out bindings in the annotation, or omit the return type`
+    );
+  }
+  return { isOk: true, value: undefined };
 }
 
 // The return type inferred for a body whose declaration omitted the

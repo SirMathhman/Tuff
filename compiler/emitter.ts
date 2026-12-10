@@ -58,6 +58,19 @@ type TagEnv = Map<string, TaggedBinding>;
 // a nested list sees the enclosing lists' callables too.
 type FnDecls = Map<string, Callable>;
 
+// The function emission frames: one per fn declaration being emitted,
+// innermost last, so a reference inside a function body knows the fn it
+// stands in. A frame records the declaration and — for an out fn member
+// — the declaration of the record fn whose body it was declared in: the
+// record the member belongs to, the fn X.this reads inside it. Emission
+// is a single synchronous pass with balanced pushes, so the stack is
+// empty between programs.
+interface FnFrame {
+  decl: FunctionDeclaration;
+  memberRecord: FunctionDeclaration | undefined;
+}
+const fnFrames: FnFrame[] = [];
+
 // The name-to-tag lookup tagOf takes, over the emitter's environment.
 function tagLookup(env: TagEnv): (name: string) => Tag | undefined {
   return (name) => env.get(name)?.tag;
@@ -339,11 +352,22 @@ function emitStatement(
         bodyFns.set(param.name, { returnType: param.type.returnType });
       }
     }
-    const outFunction = emitOutRecordFunction(statement, inner, bodyFns);
-    if (outFunction !== undefined) return outFunction;
-    const body = emitExpression(statement.body, inner, bodyFns);
-    const paramList = statement.params.map((param) => param.name).join(", ");
-    return `function ${statement.name}(${paramList}) { ${scopeViewDecl(statement)}return (${body}); }`;
+    // The emission frame: an out fn member's record is the fn whose
+    // body it was declared in — the enclosing frame's declaration.
+    const enclosing = fnFrames[fnFrames.length - 1];
+    fnFrames.push({
+      decl: statement,
+      memberRecord: statement.out ? enclosing?.decl : undefined,
+    });
+    try {
+      const outFunction = emitOutRecordFunction(statement, inner, bodyFns);
+      if (outFunction !== undefined) return outFunction;
+      const body = emitExpression(statement.body, inner, bodyFns);
+      const paramList = statement.params.map((param) => param.name).join(", ");
+      return `function ${statement.name}(${paramList}) { ${scopeViewDecl(statement)}return (${body}); }`;
+    } finally {
+      fnFrames.pop();
+    }
   }
   const expression = emitExpression(statement.expression, env, fns);
   return isFinal ? `return (${expression});` : `${expression};`;
@@ -382,15 +406,7 @@ function emitOutRecordFunction(
 ): string | undefined {
   const body = statement.body;
   if (body.kind !== "blockExpr") return undefined;
-  const outNames: string[] = [];
-  for (const bodyStatement of body.statements) {
-    if (
-      (bodyStatement.kind === "let" || bodyStatement.kind === "fn") &&
-      bodyStatement.out
-    ) {
-      outNames.push(bodyStatement.name);
-    }
-  }
+  const outNames = outBindingNames(body);
   if (outNames.length === 0) return undefined;
   const bodyStatements = emitStatements(body.statements, false, inner, bodyFns);
   const members = outNames
@@ -398,6 +414,23 @@ function emitOutRecordFunction(
     .join(", ");
   const paramList = statement.params.map((param) => param.name).join(", ");
   return `function ${statement.name}(${paramList}) { ${scopeViewDecl(statement)}${bodyStatements}\nreturn { ${members} }; }`;
+}
+
+// The out bindings a fn body declares at its top level: the names the
+// record exposes — an `out let` or an `out fn` each — in declaration
+// order. The record fn's return and a member's X.this read share it.
+function outBindingNames(body: Expression): string[] {
+  if (body.kind !== "blockExpr") return [];
+  const names: string[] = [];
+  for (const statement of body.statements) {
+    if (
+      (statement.kind === "let" || statement.kind === "fn") &&
+      statement.out
+    ) {
+      names.push(statement.name);
+    }
+  }
+  return names;
 }
 
 function emitExpression(
@@ -427,12 +460,25 @@ function emitExpression(
       }
       return expression.name;
     case "namedView": {
-      // X.this reads the named function's view: a top-level function
-      // carries no list, and the undefined list reads the program's
-      // view through $global — the name no function-local shadow
-      // reaches. A nested function's stamped list emits the same
-      // lazy-getter object its own view uses, resolved where the
-      // reference stands.
+      // X.this inside an out fn member of X reads X's record: the
+      // record the member belongs to — the same lazy getters the
+      // record fn returns, inlined where the member stands, so the
+      // out bindings are read live through the closure.
+      const memberRecord = fnFrames[fnFrames.length - 1]?.memberRecord;
+      if (
+        expression.viewOf !== undefined &&
+        expression.viewOf === memberRecord
+      ) {
+        return `{ ${outBindingNames(expression.viewOf.body)
+          .map((name) => `get ${name}() { return ${name} }`)
+          .join(", ")} }`;
+      }
+      // Everywhere else X.this reads the named function's view: a
+      // top-level function carries no list, and the undefined list
+      // reads the program's view through $global — the name no
+      // function-local shadow reaches. A nested function's stamped
+      // list emits the same lazy-getter object its own view uses,
+      // resolved where the reference stands.
       const names = expression.viewOf?.viewNames;
       if (names === undefined) return "$global";
       return `{ ${names
