@@ -38,7 +38,14 @@ function ok<T>(value: T): Result<T, Error> {
   };
 }
 
-function executeTuff(
+function err(error: Error): Result<never, Error> {
+  return {
+    isOk: false,
+    error: error,
+  };
+}
+
+export function executeTuff(
   tuffSource: string,
   ...args: string[]
 ): Result<number, Error> {
@@ -50,8 +57,8 @@ function executeTuff(
 
   let exitCode = 0;
   let process = {
-    exit(exitCode: number) {
-      exitCode = exitCode;
+    exit(code: number) {
+      exitCode = code;
     },
   };
 
@@ -62,7 +69,11 @@ function executeTuff(
     ]);
     return ok(exitCode);
   } catch (e) {
-    // TODO;
-    return err(?);
+    return err({
+      message: e instanceof Error ? e.message : String(e),
+      context: "executeTuff running the compiled program",
+      purpose: "The compiled program threw instead of running to completion",
+      fix: "Fix the Tuff source that generated this code so it no longer throws",
+    });
   }
 }
