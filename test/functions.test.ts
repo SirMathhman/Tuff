@@ -165,3 +165,10 @@ test("executeTuff('let x = 1; fn get() => x; get()') => 1 (a function reads the 
     value: 1,
   });
 });
+test("executeTuff('fn Counter() => { let mut counter = 0; out fn get() => counter; this } Counter().get()') => 0 (an out fn member reads the enclosing block's let mut through the closure)", () => {
+  expect(
+    executeTuff(
+      "fn Counter() => { let mut counter = 0; out fn get() => counter; this } Counter().get()"
+    )
+  ).toEqual({ isOk: true, value: 0 });
+});
