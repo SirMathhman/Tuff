@@ -24,10 +24,20 @@ export interface Parameter {
   type: BaseType | FnType;
 }
 
-/** A function declaration: a name, annotated parameters, an optional return type, an expression body, and whether it is an output binding. */
+/** A function declaration: a name, its type parameters, annotated parameters, an optional return type, an expression body, and whether it is an output binding. */
 export interface FunctionDeclaration {
   kind: "fn";
   name: string;
+  /**
+   * The type parameters written between the name and the parameter
+   * list — `fn pass<T>` declares one, T. A type parameter's name is a
+   * type inside the declaration's parameter and return annotations,
+   * and every call instantiates the parameters: from the call's
+   * explicit type arguments, or inferred from the arguments when the
+   * call carries none. The parser produces the list — possibly empty —
+   * and no other stage writes it.
+   */
+  typeParams: string[];
   params: Parameter[];
   /**
    * The return type annotation, or undefined when the declaration omitted
@@ -247,11 +257,27 @@ export interface AssignExpression {
   value: Expression;
 }
 
-/** A call: the callee invoked with arguments. */
+/** A call: the callee invoked with type arguments and arguments. */
 export interface CallExpression {
   kind: "call";
   callee: Expression;
+  /**
+   * The explicit type arguments the call was written with —
+   * `pass<I32>(100)` carries one — or undefined when the call carried
+   * none, and the checker then infers a generic callee's type
+   * parameters from the arguments.
+   */
+  typeArgs?: BaseType[];
   args: Expression[];
+  /**
+   * The callee's return type after type-argument substitution, stamped
+   * by the checker on a generic call whose substituted return is fully
+   * resolved: the tag, kind, and inference readers take the stamp in
+   * preference to the declaration's own return type. Undefined when
+   * the callee declares no type parameters, no return annotation, or a
+   * substituted return that left a type parameter unresolved.
+   */
+  instantiatedReturn?: BaseType | FnType;
 }
 
 /** A member access: object.property. */

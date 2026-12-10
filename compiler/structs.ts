@@ -383,11 +383,22 @@ function validatePass(
         return { isOk: true, value: undefined };
       }
       if (statement.kind === "fn") {
+        // A type parameter's name is a type inside its own declaration's
+        // annotations — the substitution happens at every call — so the
+        // struct and alias demand does not reach it.
+        const isTypeParam = (type: BaseType | FnType): boolean =>
+          typeof type !== "string" &&
+          type.kind === "structType" &&
+          statement.typeParams.includes(type.name);
         for (const param of statement.params) {
+          if (isTypeParam(param.type)) continue;
           const checked = validateType(param.type, table, aliases);
           if (!checked.isOk) return checked;
         }
-        if (statement.returnType !== undefined) {
+        if (
+          statement.returnType !== undefined &&
+          !isTypeParam(statement.returnType)
+        ) {
           // The record-return promise: a return annotation may name a
           // declared fn — the record its body declares out bindings
           // for is the value a member returns, and the checker owns

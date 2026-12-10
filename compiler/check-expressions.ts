@@ -198,6 +198,143 @@ function useOfMoved(
   );
 }
 
+// The instantiation a generic call resolves to: each type parameter's
+// instantiated type — undefined when no argument resolved it — and the
+// set of names that stayed unresolved.
+interface Instantiation {
+  given: (BaseType | undefined)[];
+  unresolved: Set<string>;
+}
+
+// The type-argument substitution for generic calls: every type-parameter
+// name the callee declares becomes its instantiated type — an explicit
+// argument's or an inferred one's — and an unresolved parameter's name
+// stands, so the caller can see the position stayed untypeable. The
+// substitution produces fresh nodes: one declaration serves calls of
+// every instantiation, so the declaration's own types are never mutated.
+function substituteBaseType(
+  type: BaseType,
+  params: string[],
+  given: (BaseType | undefined)[]
+): BaseType {
+  if (typeof type === "string") return type;
+  if (type.kind === "structType") {
+    const index = params.indexOf(type.name);
+    if (index === -1) return type;
+    return given[index] ?? type;
+  }
+  // Array and reference pointee grammars never carry a type-parameter
+  // name, so nothing else substitutes.
+  return type;
+}
+
+function substituteTypeParams(
+  type: BaseType | FnType,
+  params: string[],
+  given: (BaseType | undefined)[]
+): BaseType | FnType {
+  if (typeof type === "string") return type;
+  if (type.kind === "structType") {
+    const index = params.indexOf(type.name);
+    if (index === -1) return type;
+    return given[index] ?? type;
+  }
+  if (type.kind === "fnType") {
+    return {
+      kind: "fnType",
+      params: type.params.map((param) =>
+        substituteBaseType(param, params, given)
+      ),
+      returnType: substituteBaseType(type.returnType, params, given),
+    };
+  }
+  return type;
+}
+
+// Whether a type still contains an unresolved type-parameter name: the
+// substitution left it standing, so the position stays untypeable.
+function containsTypeParam(
+  type: BaseType | FnType,
+  unresolved: Set<string>
+): boolean {
+  if (typeof type === "string") return false;
+  if (type.kind === "structType") return unresolved.has(type.name);
+  if (type.kind === "fnType") {
+    return (
+      type.params.some((param) => containsTypeParam(param, unresolved)) ||
+      containsTypeParam(type.returnType, unresolved)
+    );
+  }
+  return false;
+}
+
+// The type a value infers a type parameter from: its tag when it carries
+// one — a specific integer name or the generic Int — else the name for
+// its element kind: Bool for a boolean, Str for a string, Int for a
+// number, and an array literal's inferred element type and exact length
+// for an array. A value the checker cannot type infers nothing.
+function inferTypeFrom(
+  arg: Expression,
+  scopes: Map<string, Binding>[]
+): BaseType | undefined {
+  const tag = tagOf(arg, (n) => lookup(n, scopes)?.tag, callableLookup(scopes));
+  if (tag !== undefined) return tag;
+  if (arg.kind === "array") {
+    const first = arg.elements[0];
+    if (first === undefined) return undefined;
+    const elementTag = tagOf(
+      first,
+      (n) => lookup(n, scopes)?.tag,
+      callableLookup(scopes)
+    );
+    const elementKindOfFirst = elementKind(first, callableLookup(scopes));
+    const element =
+      elementTag ??
+      (elementKindOfFirst === "boolean"
+        ? "Bool"
+        : elementKindOfFirst === "string"
+          ? "Str"
+          : "Int");
+    return {
+      kind: "arrayType",
+      element: element,
+      length: arg.elements.length,
+    };
+  }
+  const kind = elementKind(arg, callableLookup(scopes));
+  if (kind === "boolean") return "Bool";
+  if (kind === "string") return "Str";
+  if (kind === "number") return "Int";
+  return undefined;
+}
+
+// The type-argument validity: a concrete type name — an integer name,
+// Bool, or Str, which the parser reads as a type-name literal, or a
+// struct the program declares. A type parameter of another function
+// cannot be forwarded as an argument, and an array or reference type
+// names no instantiation.
+function validateTypeArg(
+  typeArg: BaseType,
+  calleeName: string,
+  structs: StructTable
+): CheckResult<undefined> {
+  if (typeof typeArg === "string") return { isOk: true, value: undefined };
+  if (typeArg.kind === "structType" && structs.has(typeArg.name)) {
+    return { isOk: true, value: undefined };
+  }
+  const described =
+    typeArg.kind === "structType"
+      ? `the name '${typeArg.name}'`
+      : typeArg.kind === "arrayType"
+        ? "an array type"
+        : "a reference type";
+  return fail(
+    `The Tuff program passes ${described} as a type argument to '${calleeName}', which is not a concrete type name`,
+    `A type argument instantiates a type parameter and must be a name — an integer name, Bool, Str, or a struct the program declares — and ${described} names none`,
+    `Pass a concrete type name as the type argument, or omit the type arguments so the call infers them from its arguments`
+  );
+}
+
 /**
  * Creates the expression checkers, wired to checker.ts's statement checker
  * and function registrar. The block-expression bridge: a block expression's
@@ -888,6 +1025,15 @@ export function createExpressionChecker(
     scopes: Map<string, Binding>[],
     structs: StructTable
   ): CheckResult<ValueType> {
+    if (expression.typeArgs !== undefined && decl.typeParams.length === 0) {
+      const given = expression.typeArgs.length;
+      const givenWord = given === 1 ? "" : "s";
+      return fail(
+        `The Tuff program passes ${given} type argument${givenWord} to '${decl.name}', which declares no type parameters`,
+        `'${decl.name}' declares a concrete signature — no type parameters — so a call to it carries no type arguments`,
+        `Remove the type arguments from the call, or declare type parameters on '${decl.name}'`
+      );
+    }
     if (expression.args.length !== decl.params.length) {
       const given = expression.args.length;
       const expected = decl.params.length;
@@ -898,6 +1044,13 @@ export function createExpressionChecker(
         `'${decl.name}' declares ${expected} parameter${expectedWord}; a call must pass one argument per parameter`,
         `Call '${decl.name}' with ${expected} argument${expectedWord}, or change its declaration`
       );
+    }
+    // A call to a function that declares type parameters instantiates
+    // them — from the call's explicit type arguments, or inferred from
+    // the arguments — and checks the arguments against the substituted
+    // signature.
+    if (decl.typeParams.length > 0) {
+      return checkGenericCall(expression, decl, scopes, structs);
     }
     for (let i = 0; i < decl.params.length; i++) {
       const arg = expression.args[i] as Expression;
@@ -914,6 +1067,120 @@ export function createExpressionChecker(
       if (!argCheck.isOk) return argCheck;
     }
     return { isOk: true, value: undefined };
+  }
+
+  // A generic call: every argument is walked first — inference reads
+  // the arguments' tags, and a nested generic call's stamp is written
+  // by its own check — then the declaration's type parameters are
+  // instantiated and the arguments are checked against the substituted
+  // signature. A type parameter no argument resolved stays unresolved:
+  // its positions go unchecked, like any other untypeable annotation,
+  // and the call stays untagged.
+  function checkGenericCall(
+    expression: CallExpression,
+    decl: FunctionDeclaration,
+    scopes: Map<string, Binding>[],
+    structs: StructTable
+  ): CheckResult<ValueType> {
+    const argTypes: ValueType[] = [];
+    for (const arg of expression.args) {
+      const argType = checkExpression(arg, scopes, structs);
+      if (!argType.isOk) return argType;
+      argTypes.push(argType.value);
+    }
+    const instantiation = instantiateTypeParams(
+      expression,
+      decl,
+      scopes,
+      structs
+    );
+    if (!instantiation.isOk) return instantiation;
+    const { given, unresolved } = instantiation.value;
+    for (let i = 0; i < decl.params.length; i++) {
+      const arg = expression.args[i] as Expression;
+      const param = decl.params[i] as Parameter;
+      const type = substituteTypeParams(param.type, decl.typeParams, given);
+      if (containsTypeParam(type, unresolved)) continue;
+      const argCheck = checkAnnotation(
+        param.name,
+        type,
+        arg,
+        argTypes[i] as ValueType,
+        scopes
+      );
+      if (!argCheck.isOk) return argCheck;
+    }
+    // The call's stamp: the substituted return type when the
+    // declaration annotates a return and the substitution resolved
+    // every type parameter inside it.
+    if (decl.returnType !== undefined) {
+      const substituted = substituteTypeParams(
+        decl.returnType,
+        decl.typeParams,
+        given
+      );
+      if (!containsTypeParam(substituted, unresolved)) {
+        expression.instantiatedReturn = substituted;
+      }
+    }
+    return { isOk: true, value: undefined };
+  }
+
+  // The instantiation: the call's explicit type arguments when it
+  // carries them — validated as concrete type names, one per declared
+  // parameter — or inference from the arguments at the type-parameter
+  // positions. The first argument at a position infers its parameter;
+  // a parameter no argument resolves infers nothing.
+  function instantiateTypeParams(
+    expression: CallExpression,
+    decl: FunctionDeclaration,
+    scopes: Map<string, Binding>[],
+    structs: StructTable
+  ): CheckResult<Instantiation> {
+    const given: (BaseType | undefined)[] = decl.typeParams.map(
+      () => undefined
+    );
+    const typeArgs = expression.typeArgs;
+    if (typeArgs !== undefined) {
+      if (typeArgs.length !== decl.typeParams.length) {
+        const givenCount = typeArgs.length;
+        const expected = decl.typeParams.length;
+        const givenWord = givenCount === 1 ? "" : "s";
+        const expectedWord = expected === 1 ? "" : "s";
+        return fail(
+          `The Tuff program passes ${givenCount} type argument${givenWord} to '${decl.name}', which declares ${expected} type parameter${expectedWord}`,
+          `'${decl.name}' declares ${expected} type parameter${expectedWord} — ${decl.typeParams.join(", ")} — and a call supplies either one type argument per parameter or none at all, so the arguments can infer them`,
+          `Pass ${expected} type argument${expectedWord}, or omit the type arguments entirely`
+        );
+      }
+      for (let i = 0; i < typeArgs.length; i++) {
+        const valid = validateTypeArg(
+          typeArgs[i] as BaseType,
+          decl.name,
+          structs
+        );
+        if (!valid.isOk) return valid;
+        given[i] = typeArgs[i];
+      }
+    } else {
+      for (let i = 0; i < decl.params.length; i++) {
+        const param = decl.params[i] as Parameter;
+        if (typeof param.type !== "string" && param.type.kind === "structType") {
+          const index = decl.typeParams.indexOf(param.type.name);
+          if (index !== -1 && given[index] === undefined) {
+            const inferred = inferTypeFrom(
+              expression.args[i] as Expression,
+              scopes
+            );
+            if (inferred !== undefined) given[index] = inferred;
+          }
+        }
+      }
+    }
+    const unresolved = new Set(
+      decl.typeParams.filter((_, i) => given[i] === undefined)
+    );
+    return { isOk: true, value: { given: given, unresolved: unresolved } };
   }
 
   // A member access: the object is walked; a string value's member must

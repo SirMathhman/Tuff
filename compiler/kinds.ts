@@ -182,6 +182,15 @@ export function isRefAnnotation(
   );
 }
 
+// The tag an annotation type carries: a specific integer name pins its
+// own tag, the generic Int pins Int, and every other name or type
+// structure — Bool, Str, a struct, an array, a reference, a function —
+// is untagged.
+function tagOfAnnotation(type: BaseType | FnType | undefined): Tag | undefined {
+  if (typeof type !== "string") return undefined;
+  return specificTagOf(type) ?? (type === "Int" ? "Int" : undefined);
+}
+
 /**
  * The tag an expression's value carries, or undefined when the expression
  * produces no tagged number: suffixed and plain integer literals carry a
@@ -225,15 +234,18 @@ export function tagOf(
     }
     case "call": {
       // A call's value is its callee's return value, which carries the
-      // return type's tag.
+      // return type's tag. A generic call's checker stamp — the
+      // substituted, resolved return type — is the call's return
+      // type; the declaration's own serves every other call.
+      if (expression.instantiatedReturn !== undefined) {
+        return tagOfAnnotation(expression.instantiatedReturn);
+      }
       if (expression.callee.kind !== "identifier" || functionLookup === undefined) {
         return undefined;
       }
       const decl = functionLookup(expression.callee.name);
       if (decl === undefined) return undefined;
-      return specificTagOf(
-        typeof decl.returnType === "string" ? decl.returnType : undefined
-      ) ?? (decl.returnType === "Int" ? "Int" : undefined);
+      return tagOfAnnotation(decl.returnType);
     }
     default:
       return undefined;
@@ -347,9 +359,19 @@ export function elementKind(
         : undefined;
     }
     case "call": {
-      // A call's kind is its callee's return kind: the return type's kind
-      // for a name annotation, or the element kind of an array or
-      // reference annotation.
+      // A generic call's kind comes from the checker's stamp — the
+      // substituted, resolved return type — under the same Void rule;
+      // every other call's kind is its callee's return kind: the
+      // return type's kind for a name annotation, or the element kind
+      // of an array or reference annotation.
+      const stamp = expression.instantiatedReturn;
+      if (stamp !== undefined) {
+        if (typeof stamp === "string") {
+          return stamp === "Void" ? undefined : kindOfName(stamp);
+        }
+        if (stamp.kind === "arrayType") return kindOfName(stamp.element);
+        return undefined;
+      }
       if (expression.callee.kind !== "identifier" || functionLookup === undefined) {
         return undefined;
       }

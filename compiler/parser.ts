@@ -229,6 +229,23 @@ function createParser(tokens: Token[]) {
     next(); // "fn"
     const name = expectIdent();
     if (!name.isOk) return name;
+    // A type parameter list between the name and the parameter list:
+    // fn pass<T>(...). The names are types inside this declaration's
+    // annotations, and every call instantiates them — from its own
+    // type arguments or by inference from its arguments.
+    const typeParams: string[] = [];
+    if (atPunct("<")) {
+      next(); // "<"
+      for (;;) {
+        const typeParam = expectIdent();
+        if (!typeParam.isOk) return typeParam;
+        typeParams.push(typeParam.value.text);
+        if (!atPunct(",")) break;
+        next();
+      }
+      const closeTypeParams = expectPunct(">");
+      if (!closeTypeParams.isOk) return closeTypeParams;
+    }
     const open = expectPunct("(");
     if (!open.isOk) return open;
     const params: Parameter[] = [];
@@ -292,6 +309,7 @@ function createParser(tokens: Token[]) {
       value: {
         kind: "fn",
         name: name.value.text,
+        typeParams: typeParams,
         params: params,
         returnType: returnType,
         body: body.value,
@@ -526,6 +544,10 @@ function createParser(tokens: Token[]) {
   function parsePostfix(): ParseResult<Expression> {
     let expression = parsePrimary();
     if (!expression.isOk) return expression;
+    // The type arguments a committed '<' branch parsed for the call
+    // that must follow: the scan only commits when '>' is followed by
+    // '(', so the next loop iteration is that call.
+    let pendingTypeArgs: BaseType[] | undefined;
     for (;;) {
       if (atPunct(".")) {
         next();
@@ -592,6 +614,19 @@ function createParser(tokens: Token[]) {
             },
           };
         }
+      } else if (atPunct("<")) {
+        // '<' starts a type-argument list only when the list closes
+        // with '>' immediately followed by '(' — the generic call's
+        // shape. Any other reading leaves '<' the comparison operator:
+        // the position is restored and the expression ends here, so
+        // the binary tier parses the operator.
+        const save = pos;
+        const scanned = scanTypeArgs();
+        if (!scanned.isOk) {
+          pos = save;
+          return expression;
+        }
+        pendingTypeArgs = scanned.value;
       } else if (atPunct("(")) {
         next();
         const args: Expression[] = [];
@@ -608,8 +643,14 @@ function createParser(tokens: Token[]) {
         if (!close.isOk) return close;
         expression = {
           isOk: true,
-          value: { kind: "call", callee: expression.value, args: args },
+          value: {
+            kind: "call",
+            callee: expression.value,
+            typeArgs: pendingTypeArgs,
+            args: args,
+          },
         };
+        pendingTypeArgs = undefined;
       } else if (atPunct("[")) {
         next();
         const index = parseExpression();
@@ -628,6 +669,33 @@ function createParser(tokens: Token[]) {
         return expression;
       }
     }
+  }
+
+  // The speculative type-argument list: '<' type (',' type)* '>' with
+  // '(' immediately after — the shape a generic call has. The caller
+  // restores pos on failure and reads the operator as a comparison;
+  // a failure's message never surfaces, because '<' is one until the
+  // call's shape proves otherwise.
+  function scanTypeArgs(): ParseResult<BaseType[]> {
+    next(); // "<"
+    const typeArgs: BaseType[] = [];
+    for (;;) {
+      // The base grammar alone: a type argument is a type name — an
+      // array or reference type parses here and the checker rejects it
+      // as no instantiation, while a function type is no type argument
+      // shape at all and the scan fails back to the comparison.
+      const type = parseBaseType();
+      if (!type.isOk) return type;
+      typeArgs.push(type.value);
+      if (!atPunct(",")) break;
+      next();
+    }
+    const close = expectPunct(">");
+    if (!close.isOk) return close;
+    if (!atPunct("(")) {
+      return fail(`Type arguments must be followed by '('`);
+    }
+    return { isOk: true, value: typeArgs };
   }
 
   // A numeric literal token: an attached type suffix is validated against

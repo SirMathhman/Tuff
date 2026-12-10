@@ -208,3 +208,8 @@ test("executeTuff('fn Counter() => { let mut amount = 1; out fn add() : Counter 
     )
   ).toEqual({ isOk: true, value: 5 });
 });
+test("executeTuff('fn pass<T>(value : T) => value; pass<I32>(100)') => 100 (a generic call instantiates its type parameter, checks the argument against it, and the erased function passes the value through)", () => {
+  expect(
+    executeTuff("fn pass<T>(value : T) => value; pass<I32>(100)")
+  ).toEqual({ isOk: true, value: 100 });
+});

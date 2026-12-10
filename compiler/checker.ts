@@ -368,8 +368,12 @@ function checkFunction(
       tag: specific,
       annotation: param.type,
       functionDecl: undefined,
+      // A type parameter's name is no struct: the parameter's member
+      // reads stay unchecked, like any other untypeable position.
       structName:
-        typeof param.type !== "string" && param.type.kind === "structType"
+        typeof param.type !== "string" &&
+        param.type.kind === "structType" &&
+        !statement.typeParams.includes(param.type.name)
           ? param.type.name
           : undefined,
       movedInto: undefined,
@@ -394,6 +398,20 @@ function checkFunction(
         `Omit the return type on '${statement.name}', or move the out bindings out of the body`
       );
     }
+    scopes.pop();
+    return { isOk: true, value: undefined };
+  }
+  // A type-parameter return annotation is the generic promise: the
+  // declaration's value is typed at each call site's instantiation,
+  // which stamps the substituted return on the call — so the body
+  // value is neither checked nor typed here, like Void's and the
+  // record promise's.
+  if (
+    statement.returnType !== undefined &&
+    typeof statement.returnType !== "string" &&
+    statement.returnType.kind === "structType" &&
+    statement.typeParams.includes(statement.returnType.name)
+  ) {
     scopes.pop();
     return { isOk: true, value: undefined };
   }
@@ -530,6 +548,10 @@ function inferReturnType(
     };
   }
   if (body.kind === "call") {
+    // A generic call's stamp — the substituted, resolved return type —
+    // is the inference; the callee's own return type serves every
+    // other call.
+    if (body.instantiatedReturn !== undefined) return body.instantiatedReturn;
     if (body.callee.kind !== "identifier") return undefined;
     return callable(body.callee.name)?.returnType;
   }
