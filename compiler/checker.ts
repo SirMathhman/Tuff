@@ -2,12 +2,10 @@ import type { Error, Result } from "../types.ts";
 import type { Expression, Statement } from "./parser.ts";
 import { err, ok } from "../types.ts";
 
-class CheckError {
-  constructor(
-    readonly message: string,
-    readonly purpose: string,
-    readonly fix: string
-  ) {}
+interface CheckError {
+  message: string;
+  purpose: string;
+  fix: string;
 }
 
 // Internal check results carry a CheckError; the exported boundary converts
@@ -19,7 +17,7 @@ function fail(
   purpose: string,
   fix: string
 ): CheckResult<never> {
-  return { isOk: false, error: new CheckError(message, purpose, fix) };
+  return { isOk: false, error: { message, purpose, fix } };
 }
 
 // A value type: null for a plain value, or the scope depth of the variable
