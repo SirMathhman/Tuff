@@ -113,6 +113,26 @@ function notAVariable(): CheckResult<never> {
   );
 }
 
+// The `this` target failures: this reads the program's live top-level
+// scope object — a value, not a variable or a place — so it can be
+// neither assigned to nor mutably borrowed. Binding this is not the
+// fix: a let, parameter, or fn named this fails at execution.
+function thisIsNotAPlace(): CheckResult<never> {
+  return fail(
+    "The Tuff program assigns to this, which is not a place",
+    "this reads the program's live top-level scope object; the view is a value, not a variable or a place, and no binding sits behind it to assign to",
+    "Assign the binding the view shows — this.x = v is exactly x = v, under x's mutability rules — or assign to a let mut variable"
+  );
+}
+
+function thisIsNotAVariable(): CheckResult<never> {
+  return fail(
+    "The Tuff program takes a mutable reference to this, which is not a variable",
+    "A mutable reference (&mut) can be assigned through, so its target must be a variable; this reads the program's live top-level scope object — a value, not a variable",
+    "Take the mutable reference of a let mut binding, or read the view through a shared borrow (&this)"
+  );
+}
+
 /**
  * Creates the expression checkers, wired to checker.ts's statement checker
  * and function registrar. The block-expression bridge: a block expression's
@@ -304,6 +324,7 @@ export function createExpressionChecker(
     target: Identifier,
     scopes: Map<string, Binding>[]
   ): CheckResult<undefined> {
+    if (target.name === "this") return thisIsNotAPlace();
     const binding = lookup(target.name, scopes);
     if (binding === undefined) return undefinedPlaceName(target.name);
     if (!binding.mutable) return immutableVariable(target.name);
@@ -324,6 +345,7 @@ export function createExpressionChecker(
   ): CheckResult<undefined> {
     const object = target.object;
     if (object.kind !== "identifier") return notAVariable();
+    if (object.name === "this") return thisIsNotAPlace();
     const binding = lookup(object.name, scopes);
     if (binding === undefined) return undefinedPlaceName(object.name);
     if (binding.type !== undefined) {
@@ -467,6 +489,7 @@ export function createExpressionChecker(
           "Take a mutable reference to a let mut variable, or use a shared reference (&) instead"
         );
       }
+      if (expression.operand.name === "this") return thisIsNotAVariable();
       const binding = lookup(expression.operand.name, scopes);
       if (binding === undefined) {
         return fail(

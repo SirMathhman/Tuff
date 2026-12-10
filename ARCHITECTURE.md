@@ -55,8 +55,17 @@
 - `this.x` is exactly `x`: a member whose object is the name `this` desugars at parse time to the plain identifier, so every rule downstream — resolution, mutability, assignment, borrow, dereference, tags, the member rules — sees the identifier the prefix would have wrapped, and diagnostics name it too: `this.y` is the undefined-name error for `y`.
 - Lookup is the scope stack's: innermost wins — `this.x` in a function reads the parameter, and a block-local binding shadows — and full lookup applies, so a runtime host binding reads through the prefix exactly as its bare name: `this.process` is `process`.
 - Every form composes: `this.x = v` assigns to `x` under `x`'s mutability rules, and `this.f()`, `this.a[0]`, `&this.x`, `*this.r`, and `this.x is T` are exactly their bare forms.
-- The prefix has meaning only before `.`: bare `this`, `this[0]`, and `this(...)` are ordinary identifier reads and undefined-name errors.
+- The prefix has meaning only before `.`: bare `this` reads the scope view — see Scope view — and `this[0]` and `this(...)` are the index and the call that value makes.
 - `this` never reads a binding of its own name: a `let`, parameter, or `fn` named `this` passes the checker and fails at execution — see Potential Problems.
+
+### Scope view
+
+- Bare `this` evaluates to the program's live top-level scope object — the view the emission builds: one lazy getter per top-level `let` and `fn` declaration, closing over the body's bindings. `$this` cannot collide: Tuff identifiers carry no `$`.
+- Members are the program's top-level declarations and nothing else. Reads are live — a rebinding shows through — and fn declarations read through even when declared later; block-local bindings are not members, so the view reads the top-level binding.
+- Host bindings are not members: the prefix reads scope names (`this.process` is `process`), while the view lists declarations — a view member named after a host binding is undefined.
+- The view is a value the checker cannot type: it suits every kind like any other untypeable operand, fails every `is` shape check, and as a program value is the object type error; `this[0]` and `this(...)` follow the value — undefined exits 0, the engine's not-a-function error.
+- Read-only by construction: the view has no setters, and a member write is caught by the existing member-assignment rules before emission. `this` is not a place: assigning it or taking a mutable reference to it is a compile error that names the scope view.
+- The view is emitted for every non-empty program; a member read before its binding initializes is the engine's TDZ error mapped to `Err(runtime)` — liveness has no grace period.
 
 ## Structure
 
@@ -138,4 +147,5 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 ## Performance
 
 - `new Function` compiles per call; if the API grows to run many programs, cache compiled modules keyed by source text.
+- The scope view is emitted for every non-empty program whether it reads `this` or not; lazy construction at the first read is the direction if per-run view building ever matters beside the `new Function` compile.
 - Lexer, parser, checker, and emitter should be linear in source size; deep nesting risks stack overflow, so prefer an explicit work stack over deep recursion where depth is unbounded.

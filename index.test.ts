@@ -1105,6 +1105,24 @@ test("executeTuff('this(1)') => Err (calling the scope object is the runtime not
   if (!result.isOk) expect(result.error.kind).toBe("runtime");
 });
 
+test("executeTuff('let x = 1; this = 1') => Err (this is the scope view, not a place to assign)", () => {
+  const result = executeTuff("let x = 1; this = 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+    expect(result.error.message).not.toContain("undefined name");
+  }
+});
+
+test("executeTuff('let x = 1; &mut this') => Err (this is the scope view, not a variable to alias)", () => {
+  const result = executeTuff("let x = 1; &mut this");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+    expect(result.error.message).not.toContain("undefined name");
+  }
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(
