@@ -125,18 +125,26 @@ class ParseError {
   constructor(readonly message: string) {}
 }
 
+// Internal parse results carry a ParseError; the exported boundary converts
+// it to a TuffError. Nothing in this module throws.
+type ParseResult<T> = Result<T, ParseError>;
+
+function fail(message: string): ParseResult<never> {
+  return { isOk: false, error: new ParseError(message) };
+}
+
 class Lexer {
   private pos = 0;
 
   constructor(private source: string) {}
 
-  tokenize(): Token[] {
+  tokenize(): ParseResult<Token[]> {
     const tokens: Token[] = [];
     for (;;) {
       this.skipWhitespace();
       if (this.pos >= this.source.length) {
         tokens.push({ kind: "eof", text: "", offset: this.pos });
-        return tokens;
+        return { isOk: true, value: tokens };
       }
       const offset = this.pos;
       const char = this.source[this.pos] as string;
@@ -180,7 +188,7 @@ class Lexer {
           this.pos++;
         }
         if (this.pos >= this.source.length) {
-          throw new ParseError(
+          return fail(
             `Unexpected character '\`' at offset ${offset}: the template literal is not closed`
           );
         }
@@ -188,11 +196,11 @@ class Lexer {
         this.pos++;
         tokens.push({ kind: "template", text: "`" + text + "`", offset });
       } else {
-        const punct = PUNCTUATION.find((p) => this.source.startsWith(p, this.pos));
+        const punct = PUNCTUATION.find((p) =>
+          this.source.startsWith(p, this.pos)
+        );
         if (punct === undefined) {
-          throw new ParseError(
-            `Unexpected character '${char}' at offset ${offset}`
-          );
+          return fail(`Unexpected character '${char}' at offset ${offset}`);
         }
         this.pos += punct.length;
         tokens.push({ kind: "punct", text: punct, offset });
@@ -215,12 +223,14 @@ class Parser {
 
   constructor(private tokens: Token[]) {}
 
-  parseProgram(): Statement[] {
+  parseProgram(): ParseResult<Statement[]> {
     const statements: Statement[] = [];
     while (this.peek().kind !== "eof") {
-      statements.push(this.parseStatement());
+      const statement = this.parseStatement();
+      if (!statement.isOk) return statement;
+      statements.push(statement.value);
     }
-    return statements;
+    return { isOk: true, value: statements };
   }
 
   private peek(): Token {
@@ -238,24 +248,24 @@ class Parser {
     return token.kind === "punct" && token.text === text;
   }
 
-  private expectPunct(text: string): Token {
+  private expectPunct(text: string): ParseResult<Token> {
     const token = this.peek();
     if (!(token.kind === "punct" && token.text === text)) {
-      throw new ParseError(
+      return fail(
         `Expected '${text}' but found ${this.describe(token)} at offset ${token.offset}`
       );
     }
-    return this.next();
+    return { isOk: true, value: this.next() };
   }
 
-  private expectIdent(): Token {
+  private expectIdent(): ParseResult<Token> {
     const token = this.peek();
     if (token.kind !== "ident") {
-      throw new ParseError(
+      return fail(
         `Expected a variable name but found ${this.describe(token)} at offset ${token.offset}`
       );
     }
-    return this.next();
+    return { isOk: true, value: this.next() };
   }
 
   private describe(token: Token): string {
@@ -263,7 +273,7 @@ class Parser {
     return `'${token.text}'`;
   }
 
-  private parseStatement(): Statement {
+  private parseStatement(): ParseResult<Statement> {
     const token = this.peek();
     if (token.kind === "ident" && token.text === "let") {
       return this.parseLet();
@@ -274,7 +284,7 @@ class Parser {
     return this.parseExpressionStatement();
   }
 
-  private parseLet(): Statement {
+  private parseLet(): ParseResult<Statement> {
     this.next(); // "let"
     let mutable = false;
     const maybeMut = this.peek();
@@ -283,64 +293,93 @@ class Parser {
       mutable = true;
     }
     const name = this.expectIdent();
-    this.expectPunct("=");
+    if (!name.isOk) return name;
+    const equals = this.expectPunct("=");
+    if (!equals.isOk) return equals;
     const init = this.parseExpression();
-    this.expectStatementEnd();
-    return { kind: "let", name: name.text, init: init, mutable: mutable };
+    if (!init.isOk) return init;
+    const end = this.expectStatementEnd();
+    if (!end.isOk) return end;
+    return {
+      isOk: true,
+      value: {
+        kind: "let",
+        name: name.value.text,
+        init: init.value,
+        mutable: mutable,
+      },
+    };
   }
 
-  private parseBlockStatement(): Statement {
-    this.expectPunct("{");
+  private parseBlockStatement(): ParseResult<Statement> {
+    const open = this.expectPunct("{");
+    if (!open.isOk) return open;
     const statements = this.parseBlockStatements();
-    return { kind: "block", statements: statements };
+    if (!statements.isOk) return statements;
+    return {
+      isOk: true,
+      value: { kind: "block", statements: statements.value },
+    };
   }
 
-  private parseBlockStatements(): Statement[] {
+  private parseBlockStatements(): ParseResult<Statement[]> {
     const statements: Statement[] = [];
     while (!this.atPunct("}")) {
       if (this.peek().kind === "eof") {
         const token = this.peek();
-        throw new ParseError(
+        return fail(
           `Expected '}' but found end of program at offset ${token.offset}`
         );
       }
-      statements.push(this.parseStatement());
+      const statement = this.parseStatement();
+      if (!statement.isOk) return statement;
+      statements.push(statement.value);
     }
-    this.expectPunct("}");
-    return statements;
+    const close = this.expectPunct("}");
+    if (!close.isOk) return close;
+    return { isOk: true, value: statements };
   }
 
-  private parseExpressionStatement(): Statement {
+  private parseExpressionStatement(): ParseResult<Statement> {
     const expression = this.parseExpression();
-    this.expectStatementEnd();
-    return { kind: "expr", expression: expression };
+    if (!expression.isOk) return expression;
+    const end = this.expectStatementEnd();
+    if (!end.isOk) return end;
+    return {
+      isOk: true,
+      value: { kind: "expr", expression: expression.value },
+    };
   }
 
   // A statement ends with ';'. The semicolon may be omitted only when the
   // statement is the last in its block or program.
-  private expectStatementEnd(): void {
+  private expectStatementEnd(): ParseResult<Token> {
     if (this.atPunct(";")) {
-      this.next();
-      return;
+      return { isOk: true, value: this.next() };
     }
     const token = this.peek();
     if (
       token.kind === "eof" ||
       (token.kind === "punct" && token.text === "}")
     ) {
-      return;
+      return { isOk: true, value: token };
     }
-    throw new ParseError(
+    return fail(
       `Expected ';' but found ${this.describe(token)} at offset ${token.offset}`
     );
   }
 
-  private parseExpression(): Expression {
+  private parseExpression(): ParseResult<Expression> {
     const left = this.parseBinary(0);
+    if (!left.isOk) return left;
     if (this.atPunct("=")) {
       this.next();
       const value = this.parseExpression();
-      return { kind: "assign", target: left, value: value };
+      if (!value.isOk) return value;
+      return {
+        isOk: true,
+        value: { kind: "assign", target: left.value, value: value.value },
+      };
     }
     return left;
   }
@@ -355,85 +394,113 @@ class Parser {
     ["*", "/", "%"],
   ];
 
-  private parseBinary(tier: number): Expression {
+  private parseBinary(tier: number): ParseResult<Expression> {
     const operators = Parser.TIERS[tier];
     if (operators === undefined) return this.parseUnary();
     let left = this.parseBinary(tier + 1);
-    while (operators.includes(this.peek().kind === "punct" ? this.peek().text : "")) {
+    if (!left.isOk) return left;
+    while (
+      operators.includes(this.peek().kind === "punct" ? this.peek().text : "")
+    ) {
       const op = this.next().text;
       const right = this.parseBinary(tier + 1);
-      left = { kind: "binary", op: op, left: left, right: right };
+      if (!right.isOk) return right;
+      left = {
+        isOk: true,
+        value: { kind: "binary", op: op, left: left.value, right: right.value },
+      };
     }
     return left;
   }
 
-  private parseUnary(): Expression {
+  private parseUnary(): ParseResult<Expression> {
     if (this.atPunct("&")) {
       this.next();
-      return { kind: "borrow", operand: this.parseUnary() };
+      const operand = this.parseUnary();
+      if (!operand.isOk) return operand;
+      return { isOk: true, value: { kind: "borrow", operand: operand.value } };
     }
     if (this.atPunct("*")) {
       this.next();
-      return { kind: "deref", operand: this.parseUnary() };
+      const operand = this.parseUnary();
+      if (!operand.isOk) return operand;
+      return { isOk: true, value: { kind: "deref", operand: operand.value } };
     }
     return this.parsePostfix();
   }
 
-  private parsePostfix(): Expression {
+  private parsePostfix(): ParseResult<Expression> {
     let expression = this.parsePrimary();
+    if (!expression.isOk) return expression;
     for (;;) {
       if (this.atPunct(".")) {
         this.next();
         const property = this.expectIdent();
+        if (!property.isOk) return property;
         expression = {
-          kind: "member",
-          object: expression,
-          property: property.text,
+          isOk: true,
+          value: {
+            kind: "member",
+            object: expression.value,
+            property: property.value.text,
+          },
         };
       } else if (this.atPunct("(")) {
         this.next();
         const args: Expression[] = [];
         if (!this.atPunct(")")) {
           for (;;) {
-            args.push(this.parseExpression());
+            const arg = this.parseExpression();
+            if (!arg.isOk) return arg;
+            args.push(arg.value);
             if (!this.atPunct(",")) break;
             this.next();
           }
         }
-        this.expectPunct(")");
-        expression = { kind: "call", callee: expression, args: args };
+        const close = this.expectPunct(")");
+        if (!close.isOk) return close;
+        expression = {
+          isOk: true,
+          value: { kind: "call", callee: expression.value, args: args },
+        };
       } else {
         return expression;
       }
     }
   }
 
-  private parsePrimary(): Expression {
+  private parsePrimary(): ParseResult<Expression> {
     const token = this.peek();
     if (token.kind === "number") {
       this.next();
-      return { kind: "number", text: token.text };
+      return { isOk: true, value: { kind: "number", text: token.text } };
     }
     if (token.kind === "template") {
       this.next();
-      return { kind: "template", text: token.text };
+      return { isOk: true, value: { kind: "template", text: token.text } };
     }
     if (token.kind === "ident") {
       this.next();
-      return { kind: "identifier", name: token.text };
+      return { isOk: true, value: { kind: "identifier", name: token.text } };
     }
     if (this.atPunct("(")) {
       this.next();
       const expression = this.parseExpression();
-      this.expectPunct(")");
+      if (!expression.isOk) return expression;
+      const close = this.expectPunct(")");
+      if (!close.isOk) return close;
       return expression;
     }
     if (this.atPunct("{")) {
       this.next();
       const statements = this.parseBlockStatements();
-      return { kind: "blockExpr", statements: statements };
+      if (!statements.isOk) return statements;
+      return {
+        isOk: true,
+        value: { kind: "blockExpr", statements: statements.value },
+      };
     }
-    throw new ParseError(
+    return fail(
       `Expected an expression but found ${this.describe(token)} at offset ${token.offset}`
     );
   }
@@ -441,19 +508,23 @@ class Parser {
 
 export function parseTuff(tuffSource: string): Result<Statement[], Error> {
   try {
-    const tokens = new Lexer(tuffSource).tokenize();
-    const statements = new Parser(tokens).parseProgram();
-    return { isOk: true, value: statements };
+    const lexed = new Lexer(tuffSource).tokenize();
+    if (!lexed.isOk) return parseError(lexed.error.message, tuffSource);
+    const parsed = new Parser(lexed.value).parseProgram();
+    if (!parsed.isOk) return parseError(parsed.error.message, tuffSource);
+    return { isOk: true, value: parsed.value };
   } catch (e) {
-    return err({
-      kind: "compile",
-      message:
-        e instanceof ParseError
-          ? `The Tuff program failed to parse: ${e.message}`
-          : `The Tuff program failed to parse: ${String(e)}`,
-      context: `parseTuff parsing the Tuff program: ${tuffSource}`,
-      purpose: "A Tuff program must be written in valid Tuff syntax",
-      fix: "Fix the Tuff program's syntax at the reported location",
-    });
+    // Nothing in this module throws; an exception here is an internal bug.
+    return parseError(String(e), tuffSource);
   }
+}
+
+function parseError(message: string, tuffSource: string): Result<never, Error> {
+  return err({
+    kind: "compile",
+    message: `The Tuff program failed to parse: ${message}`,
+    context: `parseTuff parsing the Tuff program: ${tuffSource}`,
+    purpose: "A Tuff program must be written in valid Tuff syntax",
+    fix: "Fix the Tuff program's syntax at the reported location",
+  });
 }

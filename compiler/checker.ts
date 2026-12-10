@@ -10,6 +10,18 @@ class CheckError {
   ) {}
 }
 
+// Internal check results carry a CheckError; the exported boundary converts
+// it to a TuffError. Nothing in this module throws.
+type CheckResult<T> = Result<T, CheckError>;
+
+function fail(
+  message: string,
+  purpose: string,
+  fix: string
+): CheckResult<never> {
+  return { isOk: false, error: new CheckError(message, purpose, fix) };
+}
+
 // A value type: null for a plain value, or the scope depth of the variable
 // a reference points to (-1 for host/global bindings, which never die).
 type ValueType = number | null;
@@ -42,38 +54,44 @@ export function checkProgram(
       program = sole.statements;
     }
     const scopes: Map<string, Binding>[] = [globalScope()];
-    checkStatements(program, scopes, true);
+    const checked = checkStatements(program, scopes, true);
+    if (!checked.isOk) return checkError(checked.error, tuffSource);
     return ok(program);
   } catch (e) {
-    const checkError = e instanceof CheckError ? e : undefined;
+    // Nothing in this module throws; an exception here is an internal bug.
     return err({
       kind: "compile",
-      message:
-        checkError !== undefined
-          ? checkError.message
-          : `The Tuff program failed to check: ${String(e)}`,
+      message: `The Tuff program failed to check: ${String(e)}`,
       context: `checkProgram checking the Tuff program: ${tuffSource}`,
       purpose:
-        checkError !== undefined
-          ? checkError.purpose
-          : "The Tuff program passed parsing but broke an internal invariant",
-      fix:
-        checkError !== undefined
-          ? checkError.fix
-          : "Report this as a bug in the Tuff compiler",
+        "The Tuff program passed parsing but broke an internal invariant",
+      fix: "Report this as a bug in the Tuff compiler",
     });
   }
+}
+
+function checkError(
+  error: CheckError,
+  tuffSource: string
+): Result<never, Error> {
+  return err({
+    kind: "compile",
+    message: error.message,
+    context: `checkProgram checking the Tuff program: ${tuffSource}`,
+    purpose: error.purpose,
+    fix: error.fix,
+  });
 }
 
 function checkStatements(
   statements: Statement[],
   scopes: Map<string, Binding>[],
   isProgram: boolean
-): void {
+): CheckResult<ValueType> {
   if (isProgram && statements.length > 0) {
     const last = statements[statements.length - 1];
     if (last === undefined || last.kind !== "expr") {
-      throw new CheckError(
+      return fail(
         "The Tuff program must end in an expression",
         "A program's value is its exit code, and it comes from the program's final expression; this program ends in something else",
         "End the program with the expression whose value should be the result"
@@ -81,20 +99,24 @@ function checkStatements(
     }
   }
   let programValueType: ValueType = null;
-  statements.forEach((statement, index) => {
+  for (let index = 0; index < statements.length; index++) {
+    const statement = statements[index];
+    if (statement === undefined) continue;
     const valueType = checkStatement(statement, scopes);
+    if (!valueType.isOk) return valueType;
     if (isProgram && index === statements.length - 1) {
-      programValueType = valueType;
+      programValueType = valueType.value;
     }
-  });
+  }
   // A program's value is its exit code, and a reference is never one.
   if (isProgram && programValueType !== null) {
-    throw new CheckError(
+    return fail(
       "The Tuff program's value is a reference",
       "A program's value is its exit code, and a reference is never a valid exit code; this program ends in a reference",
       "End the program with a value expression, or dereference the reference"
     );
   }
+  return { isOk: true, value: programValueType };
 }
 
 // Returns the type of the value the statement contributes. `let` and block
@@ -102,14 +124,15 @@ function checkStatements(
 function checkStatement(
   statement: Statement,
   scopes: Map<string, Binding>[]
-): ValueType {
+): CheckResult<ValueType> {
   if (statement.kind === "let") {
-    const initType = checkExpression(statement.init, scopes);
+    const init = checkExpression(statement.init, scopes);
+    if (!init.isOk) return init;
     const depth = scopes.length - 1;
     // A reference to a variable declared at a deeper scope dies with that
     // scope, so it cannot be bound outside it.
-    if (initType !== null && depth < initType) {
-      throw new CheckError(
+    if (init.value !== null && depth < init.value) {
+      return fail(
         "A reference to a block-local variable escapes its block",
         "A variable declared inside a block does not exist after the block ends, so a reference to it must not outlive the block; here it is bound outside the block that declares it",
         "Declare the referenced variable outside the block, or keep the reference inside the block"
@@ -118,7 +141,7 @@ function checkStatement(
     const scope = scopes[scopes.length - 1];
     if (scope !== undefined) {
       if (scope.has(statement.name)) {
-        throw new CheckError(
+        return fail(
           `The Tuff program declares '${statement.name}' twice in the same scope`,
           "A name declared with let cannot be declared again in the same scope; the second declaration would collide with the first",
           "Use a different name, or declare the second binding in a nested block"
@@ -126,28 +149,32 @@ function checkStatement(
       }
       scope.set(statement.name, {
         depth,
-        type: initType,
+        type: init.value,
         mutable: statement.mutable,
       });
     }
-    return null;
+    return { isOk: true, value: null };
   }
   if (statement.kind === "block") {
     // A block statement's value is discarded, so its statements need no
     // final expression; it still scopes its declarations.
     scopes.push(new Map());
-    checkStatements(statement.statements, scopes, false);
+    const inner = checkStatements(statement.statements, scopes, false);
     scopes.pop();
-    return null;
+    if (!inner.isOk) return inner;
+    return { isOk: true, value: null };
   }
   return checkExpression(statement.expression, scopes);
 }
 
-function checkExpression(expression: Expression, scopes: Map<string, Binding>[]): ValueType {
+function checkExpression(
+  expression: Expression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
   if (expression.kind === "assign") {
     const target = expression.target;
     if (target.kind !== "identifier") {
-      throw new CheckError(
+      return fail(
         "The Tuff program assigns to something that is not a variable",
         "Only variables — bindings declared with let or let mut — can be the target of an assignment",
         "Assign to a variable declared with let mut"
@@ -155,46 +182,49 @@ function checkExpression(expression: Expression, scopes: Map<string, Binding>[])
     }
     const binding = lookup(target.name, scopes);
     if (binding === undefined) {
-      throw new CheckError(
+      return fail(
         `The Tuff program assigns to an undefined name: '${target.name}'`,
         "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
         "Declare the name with let before using it, or replace it with a name that resolves"
       );
     }
     if (!binding.mutable) {
-      throw new CheckError(
+      return fail(
         `The Tuff program assigns to the immutable variable '${target.name}'`,
         "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
         "Declare the variable with let mut, or remove the assignment"
       );
     }
-    checkExpression(expression.value, scopes);
-    return null;
+    const value = checkExpression(expression.value, scopes);
+    if (!value.isOk) return value;
+    return { isOk: true, value: null };
   }
   if (expression.kind === "borrow") {
-    checkExpression(expression.operand, scopes);
+    const operand = checkExpression(expression.operand, scopes);
+    if (!operand.isOk) return operand;
     // A borrow of a variable aliases that variable's slot; a borrow of any
     // other expression snapshots its value, which never dies.
     if (expression.operand.kind === "identifier") {
       const binding = lookup(expression.operand.name, scopes);
-      return binding !== undefined ? binding.depth : -1;
+      return { isOk: true, value: binding !== undefined ? binding.depth : -1 };
     }
-    return -1;
+    return { isOk: true, value: -1 };
   }
   if (expression.kind === "deref") {
     const operandType = checkExpression(expression.operand, scopes);
-    if (operandType === null) {
-      throw new CheckError(
+    if (!operandType.isOk) return operandType;
+    if (operandType.value === null) {
+      return fail(
         "The Tuff program dereferences a value that is not a reference",
         "Only reference values — created with & — can be dereferenced with *",
         "Deref only references, or remove the *"
       );
     }
-    return null;
+    return { isOk: true, value: null };
   }
   if (expression.kind === "blockExpr") {
     if (expression.statements.length === 0) {
-      throw new CheckError(
+      return fail(
         "The Tuff block does not end in an expression",
         "A block's value is its final expression's value; this block is empty and has no value",
         "End the block with an expression"
@@ -202,7 +232,7 @@ function checkExpression(expression: Expression, scopes: Map<string, Binding>[])
     }
     const last = expression.statements[expression.statements.length - 1];
     if (last === undefined || last.kind !== "expr") {
-      throw new CheckError(
+      return fail(
         "The Tuff block does not end in an expression",
         "A block's value is its final expression's value; this block ends in something else",
         "End the block with an expression"
@@ -211,46 +241,58 @@ function checkExpression(expression: Expression, scopes: Map<string, Binding>[])
     scopes.push(new Map());
     let valueType: ValueType = null;
     for (const statement of expression.statements) {
-      if (statement === last) {
-        valueType = checkExpression(statement.expression, scopes);
-      } else {
-        checkStatement(statement, scopes);
+      const checked =
+        statement === last
+          ? checkExpression(statement.expression, scopes)
+          : checkStatement(statement, scopes);
+      if (!checked.isOk) {
+        scopes.pop();
+        return checked;
       }
+      if (statement === last) valueType = checked.value;
     }
     scopes.pop();
-    return valueType;
+    return { isOk: true, value: valueType };
   }
   if (expression.kind === "identifier") {
     const binding = lookup(expression.name, scopes);
     if (binding === undefined) {
-      throw new CheckError(
+      return fail(
         `The Tuff program refers to an undefined name: '${expression.name}'`,
         "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
         "Declare the name with let before using it, or replace it with a name that resolves"
       );
     }
-    return binding.type;
+    return { isOk: true, value: binding.type };
   }
   if (expression.kind === "binary") {
-    checkExpression(expression.left, scopes);
-    checkExpression(expression.right, scopes);
-    return null;
+    const left = checkExpression(expression.left, scopes);
+    if (!left.isOk) return left;
+    const right = checkExpression(expression.right, scopes);
+    if (!right.isOk) return right;
+    return { isOk: true, value: null };
   }
   if (expression.kind === "call") {
-    checkExpression(expression.callee, scopes);
+    const callee = checkExpression(expression.callee, scopes);
+    if (!callee.isOk) return callee;
     for (const arg of expression.args) {
-      checkExpression(arg, scopes);
+      const checked = checkExpression(arg, scopes);
+      if (!checked.isOk) return checked;
     }
-    return null;
+    return { isOk: true, value: null };
   }
   if (expression.kind === "member") {
-    checkExpression(expression.object, scopes);
-    return null;
+    const object = checkExpression(expression.object, scopes);
+    if (!object.isOk) return object;
+    return { isOk: true, value: null };
   }
-  return null;
+  return { isOk: true, value: null };
 }
 
-function lookup(name: string, scopes: Map<string, Binding>[]): Binding | undefined {
+function lookup(
+  name: string,
+  scopes: Map<string, Binding>[]
+): Binding | undefined {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const scope = scopes[i];
     const binding = scope?.get(name);

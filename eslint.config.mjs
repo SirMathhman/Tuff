@@ -16,6 +16,16 @@ export default tseslint.config(
         "warn",
         { max: 300, skipBlankLines: true, skipComments: true },
       ],
+      // Failures are returned as Result values and converted at each
+      // module's exported boundary; nothing may throw.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ThrowStatement",
+          message:
+            "Return a Result error instead of throwing; exceptions must not cross module boundaries",
+        },
+      ],
     },
   }
 );
