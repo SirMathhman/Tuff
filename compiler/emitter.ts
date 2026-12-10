@@ -292,8 +292,13 @@ function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
     return `$TuffRef<${mapPointee(type.pointee)}>`;
   }
   if (type.kind === "fnType") {
+    // Tuff fn-type parameters carry no names, but the mapped type can
+    // open with an identifier followed by `[` or `<` — an array type or
+    // a generic instantiation — and TypeScript then reads that leading
+    // identifier as the parameter name and fails to parse. Positional
+    // names make every mapped shape parseable.
     const params = type.params
-      .map((param) => mapAnnotation(param, typeParams))
+      .map((param, index) => `p${index}: ${mapAnnotation(param, typeParams)}`)
       .join(", ");
     return `(${params}) => ${mapAnnotation(type.returnType, typeParams)}`;
   }

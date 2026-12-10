@@ -37,3 +37,13 @@ test('compileTuff("fn sum3(ptr : *[I32; 3]) => ptr[0] + ptr[1] + ptr[2]; let arr
   expect(compiled.value).toContain("interface $TuffRef<T> { value: T }");
   expect(compiled.value).toContain("function sum3(ptr: $TuffRef<number[]>)");
 });
+test('compileTuff("fn apply(cb : ([I32; 2], *I32) => I32) : I32 => 0; 0") emits named fn-type parameters (an array or reference parameter type opens with an identifier TypeScript would read as a parameter name)', () => {
+  const compiled = compileTuff(
+    "fn apply(cb : ([I32; 2], *I32) => I32) : I32 => 0; 0"
+  );
+  expect(compiled.isOk).toBe(true);
+  if (!compiled.isOk) return;
+  expect(compiled.value).toContain(
+    "(p0: number[], p1: $TuffRef<number>) => number"
+  );
+});
