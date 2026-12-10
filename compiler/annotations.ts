@@ -1,0 +1,437 @@
+import type { CheckResult, ElementKind } from "./kinds.ts";
+import type {
+  ArrayType,
+  Expression,
+  MutRefType,
+  SharedRefType,
+  Tag,
+  TypeName,
+} from "./ast.ts";
+import type { Binding, ValueType } from "./scopes.ts";
+import {
+  elementKind,
+  fail,
+  foldableValue,
+  INTEGER_RANGES,
+  tagOf,
+} from "./kinds.ts";
+import { lookup } from "./scopes.ts";
+
+// Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32.
+function annotationText(
+  annotation: TypeName | ArrayType | MutRefType | SharedRefType
+): string {
+  if (typeof annotation === "string") return annotation;
+  if (annotation.kind === "arrayType") {
+    return `[${annotation.element}; ${annotation.length}]`;
+  }
+  const inner = annotationText(annotation.pointee);
+  return annotation.kind === "mutRefType" ? `*mut ${inner}` : `*${inner}`;
+}
+
+// The element kind a type name implies: Bool is boolean, every other
+// name is number.
+function kindOfName(name: TypeName): ElementKind {
+  return name === "Bool" ? "boolean" : "number";
+}
+
+/**
+ * The element kind an annotation's array form decides, or undefined when
+ * the annotation is not an array type. The checker's binding derivation
+ * asks this when a let or assignment binding takes its array kind from
+ * the annotation rather than the value.
+ * @param annotation - the annotation to inspect, if any
+ * @returns the element kind its array form decides, or undefined
+ */
+export function arrayElementKind(
+  annotation: TypeName | ArrayType | MutRefType | SharedRefType | undefined
+): ElementKind | undefined {
+  return annotation !== undefined &&
+    typeof annotation !== "string" &&
+    annotation.kind === "arrayType"
+    ? kindOfName(annotation.element)
+    : undefined;
+}
+
+/**
+ * Whether an initializer satisfies a let binding's annotation. A type
+ * name is checked against the value, an array type against the
+ * initializer's array kind, element count, and element tags, and a
+ * reference type against the initializer's reference-ness, mutability,
+ * and pointee chain.
+ * @param name - the binding's name, for the defect
+ * @param annotation - the type annotation to satisfy
+ * @param init - the initializer expression
+ * @param initType - the initializer's value type, for reference annotations
+ * @param scopes - the scope stack, for resolving names in the initializer
+ * @returns a failure on the first mismatch, otherwise success
+ */
+export function checkAnnotation(
+  name: string,
+  annotation: TypeName | ArrayType | MutRefType | SharedRefType,
+  init: Expression,
+  initType: ValueType,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const head = `The Tuff program declares '${name}' as ${annotationText(annotation)}`;
+  if (typeof annotation === "string") {
+    return checkNameAnnotation(head, annotation, init, false, scopes);
+  }
+  if (annotation.kind === "arrayType") {
+    return checkArrayAnnotation(head, annotation, init, scopes);
+  }
+  return checkRefAnnotation(head, annotation, init, initType, scopes);
+}
+
+/**
+ * The annotation an assignment must satisfy. A variable's own annotation
+ * applies to a direct assignment; assignment through a reference (*y = v)
+ * reaches the borrowed variable, whose annotation applies when the
+ * reference records what it borrows.
+ * @param target - the assignment's target expression
+ * @param derefOperand - the target operand's value type, for a deref target
+ * @param valueType - the assigned value's value type
+ * @param value - the assigned value expression
+ * @param scopes - the scope stack, for resolving names
+ * @returns a failure when the value breaks the annotation, otherwise success
+ */
+export function checkAssignmentAnnotation(
+  target: Expression,
+  derefOperand: ValueType | undefined,
+  valueType: ValueType,
+  value: Expression,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  if (target.kind === "identifier") {
+    const binding = lookup(target.name, scopes);
+    if (binding?.annotation !== undefined) {
+      return checkAnnotation(
+        target.name,
+        binding.annotation,
+        value,
+        valueType,
+        scopes
+      );
+    }
+    return { isOk: true, value: undefined };
+  }
+  if (target.kind === "deref") {
+    const borrowed = derefOperand?.borrowedFrom;
+    if (borrowed !== undefined) {
+      const aliased = lookup(borrowed, scopes);
+      if (aliased?.annotation !== undefined) {
+        return checkAnnotation(
+          borrowed,
+          aliased.annotation,
+          value,
+          valueType,
+          scopes
+        );
+      }
+    }
+  }
+  return { isOk: true, value: undefined };
+}
+
+// Check a value (or one array element) against a type name. Int is the
+// supertype of every integer tag and carries no range of its own; a
+// specific name accepts its own tag, or a generic Int whose statically
+// known value fits the range; Bool accepts a boolean. A declaration is a
+// promise the checker verifies, so an initializer it cannot tag satisfies
+// no integer name — mirroring how an untagged operand satisfies no
+// suffixed type in an is check. Bool's rule stays with the kind machinery:
+// a value the checker cannot type suits a Bool annotation.
+function checkNameAnnotation(
+  head: string,
+  annotation: TypeName,
+  init: Expression,
+  element: boolean,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const text = annotationText(annotation);
+  // The defect's opening, phrased for a whole value or one element.
+  const bad = (detail: string): string =>
+    element
+      ? `${head} but one of its elements is ${detail}`
+      : `${head} but initializes it with ${detail}`;
+  if (annotation === "Bool") {
+    const kind = elementKind(init);
+    if (kind === undefined || kind === "boolean") {
+      return { isOk: true, value: undefined };
+    }
+    return fail(
+      bad(`a value of type ${kind}`),
+      "A Bool declaration requires boolean values; the checker can see this one is not a boolean",
+      "Use boolean values, or annotate with the value's actual type"
+    );
+  }
+  const tag = tagOf(init, (name) => lookup(name, scopes)?.tag);
+  if (tag === undefined) {
+    return fail(
+      bad("a value that is not an integer"),
+      "An integer declaration requires an integer initializer; the checker cannot tag this value as an integer",
+      "Initialize with an integer value, or annotate with a type the value fits"
+    );
+  }
+  if (annotation === "Int") {
+    // Int is the supertype of every integer tag, and it has no range.
+    return { isOk: true, value: undefined };
+  }
+  if (tag === annotation) {
+    return { isOk: true, value: undefined };
+  }
+  if (tag === "Int") {
+    // A generic initializer adapts to the annotation when its statically
+    // known value fits the range. Only literal arithmetic can carry the
+    // generic tag, and its value is always statically known.
+    const value = foldableValue(init);
+    if (value === undefined) return { isOk: true, value: undefined };
+    const [min, max] = INTEGER_RANGES[annotation];
+    if (Number.isInteger(value) && value >= min && value <= max) {
+      return { isOk: true, value: undefined };
+    }
+    return fail(
+      bad(`a value outside the ${text} range`),
+      `A ${text} value is an integer from ${min} to ${max}; this value adapts to the annotation, but its statically known value is ${value}`,
+      "Initialize with a value inside the range, or annotate with a wider type"
+    );
+  }
+  const an = tag.startsWith("I");
+  return fail(
+    bad(`${an ? "an" : "a"} ${tag} value`),
+    `A ${text} declaration requires a ${text} value; this one carries the ${tag} tag`,
+    `Initialize with a ${text} value, or annotate with ${tag}`
+  );
+}
+
+// Check an initializer against an array annotation. An array-literal
+// initializer is checked element by element, and its element count must
+// match the annotation's length. A variable initializer reveals only its
+// binding's array kind, not its length or element tags, so the kind must
+// match. Anything else is not a known array.
+function checkArrayAnnotation(
+  head: string,
+  annotation: ArrayType,
+  init: Expression,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const text = annotationText(annotation);
+  if (init.kind === "array") {
+    if (init.elements.length !== annotation.length) {
+      return fail(
+        `${head} but initializes it with ${init.elements.length} element${init.elements.length === 1 ? "" : "s"}`,
+        `${text} has exactly ${annotation.length} element${annotation.length === 1 ? "" : "s"}; this initializer has ${init.elements.length}`,
+        `Initialize with an array of ${annotation.length} elements, or annotate with the array's actual length`
+      );
+    }
+    for (const element of init.elements) {
+      const checked = checkNameAnnotation(
+        head,
+        annotation.element,
+        element,
+        true,
+        scopes
+      );
+      if (!checked.isOk) return checked;
+    }
+    return { isOk: true, value: undefined };
+  }
+  if (init.kind === "identifier") {
+    const binding = lookup(init.name, scopes);
+    if (binding?.arrayKind !== undefined) {
+      const kind = kindOfName(annotation.element);
+      if (binding.arrayKind === kind) {
+        return { isOk: true, value: undefined };
+      }
+      return fail(
+        `${head} but initializes it with a ${binding.arrayKind} array`,
+        `${text} requires ${kind} elements; the array this variable holds has ${binding.arrayKind} elements`,
+        `Initialize with an array of ${kind} elements, or annotate with the array's actual type`
+      );
+    }
+  }
+  return fail(
+    `${head} but initializes it with a value that is not an array`,
+    `${text} is an array type; the initializer is not a known array`,
+    "Initialize with an array literal, or a variable holding one"
+  );
+}
+
+// Check an initializer against a reference annotation: the initializer
+// must be a reference of matching mutability, and the pointee chain the
+// initializer reveals must satisfy the annotation's pointee chain.
+function checkRefAnnotation(
+  head: string,
+  annotation: MutRefType | SharedRefType,
+  init: Expression,
+  initType: ValueType,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const text = annotationText(annotation);
+  if (initType === undefined) {
+    return fail(
+      `${head} but initializes it with a value that is not a reference`,
+      `${text} is a reference type; the initializer is a plain value`,
+      "Initialize with a reference (& or &mut), or annotate with a value type"
+    );
+  }
+  const wantsMut = annotation.kind === "mutRefType";
+  if (wantsMut !== initType.mutable) {
+    const has = initType.mutable ? "mutable" : "shared";
+    const wants = wantsMut ? "mutable" : "shared";
+    return fail(
+      `${head} but initializes it with a ${has} reference`,
+      `${text} is a ${wants} reference type; the initializer is ${has}`,
+      `Initialize with a ${wants} reference, or annotate with the reference's actual type`
+    );
+  }
+  return checkPointeeChain(head, annotation.pointee, init, initType, scopes);
+}
+
+// The tag a reference value's pointee carries: a borrow expression points
+// at its operand, whose tag is the operand's; a variable bound to a borrow
+// points at the variable it borrows, which the reference record names.
+// Otherwise the pointee is opaque.
+function pointeeTagOf(
+  expr: Expression,
+  type: ValueType,
+  scopes: Map<string, Binding>[]
+): Tag | undefined {
+  if (expr.kind === "borrow") {
+    return tagOf(expr.operand, (name) => lookup(name, scopes)?.tag);
+  }
+  const borrowed = type?.borrowedFrom;
+  const binding =
+    borrowed !== undefined ? lookup(borrowed, scopes) : undefined;
+  return binding?.tag;
+}
+
+// Check the annotation's pointee chain against what the initializer
+// reveals. A type-name pointee is checked against the pointee's tag; a
+// nested reference pointee resolves the pointee site and recurses.
+function checkPointeeChain(
+  head: string,
+  pointee: TypeName | MutRefType | SharedRefType,
+  expr: Expression,
+  type: ValueType,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const text = annotationText(pointee);
+  if (typeof pointee === "string") {
+    if (pointee === "Bool") {
+      // A Bool pointee follows the kind machinery: a pointee the checker
+      // cannot type suits it.
+      const kind =
+        expr.kind === "borrow" ? elementKind(expr.operand) : undefined;
+      if (kind === undefined || kind === "boolean") {
+        return { isOk: true, value: undefined };
+      }
+      return fail(
+        `${head} but its pointee is a value of type ${kind}`,
+        `${text} requires a boolean pointee; the pointee is a value of type ${kind}`,
+        "Point at a boolean value, or annotate with the pointee's actual type"
+      );
+    }
+    const tag = pointeeTagOf(expr, type, scopes);
+    if (tag === undefined) {
+      return fail(
+        `${head} but its pointee is not an integer`,
+        `${text} names an integer pointee type; the checker cannot tag the pointee as an integer`,
+        "Point at an integer value, or annotate with a pointee type the value fits"
+      );
+    }
+    if (pointee === "Int") {
+      // Int is the supertype of every integer tag, and it has no range.
+      return { isOk: true, value: undefined };
+    }
+    if (tag === pointee) {
+      return { isOk: true, value: undefined };
+    }
+    if (tag === "Int") {
+      // A generic pointee adapts when its statically known value fits the
+      // range; only a snapshot of literal arithmetic can carry it.
+      const value =
+        expr.kind === "borrow" ? foldableValue(expr.operand) : undefined;
+      if (value === undefined) return { isOk: true, value: undefined };
+      const [min, max] = INTEGER_RANGES[pointee];
+      if (Number.isInteger(value) && value >= min && value <= max) {
+        return { isOk: true, value: undefined };
+      }
+      return fail(
+        `${head} but its pointee is a value outside the ${text} range`,
+        `A ${text} pointee is an integer from ${min} to ${max}; the pointee adapts to the annotation, but its statically known value is ${value}`,
+        "Point at a value inside the range, or annotate with a wider pointee type"
+      );
+    }
+    const an = tag.startsWith("I");
+    return fail(
+      `${head} but its pointee is ${an ? "an" : "a"} ${tag} value`,
+      `${text} requires a ${pointee} pointee; the pointee carries the ${tag} tag`,
+      `Point at a ${pointee} value, or annotate with the pointee's actual type`
+    );
+  }
+  // A nested reference pointee: the pointee must itself be a reference of
+  // matching mutability, and its pointee continues the chain. The pointee
+  // site is statically visible only when the initializer borrows a
+  // variable or is a variable bound to a borrow.
+  const site = pointeeSiteOf(expr, type, scopes);
+  if (site === undefined) {
+    return fail(
+      `${head} but the checker cannot see its pointee chain`,
+      `${text} expects a nested reference pointee; the initializer reveals no pointee to check`,
+      "Initialize with a borrow of a variable, or a variable bound to a borrow"
+    );
+  }
+  if (site.type === undefined) {
+    return fail(
+      `${head} but its pointee is not a reference`,
+      `${text} expects a reference pointee; the pointee is a plain value`,
+      "Point at a reference value, or annotate with a plain pointee type"
+    );
+  }
+  const pointeeWantsMut = pointee.kind === "mutRefType";
+  if (pointeeWantsMut !== site.type.mutable) {
+    const has = site.type.mutable ? "mutable" : "shared";
+    const wants = pointeeWantsMut ? "mutable" : "shared";
+    return fail(
+      `${head} but its pointee is a ${has} reference`,
+      `${text} expects a ${wants} reference pointee; the pointee is ${has}`,
+      "Point at a reference of matching mutability, or annotate with the pointee's actual type"
+    );
+  }
+  return checkPointeeChain(head, pointee.pointee, site.expr, site.type, scopes);
+}
+
+// The pointee site of a reference value: the expression whose value the
+// pointee is, and the reference info that expression carries.
+interface PointeeSite {
+  expr: Expression;
+  type: ValueType;
+}
+
+// The pointee site of a reference value: a borrow points at its operand;
+// a variable bound to a borrow points at the variable it borrows.
+// Otherwise nothing is revealed.
+function pointeeSiteOf(
+  expr: Expression,
+  type: ValueType,
+  scopes: Map<string, Binding>[]
+): PointeeSite | undefined {
+  if (expr.kind === "borrow") {
+    if (expr.operand.kind === "identifier") {
+      const binding = lookup(expr.operand.name, scopes);
+      return { expr: expr.operand, type: binding?.type };
+    }
+    // A snapshot of a non-variable borrows no variable; its pointee is
+    // the operand value itself.
+    return { expr: expr.operand, type: undefined };
+  }
+  const borrowed = type?.borrowedFrom;
+  if (borrowed !== undefined) {
+    return {
+      expr: { kind: "identifier", name: borrowed },
+      type: lookup(borrowed, scopes)?.type,
+    };
+  }
+  return undefined;
+}

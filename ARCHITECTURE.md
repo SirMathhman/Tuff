@@ -24,10 +24,10 @@ Modules:
 - `compiler/lexer.ts` — the tokenizer.
 - `compiler/parser.ts` — recursive-descent parser producing the AST; internal failures are `Result` values, converted to `Err` at the exported boundary.
 - `compiler/kinds.ts` — element kinds, operator tables, operand-kind checks.
-- `compiler/checker.ts` — scope tracking and name resolution, mutability and assignment rules, reference and escape rules, program and block shape.
+- `compiler/scopes.ts`, `compiler/annotations.ts` — the scope/binding model and the annotation checks.
+- `compiler/checker.ts` — scope tracking, name resolution, mutability, assignment, reference, escape, and shape rules.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }`, block expressions as IIFEs, compound expressions fully parenthesized.
-- `runtime/host.ts` — the `process` stub and `args`.
-- `runtime/executor.ts` — runs emitted code with the host bindings injected.
+- `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (runs emitted code with host bindings).
 - `index.ts` — the public `executeTuff` API only.
 
 The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, names, references, types), never by an accidental runtime throw.

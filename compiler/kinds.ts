@@ -173,6 +173,42 @@ export function tagOf(
   }
 }
 
+/**
+ * The value a literal-only arithmetic expression evaluates to, or
+ * undefined when any part is not a literal. Static evaluation exists so
+ * tagged arithmetic that cannot fit its type is a compile error, and so an
+ * annotation's range adaptation can check a generic initializer's value.
+ * @param expression - the expression to fold
+ * @returns its literal value, or undefined when it is not literal-only
+ */
+export function foldableValue(expression: Expression): number | undefined {
+  if (expression.kind === "number") return Number(expression.text);
+  if (expression.kind === "unary") {
+    if (expression.op !== "-" && expression.op !== "+") return undefined;
+    const operand = foldableValue(expression.operand);
+    if (operand === undefined) return undefined;
+    return expression.op === "-" ? -operand : operand;
+  }
+  if (expression.kind === "binary" && ARITHMETIC_OPS.includes(expression.op)) {
+    const left = foldableValue(expression.left);
+    const right = foldableValue(expression.right);
+    if (left === undefined || right === undefined) return undefined;
+    switch (expression.op) {
+      case "+":
+        return left + right;
+      case "-":
+        return left - right;
+      case "*":
+        return left * right;
+      case "/":
+        return left / right;
+      default:
+        return left % right;
+    }
+  }
+  return undefined;
+}
+
 // The operator families the error messages name: the noun each family's
 // operators work on, and the operator list each family names.
 type OperatorGroup = "arithmetic" | "logical" | "comparison";
