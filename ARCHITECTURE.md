@@ -67,6 +67,15 @@
 - Read-only by construction: the view has no setters, and a member write is caught by the existing member-assignment rules before emission. `this` is not a place: assigning it or taking a mutable reference to it is a compile error that names the scope view.
 - The view is emitted for every non-empty program; a member read before its binding initializes is the engine's TDZ error mapped to `Err(runtime)` — liveness has no grace period.
 
+### Moves
+
+- Arrays and structs are singly owned: every transfer point — a `let` initializer, an identifier assignment, or a call argument — moves the source into the destination. Scalars alias and references copy; a moved binding holds nothing.
+- Every use of a moved binding — a read, a borrow, a place, or a pass — is a compile error naming where it moved and the destination. Only a whole reassignment under `let mut` revives it; an element or field write never does.
+- A transfer that would move a value a live binding borrows is rejected, naming the borrow: the moved binding holds nothing, and the borrow would read or write storage the move took. A borrow dies with its block, so a block-local borrow blocks only while it lives.
+- Moves follow binding identity: a transfer inside a block moves the outer binding for the rest of its scope — Rust-style — and the destination carries the source's kind metadata (array kind, struct name), so the next hop sees a movable source.
+- A call names its callee as the destination; a non-identifier callee names none.
+- Only transfers the checker can name move: a source through a dereference or a field target, a call-initialized binding whose kind it cannot see, or a member read through the scope view leaves the source alive — the kinds-through-names family.
+
 ## Structure
 
 Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.

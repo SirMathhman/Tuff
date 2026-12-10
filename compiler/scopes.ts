@@ -1,4 +1,5 @@
-import type { Callable, ElementKind } from "./kinds.ts";
+import type { Callable, CheckResult, ElementKind } from "./kinds.ts";
+import { fail } from "./kinds.ts";
 import type {
   BaseType,
   Expression,
@@ -87,33 +88,62 @@ export function lookup(
   return undefined;
 }
 
+// The name of a live borrow of the named variable: any binding on the
+// scope stack whose reference record names it. A block-local borrow dies
+// with its block and the scan stops seeing it.
+function findBorrower(
+  name: string,
+  scopes: Map<string, Binding>[]
+): string | undefined {
+  for (const scope of scopes) {
+    for (const [borrower, binding] of scope) {
+      if (binding.type?.borrowedFrom === name) return borrower;
+    }
+  }
+  return undefined;
+}
+
 /**
  * One transfer point's move marking. When the expression is an identifier
  * naming — at another name than the destination — a binding that holds a
- * movable value, an array or a struct, and has not moved yet, the source
- * records the destination it moved into. The moved binding is returned so
- * the destination can carry the moved value's kind metadata; a move's
- * kinds are what make the next hop see a movable source.
+ * movable value, an array or a struct, and has not moved yet, the transfer
+ * moves the source: unless a live borrow names it, the source records the
+ * destination it moved into. A borrow blocks the move — a moved binding
+ * holds nothing, and the borrow would read or write storage the move took.
+ * The moved binding is returned so the destination can carry the moved
+ * value's kind metadata; a move's kinds are what make the next hop see a
+ * movable source.
  * @param expression - the transfer's source expression
  * @param into - the destination name, for the diagnostic
  * @param scopes - the scope stack, innermost last
- * @returns the source binding when a move was recorded, otherwise undefined
+ * @returns the failure when a live borrow blocks the move; otherwise
+ *          success, carrying the moved source binding when one occurred
  */
 export function markMove(
   expression: Expression,
   into: string,
   scopes: Map<string, Binding>[]
-): Binding | undefined {
-  if (expression.kind !== "identifier") return undefined;
-  if (expression.name === into) return undefined;
+): CheckResult<Binding | undefined> {
+  if (expression.kind !== "identifier") {
+    return { isOk: true, value: undefined };
+  }
+  if (expression.name === into) return { isOk: true, value: undefined };
   const source = lookup(expression.name, scopes);
-  if (source === undefined) return undefined;
-  if (source.movedInto !== undefined) return undefined;
+  if (source === undefined) return { isOk: true, value: undefined };
+  if (source.movedInto !== undefined) return { isOk: true, value: undefined };
   if (source.arrayKind === undefined && source.structName === undefined) {
-    return undefined;
+    return { isOk: true, value: undefined };
+  }
+  const borrower = findBorrower(expression.name, scopes);
+  if (borrower !== undefined) {
+    return fail(
+      `The Tuff program moves '${expression.name}' while '${borrower}' borrows it`,
+      `'${borrower}' borrows '${expression.name}': a moved binding holds nothing, and the borrow would read or write the storage the move took — the move is rejected while the borrow is live`,
+      `End the borrow's block before the move, or read through '${borrower}' instead of moving '${expression.name}'`
+    );
   }
   source.movedInto = into;
-  return source;
+  return { isOk: true, value: source };
 }
 
 /**

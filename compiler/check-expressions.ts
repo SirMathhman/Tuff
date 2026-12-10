@@ -316,8 +316,10 @@ export function createExpressionChecker(
       );
       // An assignment from a name transfers a movable value: the source
       // moves into the target that received it. The target's own moved
-      // record was already cleared by its revival.
-      markMove(expression.value, target.name, scopes);
+      // record was already cleared by its revival. A live borrow of the
+      // source blocks the move.
+      const marked = markMove(expression.value, target.name, scopes);
+      if (!marked.isOk) return marked;
     }
     return { isOk: true, value: undefined };
   }
@@ -739,7 +741,8 @@ export function createExpressionChecker(
     const call = checkCalleeAndArgs(expression, scopes, structs);
     if (call.isOk && expression.callee.kind === "identifier") {
       for (const arg of expression.args) {
-        markMove(arg, expression.callee.name, scopes);
+        const marked = markMove(arg, expression.callee.name, scopes);
+        if (!marked.isOk) return marked;
       }
     }
     return call;

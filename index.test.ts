@@ -1187,6 +1187,26 @@ test("executeTuff('let a = [1]; let b = a; let c = a; 0') => Err (a moved bindin
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
 
+test("executeTuff('let a = [1]; let r = &a; let b = a; r[0]') => Err (a borrowed binding cannot move: the borrow would read moved storage)", () => {
+  const result = executeTuff("let a = [1]; let r = &a; let b = a; r[0]");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test("executeTuff('fn g(x : [I32; 1]) => x[0]; let a = [1]; let r = &a; g(a); 0') => Err (a call argument that a live borrow names cannot move)", () => {
+  const result = executeTuff(
+    "fn g(x : [I32; 1]) => x[0]; let a = [1]; let r = &a; g(a); 0"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test("executeTuff('let a = [1]; { let r = &a; } let b = a; b[0]') => 1 (a borrow dies with its block: the later move is free)", () => {
+  expect(
+    executeTuff("let a = [1]; { let r = &a; } let b = a; b[0]")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(

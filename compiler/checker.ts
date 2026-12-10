@@ -245,16 +245,18 @@ function checkStatement(
       // An initializer that names a binding holding a movable value — an
       // array or a struct — transfers it: the source moves into the new
       // name, and the new name carries the moved value's kind metadata,
-      // so the next hop sees a movable source too.
+      // so the next hop sees a movable source too. A live borrow of the
+      // source blocks the move.
       const moved = markMove(statement.init, statement.name, scopes);
-      if (moved !== undefined) {
+      if (!moved.isOk) return moved;
+      if (moved.value !== undefined) {
         const created = scope.get(statement.name);
         if (created !== undefined) {
           if (created.arrayKind === undefined) {
-            created.arrayKind = moved.arrayKind;
+            created.arrayKind = moved.value.arrayKind;
           }
           if (created.structName === undefined) {
-            created.structName = moved.structName;
+            created.structName = moved.value.structName;
           }
         }
       }
