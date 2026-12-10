@@ -37,11 +37,15 @@ import { createExpressionChecker } from "./check-expressions.ts";
 // DAG (checker → check-expressions only).
 const expressionChecker = createExpressionChecker(checkStatement, registerFunctions);
 
-// Names the runtime provides beyond let declarations: the host bindings
-// and the numeric globals. A reference to one of them never dies.
+// The names the runtime provides beyond let declarations: the host
+// bindings and the numeric globals. A reference to one never dies, and
+// none joins a function's scope view — the views list declarations, not
+// host bindings, the same rule at both levels.
+const HOST_NAMES = ["process", "args", "NaN", "Infinity"];
+
 function globalScope(): Map<string, Binding> {
   const scope = new Map<string, Binding>();
-  for (const name of ["process", "args", "NaN", "Infinity"]) {
+  for (const name of HOST_NAMES) {
     scope.set(name, {
       depth: -1,
       type: undefined,
@@ -317,13 +321,26 @@ function structNameOf(
 
 // A function declaration: the signature is already registered (hoisting);
 // here the body is checked in a scope of its parameters, and the body's
-// value is checked against the return type.
+// value is checked against the return type. A function declared beyond
+// the program's top level first gets its scope-chain view stamped — the
+// declarations visible at its declaration point, host bindings excluded —
+// and a top-level function keeps the program's view, which lists the
+// same names.
 function checkFunction(
   statement: FunctionDeclaration,
   scopes: Map<string, Binding>[],
   structs: StructTable
 ): CheckResult<ValueType> {
   const depth = scopes.length;
+  if (depth > 1) {
+    const names = new Set<string>();
+    for (const scope of scopes) {
+      for (const name of scope.keys()) {
+        if (!HOST_NAMES.includes(name)) names.add(name);
+      }
+    }
+    statement.viewNames = [...names];
+  }
   const paramScope = new Map<string, Binding>();
   for (const param of statement.params) {
     const specific = specificTagOf(

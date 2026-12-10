@@ -335,10 +335,25 @@ function emitStatement(
     if (outFunction !== undefined) return outFunction;
     const body = emitExpression(statement.body, inner, bodyFns);
     const paramList = statement.params.map((param) => param.name).join(", ");
-    return `function ${statement.name}(${paramList}) { return (${body}); }`;
+    return `function ${statement.name}(${paramList}) { ${scopeViewDecl(statement)}return (${body}); }`;
   }
   const expression = emitExpression(statement.expression, env, fns);
   return isFinal ? `return (${expression});` : `${expression};`;
+}
+
+// The scope view a function's body sees: one live getter per name in the
+// declaration's viewNames, the same shape the program's view uses. A
+// nested function's const shadows the program's $this inside its body,
+// so bare `this` — emitted everywhere as $this — reads the function's
+// own view; a top-level function carries no list and shadows nothing.
+// The getters are lazy, so the const may precede the declarations it
+// reads, and the exposure is-check asks existence without firing any.
+function scopeViewDecl(statement: FunctionDeclaration): string {
+  if (statement.viewNames === undefined) return "";
+  const members = statement.viewNames
+    .map((name) => `get ${name}() { return ${name} }`)
+    .join(", ");
+  return `const $this = { ${members} };\n`;
 }
 
 // A function body that declares out bindings at its top level emits the
@@ -374,7 +389,7 @@ function emitOutRecordFunction(
     .map((name) => `get ${name}() { return ${name} }`)
     .join(", ");
   const paramList = statement.params.map((param) => param.name).join(", ");
-  return `function ${statement.name}(${paramList}) { ${bodyStatements}\nreturn { ${members} }; }`;
+  return `function ${statement.name}(${paramList}) { ${scopeViewDecl(statement)}${bodyStatements}\nreturn { ${members} }; }`;
 }
 
 function emitExpression(

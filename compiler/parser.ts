@@ -284,6 +284,7 @@ function createParser(tokens: Token[]) {
         returnType: returnType,
         body: body.value,
         out: out,
+        viewNames: undefined,
       },
     };
   }

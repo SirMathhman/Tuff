@@ -43,6 +43,17 @@ export interface FunctionDeclaration {
    * admits the keyword; everywhere else `out` is a plain identifier.
    */
   out: boolean;
+  /**
+   * The declarations a function nested beyond the program's top level
+   * sees through `this`: the let and fn names in the scope stack at the
+   * declaration point, host bindings excluded. The parser stamps
+   * undefined; the checker stamps the list for a function whose
+   * declaration point is nested (the scope stack deeper than one), and
+   * the emitter builds the function's own scope view from it. A
+   * top-level function's view is the program's view, already identical
+   * to the chain, so its list stays undefined.
+   */
+  viewNames: string[] | undefined;
 }
 
 /** A struct declaration: a name and its field declarations. Struct names are program-wide and hoisted, like function names. */

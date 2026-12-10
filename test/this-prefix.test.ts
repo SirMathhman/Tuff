@@ -103,3 +103,8 @@ test("executeTuff('let x = 1; &mut this') => Err (this is the scope view, not a 
     expect(result.error.message).not.toContain("undefined name");
   }
 });
+test("executeTuff('fn Outer() => { fn Inner() => this is Inner; Inner() } Outer()') => 1 (a nested function's this reads its own scope-chain view)", () => {
+  expect(
+    executeTuff("fn Outer() => { fn Inner() => this is Inner; Inner() } Outer()")
+  ).toEqual({ isOk: true, value: 1 });
+});
