@@ -1,0 +1,178 @@
+import type { Result } from "../types.ts";
+import type { Expression } from "./ast.ts";
+
+/**
+ * An internal check defect: what went wrong (message), why it occurred
+ * (purpose), and how to fix it (fix); the checker boundary adds the
+ * program context.
+ */
+export interface CheckError {
+  message: string;
+  purpose: string;
+  fix: string;
+}
+
+/**
+ * Internal check results carry a CheckError; the exported boundary in
+ * checker.ts converts it to a TuffError. Nothing in this module throws.
+ */
+export type CheckResult<T> = Result<T, CheckError>;
+
+/**
+ * Builds a failed check result.
+ * @param message - what went wrong
+ * @param purpose - why it occurred
+ * @param fix - how to fix it
+ * @returns the failure result
+ */
+export function fail(
+  message: string,
+  purpose: string,
+  fix: string
+): CheckResult<never> {
+  return { isOk: false, error: { message, purpose, fix } };
+}
+
+/**
+ * The element kind an expression carries. Character literals are numbers
+ * because their value is a code point; anything the checker cannot type
+ * is compatible with every kind — the checker rejects only defects it
+ * can see.
+ */
+export type ElementKind = "number" | "boolean" | "array";
+
+// The operator families the error messages name: the noun each family's
+// operators work on, and the operator list each family names.
+type OperatorGroup = "arithmetic" | "logical" | "comparison";
+
+const GROUP_WORDS: Record<OperatorGroup, { noun: string; family: string }> = {
+  arithmetic: { noun: "number", family: "+, -, *, /, %" },
+  logical: { noun: "boolean", family: "||, &&, !" },
+  comparison: { noun: "number", family: "<, >, <=, >=" },
+};
+
+// The operand kind each table operator requires. The equality operators
+// (==, !=) sit outside the table: their operands must share one known
+// kind rather than share one required kind.
+const OPERAND_KINDS: Record<
+  string,
+  { kind: ElementKind; group: OperatorGroup }
+> = {
+  "+": { kind: "number", group: "arithmetic" },
+  "-": { kind: "number", group: "arithmetic" },
+  "*": { kind: "number", group: "arithmetic" },
+  "/": { kind: "number", group: "arithmetic" },
+  "%": { kind: "number", group: "arithmetic" },
+  "!": { kind: "boolean", group: "logical" },
+  "||": { kind: "boolean", group: "logical" },
+  "&&": { kind: "boolean", group: "logical" },
+  "<": { kind: "number", group: "comparison" },
+  ">": { kind: "number", group: "comparison" },
+  "<=": { kind: "number", group: "comparison" },
+  ">=": { kind: "number", group: "comparison" },
+};
+
+/**
+ * The element kind an expression literal carries, or undefined when the
+ * checker cannot type the expression.
+ * @param expression - the expression to inspect
+ * @returns its element kind, or undefined
+ */
+export function elementKind(expression: Expression): ElementKind | undefined {
+  switch (expression.kind) {
+    case "number":
+    case "character":
+      return "number";
+    case "boolean":
+      return "boolean";
+    case "array":
+      return "array";
+    default:
+      return undefined;
+  }
+}
+
+// The defect for an operator applied to a known operand of the wrong kind.
+function operandDefect(
+  op: string,
+  kind: ElementKind,
+  group: OperatorGroup
+): CheckResult<never> {
+  const { noun, family } = GROUP_WORDS[group];
+  return fail(
+    `The Tuff program applies ${op} to a value of type ${kind}`,
+    `Tuff's ${group} operators (${family}) work on ${noun}s; a value of type ${kind} is not a ${noun}`,
+    `Give the operator ${noun} operands, or remove the operation`
+  );
+}
+
+/**
+ * Check every operand of an operator against its required kind. Operands
+ * the checker cannot type suit every kind; operators outside the table
+ * are unchecked.
+ * @param op - the operator symbol
+ * @param operands - the operand expressions
+ * @returns a failure on the first known mismatch, otherwise success
+ */
+export function checkOperandKinds(
+  op: string,
+  operands: Expression[]
+): CheckResult<undefined> {
+  const rule = OPERAND_KINDS[op];
+  if (rule === undefined) return { isOk: true, value: undefined };
+  for (const operand of operands) {
+    const kind = elementKind(operand);
+    if (kind !== undefined && kind !== rule.kind) {
+      return operandDefect(op, kind, rule.group);
+    }
+  }
+  return { isOk: true, value: undefined };
+}
+
+// The equality operators (==, !=) require both operands' known kinds to
+// match; operands the checker cannot type suit every kind.
+const EQUALITY_OPS = ["==", "!="];
+
+/**
+ * Check the equality operators' operands: both known kinds must match.
+ * @param op - the operator symbol
+ * @param left - the left operand
+ * @param right - the right operand
+ * @returns a failure when the known kinds differ, otherwise success
+ */
+export function checkEqualityOperands(
+  op: string,
+  left: Expression,
+  right: Expression
+): CheckResult<undefined> {
+  if (!EQUALITY_OPS.includes(op)) return { isOk: true, value: undefined };
+  const leftKind = elementKind(left);
+  const rightKind = elementKind(right);
+  if (
+    leftKind !== undefined &&
+    rightKind !== undefined &&
+    leftKind !== rightKind
+  ) {
+    return fail(
+      `The Tuff program compares a value of type ${leftKind} with one of type ${rightKind}`,
+      `Tuff's equality operators (==, !=) require both operands to share one type; this comparison pairs a value of type ${leftKind} with one of type ${rightKind}`,
+      "Give the operator operands of one type, or remove the comparison"
+    );
+  }
+  return { isOk: true, value: undefined };
+}
+
+/**
+ * The element kind of an array literal; homogeneity is already checked
+ * before a literal is bound, so the first known kind is the kind.
+ * @param expression - the expression to inspect
+ * @returns its element kind, or undefined for non-array expressions
+ */
+export function arrayKindOf(expression: Expression): ElementKind | undefined {
+  if (expression.kind !== "array") return undefined;
+  for (const element of expression.elements) {
+    const kind = elementKind(element);
+    if (kind !== undefined) return kind;
+  }
+  return undefined;
+}

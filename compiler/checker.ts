@@ -13,151 +13,20 @@ import type {
   Statement,
   UnaryExpression,
 } from "./ast.ts";
+import type { CheckError, CheckResult, ElementKind } from "./kinds.ts";
 import { err, ok } from "../types.ts";
-
-interface CheckError {
-  message: string;
-  purpose: string;
-  fix: string;
-}
-
-// Internal check results carry a CheckError; the exported boundary converts
-// it to a TuffError. Nothing in this module throws.
-type CheckResult<T> = Result<T, CheckError>;
-
-function fail(
-  message: string,
-  purpose: string,
-  fix: string
-): CheckResult<never> {
-  return { isOk: false, error: { message, purpose, fix } };
-}
+import {
+  arrayKindOf,
+  checkEqualityOperands,
+  checkOperandKinds,
+  elementKind,
+  fail,
+} from "./kinds.ts";
 
 // A value type: undefined for a plain value, or a reference to a variable at
 // some scope depth (-1 for host/global bindings, which never die). A
 // mutable reference can additionally be assigned through.
 type ValueType = undefined | { depth: number; mutable: boolean };
-
-// The element kind an array literal can compare; character literals are
-// numbers because their value is a code point. Anything the checker cannot
-// type (identifiers, expressions, references) is compatible with every
-// kind — the checker rejects only defects it can see.
-type ElementKind = "number" | "boolean" | "array";
-
-// The operator families the error messages name: the noun each family's
-// operators work on, and the operator list each family names.
-type OperatorGroup = "arithmetic" | "logical" | "comparison";
-
-const GROUP_WORDS: Record<OperatorGroup, { noun: string; family: string }> = {
-  arithmetic: { noun: "number", family: "+, -, *, /, %" },
-  logical: { noun: "boolean", family: "||, &&, !" },
-  comparison: { noun: "number", family: "<, >, <=, >=" },
-};
-
-// The operand kind each table operator requires. The equality operators
-// (==, !=) sit outside the table: their operands must share one known
-// kind rather than share one required kind.
-const OPERAND_KINDS: Record<
-  string,
-  { kind: ElementKind; group: OperatorGroup }
-> = {
-  "+": { kind: "number", group: "arithmetic" },
-  "-": { kind: "number", group: "arithmetic" },
-  "*": { kind: "number", group: "arithmetic" },
-  "/": { kind: "number", group: "arithmetic" },
-  "%": { kind: "number", group: "arithmetic" },
-  "!": { kind: "boolean", group: "logical" },
-  "||": { kind: "boolean", group: "logical" },
-  "&&": { kind: "boolean", group: "logical" },
-  "<": { kind: "number", group: "comparison" },
-  ">": { kind: "number", group: "comparison" },
-  "<=": { kind: "number", group: "comparison" },
-  ">=": { kind: "number", group: "comparison" },
-};
-
-function elementKind(expression: Expression): ElementKind | undefined {
-  switch (expression.kind) {
-    case "number":
-    case "character":
-      return "number";
-    case "boolean":
-      return "boolean";
-    case "array":
-      return "array";
-    default:
-      return undefined;
-  }
-}
-
-// The defect for an operator applied to a known operand of the wrong kind.
-function operandDefect(
-  op: string,
-  kind: ElementKind,
-  group: OperatorGroup
-): CheckResult<never> {
-  const { noun, family } = GROUP_WORDS[group];
-  return fail(
-    `The Tuff program applies ${op} to a value of type ${kind}`,
-    `Tuff's ${group} operators (${family}) work on ${noun}s; a value of type ${kind} is not a ${noun}`,
-    `Give the operator ${noun} operands, or remove the operation`
-  );
-}
-
-// Check every operand of an operator against its required kind. Operands
-// the checker cannot type suit every kind; operators outside the table
-// are unchecked.
-function checkOperandKinds(
-  op: string,
-  operands: Expression[]
-): CheckResult<undefined> {
-  const rule = OPERAND_KINDS[op];
-  if (rule === undefined) return { isOk: true, value: undefined };
-  for (const operand of operands) {
-    const kind = elementKind(operand);
-    if (kind !== undefined && kind !== rule.kind) {
-      return operandDefect(op, kind, rule.group);
-    }
-  }
-  return { isOk: true, value: undefined };
-}
-
-// The equality operators (==, !=) require both operands' known kinds to
-// match; operands the checker cannot type suit every kind.
-const EQUALITY_OPS = ["==", "!="];
-
-function checkEqualityOperands(
-  op: string,
-  left: Expression,
-  right: Expression
-): CheckResult<undefined> {
-  if (!EQUALITY_OPS.includes(op)) return { isOk: true, value: undefined };
-  const leftKind = elementKind(left);
-  const rightKind = elementKind(right);
-  if (
-    leftKind !== undefined &&
-    rightKind !== undefined &&
-    leftKind !== rightKind
-  ) {
-    return fail(
-      `The Tuff program compares a value of type ${leftKind} with one of type ${rightKind}`,
-      `Tuff's equality operators (==, !=) require both operands to share one type; this comparison pairs a value of type ${leftKind} with one of type ${rightKind}`,
-      "Give the operator operands of one type, or remove the comparison"
-    );
-  }
-  return { isOk: true, value: undefined };
-}
-
-// The element kind of an array literal; homogeneity is already checked
-// before a literal is bound, so the first known kind is the kind. Other
-// expressions carry no array kind.
-function arrayKindOf(expression: Expression): ElementKind | undefined {
-  if (expression.kind !== "array") return undefined;
-  for (const element of expression.elements) {
-    const kind = elementKind(element);
-    if (kind !== undefined) return kind;
-  }
-  return undefined;
-}
 
 interface Binding {
   depth: number;
