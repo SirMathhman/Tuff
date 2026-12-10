@@ -25,6 +25,26 @@ function fail(
 // mutable reference can additionally be assigned through.
 type ValueType = undefined | { depth: number; mutable: boolean };
 
+// The element kind an array literal can compare; character literals are
+// numbers because their value is a code point. Anything the checker cannot
+// type (identifiers, expressions, references) is compatible with every
+// kind — the checker rejects only defects it can see.
+type ElementKind = "number" | "boolean" | "array";
+
+function elementKind(expression: Expression): ElementKind | undefined {
+  switch (expression.kind) {
+    case "number":
+    case "character":
+      return "number";
+    case "boolean":
+      return "boolean";
+    case "array":
+      return "array";
+    default:
+      return undefined;
+  }
+}
+
 interface Binding {
   depth: number;
   type: ValueType;
@@ -362,6 +382,21 @@ function checkExpression(
     for (const element of expression.elements) {
       const checked = checkExpression(element, scopes);
       if (!checked.isOk) return checked;
+    }
+    // Tuff arrays are homogeneous: every element must share one type.
+    let firstKind: ElementKind | undefined;
+    for (const element of expression.elements) {
+      const kind = elementKind(element);
+      if (kind === undefined) continue;
+      if (firstKind === undefined) {
+        firstKind = kind;
+      } else if (kind !== firstKind) {
+        return fail(
+          `The Tuff array literal mixes element types: ${firstKind} and ${kind}`,
+          "Tuff arrays are homogeneous — every element of an array literal must have the same type",
+          "Give every element the same type, or split the values into separate arrays"
+        );
+      }
     }
     return { isOk: true, value: undefined };
   }

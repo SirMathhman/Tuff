@@ -46,6 +46,14 @@ test('executeTuff("let array = [1, 2, 3]; array[0] + array[1] + array[2]") => 6'
   ).toEqual({ isOk: true, value: 6 });
 });
 
+test('executeTuff("let array = [1, true]; array[0]") => Err', () => {
+  const result = executeTuff("let array = [1, true]; array[0]");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
