@@ -28,6 +28,8 @@ Modules:
 
 The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, then names, then references and types), never by an accidental runtime throw.
 
+Size and tooling: TypeScript files warn past 300 effective lines (`max-lines`, warning level — the limit informs decisions, it does not force splits); every folder holds at most 10 direct files and 10 direct subdirectories, review-enforced because no linter rule expresses it. The root sits at the file limit; new top-level concerns belong in subdirectories. `bun run lint` (ESLint flat config) and `bunx tsc --noEmit` gate changes.
+
 ## Potential Problems
 
 - Escape checking runs only at `let` initialization; references flowing through call arguments or binary operands are unchecked.
@@ -55,7 +57,7 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.
 - Sandboxed execution with capability injection, per the Security Concerns section.
 - A CLI entry point mapping `Err` to a nonzero exit plus printed diagnostics.
-- Package scripts (`test`, `lint`) and a lint config enforcing the file-size limit and directory limits.
+- A `test` script running `bun test`.
 
 ## Performance
 
