@@ -55,6 +55,7 @@ function isPureValue(expression: Expression): boolean {
     case "number":
     case "character":
     case "boolean":
+    case "string":
     case "identifier":
       return true;
     case "unary":
@@ -282,6 +283,11 @@ function emitExpression(
       return expression.text;
     case "character":
       return String(expression.char.codePointAt(0));
+    case "string":
+      // The lexer already unescaped the text; JSON.stringify escapes it
+      // for the emitted JavaScript — quotes, backslashes, and control
+      // characters all come out valid.
+      return JSON.stringify(expression.text);
     case "identifier":
       return expression.name;
     case "borrow": {

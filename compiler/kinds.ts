@@ -52,11 +52,11 @@ export function fail(
 
 /**
  * The element kind an expression carries. Character literals are numbers
- * because their value is a code point; anything the checker cannot type
- * is compatible with every kind — the checker rejects only defects it
- * can see.
+ * because their value is a code point; string literals carry the string
+ * kind; anything the checker cannot type is compatible with every kind —
+ * the checker rejects only defects it can see.
  */
-export type ElementKind = "number" | "boolean" | "array";
+export type ElementKind = "number" | "boolean" | "array" | "string";
 
 /**
  * The type names the is operator recognizes. The parser validates a
@@ -300,6 +300,8 @@ export function elementKind(
     case "number":
     case "character":
       return "number";
+    case "string":
+      return "string";
     case "boolean":
       return "boolean";
     case "array":

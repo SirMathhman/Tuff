@@ -1,6 +1,7 @@
 import type { Callable, ElementKind } from "./kinds.ts";
 import type {
   BaseType,
+  Expression,
   FnType,
   FunctionDeclaration,
   Tag,
@@ -34,6 +35,12 @@ export interface Binding {
   type: ValueType;
   mutable: boolean;
   arrayKind: ElementKind | undefined;
+  /**
+   * Whether this name's value is a string: a string-literal initializer,
+   * or a name bound to one. A string value has one member, length; the
+   * checker rejects other members of a value it can see is a string.
+   */
+  isString: boolean;
   tag: Tag | undefined;
   /**
    * The name's type annotation — from a let, a parameter, or a return —
@@ -71,6 +78,26 @@ export function lookup(
     if (binding !== undefined) return binding;
   }
   return undefined;
+}
+
+/**
+ * Whether an expression's value is a string: a string literal, or a name
+ * whose binding records a string value. A name the checker cannot see the
+ * value of is not one; anything else is not one.
+ * @param expression - the expression to inspect
+ * @param scopes - the scope stack, innermost last
+ * @returns whether the expression's value is a string
+ */
+export function isStringExpression(
+  expression: Expression,
+  scopes: Map<string, Binding>[]
+): boolean {
+  if (expression.kind === "string") return true;
+  if (expression.kind === "identifier") {
+    const binding = lookup(expression.name, scopes);
+    return binding !== undefined && binding.isString;
+  }
+  return false;
 }
 
 /**

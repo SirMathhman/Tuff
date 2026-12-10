@@ -1117,3 +1117,29 @@ test('executeTuff("type A = I32; A { x : 1 }") => Err (an alias name is not a st
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+
+test('executeTuff(\'let foo = "test"; foo.length\') => 4 (the spec case)', () => {
+  expect(executeTuff('let foo = "test"; foo.length')).toEqual({
+    isOk: true,
+    value: 4,
+  });
+});
+
+test('executeTuff(\'let foo = "a\\nb"; foo.length\') => 3 (escape sequences)', () => {
+  expect(executeTuff('let foo = "a\\nb"; foo.length')).toEqual({
+    isOk: true,
+    value: 3,
+  });
+});
+
+test('executeTuff(\'let foo = "test"; foo.bar\') => Err (a string has only the length member)', () => {
+  const result = executeTuff('let foo = "test"; foo.bar');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff(\'"a" + 1\') => Err (arithmetic requires numbers)', () => {
+  const result = executeTuff('"a" + 1');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

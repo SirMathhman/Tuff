@@ -28,6 +28,13 @@
 - A chain that cycles, mutual or self, is a defect, and an alias's target is validated even when the alias is unused. An alias expanding to a function type inside a function type is a defect: function types do not nest.
 - An alias name is not a struct constructor: a literal `Name { ... }` whose name is only an alias is an unknown-struct error.
 
+### Strings
+
+- A literal `"text"` evaluates to its characters; `\"`, `\\`, `\n`, `\t`, and `\r` escape inside it, and an unknown escape or a literal that never closes is a defect.
+- Strings carry the string kind: arithmetic, ordering, and logical operators reject them, equality and if branches require matching kinds, and conditions must be boolean.
+- A string value has one member, `length`, yielding its character count; any other member of a value the checker can see is a string is a compile error. String-ness is recorded on let bindings and follows assignment — a string literal, or a name bound to one.
+- The checker cannot see string-ness through a call, a dereference, or a branch, and those positions suit every kind; a string is never a valid exit code.
+
 ## Structure
 
 Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.

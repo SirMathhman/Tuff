@@ -2,7 +2,7 @@ import type { Result } from "../types.ts";
 
 /** A lexical token. */
 export interface Token {
-  // ident | number | char | punct | eof
+  // ident | number | char | string | punct | eof
   kind: string;
   text: string;
   offset: number;
@@ -42,6 +42,17 @@ const PUNCTUATION = [
   ":",
   ",",
 ];
+
+// The escape sequences a string literal recognizes: each maps the
+// character after the backslash to the character it stands for. An
+// escape outside this table is a defect.
+const STRING_ESCAPES: Record<string, string> = {
+  '"': '"',
+  "\\": "\\",
+  "n": "\n",
+  "t": "\t",
+  "r": "\r",
+};
 
 /** A parse failure carrying its message. */
 export interface ParseError {
@@ -137,6 +148,43 @@ export function tokenize(source: string): ParseResult<Token[]> {
       const charText = source.slice(start, pos);
       pos++;
       tokens.push({ kind: "char", text: charText, offset });
+    } else if (char === '"') {
+      // A string literal: its characters run to the closing quote, and a
+      // backslash escapes the next character. The token's text is the
+      // unescaped string; the emitter re-escapes it for JavaScript.
+      pos++;
+      let text = "";
+      let segment = pos;
+      let closed = false;
+      while (pos < source.length) {
+        const current = source[pos] as string;
+        if (current === '"') {
+          closed = true;
+          pos++;
+          break;
+        }
+        if (current === "\\") {
+          const next = source[pos + 1] ?? "";
+          const unescaped = STRING_ESCAPES[next];
+          if (unescaped === undefined) {
+            return fail(
+              `The string literal at offset ${offset} contains the unknown escape sequence '\\${next}': Tuff strings escape only \\", \\\\, \\n, \\t, and \\r; replace the unknown escape with a valid one or the character itself`
+            );
+          }
+          text += source.slice(segment, pos) + unescaped;
+          pos += 2;
+          segment = pos;
+          continue;
+        }
+        pos++;
+      }
+      if (!closed) {
+        return fail(
+          `The string literal starting at offset ${offset} is not closed: every string literal ends with a closing double quote before the end of the program; add the closing double quote`
+        );
+      }
+      text += source.slice(segment, pos - 1);
+      tokens.push({ kind: "string", text: text, offset });
     } else {
       const punct = PUNCTUATION.find((p) => source.startsWith(p, pos));
       if (punct === undefined) {

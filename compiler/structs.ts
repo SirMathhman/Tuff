@@ -212,6 +212,7 @@ function walkExpression(
     case "number":
     case "boolean":
     case "character":
+    case "string":
     case "identifier":
       return { isOk: true, value: undefined };
     case "blockExpr":

@@ -94,6 +94,7 @@ export type Expression =
   | NumberLiteral
   | BooleanLiteral
   | CharacterLiteral
+  | StringLiteral
   | Identifier
   | BlockExpression
   | BorrowExpression
@@ -127,6 +128,12 @@ export interface BooleanLiteral {
 export interface CharacterLiteral {
   kind: "character";
   char: string;
+}
+
+/** A string literal; its text is the string's characters, unescaped at lex time. */
+export interface StringLiteral {
+  kind: "string";
+  text: string;
 }
 
 /** A name: a let-declared variable or a runtime-provided name. */

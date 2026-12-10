@@ -33,7 +33,7 @@ import {
   checkAssignmentAnnotation,
   arrayElementKind,
 } from "./annotations.ts";
-import { callableLookup, lookup } from "./scopes.ts";
+import { callableLookup, isStringExpression, lookup } from "./scopes.ts";
 import {
   arrayKindOf,
   checkEqualityOperands,
@@ -400,12 +400,15 @@ export function createExpressionChecker(
     // A function value carries its declaration through assignment, like an
     // annotation: an assigned function name rebinds the declaration;
     // anything else leaves the binding without one. A struct value likewise
-    // carries its struct through assignment.
+    // carries its struct through assignment, and string-ness follows the
+    // assigned value: a string leaves the name a string, anything else
+    // leaves it one no longer.
     binding.functionDecl =
       value.kind === "identifier"
         ? lookup(value.name, scopes)?.functionDecl
         : undefined;
     binding.structName = structOf(value, scopes, structs);
+    binding.isString = isStringExpression(value, scopes);
   }
 
   // A borrow: &mut requires a let mut variable target; & walks its operand
@@ -722,9 +725,10 @@ export function createExpressionChecker(
     return { isOk: true, value: undefined };
   }
 
-  // A member access: the object is walked, and when the object is a
-  // struct value the member must be a field the value's struct declares —
-  // a name the struct does not declare would silently read undefined.
+  // A member access: the object is walked; a string value's member must
+  // be length, its one member, and a struct value's member must be a
+  // field the value's struct declares — a name the value's type does not
+  // have would silently read undefined.
   function checkMemberExpression(
     expression: MemberExpression,
     scopes: Map<string, Binding>[],
@@ -732,6 +736,16 @@ export function createExpressionChecker(
   ): CheckResult<ValueType> {
     const object = checkExpression(expression.object, scopes, structs);
     if (!object.isOk) return object;
+    if (isStringExpression(expression.object, scopes)) {
+      if (expression.property !== "length") {
+        return fail(
+          `The Tuff program reads the member '${expression.property}' of a string value`,
+          `A string value has one member, length, which yields its character count; '${expression.property}' is not length`,
+          `Read the length member of the string, or remove the member access`
+        );
+      }
+      return { isOk: true, value: undefined };
+    }
     const structName = structOf(expression.object, scopes, structs);
     if (structName !== undefined) {
       const decl = structs.get(structName);

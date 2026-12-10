@@ -13,7 +13,7 @@ import type { StructTable } from "./structs.ts";
 import { prepareTypes, resolveTypeAliases, structOf } from "./structs.ts";
 import { err, ok } from "../types.ts";
 import { arrayElementKind, checkAnnotation } from "./annotations.ts";
-import { callableLookup, lookup } from "./scopes.ts";
+import { callableLookup, isStringExpression, lookup } from "./scopes.ts";
 import {
   arrayKindOf,
   checkIfCondition,
@@ -41,6 +41,7 @@ function globalScope(): Map<string, Binding> {
       type: undefined,
       mutable: false,
       arrayKind: undefined,
+      isString: false,
       tag: undefined,
       annotation: undefined,
       functionDecl: undefined,
@@ -219,6 +220,10 @@ function checkStatement(
         // element type; otherwise the initializer's kind decides.
         arrayKind:
           arrayElementKind(statement.type) ?? arrayKindOf(statement.init),
+        // A string initializer — a literal, or a name bound to one —
+        // records string-ness, so a member of the value is checked
+        // against the one member a string has.
+        isString: isStringExpression(statement.init, scopes),
         // A specific integer annotation pins the tag; every other
         // annotation collapses the initializer's like an unannotated let:
         // Int is the supertype and never makes the binding an Int itself,
@@ -303,6 +308,9 @@ function checkFunction(
       type: undefined,
       mutable: false,
       arrayKind: arrayElementKind(param.type),
+      // Every parameter is annotated, and no annotation names a string,
+      // so no parameter is one.
+      isString: false,
       tag: specific,
       annotation: param.type,
       functionDecl: undefined,
@@ -443,6 +451,7 @@ function registerFunction(
     type: undefined,
     mutable: false,
     arrayKind: undefined,
+    isString: false,
     tag: undefined,
     annotation: undefined,
     functionDecl: decl,
