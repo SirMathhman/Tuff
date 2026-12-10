@@ -214,6 +214,13 @@ test('executeTuff("if (true) 2") => Err (else is required)', () => {
   }
 });
 
+test('executeTuff("let mut x = 0; { x = 1; } x") => 1', () => {
+  expect(executeTuff("let mut x = 0; { x = 1; } x")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
