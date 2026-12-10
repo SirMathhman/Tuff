@@ -214,6 +214,15 @@ function createParser(tokens: Token[]) {
       if (!operand.isOk) return operand;
       return { isOk: true, value: { kind: "deref", operand: operand.value } };
     }
+    if (atPunct("-") || atPunct("+")) {
+      const op = next().text;
+      const operand = parseUnary();
+      if (!operand.isOk) return operand;
+      return {
+        isOk: true,
+        value: { kind: "unary", op: op, operand: operand.value },
+      };
+    }
     return parsePostfix();
   }
 

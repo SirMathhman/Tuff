@@ -68,6 +68,30 @@ test('executeTuff("let mut array = [0]; array[0] = true; array[0]") => Err', () 
   }
 });
 
+test('executeTuff("1 - -2") => 3', () => {
+  expect(executeTuff("1 - -2")).toEqual({ isOk: true, value: 3 });
+});
+
+test('executeTuff("2 * -3") => -6', () => {
+  expect(executeTuff("2 * -3")).toEqual({ isOk: true, value: -6 });
+});
+
+test('executeTuff("-(1 + 2)") => -3', () => {
+  expect(executeTuff("-(1 + 2)")).toEqual({ isOk: true, value: -3 });
+});
+
+test('executeTuff("+5") => 5', () => {
+  expect(executeTuff("+5")).toEqual({ isOk: true, value: 5 });
+});
+
+test('executeTuff("true + 1") => Err (arithmetic requires numbers)', () => {
+  const result = executeTuff("true + 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

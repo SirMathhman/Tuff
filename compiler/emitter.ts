@@ -53,6 +53,8 @@ function emitExpression(expression: Expression): string {
     }
     case "deref":
       return `(${emitExpression(expression.operand)}).value`;
+    case "unary":
+      return `(${expression.op}${emitExpression(expression.operand)})`;
     case "binary":
       return `(${emitExpression(expression.left)} ${expression.op} ${emitExpression(
         expression.right

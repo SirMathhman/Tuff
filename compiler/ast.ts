@@ -30,6 +30,7 @@ export type Expression =
   | BlockExpression
   | BorrowExpression
   | DerefExpression
+  | UnaryExpression
   | BinaryExpression
   | AssignExpression
   | CallExpression
@@ -77,6 +78,13 @@ export interface BorrowExpression {
 /** A dereference: *E reads the value a reference points to. */
 export interface DerefExpression {
   kind: "deref";
+  operand: Expression;
+}
+
+/** A unary + or - operator applied to its operand. */
+export interface UnaryExpression {
+  kind: "unary";
+  op: string;
   operand: Expression;
 }
 

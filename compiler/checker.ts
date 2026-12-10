@@ -31,6 +31,9 @@ type ValueType = undefined | { depth: number; mutable: boolean };
 // kind — the checker rejects only defects it can see.
 type ElementKind = "number" | "boolean" | "array";
 
+// The binary operators the checker requires number operands for.
+const ARITHMETIC_OPS = ["+", "-", "*", "/"];
+
 function elementKind(expression: Expression): ElementKind | undefined {
   switch (expression.kind) {
     case "number":
@@ -408,11 +411,30 @@ function checkExpression(
     }
     return { isOk: true, value: binding.type };
   }
+  if (expression.kind === "unary") {
+    const operand = checkExpression(expression.operand, scopes);
+    if (!operand.isOk) return operand;
+    return { isOk: true, value: undefined };
+  }
   if (expression.kind === "binary") {
     const left = checkExpression(expression.left, scopes);
     if (!left.isOk) return left;
     const right = checkExpression(expression.right, scopes);
     if (!right.isOk) return right;
+    // The arithmetic operators work on numbers; a known non-number
+    // operand is a defect the checker can see.
+    if (ARITHMETIC_OPS.includes(expression.op)) {
+      for (const operand of [expression.left, expression.right]) {
+        const kind = elementKind(operand);
+        if (kind !== undefined && kind !== "number") {
+          return fail(
+            `The Tuff program applies ${expression.op} to a value of type ${kind}`,
+            `Tuff's arithmetic operators (+, -, *, /) work on numbers; a value of type ${kind} is not a number`,
+            "Give the operator number operands, or remove the operation"
+          );
+        }
+      }
+    }
     return { isOk: true, value: undefined };
   }
   if (expression.kind === "call") {
