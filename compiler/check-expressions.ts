@@ -118,6 +118,17 @@ function notAVariable(): CheckResult<never> {
   );
 }
 
+// A member write whose value resolves to no struct: the field
+// assignment targets a struct's field, and the scope view — or any
+// other value that names no struct — has none.
+function notAStructField(property: string): CheckResult<never> {
+  return fail(
+    `The Tuff program assigns to the field '${property}' of a value that is not a struct`,
+    "A field assignment targets a field of a struct value; this value resolves to no struct",
+    "Assign to a mut field of a struct value, or remove the assignment"
+  );
+}
+
 // The `this` target failures: this reads the program's live top-level
 // scope object — a value, not a variable or a place — so it can be
 // neither assigned to nor mutably borrowed. Binding this is not the
@@ -453,6 +464,12 @@ export function createExpressionChecker(
   ): CheckResult<MemberAssignTarget> {
     const object = target.object;
     if (object.kind !== "identifier") return notAVariable();
+    // The view is no binding: a member write through the name "this"
+    // mirrors the read path's special case, and the view names no
+    // struct — the write joins the member-write family rather than the
+    // undefined-name family, whose fix advice leads nowhere for the
+    // view.
+    if (object.name === "this") return notAStructField(target.property);
     const binding = lookup(object.name, scopes);
     if (binding === undefined) return undefinedPlaceName(object.name);
     if (binding.movedInto !== undefined) {
@@ -466,13 +483,7 @@ export function createExpressionChecker(
     const structName = structOf(object, scopes, structs);
     const decl =
       structName === undefined ? undefined : structs.get(structName);
-    if (decl === undefined) {
-      return fail(
-        `The Tuff program assigns to the field '${target.property}' of a value that is not a struct`,
-        "A field assignment targets a field of a struct value; this value resolves to no struct",
-        "Assign to a mut field of a struct value, or remove the assignment"
-      );
-    }
+    if (decl === undefined) return notAStructField(target.property);
     const field = decl.fields.find(
       (declared) => declared.name === target.property
     );

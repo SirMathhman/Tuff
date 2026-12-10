@@ -119,3 +119,22 @@ test("executeTuff('let x = 1; Global.x') => Err (Global means nothing outside th
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+test("executeTuff('let x = 1; Global.this.x = 2; x') => Err (a member write through the view joins the member-write family)", () => {
+  const result = executeTuff("let x = 1; Global.this.x = 2; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test("executeTuff('let x = 1; fn Outer() => { let x = 99; fn Inner() => Global.this.x; Inner() } Outer()') => 1 (Global.this reaches the program view from any depth)", () => {
+  expect(
+    executeTuff(
+      "let x = 1; fn Outer() => { let x = 99; fn Inner() => Global.this.x; Inner() } Outer()"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+test("executeTuff('let x = 1; fn Outer() => { let x = 99; fn Inner() => this.x; Inner() } Outer()') => 99 (the desugared read still sees the innermost binding)", () => {
+  expect(
+    executeTuff(
+      "let x = 1; fn Outer() => { let x = 99; fn Inner() => this.x; Inner() } Outer()"
+    )
+  ).toEqual({ isOk: true, value: 99 });
+});
