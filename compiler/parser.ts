@@ -553,6 +553,23 @@ function createParser(tokens: Token[]) {
             isOk: true,
             value: { kind: "identifier", name: property.value.text },
           };
+        } else if (
+          expression.value.kind === "identifier" &&
+          expression.value.name !== "this" &&
+          property.value.text === "this"
+        ) {
+          // X.this is the named function's view: the checker resolves
+          // the name to the declaration it names. An identifier named
+          // this never reaches here — the branches above own that name —
+          // so the form only ever carries a candidate declaration name.
+          expression = {
+            isOk: true,
+            value: {
+              kind: "namedView",
+              name: expression.value.name,
+              viewOf: undefined,
+            },
+          };
         } else {
           expression = {
             isOk: true,

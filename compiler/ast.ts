@@ -134,7 +134,8 @@ export type Expression =
   | StructLiteral
   | IfExpression
   | MatchExpression
-  | IsExpression;
+  | IsExpression
+  | NamedViewExpression;
 
 /** A numeric literal: the text is the plain number; the tag records the validated type suffix, the generic Int for a plain integer, or undefined for a float. */
 export interface NumberLiteral {
@@ -175,6 +176,29 @@ export interface Identifier {
    * it undefined.
    */
   global?: boolean;
+}
+
+/**
+ * `X.this`: the view bare `this` reads inside the body of the function
+ * named X — the program's view for a top-level function, the function's
+ * stamped chain view for one nested beyond the top level. The parser
+ * stamps the name and leaves viewOf undefined; the checker resolves the
+ * name to its function declaration and stamps it, so the emitter reads
+ * the view list after every stamp is written — whichever order the
+ * reference and the declaration were checked in.
+ */
+export interface NamedViewExpression {
+  kind: "namedView";
+  /** The name the form was written with. */
+  name: string;
+  /**
+   * The declaration the checker resolved the name to. The emitter
+   * reads its viewNames: undefined — a top-level function carries no
+   * list — reads the program's view; a stamped list emits the same
+   * lazy-getter object the function's own view uses, resolved where
+   * the reference stands.
+   */
+  viewOf: FunctionDeclaration | undefined;
 }
 
 /** A block in expression position; its value is its final expression's value. */

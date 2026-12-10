@@ -16,6 +16,7 @@ import type {
   IsExpression,
   MatchExpression,
   MemberExpression,
+  NamedViewExpression,
   Parameter,
   Statement,
   StructField,
@@ -149,6 +150,39 @@ function thisIsNotAVariable(): CheckResult<never> {
   );
 }
 
+// X.this: the view bare this reads inside the body of the function
+// named X — the program's view for a top-level function, its stamped
+// chain view for one nested beyond the top level. The name must
+// resolve to a function declaration: a let is no declaration even when
+// it holds a function value, so the binding's declaration must carry
+// the written name itself. The resolved declaration rides the node —
+// the emitter reads its view list after every stamp is written, so a
+// reference checked before its declaration's body still emits the
+// declaration's view.
+function checkNamedView(
+  expression: NamedViewExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const binding = lookup(expression.name, scopes);
+  if (binding === undefined) {
+    return fail(
+      `The Tuff program refers to an undefined name: '${expression.name}'`,
+      "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+      "Declare the name with let before using it, or replace it with a name that resolves"
+    );
+  }
+  const decl = binding.functionDecl;
+  if (decl === undefined || decl.name !== expression.name) {
+    return fail(
+      `The Tuff program asks for the view of '${expression.name}' through ${expression.name}.this, which is not a function`,
+      `The ${expression.name}.this form names the view bare this reads inside the body of the function named ${expression.name}; '${expression.name}' resolves to no function declaration — a let, even one holding a function value, is no declaration — and only a function's scope has a view`,
+      `Name a declared function in the ${expression.name}.this form, or read a view another way: bare this for the enclosing function's, Global.this for the program's`
+    );
+  }
+  expression.viewOf = decl;
+  return { isOk: true, value: undefined };
+}
+
 // The use-after-move failure: a binding that transferred its array or
 // struct into another name holds nothing, and every use of it — read,
 // borrow, place, or pass — is this defect until reassignment revives it.
@@ -220,6 +254,9 @@ export function createExpressionChecker(
       // A function name reads as a plain value: a function value carries
       // no tag and is not a reference, so its value type is undefined.
       return { isOk: true, value: binding.type };
+    }
+    if (expression.kind === "namedView") {
+      return checkNamedView(expression, scopes);
     }
     if (expression.kind === "unary") {
       return checkUnaryExpression(expression, scopes, structs);

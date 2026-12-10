@@ -138,3 +138,8 @@ test("executeTuff('let x = 1; fn Outer() => { let x = 99; fn Inner() => this.x; 
     )
   ).toEqual({ isOk: true, value: 99 });
 });
+test("executeTuff('fn Outer() : Bool => { Outer.this is Outer } Outer()') => 1 (X.this names the view of the function X)", () => {
+  expect(
+    executeTuff("fn Outer() : Bool => { Outer.this is Outer } Outer()")
+  ).toEqual({ isOk: true, value: 1 });
+});

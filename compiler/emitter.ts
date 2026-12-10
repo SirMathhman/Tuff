@@ -422,6 +422,19 @@ function emitExpression(
         return expression.global ? "$global" : "$this";
       }
       return expression.name;
+    case "namedView": {
+      // X.this reads the named function's view: a top-level function
+      // carries no list, and the undefined list reads the program's
+      // view through $global — the name no function-local shadow
+      // reaches. A nested function's stamped list emits the same
+      // lazy-getter object its own view uses, resolved where the
+      // reference stands.
+      const names = expression.viewOf?.viewNames;
+      if (names === undefined) return "$global";
+      return `{ ${names
+        .map((name) => `get ${name}() { return ${name} }`)
+        .join(", ")} }`;
+    }
     case "borrow": {
       const operand = emitExpression(expression.operand, env, fns);
       if (expression.mutable) {

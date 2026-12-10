@@ -224,6 +224,10 @@ function walkExpression(
     case "string":
     case "identifier":
       return { isOk: true, value: undefined };
+    case "namedView":
+      // The resolved viewOf rides the declaration's own node, already
+      // visited where the declaration stands; no source remains to walk.
+      return { isOk: true, value: undefined };
     case "blockExpr":
       return walkStatements(expression.statements, pass);
     case "borrow":
