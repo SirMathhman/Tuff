@@ -453,7 +453,12 @@ function createParser(tokens: Token[]) {
         if (!typeExpr.isOk) return typeExpr;
         left = {
           isOk: true,
-          value: { kind: "is", operand: left.value, type: typeExpr.value },
+          value: {
+            kind: "is",
+            operand: left.value,
+            type: typeExpr.value,
+            exposure: false,
+          },
         };
         continue;
       }

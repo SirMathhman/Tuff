@@ -36,9 +36,18 @@ export function prepareTypes(
 ): CheckResult<PreparedTypes> {
   const structs: StructTable = new Map();
   const aliases: AliasTable = new Map();
-  const collected = walkStatements(statements, collectPass(structs, aliases));
+  // Every let and fn name the program declares, at any scope: the set
+  // the is operator's member-exposure form admits as a target name.
+  const declared = new Set<string>();
+  const collected = walkStatements(
+    statements,
+    collectPass(structs, aliases, declared)
+  );
   if (!collected.isOk) return collected;
-  const validated = walkStatements(statements, validatePass(structs, aliases));
+  const validated = walkStatements(
+    statements,
+    validatePass(structs, aliases, declared)
+  );
   if (!validated.isOk) return validated;
   return { isOk: true, value: { structs: structs, aliases: aliases } };
 }
@@ -284,10 +293,12 @@ function walkExpression(
 }
 
 // The collect pass: every struct and type alias declaration joins its
-// table, and a name declared twice is a defect.
+// table, a name declared twice is a defect, and every let and fn name
+// joins the declared set the member-exposure is form admits.
 function collectPass(
   table: StructTable,
-  aliases: AliasTable
+  aliases: AliasTable,
+  declared: Set<string>
 ): TraversalPass {
   return {
     onStatement: (statement) => {
@@ -324,6 +335,13 @@ function collectPass(
         aliases.set(statement.name, statement.target);
         return { isOk: true, value: undefined };
       }
+      if (statement.kind === "let" || statement.kind === "fn") {
+        // A declaration name at any scope joins the set: the
+        // member-exposure form is legal for any target the struct table
+        // and the aliases do not name. A duplicate within one scope stays
+        // the checker's twice-declared defect, not this pass's.
+        declared.add(statement.name);
+      }
       return { isOk: true, value: undefined };
     },
     onExpression: () => ({ isOk: true, value: undefined }),
@@ -334,10 +352,13 @@ function collectPass(
 // field types of a struct declaration and the target of a type alias,
 // the annotations and signatures that name a type, an is operand's type —
 // and a struct literal's name constructs a declared struct. A name
-// resolves as a declared struct or alias.
+// resolves as a declared struct or alias; the sole exception is the is
+// operator's member-exposure form, whose bare target a let or fn may
+// declare instead.
 function validatePass(
   table: StructTable,
-  aliases: AliasTable
+  aliases: AliasTable,
+  declared: Set<string>
 ): TraversalPass {
   return {
     onStatement: (statement) => {
@@ -371,6 +392,22 @@ function validatePass(
     },
     onExpression: (expression) => {
       if (expression.kind === "is") {
+        // The member-exposure exception: a bare structType target the
+        // struct table and the aliases do not name is admitted when a let
+        // or fn declares it — the checker stamps the node, and the emitter
+        // asks whether the operand exposes the name as a member. Every
+        // other position — an annotation, an array element, a pointee, a
+        // nested is target — still demands a struct or alias.
+        const target = expression.type;
+        if (
+          typeof target !== "string" &&
+          target.kind === "structType" &&
+          !table.has(target.name) &&
+          !aliases.has(target.name) &&
+          declared.has(target.name)
+        ) {
+          return { isOk: true, value: undefined };
+        }
         return validateType(expression.type, table, aliases);
       }
       if (expression.kind === "structLiteral") {

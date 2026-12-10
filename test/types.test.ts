@@ -408,3 +408,8 @@ test('executeTuff("let array = [1, 2]; array is [I32; 3]") => 0 (an array is che
     executeTuff("let array = [1, 2]; array is [I32; 3]")
   ).toEqual({ isOk: true, value: 0 });
 });
+test('executeTuff("fn Outer() : Bool => { this is Outer } Outer()") => 1 (the member-exposure is check asks whether the view exposes the name)', () => {
+  expect(
+    executeTuff("fn Outer() : Bool => { this is Outer } Outer()")
+  ).toEqual({ isOk: true, value: 1 });
+});

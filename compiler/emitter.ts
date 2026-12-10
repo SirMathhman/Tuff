@@ -583,6 +583,16 @@ function emitIsCheck(
     return `(typeof (${operand}) === "function")`;
   }
   if (type.kind === "structType") {
+    // The member-exposure form (the checker's stamp): the target is a
+    // let or fn name the struct table does not name. The check asks
+    // whether the operand exposes the name as a member — an own
+    // property. The scope view exposes every top-level let and fn, an
+    // out record exposes its bindings, a struct exposes its fields;
+    // nothing else does. The operand can carry side effects, so it is
+    // bound once; $is cannot collide with a Tuff name.
+    if (expression.exposure) {
+      return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && Object.prototype.hasOwnProperty.call($is, "${type.name}") }())`;
+    }
     // A struct value carries a hidden name brand, so the check is
     // exact: a non-null, non-array object branded as this struct. A
     // reference box or any other object carries no such brand. The

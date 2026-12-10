@@ -1082,6 +1082,19 @@ export function createExpressionChecker(
   ): CheckResult<ValueType> {
     const operand = checkExpression(expression.operand, scopes, structs);
     if (!operand.isOk) return operand;
+    // The member-exposure form: a bare structType target the struct table
+    // does not name reached the checker only because a let or fn declares
+    // it — the pre-check admits no other such name — so the check asks
+    // whether the operand exposes the name as a member. The stamp routes
+    // emission; struct names keep priority (the table decides first), and
+    // alias names were resolved away before checking.
+    if (
+      typeof expression.type !== "string" &&
+      expression.type.kind === "structType" &&
+      !structs.has(expression.type.name)
+    ) {
+      expression.exposure = true;
+    }
     return { isOk: true, value: undefined };
   }
 

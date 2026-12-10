@@ -277,6 +277,14 @@ export interface IsExpression {
   kind: "is";
   operand: Expression;
   type: BaseType | FnType;
+  /**
+   * Whether the check is the member-exposure form: the target is a bare
+   * structType name the struct table does not name, which the pre-check
+   * admits only when a let or fn declares it. The parser stamps false;
+   * the checker stamps true when the form applies, and the emitter asks
+   * whether the operand exposes the name as a member.
+   */
+  exposure: boolean;
 }
 
 /** A struct type: a reference to a struct declaration; the checker resolves the name against the program's struct table. */
