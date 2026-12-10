@@ -36,7 +36,8 @@ export type Expression =
   | BinaryExpression
   | AssignExpression
   | CallExpression
-  | MemberExpression;
+  | MemberExpression
+  | IndexExpression;
 
 /** A numeric literal, kept as written in the source. */
 export interface NumberLiteral {
@@ -109,6 +110,13 @@ export interface MemberExpression {
   property: string;
 }
 
+/** An index access: object[index]. */
+export interface IndexExpression {
+  kind: "index";
+  object: Expression;
+  index: Expression;
+}
+
 interface Token {
   // ident | number | char | punct | eof
   kind: string;
@@ -130,6 +138,8 @@ const PUNCTUATION = [
   "}",
   "(",
   ")",
+  "[",
+  "]",
   "=",
   "&",
   "*",
@@ -461,6 +471,20 @@ function createParser(tokens: Token[]) {
         expression = {
           isOk: true,
           value: { kind: "call", callee: expression.value, args: args },
+        };
+      } else if (atPunct("[")) {
+        next();
+        const index = parseExpression();
+        if (!index.isOk) return index;
+        const close = expectPunct("]");
+        if (!close.isOk) return close;
+        expression = {
+          isOk: true,
+          value: {
+            kind: "index",
+            object: expression.value,
+            index: index.value,
+          },
         };
       } else {
         return expression;

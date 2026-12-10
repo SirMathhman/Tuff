@@ -290,6 +290,13 @@ function checkExpression(
     if (!object.isOk) return object;
     return { isOk: true, value: null };
   }
+  if (expression.kind === "index") {
+    const object = checkExpression(expression.object, scopes);
+    if (!object.isOk) return object;
+    const index = checkExpression(expression.index, scopes);
+    if (!index.isOk) return index;
+    return { isOk: true, value: null };
+  }
   return { isOk: true, value: null };
 }
 

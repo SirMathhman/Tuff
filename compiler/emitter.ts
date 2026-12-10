@@ -61,6 +61,10 @@ function emitExpression(expression: Expression): string {
         .join(", ")})`;
     case "member":
       return `(${emitExpression(expression.object)}).${expression.property}`;
+    case "index":
+      return `(${emitExpression(expression.object)})[${emitExpression(
+        expression.index
+      )}]`;
     case "blockExpr":
       // A block expression's value is its final expression's value.
       return `(function () { ${emitStatements(expression.statements, true)} }())`;

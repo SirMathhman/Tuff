@@ -33,6 +33,13 @@ test('executeTuff("process.exit(10)") => 10', () => {
   expect(executeTuff("process.exit(10)")).toEqual({ isOk: true, value: 10 });
 });
 
+test('executeTuff("args[1].length", "foo") => 3', () => {
+  expect(executeTuff("args[1].length", "foo")).toEqual({
+    isOk: true,
+    value: 3,
+  });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
