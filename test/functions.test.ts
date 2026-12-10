@@ -172,3 +172,10 @@ test("executeTuff('fn Counter() => { let mut counter = 0; out fn get() => counte
     )
   ).toEqual({ isOk: true, value: 0 });
 });
+test("executeTuff('let mut counter = 0; fn add() : Void => { counter += 1; } add(); counter') => 1 (a Void return promises no value: the body runs for its effect and the call is a statement)", () => {
+  expect(
+    executeTuff(
+      "let mut counter = 0; fn add() : Void => { counter += 1; } add(); counter"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});

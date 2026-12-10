@@ -397,6 +397,14 @@ function checkFunction(
     scopes.pop();
     return { isOk: true, value: undefined };
   }
+  // A Void return annotation promises no value: the body was checked
+  // above for its own defects, and its value is neither checked nor
+  // typed — the declaration keeps Void, every call is untypeable like
+  // any call, and the emission leaves the body value flowing.
+  if (statement.returnType === "Void") {
+    scopes.pop();
+    return { isOk: true, value: undefined };
+  }
   if (statement.returnType === undefined) {
     // An omitted return type is inferred from the body and recorded on
     // the declaration, so later call sites type the call's value; the

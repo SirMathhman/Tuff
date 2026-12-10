@@ -338,8 +338,16 @@ export interface StructType {
   name: string;
 }
 
-/** The type names the is operator recognizes. Str is the string type: a bare is Str is a string shape check, and a string literal — a pointer to its static data — is checked as *Str. */
-export type TypeName = "Int" | "Bool" | IntTypeName | "Str";
+/**
+ * The type names the is operator recognizes, plus Void. Str is the
+ * string type: a bare is Str is a string shape check, and a string
+ * literal — a pointer to its static data — is checked as *Str. Void is
+ * the no-value promise: the parser produces it only for a fn
+ * declaration's return annotation — the one position that admits it —
+ * and never as an is operator's target or in any other type position,
+ * where the name stays an ordinary identifier.
+ */
+export type TypeName = "Int" | "Bool" | IntTypeName | "Str" | "Void";
 
 /** The integer type names: each accepts a numeric literal suffix and carries a value range. */
 export type IntTypeName = "U8" | "U16" | "U32" | "I8" | "I16" | "I32";

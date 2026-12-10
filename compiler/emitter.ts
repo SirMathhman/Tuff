@@ -125,6 +125,10 @@ const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
   I16: (operand) => intCheck(operand, ...INTEGER_RANGES.I16),
   I32: (operand) => intCheck(operand, ...INTEGER_RANGES.I32),
   Str: (operand) => `typeof ${operand} === "string"`,
+  // Void never reaches a shape check — the parser produces it only for
+  // a fn declaration's return annotation — and nothing satisfies a
+  // no-value promise; the entry keeps the record total.
+  Void: () => "false",
 };
 
 // The check for one reference level's pointee, at the property path that

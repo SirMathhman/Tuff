@@ -210,6 +210,17 @@ function checkNameAnnotation(
       "Use string values, or annotate with the value's actual type"
     );
   }
+  if (annotation === "Void") {
+    // The parser produces Void only for a fn declaration's return
+    // annotation, and the checker answers that annotation before any
+    // name check runs — the branch is an invariant tripwire against a
+    // leaky separation, not a defect any program can write.
+    return fail(
+      `The Tuff program annotates with Void outside a function's return type`,
+      `Void names the no-value promise of a fn declaration's return annotation — the one position the parser admits it in — and this annotation stands where Void is an ordinary identifier, never a type`,
+      `Keep Void on a fn declaration's return annotation, or annotate with a type this position admits`
+    );
+  }
   const tag = tagOf(init, (n) => lookup(n, scopes)?.tag, callableLookup(scopes));
   if (tag === undefined) {
     return fail(
@@ -522,6 +533,16 @@ function checkPointeeChain(
         `${head} but its pointee is a value of type ${kind}`,
         `${text} requires a string pointee; the pointee is a value of type ${kind}`,
         "Point at a string value, or annotate with the pointee's actual type"
+      );
+    }
+    if (pointee === "Void") {
+      // Like checkNameAnnotation's tripwire: the parser admits Void
+      // only in a fn declaration's return annotation, and a reference
+      // pointee never parses as one — the branch guards the separation.
+      return fail(
+        `The Tuff program points at Void, which names no value`,
+        `Void names the no-value promise of a fn declaration's return annotation — the one position the parser admits it in — and a reference pointee is a value's type, where Void is an ordinary identifier, never a type`,
+        `Keep Void on a fn declaration's return annotation, or point at a type the value's pointee admits`
       );
     }
     const tag = pointeeTagOf(expr, type, scopes);

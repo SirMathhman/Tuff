@@ -217,8 +217,10 @@ function createParser(tokens: Token[]) {
   // A function declaration: fn name(param : Type, ...) : ReturnType => body;
   // The body is an expression — a block expression is already an expression,
   // so `=> { ... }` parses as one. Parameters and the return type take the
-  // same type grammar the is operator and let annotations use. The return
-  // type is optional; when it is omitted the declaration's returnType is
+  // same type grammar the is operator and let annotations use — with one
+  // exception: the return annotation also admits Void, the no-value
+  // promise, special-cased at the annotation site. The return type is
+  // optional; when it is omitted the declaration's returnType is
   // undefined and the checker infers a type from the body. The out flag
   // comes from the statement dispatch, as in parseLet: the dispatch
   // consumes `out` only where the flag is open and `fn` follows.
@@ -248,9 +250,19 @@ function createParser(tokens: Token[]) {
     let returnType: BaseType | FnType | undefined;
     if (atPunct(":")) {
       next(); // ":"
-      const parsed = parseType();
-      if (!parsed.isOk) return parsed;
-      returnType = parsed.value;
+      // Void is special-cased at the one position that admits it — the
+      // return annotation — and stays out of TYPE_NAMES, so every other
+      // type position keeps reading the name as an ordinary identifier:
+      // a struct name the tables resolve, or the unknown-struct error.
+      const annotation = peek();
+      if (annotation.kind === "ident" && annotation.text === "Void") {
+        next();
+        returnType = "Void";
+      } else {
+        const parsed = parseType();
+        if (!parsed.isOk) return parsed;
+        returnType = parsed.value;
+      }
     }
     const arrow = expectPunct("=>");
     if (!arrow.isOk) return arrow;
