@@ -40,6 +40,13 @@ test('executeTuff("let x = 0; x = 1; x") => Err', () => {
   }
 });
 
+test('executeTuff("let mut x = 0; x = 1; x") => 1', () => {
+  expect(executeTuff("let mut x = 0; x = 1; x")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
 test('executeTuff("let  y = { let x = 1; &x }; *y") => Err', () => {
   const result = executeTuff("let  y = { let x = 1; &x }; *y");
   expect(result.isOk).toBe(false);

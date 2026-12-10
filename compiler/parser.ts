@@ -7,6 +7,7 @@ export interface LetStatement {
   kind: "let";
   name: string;
   init: Expression;
+  mutable: boolean;
 }
 
 export interface ExpressionStatement {
@@ -275,11 +276,17 @@ class Parser {
 
   private parseLet(): Statement {
     this.next(); // "let"
+    let mutable = false;
+    const maybeMut = this.peek();
+    if (maybeMut.kind === "ident" && maybeMut.text === "mut") {
+      this.next();
+      mutable = true;
+    }
     const name = this.expectIdent();
     this.expectPunct("=");
     const init = this.parseExpression();
     this.expectStatementEnd();
-    return { kind: "let", name: name.text, init: init };
+    return { kind: "let", name: name.text, init: init, mutable: mutable };
   }
 
   private parseBlockStatement(): Statement {

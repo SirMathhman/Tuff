@@ -17,6 +17,7 @@ type ValueType = number | null;
 interface Binding {
   depth: number;
   type: ValueType;
+  mutable: boolean;
 }
 
 // Names the runtime provides beyond let declarations: the host bindings
@@ -24,7 +25,7 @@ interface Binding {
 function globalScope(): Map<string, Binding> {
   const scope = new Map<string, Binding>();
   for (const name of ["process", "args", "NaN", "Infinity"]) {
-    scope.set(name, { depth: -1, type: null });
+    scope.set(name, { depth: -1, type: null, mutable: false });
   }
   return scope;
 }
@@ -106,7 +107,11 @@ function checkStatement(statement: Statement, scopes: Map<string, Binding>[]): v
           "Use a different name, or declare the second binding in a nested block"
         );
       }
-      scope.set(statement.name, { depth, type: initType });
+      scope.set(statement.name, {
+        depth,
+        type: initType,
+        mutable: statement.mutable,
+      });
     }
     return;
   }
@@ -123,11 +128,31 @@ function checkStatement(statement: Statement, scopes: Map<string, Binding>[]): v
 
 function checkExpression(expression: Expression, scopes: Map<string, Binding>[]): ValueType {
   if (expression.kind === "assign") {
-    throw new CheckError(
-      "Tuff does not allow assignment",
-      "Tuff bindings are immutable — once a variable is declared with let, it cannot be reassigned",
-      "Remove the assignment, or declare a new variable with let instead"
-    );
+    const target = expression.target;
+    if (target.kind !== "identifier") {
+      throw new CheckError(
+        "The Tuff program assigns to something that is not a variable",
+        "Only variables — bindings declared with let or let mut — can be the target of an assignment",
+        "Assign to a variable declared with let mut"
+      );
+    }
+    const binding = lookup(target.name, scopes);
+    if (binding === undefined) {
+      throw new CheckError(
+        `The Tuff program assigns to an undefined name: '${target.name}'`,
+        "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+        "Declare the name with let before using it, or replace it with a name that resolves"
+      );
+    }
+    if (!binding.mutable) {
+      throw new CheckError(
+        `The Tuff program assigns to the immutable variable '${target.name}'`,
+        "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
+        "Declare the variable with let mut, or remove the assignment"
+      );
+    }
+    checkExpression(expression.value, scopes);
+    return null;
   }
   if (expression.kind === "borrow") {
     checkExpression(expression.operand, scopes);
