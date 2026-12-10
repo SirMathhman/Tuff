@@ -201,3 +201,10 @@ test("executeTuff('fn Outer() => { out let x = 5; out fn Inner() : Outer => Oute
     )
   ).toEqual({ isOk: true, value: 5 });
 });
+test("executeTuff('fn Counter() => { let mut amount = 1; out fn add() : Counter => { amount += 2; Counter.this } out fn getAmount() => amount; this } Counter().add().add().getAmount()') => 5 (a record-annotated member mutates the enclosing let mut through its closure and returns the record, chaining fluent calls)", () => {
+  expect(
+    executeTuff(
+      "fn Counter() => { let mut amount = 1; out fn add() : Counter => { amount += 2; Counter.this } out fn getAmount() => amount; this } Counter().add().add().getAmount()"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});
