@@ -1,0 +1,31 @@
+type Id = I32;
+
+struct Point { x : Id, y : Id }
+
+struct Box<T> { value : T }
+
+fn scale(p : Point, k : Id) : Point => Point { x : p.x * k, y : p.y * k };
+
+fn Counter() => { let mut n = 0; out fn bump() : Void => { n += 1; } out fn get() => n; this }
+
+let origin : Point = Point { x : 3, y : 4 };
+
+let scaled = scale(origin, 2);
+
+let label = "tuff";
+
+let boxed = Box<I32> { value : 4 };
+
+let counter = Counter();
+
+counter.bump();
+
+let mut total = scaled.x + scaled.y + boxed.value;
+
+while (total < 20) { total += 1; }
+
+let checks = total is Id && label is Str && counter.get() is Int;
+
+let verdict = match (checks) { case true => 0; case _ => 1; };
+
+verdict
