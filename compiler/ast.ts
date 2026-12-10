@@ -44,10 +44,12 @@ export interface StructDeclaration {
   fields: StructField[];
 }
 
-/** A struct field declaration: a name and its annotated type. */
+/** A struct field declaration: a name, its annotated type, and whether it is declared mut. */
 export interface StructField {
   name: string;
   type: BaseType | FnType;
+  /** Whether the field is declared with `mut`, making it assignable through a struct value. */
+  mutable: boolean;
 }
 
 /** A let binding: a name, an initializer, an optional type annotation, and whether the binding is mutable. */

@@ -127,11 +127,12 @@ function createParser(tokens: Token[]) {
     return parseExpressionStatement();
   }
 
-  // A struct declaration: struct Name { field : Type, ... }. The keyword
-  // is an identifier token; fields are name : type pairs separated by
-  // commas. Struct names are program-wide and hoisted, like function
-  // names, so the declaration contributes no value and registers nothing
-  // at runtime.
+  // A struct declaration: struct Name { [mut] field : Type, ... }. The
+  // keyword is an identifier token; fields are an optional mut, a name,
+  // ':', and a type, separated by commas. A field declared mut is
+  // assignable through a struct value held by a let mut variable. Struct
+  // names are program-wide and hoisted, like function names, so the
+  // declaration contributes no value and registers nothing at runtime.
   function parseStruct(): ParseResult<Statement> {
     next(); // "struct"
     const name = expectIdent();
@@ -141,13 +142,26 @@ function createParser(tokens: Token[]) {
     const fields: StructField[] = [];
     if (!atPunct("}")) {
       for (;;) {
+        // `mut` is an identifier token, so it is consumed here only when
+        // it directly precedes the field name; a field named mut then
+        // fails like any other keyword-shaped name.
+        let mutable = false;
+        const maybeMut = peek();
+        if (maybeMut.kind === "ident" && maybeMut.text === "mut") {
+          next();
+          mutable = true;
+        }
         const fieldName = expectIdent();
         if (!fieldName.isOk) return fieldName;
         const colon = expectPunct(":");
         if (!colon.isOk) return colon;
         const fieldType = parseType();
         if (!fieldType.isOk) return fieldType;
-        fields.push({ name: fieldName.value.text, type: fieldType.value });
+        fields.push({
+          name: fieldName.value.text,
+          type: fieldType.value,
+          mutable: mutable,
+        });
         if (!atPunct(",")) break;
         next();
       }

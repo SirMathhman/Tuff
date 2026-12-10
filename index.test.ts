@@ -977,3 +977,21 @@ test('executeTuff("let p = P { x : 1 }; struct P { x : I32 } p.x") => 1 (struct 
     executeTuff("let p = P { x : 1 }; struct P { x : I32 } p.x")
   ).toEqual({ isOk: true, value: 1 });
 });
+
+test('executeTuff("struct Wrapper { x : I32 } let mut foo = Wrapper { x : 3 } foo.x = 4; foo.x") => Err (the spec case: a field is assignable only when declared mut)', () => {
+  const result = executeTuff("struct Wrapper { x : I32 } let mut foo = Wrapper { x : 3 } foo.x = 4; foo.x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("struct Wrapper { mut x : I32 } let mut foo = Wrapper { x : 3 } foo.x = 4; foo.x") => 4 (the spec case: a mut field of a let mut value is assignable)', () => {
+  expect(
+    executeTuff("struct Wrapper { mut x : I32 } let mut foo = Wrapper { x : 3 } foo.x = 4; foo.x")
+  ).toEqual({ isOk: true, value: 4 });
+});
+
+test('executeTuff("struct Wrapper { mut x : I32 } let foo = Wrapper { x : 3 } foo.x = 4; foo.x") => Err (the variable holding the struct must be let mut)', () => {
+  const result = executeTuff("struct Wrapper { mut x : I32 } let foo = Wrapper { x : 3 } foo.x = 4; foo.x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

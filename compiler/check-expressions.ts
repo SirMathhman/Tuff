@@ -156,6 +156,10 @@ export function createExpressionChecker(
     // A deref target's operand type is resolved once here and reused for the
     // annotation check, which reaches the borrowed variable through it.
     let derefOperand: ValueType | undefined;
+    // A member target's resolved field is kept for the declared-type check
+    // that runs after the assigned value is walked.
+    let assignedField: StructField | undefined;
+    let assignedStruct: string | undefined;
     if (target.kind === "deref") {
       const operandType = checkExpression(target.operand, scopes, structs);
       if (!operandType.isOk) return operandType;
@@ -195,8 +199,8 @@ export function createExpressionChecker(
       if (object.kind !== "identifier") {
         return fail(
           "The Tuff program assigns to something that is not a variable",
-          "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), and elements of a let mut variable",
-          "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
+          "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), elements of a let mut variable, and mut fields of a struct value held by a let mut variable",
+          "Assign to a let mut variable, through a mutable reference, to an element of a let mut variable, or to a mut field of a struct value"
         );
       }
       const binding = lookup(object.name, scopes);
@@ -226,11 +230,67 @@ export function createExpressionChecker(
           );
         }
       }
+    } else if (target.kind === "member") {
+      // A field of a struct value follows the same mutability rule as an
+      // array element: the place holding the value must be a let mut
+      // variable, and the field's own declaration must say mut. The place
+      // must be a plain variable, mirroring the index target's rule.
+      const object = target.object;
+      if (object.kind !== "identifier") {
+        return fail(
+          "The Tuff program assigns to something that is not a variable",
+          "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), elements of a let mut variable, and mut fields of a struct value held by a let mut variable",
+          "Assign to a let mut variable, through a mutable reference, to an element of a let mut variable, or to a mut field of a struct value"
+        );
+      }
+      const binding = lookup(object.name, scopes);
+      if (binding === undefined) {
+        return fail(
+          `The Tuff program assigns to an undefined name: '${object.name}'`,
+          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+          "Declare the name with let before using it, or replace it with a name that resolves"
+        );
+      }
+      if (!binding.mutable) {
+        return fail(
+          `The Tuff program mutates a field of the immutable variable '${object.name}'`,
+          "Tuff bindings are immutable unless declared with let mut; mutating a field of an immutable binding would change its value",
+          "Declare the variable with let mut, or remove the assignment"
+        );
+      }
+      const structName = structOf(object, scopes);
+      const decl = structName === undefined ? undefined : structs.get(structName);
+      if (decl === undefined) {
+        return fail(
+          `The Tuff program assigns to the field '${target.property}' of a value that is not a struct`,
+          "A field assignment targets a field of a struct value; this value resolves to no struct",
+          "Assign to a mut field of a struct value, or remove the assignment"
+        );
+      }
+      const field = decl.fields.find(
+        (declared) => declared.name === target.property
+      );
+      if (field === undefined) {
+        return fail(
+          `The Tuff program assigns to the unknown field '${target.property}' of struct '${decl.name}'`,
+          `A struct value only has the fields its declaration names; '${decl.name}' declares no field '${target.property}'`,
+          `Assign to a field '${decl.name}' declares, or declare the field in the struct`
+        );
+      }
+      if (!field.mutable) {
+        return fail(
+          `The Tuff program assigns to the immutable field '${field.name}' of struct '${decl.name}'`,
+          `A struct field is assignable only when its declaration marks it mut; '${decl.name}' declares '${field.name}' without mut`,
+          `Declare the field with mut, or remove the assignment`
+        );
+      }
+      assignedField = field;
+      assignedStruct = decl.name;
     } else {
       return fail(
         "The Tuff program assigns to something that is not a variable",
-        "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), and elements of a let mut variable",
-        "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
+        "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), elements of a let mut variable, and mut fields of a struct value held by a let mut variable",
+        "Assign to a let mut variable, through a mutable reference, to an element of a let mut variable, or to a mut field of a struct value"
       );
     }
     const value = checkExpression(expression.value, scopes, structs);
@@ -246,6 +306,18 @@ export function createExpressionChecker(
       scopes
     );
     if (!annotation.isOk) return annotation;
+    // A field's declared type applies to a field assignment just as an
+    // annotation applies to a binding: the assigned value must satisfy it.
+    if (assignedField !== undefined && assignedStruct !== undefined) {
+      const fieldCheck = checkAnnotationWithHead(
+        `The Tuff program assigns to the field '${assignedField.name}' of struct '${assignedStruct}'`,
+        assignedField.type,
+        expression.value,
+        value.value,
+        scopes
+      );
+      if (!fieldCheck.isOk) return fieldCheck;
+    }
     if (target.kind === "identifier") {
       updateBindingAfterAssign(lookup(target.name, scopes), value.value, expression.value, scopes);
     }
