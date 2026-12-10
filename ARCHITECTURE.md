@@ -45,7 +45,7 @@
 
 ### Void return
 
-- `Void` is a return annotation that promises no value: the body is checked for its own defects, its value is neither checked nor typed, every call is untagged — operator operands suit it, integer-annotated positions reject it — and the emitted body value flows through at runtime.
+- `Void` is a return annotation that promises no value: the body is checked for its own defects, its value is neither checked nor typed, every call is untagged — operator operands suit it, Bool and Str bind it, integer/array/struct checks reject it — and the emitted body value flows through at runtime.
 - The name is special-cased at the return annotation and nowhere else: elsewhere `Void` is no type — where identifiers are allowed it reads as one (a struct name the tables resolve, or the unknown-struct error), and the element position keeps its parse error. A struct named `Void` stays usable in every position but the return annotation; an out body rejects the annotation like any other.
 
 ### References

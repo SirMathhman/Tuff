@@ -358,6 +358,10 @@ export function elementKind(
         return undefined;
       }
       if (typeof decl.returnType === "string") {
+        // Void promises no value: the name maps to no kind, and a call to
+        // it is untypeable like its tag says — the kind machinery must not
+        // see through the body value the flow semantics leave untyped.
+        if (decl.returnType === "Void") return undefined;
         return kindOfName(decl.returnType);
       }
       if (decl.returnType.kind === "arrayType") {
