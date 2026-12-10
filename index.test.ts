@@ -805,3 +805,59 @@ test('executeTuff("fn f() : I32 => 100U8; f()") => Err (return type mismatch)', 
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => I32 = add; func(3, 4)") => 7 (the spec case: a function value through an annotated binding)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => I32 = add; func(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let f = add; f(3, 4)") => 7 (a function value needs no annotation)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; let f = add; f(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => I32 = add; func(3, 4, 5)") => Err (a call through a function value is checked like a direct call)', () => {
+  const result = executeTuff(
+    "fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => I32 = add; func(3, 4, 5)"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => U8 = add; 0") => Err (a function-type annotation checks the signature)', () => {
+  const result = executeTuff(
+    "fn add(first : I32, second : I32) => first + second; let func : (I32, I32) => U8 = add; 0"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("fn add(first : I32, second : I32) => first + second; let func : (Int, Int) => Int = add; func(3, 4)") => 7 (Int in a function type accepts any integer name)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; let func : (Int, Int) => Int = add; func(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+
+test('executeTuff("fn add(first : I32, second : I32) => first + second; add is (I32, I32) => I32") => 1 (is checks a function type at runtime)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) => first + second; add is (I32, I32) => I32"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("fn double(x : I32) => x + x; fn apply(f : (I32) => I32, x : I32) => f(x); apply(double, 3)") => 6 (a function-typed parameter calls through)', () => {
+  expect(
+    executeTuff(
+      "fn double(x : I32) => x + x; fn apply(f : (I32) => I32, x : I32) => f(x); apply(double, 3)"
+    )
+  ).toEqual({ isOk: true, value: 6 });
+});

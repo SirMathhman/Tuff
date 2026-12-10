@@ -9,6 +9,16 @@ import type {
 } from "./ast.ts";
 
 /**
+ * What a call of a name resolves to for its value's tag and kind: the
+ * callable's return type. A function declaration carries its own return
+ * type; a binding annotated with a function type carries the annotation's
+ * return type.
+ */
+export interface Callable {
+  returnType: FunctionDeclaration["returnType"];
+}
+
+/**
  * An internal check defect: what went wrong (message), why it occurred
  * (purpose), and how to fix it (fix); the checker boundary adds the
  * program context.
@@ -145,16 +155,16 @@ export function specificTagOf(
  * tag, an identifier read yields its binding's tag, arithmetic merges
  * its operands' tags, and a function call carries its callee's return
  * tag. The lookup supplies binding tags, by name, when bindings are in
- * scope; the function lookup supplies return tags by callee name.
+ * scope; the callable lookup supplies return types by callee name.
  * @param expression - the expression to inspect
  * @param lookup - the binding-tag lookup, when bindings are in scope
- * @param functionLookup - the function-declaration lookup, for call tags
+ * @param functionLookup - the callable lookup, for call tags
  * @returns the value's tag, or undefined
  */
 export function tagOf(
   expression: Expression,
   lookup?: (name: string) => Tag | undefined,
-  functionLookup?: (name: string) => FunctionDeclaration | undefined
+  functionLookup?: (name: string) => Callable | undefined
 ): Tag | undefined {
   switch (expression.kind) {
     case "number":
@@ -275,13 +285,16 @@ const OPERAND_KINDS: Record<string, OperandRule> = {
 
 /**
  * The element kind an expression literal carries, or undefined when the
- * checker cannot type the expression.
+ * checker cannot type the expression. A call's kind is its callee's
+ * return type's kind; the callable lookup supplies return types by
+ * callee name.
  * @param expression - the expression to inspect
+ * @param functionLookup - the callable lookup, for call kinds
  * @returns its element kind, or undefined
  */
 export function elementKind(
   expression: Expression,
-  functionLookup?: (name: string) => FunctionDeclaration | undefined
+  functionLookup?: (name: string) => Callable | undefined
 ): ElementKind | undefined {
   switch (expression.kind) {
     case "number":

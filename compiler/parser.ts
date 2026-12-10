@@ -1,9 +1,10 @@
 import type { Error, Result } from "../types.ts";
 import { err } from "../types.ts";
 import type {
-  ArrayType,
+  BaseType,
   CaseClause,
   Expression,
+  FnType,
   IntTypeName,
   MatchPattern,
   MutRefType,
@@ -149,7 +150,7 @@ function createParser(tokens: Token[]) {
     }
     const close = expectPunct(")");
     if (!close.isOk) return close;
-    let returnType: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
+    let returnType: BaseType | FnType | undefined;
     if (atPunct(":")) {
       next(); // ":"
       const parsed = parseType();
@@ -185,7 +186,7 @@ function createParser(tokens: Token[]) {
     const name = expectIdent();
     if (!name.isOk) return name;
     // An optional type annotation: let x : U8 = 100U8;
-    let annotation: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
+    let annotation: BaseType | FnType | undefined;
     if (atPunct(":")) {
       next();
       const parsed = parseType();
@@ -663,11 +664,50 @@ function createParser(tokens: Token[]) {
     );
   }
 
-  // The right side of is: a type name, an array type [Name; length], or
-  // a reference type — *mut Name for mutable, *Name for shared.
-  function parseType(): ParseResult<
-    TypeName | ArrayType | MutRefType | SharedRefType
-  > {
+  // A type — the right side of is, a let annotation, a parameter or
+  // return annotation: a function type or a plain type. Function types
+  // are writable wherever a type is written; inside a function type the
+  // parameters and the return are plain types, so function types do not
+  // nest.
+  function parseType(): ParseResult<BaseType | FnType> {
+    const token = peek();
+    if (token.kind === "punct" && token.text === "(") {
+      return parseFnType();
+    }
+    return parseBaseType();
+  }
+
+  // A function type: (T, T, ...) => T with zero or more parameters. The
+  // parameters and the return type are plain types.
+  function parseFnType(): ParseResult<FnType> {
+    next(); // "("
+    const params: BaseType[] = [];
+    if (!atPunct(")")) {
+      for (;;) {
+        const param = parseBaseType();
+        if (!param.isOk) return param;
+        params.push(param.value);
+        if (!atPunct(",")) break;
+        next();
+      }
+    }
+    const close = expectPunct(")");
+    if (!close.isOk) return close;
+    const arrow = expectPunct("=>");
+    if (!arrow.isOk) return arrow;
+    const returnType = parseBaseType();
+    if (!returnType.isOk) return returnType;
+    return {
+      isOk: true,
+      value: {
+        kind: "fnType",
+        params: params,
+        returnType: returnType.value,
+      },
+    };
+  }
+
+  function parseBaseType(): ParseResult<BaseType> {
     const token = peek();
     if (token.kind === "punct" && token.text === "[") {
       next(); // "["

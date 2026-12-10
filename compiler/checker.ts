@@ -2,12 +2,14 @@ import type { Error, Result } from "../types.ts";
 import type {
   ArrayLiteral,
   AssignExpression,
+  BaseType,
   BinaryExpression,
   BlockExpression,
   BorrowExpression,
   CallExpression,
   DerefExpression,
   Expression,
+  FnType,
   FunctionDeclaration,
   IfExpression,
   IndexExpression,
@@ -25,9 +27,10 @@ import { err, ok } from "../types.ts";
 import {
   arrayElementKind,
   checkAnnotation,
+  checkAnnotationWithHead,
   checkAssignmentAnnotation,
 } from "./annotations.ts";
-import { lookup } from "./scopes.ts";
+import { callableLookup, lookup } from "./scopes.ts";
 import {
   arrayKindOf,
   checkEqualityOperands,
@@ -197,6 +200,13 @@ function checkStatement(
       const specific = specificTagOf(
         typeof statement.type === "string" ? statement.type : undefined
       );
+      // A function value carries its declaration: `let f = add;` binds f
+      // to add's signature, so a call through f is checked like a call
+      // to add.
+      const initDecl =
+        statement.init.kind === "identifier"
+          ? lookup(statement.init.name, scopes)?.functionDecl
+          : undefined;
       scope.set(statement.name, {
         depth,
         type: init.value,
@@ -210,9 +220,9 @@ function checkStatement(
         // Int is the supertype and never makes the binding an Int itself,
         // so a specific initializer keeps its tag and a generic one
         // collapses to I32.
-        tag: specific ?? collapseTag(tagOf(statement.init, (n) => lookup(n, scopes)?.tag, (n) => lookup(n, scopes)?.functionDecl)),
+        tag: specific ?? collapseTag(tagOf(statement.init, (n) => lookup(n, scopes)?.tag, callableLookup(scopes))),
         annotation: statement.type,
-        functionDecl: undefined,
+        functionDecl: initDecl,
       });
     }
     return { isOk: true, value: undefined };
@@ -276,13 +286,8 @@ function checkExpression(
         "Declare the name with let before using it, or replace it with a name that resolves"
       );
     }
-    if (binding.functionDecl !== undefined) {
-      return fail(
-        `The Tuff program uses the function '${expression.name}' as a value`,
-        "A function name is callable, not a value; it cannot be bound, passed, or read like one",
-        `Call '${expression.name}' with its arguments, or bind its result instead`
-      );
-    }
+    // A function name reads as a plain value: a function value carries
+    // no tag and is not a reference, so its value type is undefined.
     return { isOk: true, value: binding.type };
   }
   if (expression.kind === "unary") {
@@ -440,7 +445,14 @@ function updateBindingAfterAssign(
   binding.type = valueType;
   binding.arrayKind = arrayElementKind(binding.annotation) ?? arrayKindOf(value);
   binding.tag =
-    specific ?? collapseTag(tagOf(value, (n) => lookup(n, scopes)?.tag, (n) => lookup(n, scopes)?.functionDecl));
+    specific ?? collapseTag(tagOf(value, (n) => lookup(n, scopes)?.tag, callableLookup(scopes)));
+  // A function value carries its declaration through assignment, like an
+  // annotation: an assigned function name rebinds the declaration;
+  // anything else leaves the binding without one.
+  binding.functionDecl =
+    value.kind === "identifier"
+      ? lookup(value.name, scopes)?.functionDecl
+      : undefined;
 }
 
 // A borrow: &mut requires a let mut variable target; & walks its operand
@@ -632,18 +644,35 @@ function checkLiteralOverflow(
   );
 }
 
-// A call: an identifier callee that names a registered function is a
-// function call — arity and argument types are checked against the
-// signature. Any other callee (a host member call, a variable) is walked
-// as before.
+// A call: an identifier callee that names a function — a registered
+// declaration or a binding carrying a function value — is a function
+// call: arity and argument types are checked against the signature the
+// callee carries, whether from its declaration or a function-type
+// annotation. Any other callee (a host member call, a plain variable) is
+// walked as before.
 function checkCallExpression(
   expression: CallExpression,
   scopes: Map<string, Binding>[]
 ): CheckResult<ValueType> {
   if (expression.callee.kind === "identifier") {
     const binding = lookup(expression.callee.name, scopes);
-    if (binding?.functionDecl !== undefined) {
-      return checkFunctionCall(expression, binding.functionDecl, scopes);
+    if (binding !== undefined) {
+      if (binding.functionDecl !== undefined) {
+        return checkFunctionCall(expression, binding.functionDecl, scopes);
+      }
+      const annotation = binding.annotation;
+      if (
+        annotation !== undefined &&
+        typeof annotation !== "string" &&
+        annotation.kind === "fnType"
+      ) {
+        return checkFnTypeCall(
+          expression,
+          expression.callee.name,
+          annotation,
+          scopes
+        );
+      }
     }
   }
   const callee = checkExpression(expression.callee, scopes);
@@ -651,6 +680,45 @@ function checkCallExpression(
   for (const arg of expression.args) {
     const checked = checkExpression(arg, scopes);
     if (!checked.isOk) return checked;
+  }
+  return { isOk: true, value: undefined };
+}
+
+// A call through a binding annotated with a function type: the argument
+// count must match the type's parameter count, and each argument is
+// walked and checked against its parameter type. The binding carries no
+// parameter names — a function type lists none — so the defect names the
+// call and the argument's position.
+function checkFnTypeCall(
+  expression: CallExpression,
+  calleeName: string,
+  annotation: FnType,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  if (expression.args.length !== annotation.params.length) {
+    const given = expression.args.length;
+    const expected = annotation.params.length;
+    const givenWord = given === 1 ? "" : "s";
+    const expectedWord = expected === 1 ? "" : "s";
+    return fail(
+      `The Tuff program calls '${calleeName}' with ${given} argument${givenWord} but its function type declares ${expected}`,
+      `'${calleeName}' is bound to a function type taking ${expected} parameter${expectedWord}; a call must pass one argument per parameter`,
+      `Call '${calleeName}' with ${expected} argument${expectedWord}, or change the binding's function type`
+    );
+  }
+  for (let i = 0; i < annotation.params.length; i++) {
+    const arg = expression.args[i] as Expression;
+    const paramType = annotation.params[i] as BaseType;
+    const argType = checkExpression(arg, scopes);
+    if (!argType.isOk) return argType;
+    const argCheck = checkAnnotationWithHead(
+      `The Tuff program passes argument ${i + 1} to '${calleeName}'`,
+      paramType,
+      arg,
+      argType.value,
+      scopes
+    );
+    if (!argCheck.isOk) return argCheck;
   }
   return { isOk: true, value: undefined };
 }
@@ -752,6 +820,7 @@ function inferReturnType(
   body: Expression,
   scopes: Map<string, Binding>[]
 ): FunctionDeclaration["returnType"] {
+  const callable = callableLookup(scopes);
   if (body.kind === "blockExpr") {
     const last = body.statements[body.statements.length - 1];
     return last !== undefined && last.kind === "expr"
@@ -762,13 +831,9 @@ function inferReturnType(
   if (body.kind === "array") {
     const first = body.elements[0];
     if (first === undefined) return undefined;
-    const tag = tagOf(
-      first,
-      (n) => lookup(n, scopes)?.tag,
-      (n) => lookup(n, scopes)?.functionDecl
-    );
+    const tag = tagOf(first, (n) => lookup(n, scopes)?.tag, callable);
     const element: TypeName =
-      tag ?? (elementKind(first) === "boolean" ? "Bool" : "Int");
+      tag ?? (elementKind(first, callable) === "boolean" ? "Bool" : "Int");
     return {
       kind: "arrayType",
       element: element,
@@ -777,14 +842,9 @@ function inferReturnType(
   }
   if (body.kind === "call") {
     if (body.callee.kind !== "identifier") return undefined;
-    const binding = lookup(body.callee.name, scopes);
-    return binding?.functionDecl?.returnType;
+    return callable(body.callee.name)?.returnType;
   }
-  return tagOf(
-    body,
-    (n) => lookup(n, scopes)?.tag,
-    (n) => lookup(n, scopes)?.functionDecl
-  );
+  return tagOf(body, (n) => lookup(n, scopes)?.tag, callable);
 }
 
 // Check a function body against the return type. A body whose tag and
@@ -792,7 +852,8 @@ function inferReturnType(
 // a body the checker cannot type — a block ending in a block-local
 // variable — is allowed, since the checker rejects only defects it can
 // see. A call's tag and kind come from the callee's return type, so
-// nested calls are checked.
+// nested calls are checked, and a function-value body carries its
+// declaration's signature, so it is checked strictly too.
 function checkReturnAnnotation(
   name: string,
   returnType: NonNullable<FunctionDeclaration["returnType"]>,
@@ -800,13 +861,13 @@ function checkReturnAnnotation(
   bodyType: ValueType,
   scopes: Map<string, Binding>[]
 ): CheckResult<undefined> {
-  const tag = tagOf(
-    body,
-    (n) => lookup(n, scopes)?.tag,
-    (n) => lookup(n, scopes)?.functionDecl
-  );
-  const kind = elementKind(body, (n) => lookup(n, scopes)?.functionDecl);
-  if (tag === undefined && kind === undefined) {
+  const callable = callableLookup(scopes);
+  const tag = tagOf(body, (n) => lookup(n, scopes)?.tag, callable);
+  const kind = elementKind(body, callable);
+  const functionInit =
+    body.kind === "identifier" &&
+    lookup(body.name, scopes)?.functionDecl !== undefined;
+  if (tag === undefined && kind === undefined && !functionInit) {
     return { isOk: true, value: undefined };
   }
   return checkAnnotation(name, returnType, body, bodyType, scopes);

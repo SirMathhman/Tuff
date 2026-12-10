@@ -1,7 +1,9 @@
 import type { CheckResult, ElementKind } from "./kinds.ts";
 import type {
   ArrayType,
+  BaseType,
   Expression,
+  FnType,
   MutRefType,
   SharedRefType,
   Tag,
@@ -15,15 +17,18 @@ import {
   INTEGER_RANGES,
   tagOf,
 } from "./kinds.ts";
-import { lookup } from "./scopes.ts";
+import { callableLookup, lookup } from "./scopes.ts";
 
-// Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32.
-function annotationText(
-  annotation: TypeName | ArrayType | MutRefType | SharedRefType
-): string {
+// Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32,
+// (I32, U8) => Bool.
+function annotationText(annotation: BaseType | FnType): string {
   if (typeof annotation === "string") return annotation;
   if (annotation.kind === "arrayType") {
     return `[${annotation.element}; ${annotation.length}]`;
+  }
+  if (annotation.kind === "fnType") {
+    const params = annotation.params.map(annotationText).join(", ");
+    return `(${params}) => ${annotationText(annotation.returnType)}`;
   }
   const inner = annotationText(annotation.pointee);
   return annotation.kind === "mutRefType" ? `*mut ${inner}` : `*${inner}`;
@@ -44,7 +49,7 @@ function kindOfName(name: TypeName): ElementKind {
  * @returns the element kind its array form decides, or undefined
  */
 export function arrayElementKind(
-  annotation: TypeName | ArrayType | MutRefType | SharedRefType | undefined
+  annotation: BaseType | FnType | undefined
 ): ElementKind | undefined {
   return annotation !== undefined &&
     typeof annotation !== "string" &&
@@ -56,9 +61,9 @@ export function arrayElementKind(
 /**
  * Whether an initializer satisfies a let binding's annotation. A type
  * name is checked against the value, an array type against the
- * initializer's array kind, element count, and element tags, and a
- * reference type against the initializer's reference-ness, mutability,
- * and pointee chain.
+ * initializer's array kind, element count, and element tags, a reference
+ * type against the initializer's reference-ness, mutability, and pointee
+ * chain, and a function type against a function value's signature.
  * @param name - the binding's name, for the defect
  * @param annotation - the type annotation to satisfy
  * @param init - the initializer expression
@@ -68,7 +73,7 @@ export function arrayElementKind(
  */
 export function checkAnnotation(
   name: string,
-  annotation: TypeName | ArrayType | MutRefType | SharedRefType,
+  annotation: BaseType | FnType,
   init: Expression,
   initType: ValueType,
   scopes: Map<string, Binding>[]
@@ -78,12 +83,19 @@ export function checkAnnotation(
 }
 
 /**
- * Check an annotation with a custom opening phrase, for contexts where
- * "declares 'name' as" is misleading (call arguments, return values).
+ * Check a value against an annotation with a custom opening phrase, for
+ * contexts where "declares 'name' as" would misdescribe the value's
+ * role — a call argument initializes no declaration.
+ * @param head - the opening phrase naming what the program does
+ * @param annotation - the type annotation to satisfy
+ * @param init - the value expression
+ * @param initType - the value's value type, for reference annotations
+ * @param scopes - the scope stack, for resolving names in the value
+ * @returns a failure on the first mismatch, otherwise success
  */
-function checkAnnotationWithHead(
+export function checkAnnotationWithHead(
   head: string,
-  annotation: TypeName | ArrayType | MutRefType | SharedRefType,
+  annotation: BaseType | FnType,
   init: Expression,
   initType: ValueType,
   scopes: Map<string, Binding>[]
@@ -93,6 +105,9 @@ function checkAnnotationWithHead(
   }
   if (annotation.kind === "arrayType") {
     return checkArrayAnnotation(head, annotation, init, scopes);
+  }
+  if (annotation.kind === "fnType") {
+    return checkFnAnnotation(head, annotation, init, scopes);
   }
   return checkRefAnnotation(head, annotation, init, initType, scopes);
 }
@@ -169,7 +184,7 @@ function checkNameAnnotation(
       ? `${head} but one of its elements is ${detail}`
       : `${head} but initializes it with ${detail}`;
   if (annotation === "Bool") {
-    const kind = elementKind(init);
+    const kind = elementKind(init, callableLookup(scopes));
     if (kind === undefined || kind === "boolean") {
       return { isOk: true, value: undefined };
     }
@@ -179,7 +194,7 @@ function checkNameAnnotation(
       "Use boolean values, or annotate with the value's actual type"
     );
   }
-  const tag = tagOf(init, (n) => lookup(n, scopes)?.tag, (n) => lookup(n, scopes)?.functionDecl);
+  const tag = tagOf(init, (n) => lookup(n, scopes)?.tag, callableLookup(scopes));
   if (tag === undefined) {
     return fail(
       bad("a value that is not an integer"),
@@ -300,6 +315,103 @@ function checkRefAnnotation(
     );
   }
   return checkPointeeChain(head, annotation.pointee, init, initType, scopes);
+}
+
+// Check a function value against a function-type annotation: the
+// initializer must be a name bound to a function, and its signature must
+// match the type — parameter count, each parameter type, and the return
+// type. A declaration whose return type is not yet known (its body is
+// uninferrable) matches any return; the checker rejects only defects it
+// can see.
+function checkFnAnnotation(
+  head: string,
+  annotation: FnType,
+  init: Expression,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  if (init.kind !== "identifier") {
+    return fail(
+      `${head} but initializes it with a value that is not a function`,
+      "A function-type declaration requires a function value; only a name bound to a function declaration is one",
+      "Initialize with a function name, or annotate with the value's actual type"
+    );
+  }
+  const decl = lookup(init.name, scopes)?.functionDecl;
+  if (decl === undefined) {
+    return fail(
+      `${head} but initializes it with '${init.name}', which is not a function`,
+      "A function-type declaration requires a function value; only a name bound to a function declaration is one",
+      "Initialize with a function name, or annotate with the value's actual type"
+    );
+  }
+  if (decl.params.length !== annotation.params.length) {
+    const declared = decl.params.length;
+    const wanted = annotation.params.length;
+    return fail(
+      `${head} but the function '${decl.name}' declares ${declared} parameter${declared === 1 ? "" : "s"}`,
+      `A function-type declaration requires a function whose parameter count matches the type; '${decl.name}' takes ${declared} and the type lists ${wanted}`,
+      "Initialize with a function of the type's shape, or annotate with the function's actual signature"
+    );
+  }
+  for (let i = 0; i < annotation.params.length; i++) {
+    const declared = decl.params[i]?.type;
+    const wanted = annotation.params[i];
+    if (declared === undefined || wanted === undefined) continue;
+    if (!typeMatches(declared, wanted)) {
+      return fail(
+        `${head} but the function '${decl.name}' does not match: its parameter ${i + 1} is ${annotationText(declared)}, where the type declares ${annotationText(wanted)}`,
+        "A function-type declaration requires each parameter type to match the function's; Int in the type accepts any integer name, and specific names must match exactly",
+        "Initialize with a function whose parameters match the type, or annotate with the function's actual signature"
+      );
+    }
+  }
+  if (
+    decl.returnType !== undefined &&
+    !typeMatches(decl.returnType, annotation.returnType)
+  ) {
+    return fail(
+      `${head} but the function '${decl.name}' returns ${annotationText(decl.returnType)}`,
+      "A function-type declaration requires the return type to match the function's; Int in the type accepts any integer name, and specific names must match exactly",
+      "Initialize with a function whose return matches the type, or annotate with the function's actual signature"
+    );
+  }
+  return { isOk: true, value: undefined };
+}
+
+// Whether a declared type matches an annotation's, Int-aware: an Int in
+// the annotation accepts any integer name in a parameter or return
+// position, mirroring the let-annotation supertype rule; specific names
+// match exactly; arrays match element-wise at equal length; references
+// match mutability and pointee. The comparison is flat: an Int in the
+// declaration does not adapt to a specific annotation, and a function
+// type in the declaration matches no plain type.
+function typeMatches(
+  declared: BaseType | FnType,
+  annotated: BaseType
+): boolean {
+  if (typeof annotated === "string") {
+    if (typeof declared !== "string") return false;
+    if (declared === annotated) return true;
+    return annotated === "Int" && declared !== "Bool";
+  }
+  if (typeof declared === "string") return false;
+  if (annotated.kind === "arrayType") {
+    return (
+      declared.kind === "arrayType" &&
+      declared.length === annotated.length &&
+      typeMatches(declared.element, annotated.element)
+    );
+  }
+  if (annotated.kind === "mutRefType") {
+    return (
+      declared.kind === "mutRefType" &&
+      typeMatches(declared.pointee, annotated.pointee)
+    );
+  }
+  return (
+    declared.kind === "sharedRefType" &&
+    typeMatches(declared.pointee, annotated.pointee)
+  );
 }
 
 // The tag a reference value's pointee carries: a borrow expression points

@@ -1,12 +1,12 @@
 import type {
   Expression,
-  FunctionDeclaration,
   MutRefType,
   SharedRefType,
   Statement,
   Tag,
   TypeName,
 } from "./ast.ts";
+import type { Callable } from "./kinds.ts";
 import { collapseTag, INTEGER_RANGES, specificTagOf, tagOf } from "./kinds.ts";
 
 // The tag environment: each binding contributes its own tag, the variable
@@ -24,21 +24,24 @@ interface TaggedBinding {
 
 type TagEnv = Map<string, TaggedBinding>;
 
-// The function map: the names of the functions declared in the statement
-// list being emitted, mapped to their declarations. A statement list's
-// functions are visible to every statement in the list — including the
+// The function map: the names of the callables in the statement list
+// being emitted, mapped to what a call of each resolves to — a function
+// declaration, or a function value bound to a name. A statement list's
+// callables are visible to every statement in the list — including the
 // ones before their declaration — mirroring the checker's hoisting, and
-// a nested list sees the enclosing lists' functions too.
-type FnDecls = Map<string, FunctionDeclaration>;
+// a nested list sees the enclosing lists' callables too.
+type FnDecls = Map<string, Callable>;
 
 // The name-to-tag lookup tagOf takes, over the emitter's environment.
 function tagLookup(env: TagEnv): (name: string) => Tag | undefined {
   return (name) => env.get(name)?.tag;
 }
 
-// The name-to-declaration lookup tagOf takes for a call's tag, over the
+// The name-to-callable lookup tagOf takes for a call's tag, over the
 // emitter's function map.
-function fnLookup(fns: FnDecls): (name: string) => FunctionDeclaration | undefined {
+function fnLookup(
+  fns: FnDecls
+): (name: string) => Callable | undefined {
   return (name) => fns.get(name);
 }
 
@@ -198,6 +201,14 @@ function emitStatement(
       borrowedFrom: borrowedFrom,
       pinnedTag: pinned,
     });
+    // A let bound to a function value inherits the function's return
+    // type, so a call through the new name resolves to the tag a direct
+    // call would.
+    if (statement.init.kind === "identifier" && fns.has(statement.init.name)) {
+      fns.set(statement.name, {
+        returnType: fns.get(statement.init.name)?.returnType,
+      });
+    }
     return `let ${statement.name} = ${emitExpression(statement.init, env, fns)};`;
   }
   if (statement.kind === "block") {
@@ -223,6 +234,7 @@ function emitStatement(
     // enclosing environment (so captured variables keep their tags) and
     // then overlays the parameters.
     const inner: TagEnv = new Map(env);
+    const bodyFns: FnDecls = new Map(fns);
     for (const param of statement.params) {
       const pinned = specificTagOf(
         typeof param.type === "string" ? param.type : undefined
@@ -232,8 +244,13 @@ function emitStatement(
         borrowedFrom: undefined,
         pinnedTag: pinned,
       });
+      // A parameter annotated with a function type is callable in the
+      // body, and its annotation's return type tags the body's calls.
+      if (typeof param.type !== "string" && param.type.kind === "fnType") {
+        bodyFns.set(param.name, { returnType: param.type.returnType });
+      }
     }
-    const body = emitExpression(statement.body, inner, fns);
+    const body = emitExpression(statement.body, inner, bodyFns);
     const paramList = statement.params.map((param) => param.name).join(", ");
     return `function ${statement.name}(${paramList}) { return (${body}); }`;
   }
@@ -378,6 +395,11 @@ function emitExpression(
         // An array type reads the operand three times, so the IIFE binds
         // it once; $is and $element cannot collide with Tuff names.
         return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
+      }
+      if (type.kind === "fnType") {
+        // A function type is a runtime shape check: a function value is
+        // a JavaScript function, and no other Tuff value is one.
+        return `(typeof (${operand}) === "function")`;
       }
       // A reference type: mutable boxes carry an accessor on value,
       // shared snapshot boxes a data property; the pointee is read

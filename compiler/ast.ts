@@ -6,10 +6,20 @@ export type Statement =
   | BlockStatement
   | WhileStatement;
 
+/** A plain type: a name, an array type, or a reference type. */
+export type BaseType = TypeName | ArrayType | MutRefType | SharedRefType;
+
+/** A function type: zero or more parameter types and a return type. Function types do not nest: a function type's parameters and its return are plain types. */
+export interface FnType {
+  kind: "fnType";
+  params: BaseType[];
+  returnType: BaseType;
+}
+
 /** A function parameter: a name and its annotated type. */
 export interface Parameter {
   name: string;
-  type: TypeName | ArrayType | MutRefType | SharedRefType;
+  type: BaseType | FnType;
 }
 
 /** A function declaration: a name, annotated parameters, an optional return type, and an expression body. */
@@ -22,7 +32,7 @@ export interface FunctionDeclaration {
    * it: the checker then infers a type from the body when it can, and
    * leaves the declaration unchecked when it cannot.
    */
-  returnType: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
+  returnType: BaseType | FnType | undefined;
   body: Expression;
 }
 
@@ -33,7 +43,7 @@ export interface LetStatement {
   init: Expression;
   mutable: boolean;
   /** The annotation from `let x : T = ...`, or undefined when the binding is unannotated. */
-  type: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
+  type: BaseType | FnType | undefined;
 }
 
 /** An expression statement; its value is discarded unless it is the final statement of a program or block. */
@@ -206,7 +216,7 @@ export type MatchPattern =
 export interface IsExpression {
   kind: "is";
   operand: Expression;
-  type: TypeName | ArrayType | MutRefType | SharedRefType;
+  type: BaseType | FnType;
 }
 
 /** The type names the is operator recognizes. */

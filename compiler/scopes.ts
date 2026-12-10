@@ -1,11 +1,9 @@
-import type { ElementKind } from "./kinds.ts";
+import type { Callable, ElementKind } from "./kinds.ts";
 import type {
-  ArrayType,
+  BaseType,
+  FnType,
   FunctionDeclaration,
-  MutRefType,
-  SharedRefType,
   Tag,
-  TypeName,
 } from "./ast.ts";
 
 /**
@@ -28,8 +26,8 @@ export type ValueType = undefined | Reference;
  * A name's state in a scope: where it was declared, what it holds, whether
  * it can be assigned, and the type information the checker and emitter
  * track for it — its array element kind, its numeric tag, and the type
- * annotation its let binding carried, if any. A name bound to a function
- * declaration carries the declaration instead of value state.
+ * annotation its declaration carried, if any. A name bound to a function
+ * declaration, or to a function value, carries the declaration.
  */
 export interface Binding {
   depth: number;
@@ -37,9 +35,15 @@ export interface Binding {
   mutable: boolean;
   arrayKind: ElementKind | undefined;
   tag: Tag | undefined;
-  /** The let binding's type annotation, or undefined when unannotated. */
-  annotation: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
-  /** The function declaration when this name is a function, else undefined. */
+  /**
+   * The name's type annotation — from a let, a parameter, or a return —
+   * or undefined when unannotated.
+   */
+  annotation: BaseType | FnType | undefined;
+  /**
+   * The function declaration when this name is a function, or is bound
+   * to a function value; undefined otherwise.
+   */
   functionDecl: FunctionDeclaration | undefined;
 }
 
@@ -60,4 +64,28 @@ export function lookup(
     if (binding !== undefined) return binding;
   }
   return undefined;
+}
+
+/**
+ * Resolve a name to what a call of it is callable: its function
+ * declaration, or — for a binding annotated with a function type — the
+ * annotation's return type. The result feeds tagOf and elementKind, so a
+ * call's value carries the callee's return tag and kind.
+ * @param scopes - the scope stack, innermost last
+ * @returns the callable lookup
+ */
+export function callableLookup(
+  scopes: Map<string, Binding>[]
+): (name: string) => Callable | undefined {
+  return (name) => {
+    const binding = lookup(name, scopes);
+    if (binding === undefined) return undefined;
+    if (binding.functionDecl !== undefined) return binding.functionDecl;
+    const annotation = binding.annotation;
+    return annotation !== undefined &&
+      typeof annotation !== "string" &&
+      annotation.kind === "fnType"
+      ? { returnType: annotation.returnType }
+      : undefined;
+  };
 }
