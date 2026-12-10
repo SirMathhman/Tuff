@@ -1,9 +1,10 @@
-/** A Tuff statement: a let binding, a function or struct declaration, an expression statement, a block, or a while loop. */
+/** A Tuff statement: a let binding, a function or struct declaration, a type alias, a namespace, an expression statement, a block, or a while loop. */
 export type Statement =
   | LetStatement
   | FunctionDeclaration
   | StructDeclaration
   | TypeAliasDeclaration
+  | NamespaceDeclaration
   | ExpressionStatement
   | BlockStatement
   | WhileStatement;
@@ -96,6 +97,26 @@ export interface TypeAliasDeclaration {
   kind: "typeAlias";
   name: string;
   target: BaseType | FnType;
+}
+
+/**
+ * A namespace declaration: a name and the declarations its body holds —
+ * struct, type alias, fn, and nested namespace declarations, and no let
+ * or expression statement. A namespace is a program-level declaration:
+ * the parser admits it at the program's top level, and a namespace body
+ * admits it for nesting. Every declaration the body holds carries a
+ * qualified name — the namespace's path joined to its own — so a struct
+ * is written `Name::Struct`, an alias `Name::Alias`, and a fn is called
+ * `Name::fn`; the bare name resolves to nothing. The name field holds the
+ * namespace's full path from the root, and the declaration contributes no
+ * value and registers nothing at runtime.
+ */
+export interface NamespaceDeclaration {
+  kind: "namespace";
+  /** The namespace's full path from the root — `Foo` or `Foo::Bar`. */
+  name: string;
+  /** The declarations the body holds, each carrying its qualified name. */
+  declarations: Statement[];
 }
 
 /** A let binding: a name, an initializer, an optional type annotation, whether the binding is mutable, and whether it is an output binding. */

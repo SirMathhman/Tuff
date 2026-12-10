@@ -228,6 +228,15 @@ function refTypeCheck(
 // overlap.
 let declaredStructs = new Map<string, StructDeclaration>();
 
+// The JavaScript identifier a Tuff name maps to: a qualified name's
+// '::' becomes '$', which no Tuff identifier carries, so a namespaced
+// declaration's emitted name — an interface, a fn — cannot collide with
+// a bare one, and a call's qualified path reads the fn its declaration
+// emits. A bare name maps to itself.
+function jsName(name: string): string {
+  return name.replaceAll("::", "$");
+}
+
 // The TypeScript counterpart of one Tuff type name: every integer name
 // and the generic Int are numbers; Bool, Str, and Void map to their
 // TypeScript counterparts.
@@ -284,9 +293,9 @@ function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
     if (typeParams.includes(type.name)) return type.name;
     const declared = declaredStructs.get(type.name);
     if (declared !== undefined && declared.typeParams.length > 0) {
-      return `${type.name}<unknown>`;
+      return `${jsName(type.name)}<unknown>`;
     }
-    return type.name;
+    return jsName(type.name);
   }
   if (type.kind === "mutRefType" || type.kind === "sharedRefType") {
     return `$TuffRef<${mapPointee(type.pointee)}>`;
@@ -484,6 +493,17 @@ function scanViewStatement(
     return;
   }
   if (statement.kind === "typeAlias") return;
+  if (statement.kind === "namespace") {
+    // The scan reaches a namespace's declarations like the statements
+    // the namespace stands among: its fns route the bare this reads of
+    // their bodies and raise the box-interface flag at their parameter
+    // annotations, its structs feed the interfaces the generated
+    // annotations name, and a nested namespace continues the walk.
+    for (const declaration of statement.declarations) {
+      scanViewStatement(declaration, false, owner, refs, fnStack);
+    }
+    return;
+  }
   // The tripwire the traversal philosophy sets: a new Statement kind
   // fails the build here instead of silently escaping the scan.
   const unvisited: never = statement;
@@ -632,7 +652,7 @@ export function emitProgram(statements: Statement[]): string {
           `${field.name}: ${mapAnnotation(field.type, decl.typeParams)}`
       ),
     ];
-    return `interface ${decl.name}${generics} { ${members.join(", ")} }`;
+    return `interface ${jsName(decl.name)}${generics} { ${members.join(", ")} }`;
   });
   if (refs.needsRef) {
     typeInterfaces.push("interface $TuffRef<T> { value: T }");
@@ -671,10 +691,16 @@ function emitStatements(
 ): string {
   // The hoisting mirror: every function in this statement list is
   // collected before the statements are emitted, so a call site sees the
-  // callee's return tag even when it comes before the declaration.
+  // callee's return tag even when it comes before the declaration. A
+  // namespace's fns join the map under their qualified names — the paths
+  // a call to one carries.
   const local: FnDecls = new Map(fns);
   for (const statement of statements) {
-    if (statement.kind === "fn") local.set(statement.name, statement);
+    if (statement.kind === "fn") {
+      local.set(statement.name, statement);
+    } else if (statement.kind === "namespace") {
+      collectNamespaceFns(statement.declarations, local);
+    }
   }
   const parts: string[] = [];
   statements.forEach((statement, index) => {
@@ -682,6 +708,19 @@ function emitStatements(
     parts.push(emitStatement(statement, isFinal, env, local));
   });
   return parts.join("\n");
+}
+
+// The fn declarations a namespace body holds, joined to the emission's
+// function map under their qualified names: a nested namespace continues
+// the collect, and a struct or alias declaration contributes nothing.
+function collectNamespaceFns(declarations: Statement[], local: FnDecls): void {
+  for (const declaration of declarations) {
+    if (declaration.kind === "fn") {
+      local.set(declaration.name, declaration);
+    } else if (declaration.kind === "namespace") {
+      collectNamespaceFns(declaration.declarations, local);
+    }
+  }
 }
 
 function emitStatement(
@@ -819,10 +858,21 @@ function emitStatement(
       // The body stands in a return slot, which takes any expression
       // bare — a comma sequence included.
       const body = emitExpression(statement.body, inner, bodyFns, TIERS.sequence);
-      return `function ${statement.name}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}return ${body}; }`;
+      return `function ${jsName(statement.name)}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}return ${body}; }`;
     } finally {
       fnFrames.pop();
     }
+  }
+  if (statement.kind === "namespace") {
+    // A namespace declaration emits its declarations where it stands:
+    // the structs and aliases contribute nothing — their interfaces are
+    // hoisted ahead of the body — and the fns emit as the JavaScript
+    // function declarations they are, hoisted by the engine to every
+    // call site, each under the identifier its qualified name maps to.
+    // A nested namespace continues the emission.
+    return statement.declarations
+      .map((declaration) => emitStatement(declaration, false, env, fns))
+      .join("\n");
   }
   // A bare view statement emits nothing: the read stands in a discarded
   // position, the view has no side effects, and a bare expression
@@ -923,7 +973,7 @@ function emitOutRecordFunction(
   const members = outNames
     .map((name) => `get ${name}() { return ${name} }`)
     .join(", ");
-  return `function ${statement.name}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}${bodyStatements}\nreturn { ${members} }; }`;
+  return `function ${jsName(statement.name)}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}${bodyStatements}\nreturn { ${members} }; }`;
 }
 
 // The out bindings a fn body declares at its top level: the names the
@@ -1040,11 +1090,13 @@ function emitExpression(
       // parser's desugars mean the only name-"this" identifiers reaching
       // emission are the bare form and Global.this — the flag sends the
       // explicit form to $global, the program view reference no
-      // function-local view shadows.
+      // function-local view shadows. A qualified name — a namespaced
+      // fn's path — emits as the identifier the path maps to, the name
+      // its declaration emits under.
       if (expression.name === "this") {
         return expression.global ? "$global" : "$this";
       }
-      return expression.name;
+      return jsName(expression.name);
     case "namedView": {
       // X.this inside an out fn member of X reads X's record: the
       // record the member belongs to — the same lazy getters the

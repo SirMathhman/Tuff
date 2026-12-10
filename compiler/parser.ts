@@ -112,8 +112,14 @@ function createParser(tokens: Token[]) {
   // function body's statement list passes it true, and there `out` is
   // consumed only when it directly precedes `let` or `fn` — elsewhere, or
   // before anything other than those, it is a plain identifier like any
-  // other keyword-shaped name.
-  function parseStatement(allowOut: boolean): ParseResult<Statement> {
+  // other keyword-shaped name. allowNamespace opens the `namespace`
+  // keyword: only the program's top-level statement list passes it true,
+  // and there `namespace` is consumed only in the declaration's shape —
+  // a name followed by '{' — and stays a plain identifier elsewhere.
+  function parseStatement(
+    allowOut: boolean,
+    allowNamespace: boolean
+  ): ParseResult<Statement> {
     const token = peek();
     if (token.kind === "ident" && token.text === "let") {
       return parseLet(false);
@@ -137,10 +143,109 @@ function createParser(tokens: Token[]) {
     if (token.kind === "ident" && token.text === "type") {
       return parseTypeAlias();
     }
+    if (token.kind === "ident" && token.text === "namespace") {
+      // The keyword is consumed only in the declaration's shape — a name
+      // followed by '{' — and stays a plain identifier elsewhere. The
+      // shape outside the positions that admit a namespace declaration
+      // is the defect the message names, not the fall-through's cryptic
+      // statement-end complaint.
+      const nameToken = tokens[pos + 1];
+      const brace = tokens[pos + 2];
+      if (
+        nameToken !== undefined &&
+        nameToken.kind === "ident" &&
+        brace !== undefined &&
+        brace.kind === "punct" &&
+        brace.text === "{"
+      ) {
+        if (!allowNamespace) {
+          return fail(
+            `The 'namespace' keyword at offset ${token.offset} declares a namespace at the program's top level or inside another namespace; move the declaration there`
+          );
+        }
+        return parseNamespace("");
+      }
+    }
     if (atPunct("{")) {
       return parseBlockStatement();
     }
     return parseExpressionStatement();
+  }
+
+  // A namespace declaration: namespace Name { declarations }. The keyword
+  // is an identifier token; the statement dispatch consumes it only in the
+  // declaration's shape — a name followed by '{'. The body holds struct,
+  // type alias, fn, and nested namespace declarations, and nothing else:
+  // no let, no expression statement. prefix is the path the namespace
+  // stands at — the empty string at the program's top level, a parent's
+  // full path joined to "::" when nested — and every declaration the body
+  // holds joins it to its own name, so a body's struct, alias, and fn
+  // carry qualified names. The declaration contributes no value and
+  // registers nothing at runtime.
+  function parseNamespace(prefix: string): ParseResult<Statement> {
+    next(); // "namespace"
+    const name = expectIdent();
+    if (!name.isOk) return name;
+    const fullName = prefix + name.value.text;
+    const open = expectPunct("{");
+    if (!open.isOk) return open;
+    const declarations = parseNamespaceBody(fullName + "::");
+    if (!declarations.isOk) return declarations;
+    const close = expectPunct("}");
+    if (!close.isOk) return close;
+    const end = expectStatementEnd();
+    if (!end.isOk) return end;
+    return {
+      isOk: true,
+      value: {
+        kind: "namespace",
+        name: fullName,
+        declarations: declarations.value,
+      },
+    };
+  }
+
+  // A namespace body's declaration list, up to and including the closing
+  // brace: struct, type alias, fn, and nested namespace declarations,
+  // each ending with ';' — omittable before the closing brace or after
+  // another declaration's closing brace, as every declaration's end is.
+  // Every declaration the body holds joins prefix to its own name.
+  function parseNamespaceBody(prefix: string): ParseResult<Statement[]> {
+    const declarations: Statement[] = [];
+    while (!atPunct("}")) {
+      if (peek().kind === "eof") {
+        const token = peek();
+        return fail(
+          `Expected '}' but found end of program at offset ${token.offset}`
+        );
+      }
+      const token = peek();
+      let declaration: ParseResult<Statement>;
+      if (token.kind === "ident" && token.text === "struct") {
+        declaration = parseStruct();
+      } else if (token.kind === "ident" && token.text === "type") {
+        declaration = parseTypeAlias();
+      } else if (token.kind === "ident" && token.text === "fn") {
+        declaration = parseFunction(false);
+      } else if (token.kind === "ident" && token.text === "namespace") {
+        declaration = parseNamespace(prefix);
+      } else {
+        return fail(
+          `Expected a struct, type alias, fn, or namespace declaration but found ${describe(token)} at offset ${token.offset}`
+        );
+      }
+      if (!declaration.isOk) return declaration;
+      const value = declaration.value;
+      if (
+        value.kind === "struct" ||
+        value.kind === "typeAlias" ||
+        value.kind === "fn"
+      ) {
+        value.name = prefix + value.name;
+      }
+      declarations.push(value);
+    }
+    return { isOk: true, value: declarations };
   }
 
   // A struct declaration: struct Name { [mut] field : Type, ... }. The
@@ -406,7 +511,7 @@ function createParser(tokens: Token[]) {
     if (!condition.isOk) return condition;
     const close = expectPunct(")");
     if (!close.isOk) return close;
-    const body = parseStatement(false);
+    const body = parseStatement(false, false);
     if (!body.isOk) return body;
     return {
       isOk: true,
@@ -426,7 +531,7 @@ function createParser(tokens: Token[]) {
           `Expected '}' but found end of program at offset ${token.offset}`
         );
       }
-      const statement = parseStatement(allowOut);
+      const statement = parseStatement(allowOut, false);
       if (!statement.isOk) return statement;
       statements.push(statement.value);
     }
@@ -799,6 +904,34 @@ function createParser(tokens: Token[]) {
       if (token.text === "true" || token.text === "false") {
         return { isOk: true, value: { kind: "boolean", text: token.text } };
       }
+      // A qualified name — ident :: ident — names a struct inside a
+      // namespace: the path's segments join into the one name the tables
+      // key, and the braces that follow make it a struct literal, the
+      // angle list a generic struct literal's. A path no brace or angle
+      // list follows stands as an identifier — a namespaced fn's path —
+      // and the postfix tier still parses the call's '(' or the
+      // comparison '<' that follows it.
+      if (atPunct("::")) {
+        let path = token.text;
+        while (atPunct("::")) {
+          next(); // "::"
+          const segment = expectIdent();
+          if (!segment.isOk) return segment;
+          path += "::" + segment.value.text;
+        }
+        if (atPunct("{")) {
+          return parseStructLiteral(path);
+        }
+        if (atPunct("<")) {
+          const save = pos;
+          const scanned = scanTypeArgs("{");
+          if (scanned.isOk) {
+            return parseStructLiteral(path, scanned.value);
+          }
+          pos = save;
+        }
+        return { isOk: true, value: { kind: "identifier", name: path } };
+      }
       // An identifier followed by '{' is a struct literal: the name names
       // a struct declaration, and the braces hold its field initializers.
       // The checker resolves the name against the program's structs.
@@ -1078,10 +1211,19 @@ function createParser(tokens: Token[]) {
       return { isOk: true, value: typeName };
     }
     // An identifier that is not a type name is a struct name: the checker
-    // resolves it against the program's struct declarations.
+    // resolves it against the program's struct declarations. A qualified
+    // name — ident :: ident — names a struct inside a namespace, and the
+    // path's segments join into the one name the tables key.
     if (token.kind === "ident") {
       next();
-      return { isOk: true, value: { kind: "structType", name: token.text } };
+      let name = token.text;
+      while (atPunct("::")) {
+        next(); // "::"
+        const segment = expectIdent();
+        if (!segment.isOk) return segment;
+        name += "::" + segment.value.text;
+      }
+      return { isOk: true, value: { kind: "structType", name: name } };
     }
     return fail(
       `Expected a type name but found ${describe(token)} at offset ${token.offset}`
@@ -1221,7 +1363,7 @@ function createParser(tokens: Token[]) {
   function parseProgram(): ParseResult<Statement[]> {
     const statements: Statement[] = [];
     while (peek().kind !== "eof") {
-      const statement = parseStatement(false);
+      const statement = parseStatement(false, true);
       if (!statement.isOk) return statement;
       statements.push(statement.value);
     }

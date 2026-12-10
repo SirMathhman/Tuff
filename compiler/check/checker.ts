@@ -179,6 +179,18 @@ function checkStatement(
     // name was resolved to the target type before checking began.
     return { isOk: true, value: undefined };
   }
+  if (statement.kind === "namespace") {
+    // A namespace declaration contributes no value: its struct and alias
+    // declarations are already registered (hoisting), and its fn
+    // declarations are checked here like any other — in the scope the
+    // namespace stands in, under their qualified names — while a nested
+    // namespace continues the walk.
+    for (const declaration of statement.declarations) {
+      const checked = checkStatement(declaration, scopes, structs);
+      if (!checked.isOk) return checked;
+    }
+    return { isOk: true, value: undefined };
+  }
   if (statement.kind === "let") {
     const init = expressionChecker.checkExpression(statement.init, scopes, structs);
     if (!init.isOk) return init;
@@ -341,7 +353,13 @@ function checkFunction(
     const names = new Set<string>();
     for (const scope of scopes) {
       for (const name of scope.keys()) {
-        if (!HOST_NAMES.includes(name)) names.add(name);
+        // A qualified name — a namespaced fn registered under its path —
+        // is no view member: the view lists declarations by the bare
+        // names they are read with, and a getter named after a path is
+        // not a name the engine binds.
+        if (!HOST_NAMES.includes(name) && !name.includes("::")) {
+          names.add(name);
+        }
       }
     }
     statement.viewNames = [...names];
@@ -598,7 +616,9 @@ function checkReturnAnnotation(
 // Hoisting: register every function declaration in a statement list into
 // the current scope before the list is checked, so a function can be
 // called before its declaration and functions can call each other in any
-// order.
+// order. A namespace declaration's functions hoist with it, under their
+// qualified names: a namespaced fn is registered like a top-level fn, and
+// only its qualified path resolves it.
 function registerFunctions(
   statements: Statement[],
   scopes: Map<string, Binding>[]
@@ -606,6 +626,34 @@ function registerFunctions(
   for (const statement of statements) {
     if (statement.kind === "fn") {
       const registered = registerFunction(statement, scopes);
+      if (!registered.isOk) return registered;
+    } else if (statement.kind === "namespace") {
+      const registered = registerNamespaceFunctions(
+        statement.declarations,
+        scopes
+      );
+      if (!registered.isOk) return registered;
+    }
+  }
+  return { isOk: true, value: undefined };
+}
+
+// The fn declarations a namespace body holds, hoisted like the list the
+// namespace stands in: nested namespaces continue the hoist, and a
+// struct or alias declaration registers nothing.
+function registerNamespaceFunctions(
+  declarations: Statement[],
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  for (const declaration of declarations) {
+    if (declaration.kind === "fn") {
+      const registered = registerFunction(declaration, scopes);
+      if (!registered.isOk) return registered;
+    } else if (declaration.kind === "namespace") {
+      const registered = registerNamespaceFunctions(
+        declaration.declarations,
+        scopes
+      );
       if (!registered.isOk) return registered;
     }
   }

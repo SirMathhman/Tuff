@@ -39,9 +39,12 @@ export function prepareTypes(
   // Every let and fn name the program declares, at any scope: the set
   // the is operator's member-exposure form admits as a target name.
   const declared = new Set<string>();
+  // Every namespace path the program declares: a path is declared once
+  // per program, like a struct name.
+  const namespaces = new Set<string>();
   const collected = walkStatements(
     statements,
-    collectPass(structs, aliases, declared)
+    collectPass(structs, aliases, declared, namespaces)
   );
   if (!collected.isOk) return collected;
   const validated = walkStatements(
@@ -185,6 +188,13 @@ function walkStatement(
   statement: Statement,
   pass: TraversalPass
 ): CheckResult<undefined> {
+  if (statement.kind === "namespace") {
+    // A namespace's declarations stand where the namespace stands: the
+    // walk reaches them like the statements they sit among, so every
+    // pass sees a namespaced struct, alias, and fn where it sees a bare
+    // one — with the qualified names the parser stamped on them.
+    return walkStatements(statement.declarations, pass);
+  }
   if (statement.kind === "let") {
     return walkExpression(statement.init, pass);
   }
@@ -297,15 +307,28 @@ function walkExpression(
 }
 
 // The collect pass: every struct and type alias declaration joins its
-// table, a name declared twice is a defect, and every let and fn name
-// joins the declared set the member-exposure is form admits.
+// table, a name declared twice is a defect, every namespace path joins
+// the namespace set, and every let and fn name joins the declared set
+// the member-exposure is form admits.
 function collectPass(
   table: StructTable,
   aliases: AliasTable,
-  declared: Set<string>
+  declared: Set<string>,
+  namespaces: Set<string>
 ): TraversalPass {
   return {
     onStatement: (statement) => {
+      if (statement.kind === "namespace") {
+        if (namespaces.has(statement.name)) {
+          return fail(
+            `The Tuff program declares the namespace '${statement.name}' twice`,
+            "A namespace path is declared once per program; a second declaration would collide with the first",
+            "Use a different name, or remove the second declaration"
+          );
+        }
+        namespaces.add(statement.name);
+        return { isOk: true, value: undefined };
+      }
       if (statement.kind === "struct") {
         if (table.has(statement.name)) {
           return fail(
@@ -343,8 +366,13 @@ function collectPass(
         // A declaration name at any scope joins the set: the
         // member-exposure form is legal for any target the struct table
         // and the aliases do not name. A duplicate within one scope stays
-        // the checker's twice-declared defect, not this pass's.
-        declared.add(statement.name);
+        // the checker's twice-declared defect, not this pass's. A
+        // qualified fn name — a namespaced function — joins no set: the
+        // form names a declaration by the bare name a let or fn is
+        // declared with.
+        if (!statement.name.includes("::")) {
+          declared.add(statement.name);
+        }
       }
       return { isOk: true, value: undefined };
     },

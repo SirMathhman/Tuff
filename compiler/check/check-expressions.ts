@@ -188,6 +188,13 @@ function checkNamedView(
   expression: NamedViewExpression,
   scopes: Map<string, Binding>[]
 ): CheckResult<undefined> {
+  if (expression.name.includes("::")) {
+    return fail(
+      `The Tuff program asks for the view of '${expression.name}' through ${expression.name}.this, which is not a view form`,
+      `The ${expression.name}.this form names the view bare this reads inside the body of the function X declares, and X is a function declared by its bare name; '${expression.name}' is a qualified name — a namespaced function's body reads the program's view, which bare this and Global.this reach`,
+      `Read the view through bare this or Global.this inside the function, or name a function declared by a bare name in the X.this form`
+    );
+  }
   const binding = lookup(expression.name, scopes);
   if (binding === undefined) {
     return fail(
