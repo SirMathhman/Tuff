@@ -28,7 +28,7 @@ Modules:
 
 The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, then names, then references and types), never by an accidental runtime throw.
 
-Size and tooling: TypeScript files warn past 300 effective lines (`max-lines`, warning level — the limit informs decisions, it does not force splits); every folder holds at most 10 direct files and 10 direct subdirectories, review-enforced because no linter rule expresses it. The root sits at the file limit; new top-level concerns belong in subdirectories. `bun run lint` (ESLint flat config) and `bunx tsc --noEmit` gate changes.
+Size and tooling: TypeScript files warn past 500 effective lines and functions past 100 (`max-lines`, `max-lines-per-function` — warning level: the limits inform decisions, they do not force splits); every folder holds at most 10 direct files and 10 direct subdirectories, review-enforced because no linter rule expresses it. The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements and class declarations: failures are `Result` values; behavior uses plain functions and interfaces. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
 
@@ -40,6 +40,7 @@ Size and tooling: TypeScript files warn past 300 effective lines (`max-lines`, w
 - The emitter has no exception boundary: unlike parser and checker, `emitProgram` can throw across a module boundary.
 - Pathological nesting can overflow the stack in lexer, parser, checker, or emitter recursion; every boundary must convert that into `Err`.
 - One test still asserts against a dead stub's error message (`'=>' expected`); it should pin the real parse error instead.
+- The class ban's closure factories structurally trip `max-lines-per-function` — the rule counts inner functions toward the container — so `createParser` carries a standing warning; clearing it means threading parser state through parameters.
 
 ## Security Concerns
 
