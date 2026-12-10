@@ -187,3 +187,10 @@ test("executeTuff('let v : Void = 1; 0') => Err (Void is not a type name outside
     expect(result.error.message).toContain("unknown struct");
   }
 });
+test("executeTuff('fn Counter() => { let mut amount = 1; out fn add() : Void => { amount += 2; } out fn getAmount() => amount; this } let mut counter = Counter(); counter.add(); counter.getAmount()') => 3 (a Void-annotated out fn member mutates the enclosing let through its closure)", () => {
+  expect(
+    executeTuff(
+      "fn Counter() => { let mut amount = 1; out fn add() : Void => { amount += 2; } out fn getAmount() => amount; this } let mut counter = Counter(); counter.add(); counter.getAmount()"
+    )
+  ).toEqual({ isOk: true, value: 3 });
+});
