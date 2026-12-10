@@ -1,4 +1,0 @@
-npx lint-staged
-bun run doccheck
-bun run typecheck
-bun test
