@@ -209,7 +209,10 @@ function createParser(tokens: Token[]) {
   // brace: struct, type alias, fn, and nested namespace declarations,
   // each ending with ';' — omittable before the closing brace or after
   // another declaration's closing brace, as every declaration's end is.
-  // Every declaration the body holds joins prefix to its own name.
+  // Every declaration the body holds joins prefix to its own name. `out`
+  // marks a declaration exported from the namespace; it is consumed only
+  // when it directly precedes struct, type, or fn, and a declaration
+  // written without it stays private to the namespace's body.
   function parseNamespaceBody(prefix: string): ParseResult<Statement[]> {
     const declarations: Statement[] = [];
     while (!atPunct("}")) {
@@ -218,6 +221,21 @@ function createParser(tokens: Token[]) {
         return fail(
           `Expected '}' but found end of program at offset ${token.offset}`
         );
+      }
+      let exported = false;
+      const maybeOut = peek();
+      if (maybeOut.kind === "ident" && maybeOut.text === "out") {
+        const following = tokens[pos + 1];
+        if (
+          following !== undefined &&
+          following.kind === "ident" &&
+          (following.text === "struct" ||
+            following.text === "type" ||
+            following.text === "fn")
+        ) {
+          exported = true;
+          next(); // "out"
+        }
       }
       const token = peek();
       let declaration: ParseResult<Statement>;
@@ -242,6 +260,7 @@ function createParser(tokens: Token[]) {
         value.kind === "fn"
       ) {
         value.name = prefix + value.name;
+        if (exported) value.out = true;
       }
       declarations.push(value);
     }
@@ -317,6 +336,7 @@ function createParser(tokens: Token[]) {
         name: name.value.text,
         typeParams: typeParams,
         fields: fields,
+        out: false,
       },
     };
   }
@@ -339,7 +359,12 @@ function createParser(tokens: Token[]) {
     if (!end.isOk) return end;
     return {
       isOk: true,
-      value: { kind: "typeAlias", name: name.value.text, target: target.value },
+      value: {
+        kind: "typeAlias",
+        name: name.value.text,
+        target: target.value,
+        out: false,
+      },
     };
   }
 

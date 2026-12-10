@@ -48,10 +48,12 @@ export interface FunctionDeclaration {
   returnType: BaseType | FnType | undefined;
   body: Expression;
   /**
-   * Whether the declaration was marked `out fn` in a function body's
-   * statement list: an out function becomes a member of the record the
-   * function returns — a callable member. Only that statement list
-   * admits the keyword; everywhere else `out` is a plain identifier.
+   * Whether the declaration was marked `out`. In a function body's
+   * statement list — the one position that admits the keyword there — an
+   * out function becomes a member of the record the function returns, a
+   * callable member. Inside a namespace body, `out fn` marks the function
+   * exported from the namespace: one declared without it stays private to
+   * the namespace's body. Everywhere else `out` is a plain identifier.
    */
   out: boolean;
   /**
@@ -82,6 +84,14 @@ export interface StructDeclaration {
    */
   typeParams: string[];
   fields: StructField[];
+  /**
+   * Whether the declaration was marked `out` inside a namespace body: an
+   * out struct is exported from the namespace, reachable as its qualified
+   * name from anywhere; a struct declared without it stays private to the
+   * namespace's body. A top-level struct carries false — no namespace
+   * encloses it, so nothing hides it.
+   */
+  out: boolean;
 }
 
 /** A struct field declaration: a name, its annotated type, and whether it is declared mut. */
@@ -97,6 +107,13 @@ export interface TypeAliasDeclaration {
   kind: "typeAlias";
   name: string;
   target: BaseType | FnType;
+  /**
+   * Whether the declaration was marked `out` inside a namespace body: an
+   * out alias is exported from the namespace, its qualified name usable
+   * from anywhere; an alias declared without it stays private to the
+   * namespace's body. A top-level alias carries false.
+   */
+  out: boolean;
 }
 
 /**
