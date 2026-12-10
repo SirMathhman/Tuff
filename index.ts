@@ -1,6 +1,8 @@
 import * as ts from "typescript";
 
 interface Error {
+  kind: string;
+
   // What the error is
   message: string;
 
@@ -27,8 +29,17 @@ interface Err<X> {
 type Result<T, X> = Ok<T> | Err<X>;
 
 function compileTuffToTS(tuffSource: string): Result<string, Error> {
-  // TODO:
-  return ok("0");
+  // TODO: real Tuff compilation. For now a Tuff program is a single
+  // expression that is already valid TypeScript, optionally wrapped in a
+  // block (a block's value is its expression's value). The program's
+  // value is its exit code, so compile it as a return statement.
+  const program = tuffSource.trim();
+  const body =
+    program.startsWith("{") && program.endsWith("}")
+      ? program.slice(1, -1).trim()
+      : program;
+  if (body === "") return ok("return 0");
+  return ok(`return (${body})`);
 }
 
 function ok<T>(value: T): Result<T, Error> {
@@ -50,7 +61,8 @@ export function executeTuff(
   ...args: string[]
 ): Result<number, Error> {
   const generatedTSResult = compileTuffToTS(tuffSource);
-  if (!generatedTSResult.isOk) return generatedTSResult;
+  if (!generatedTSResult.isOk)
+    return generatedTSResult;
 
   const generatedTS = generatedTSResult.value;
   const generatedJS = ts.transpile(generatedTS, {});
@@ -63,13 +75,14 @@ export function executeTuff(
   };
 
   try {
-    new Function("process", "args", generatedJS)(process, [
+    const programValue = new Function("process", "args", generatedJS)(process, [
       "temp.exe",
-      process,
+      ...args,
     ]);
-    return ok(exitCode);
+    return ok(typeof programValue === "number" ? programValue : exitCode);
   } catch (e) {
     return err({
+      kind: "runtime",
       message: e instanceof Error ? e.message : String(e),
       context: "executeTuff running the compiled program",
       purpose: "The compiled program threw instead of running to completion",
