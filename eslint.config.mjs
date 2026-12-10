@@ -1,6 +1,28 @@
 import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
 
+// null is banned as a type; it remains permitted as a value.
+const banNullType = {
+  meta: {
+    type: "problem",
+    docs: {
+      description: "Ban null as a type; null remains permitted as a value",
+    },
+    schema: [],
+    messages: {
+      banned:
+        "null is banned as a type — use undefined; null remains permitted as a value.",
+    },
+  },
+  create(context) {
+    return {
+      TSNullKeyword(node) {
+        context.report({ node, messageId: "banned" });
+      },
+    };
+  },
+};
+
 // Every exported member must carry a JSDoc comment documenting it.
 const requireJsdocOnExport = {
   meta: {
@@ -67,7 +89,10 @@ export default tseslint.config(
   {
     plugins: {
       tuff: {
-        rules: { "require-jsdoc-on-export": requireJsdocOnExport },
+        rules: {
+          "require-jsdoc-on-export": requireJsdocOnExport,
+          "ban-null-type": banNullType,
+        },
       },
     },
     files: ["**/*.ts"],
@@ -100,6 +125,8 @@ export default tseslint.config(
       ],
       // Public API surface: every exported member is documented.
       "tuff/require-jsdoc-on-export": "error",
+      // null as a type is banned; null as a value is fine.
+      "tuff/ban-null-type": "error",
     },
   }
 );

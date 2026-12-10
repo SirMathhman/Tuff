@@ -20,10 +20,10 @@ function fail(
   return { isOk: false, error: { message, purpose, fix } };
 }
 
-// A value type: null for a plain value, or a reference to a variable at
+// A value type: undefined for a plain value, or a reference to a variable at
 // some scope depth (-1 for host/global bindings, which never die). A
 // mutable reference can additionally be assigned through.
-type ValueType = null | { depth: number; mutable: boolean };
+type ValueType = undefined | { depth: number; mutable: boolean };
 
 interface Binding {
   depth: number;
@@ -36,7 +36,7 @@ interface Binding {
 function globalScope(): Map<string, Binding> {
   const scope = new Map<string, Binding>();
   for (const name of ["process", "args", "NaN", "Infinity"]) {
-    scope.set(name, { depth: -1, type: null, mutable: false });
+    scope.set(name, { depth: -1, type: undefined, mutable: false });
   }
   return scope;
 }
@@ -103,7 +103,7 @@ function checkStatements(
       );
     }
   }
-  let programValueType: ValueType = null;
+  let programValueType: ValueType = undefined;
   for (let index = 0; index < statements.length; index++) {
     const statement = statements[index];
     if (statement === undefined) continue;
@@ -114,7 +114,7 @@ function checkStatements(
     }
   }
   // A program's value is its exit code, and a reference is never one.
-  if (isProgram && programValueType !== null) {
+  if (isProgram && programValueType !== undefined) {
     return fail(
       "The Tuff program's value is a reference",
       "A program's value is its exit code, and a reference is never a valid exit code; this program ends in a reference",
@@ -136,7 +136,7 @@ function checkStatement(
     const depth = scopes.length - 1;
     // A reference to a variable declared at a deeper scope dies with that
     // scope, so it cannot be bound outside it.
-    if (init.value !== null && depth < init.value.depth) {
+    if (init.value !== undefined && depth < init.value.depth) {
       return fail(
         "A reference to a block-local variable escapes its block",
         "A variable declared inside a block does not exist after the block ends, so a reference to it must not outlive the block; here it is bound outside the block that declares it",
@@ -158,7 +158,7 @@ function checkStatement(
         mutable: statement.mutable,
       });
     }
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
   if (statement.kind === "block") {
     // A block statement's value is discarded, so its statements need no
@@ -167,7 +167,7 @@ function checkStatement(
     const inner = checkStatements(statement.statements, scopes, false);
     scopes.pop();
     if (!inner.isOk) return inner;
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
   return checkExpression(statement.expression, scopes);
 }
@@ -181,7 +181,7 @@ function checkExpression(
     if (target.kind === "deref") {
       const operandType = checkExpression(target.operand, scopes);
       if (!operandType.isOk) return operandType;
-      if (operandType.value === null) {
+      if (operandType.value === undefined) {
         return fail(
           "The Tuff program assigns through a value that is not a reference",
           "Besides variables, the only assignment target is a dereferenced reference (*y)",
@@ -226,7 +226,7 @@ function checkExpression(
       const binding = lookup(target.name, scopes);
       if (binding !== undefined) binding.type = value.value;
     }
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
   if (expression.kind === "borrow") {
     if (expression.mutable) {
@@ -278,14 +278,14 @@ function checkExpression(
   if (expression.kind === "deref") {
     const operandType = checkExpression(expression.operand, scopes);
     if (!operandType.isOk) return operandType;
-    if (operandType.value === null) {
+    if (operandType.value === undefined) {
       return fail(
         "The Tuff program dereferences a value that is not a reference",
         "Only reference values — created with & or &mut — can be dereferenced with *",
         "Deref only references, or remove the *"
       );
     }
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
   if (expression.kind === "blockExpr") {
     if (expression.statements.length === 0) {
@@ -304,7 +304,7 @@ function checkExpression(
       );
     }
     scopes.push(new Map());
-    let valueType: ValueType = null;
+    let valueType: ValueType = undefined;
     for (const statement of expression.statements) {
       const checked =
         statement === last
@@ -335,7 +335,7 @@ function checkExpression(
     if (!left.isOk) return left;
     const right = checkExpression(expression.right, scopes);
     if (!right.isOk) return right;
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
   if (expression.kind === "call") {
     const callee = checkExpression(expression.callee, scopes);
@@ -344,28 +344,28 @@ function checkExpression(
       const checked = checkExpression(arg, scopes);
       if (!checked.isOk) return checked;
     }
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
   if (expression.kind === "member") {
     const object = checkExpression(expression.object, scopes);
     if (!object.isOk) return object;
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
   if (expression.kind === "index") {
     const object = checkExpression(expression.object, scopes);
     if (!object.isOk) return object;
     const index = checkExpression(expression.index, scopes);
     if (!index.isOk) return index;
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
   if (expression.kind === "array") {
     for (const element of expression.elements) {
       const checked = checkExpression(element, scopes);
       if (!checked.isOk) return checked;
     }
-    return { isOk: true, value: null };
+    return { isOk: true, value: undefined };
   }
-  return { isOk: true, value: null };
+  return { isOk: true, value: undefined };
 }
 
 function lookup(
