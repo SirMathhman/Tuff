@@ -1,13 +1,14 @@
-/** A Tuff statement: a let binding, a function declaration, an expression statement, a block, or a while loop. */
+/** A Tuff statement: a let binding, a function or struct declaration, an expression statement, a block, or a while loop. */
 export type Statement =
   | LetStatement
   | FunctionDeclaration
+  | StructDeclaration
   | ExpressionStatement
   | BlockStatement
   | WhileStatement;
 
-/** A plain type: a name, an array type, or a reference type. */
-export type BaseType = TypeName | ArrayType | MutRefType | SharedRefType;
+/** A plain type: a name, an array type, a reference type, or a struct type. */
+export type BaseType = TypeName | ArrayType | MutRefType | SharedRefType | StructType;
 
 /** A function type: zero or more parameter types and a return type. Function types do not nest: a function type's parameters and its return are plain types. */
 export interface FnType {
@@ -34,6 +35,19 @@ export interface FunctionDeclaration {
    */
   returnType: BaseType | FnType | undefined;
   body: Expression;
+}
+
+/** A struct declaration: a name and its field declarations. Struct names are program-wide and hoisted, like function names. */
+export interface StructDeclaration {
+  kind: "struct";
+  name: string;
+  fields: StructField[];
+}
+
+/** A struct field declaration: a name and its annotated type. */
+export interface StructField {
+  name: string;
+  type: BaseType | FnType;
 }
 
 /** A let binding: a name, an initializer, an optional type annotation, and whether the binding is mutable. */
@@ -81,6 +95,7 @@ export type Expression =
   | MemberExpression
   | IndexExpression
   | ArrayLiteral
+  | StructLiteral
   | IfExpression
   | MatchExpression
   | IsExpression;
@@ -178,6 +193,19 @@ export interface ArrayLiteral {
   elements: Expression[];
 }
 
+/** A struct literal: the name of the struct it constructs and its field initializers. */
+export interface StructLiteral {
+  kind: "structLiteral";
+  name: string;
+  fields: StructLiteralField[];
+}
+
+/** A struct literal's field initializer: a field name and its value. */
+export interface StructLiteralField {
+  name: string;
+  value: Expression;
+}
+
 /** An if expression: a boolean condition selects between two branch expressions; the else branch is required. */
 export interface IfExpression {
   kind: "if";
@@ -217,6 +245,12 @@ export interface IsExpression {
   kind: "is";
   operand: Expression;
   type: BaseType | FnType;
+}
+
+/** A struct type: a reference to a struct declaration; the checker resolves the name against the program's struct table. */
+export interface StructType {
+  kind: "structType";
+  name: string;
 }
 
 /** The type names the is operator recognizes. */

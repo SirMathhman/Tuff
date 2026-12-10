@@ -20,7 +20,7 @@ import {
 import { callableLookup, lookup } from "./scopes.ts";
 
 // Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32,
-// (I32, U8) => Bool.
+// (I32, U8) => Bool, Point.
 function annotationText(annotation: BaseType | FnType): string {
   if (typeof annotation === "string") return annotation;
   if (annotation.kind === "arrayType") {
@@ -30,6 +30,7 @@ function annotationText(annotation: BaseType | FnType): string {
     const params = annotation.params.map(annotationText).join(", ");
     return `(${params}) => ${annotationText(annotation.returnType)}`;
   }
+  if (annotation.kind === "structType") return annotation.name;
   const inner = annotationText(annotation.pointee);
   return annotation.kind === "mutRefType" ? `*mut ${inner}` : `*${inner}`;
 }
@@ -108,6 +109,9 @@ export function checkAnnotationWithHead(
   }
   if (annotation.kind === "fnType") {
     return checkFnAnnotation(head, annotation, init, scopes);
+  }
+  if (annotation.kind === "structType") {
+    return checkStructAnnotation(head, annotation.name, init, scopes);
   }
   return checkRefAnnotation(head, annotation, init, initType, scopes);
 }
@@ -378,13 +382,63 @@ function checkFnAnnotation(
   return { isOk: true, value: undefined };
 }
 
+// Check a value against a struct annotation. The value is the annotated
+// struct when it is a literal of that struct — the literal's own check
+// verifies the field list — a variable whose binding records that struct,
+// or a call to a function returning that struct. A declaration whose
+// return type is not yet known matches any return; the checker rejects
+// only defects it can see. Anything else is not the annotated struct.
+function checkStructAnnotation(
+  head: string,
+  name: string,
+  init: Expression,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  if (init.kind === "structLiteral") {
+    if (init.name === name) return { isOk: true, value: undefined };
+    return fail(
+      `${head} but initializes it with a ${init.name} value`,
+      `A ${name} declaration accepts only ${name} values; this initializer is a ${init.name}`,
+      `Initialize with a ${name} value, or annotate with ${init.name}`
+    );
+  }
+  if (init.kind === "identifier") {
+    const structName = lookup(init.name, scopes)?.structName;
+    if (structName === name) return { isOk: true, value: undefined };
+    return fail(
+      `${head} but initializes it with a value that is not a ${name}`,
+      `A ${name} declaration accepts only ${name} values; this variable holds none`,
+      `Initialize with a ${name} value, or annotate with the value's actual type`
+    );
+  }
+  if (init.kind === "call" && init.callee.kind === "identifier") {
+    const returnType = callableLookup(scopes)(init.callee.name)?.returnType;
+    // An uninferrable return type matches: the checker rejects only
+    // defects it can see.
+    if (returnType === undefined) return { isOk: true, value: undefined };
+    if (
+      typeof returnType !== "string" &&
+      returnType.kind === "structType" &&
+      returnType.name === name
+    ) {
+      return { isOk: true, value: undefined };
+    }
+  }
+  return fail(
+    `${head} but initializes it with a value that is not a ${name}`,
+    `A ${name} declaration accepts only ${name} values; this initializer is not one`,
+    `Initialize with a ${name} value, or annotate with the value's actual type`
+  );
+}
+
 // Whether a declared type matches an annotation's, Int-aware: an Int in
 // the annotation accepts any integer name in a parameter or return
 // position, mirroring the let-annotation supertype rule; specific names
 // match exactly; arrays match element-wise at equal length; references
-// match mutability and pointee. The comparison is flat: an Int in the
-// declaration does not adapt to a specific annotation, and a function
-// type in the declaration matches no plain type.
+// match mutability and pointee; struct types match by name. The
+// comparison is flat: an Int in the declaration does not adapt to a
+// specific annotation, and a function type in the declaration matches no
+// plain type.
 function typeMatches(
   declared: BaseType | FnType,
   annotated: BaseType
@@ -407,6 +461,9 @@ function typeMatches(
       declared.kind === "mutRefType" &&
       typeMatches(declared.pointee, annotated.pointee)
     );
+  }
+  if (annotated.kind === "structType") {
+    return declared.kind === "structType" && declared.name === annotated.name;
   }
   return (
     declared.kind === "sharedRefType" &&

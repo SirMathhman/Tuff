@@ -214,6 +214,11 @@ function emitStatement(
     }
     return `let ${statement.name} = ${emitExpression(statement.init, env, fns)};`;
   }
+  if (statement.kind === "struct") {
+    // A struct declaration emits nothing: the struct exists only at
+    // compile time, and its values are plain JavaScript objects.
+    return "";
+  }
   if (statement.kind === "block") {
     // A block statement's value is discarded; its bindings stay inside.
     const inner: TagEnv = new Map(env);
@@ -340,6 +345,15 @@ function emitExpression(
       return `[${expression.elements
         .map((element) => emitExpression(element, env, fns))
         .join(", ")}]`;
+    case "structLiteral":
+      // A struct value is a plain JavaScript object; the parentheses keep
+      // a literal in statement position from reading as a block.
+      return `({ ${expression.fields
+        .map(
+          (field) =>
+            `${field.name} : ${emitExpression(field.value, env, fns)}`
+        )
+        .join(", ")} })`;
     case "if":
       return `(${emitExpression(expression.condition, env, fns)} ? ${emitExpression(
         expression.then,
@@ -417,6 +431,12 @@ function emitExpression(
         // A function type is a runtime shape check: a function value is
         // a JavaScript function, and no other Tuff value is one.
         return `(typeof (${operand}) === "function")`;
+      }
+      if (type.kind === "structType") {
+        // A struct value is a plain object: a non-null, non-array object
+        // shape check. The operand can carry side effects, so it is bound
+        // once; $is cannot collide with a Tuff name.
+        return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && !Array.isArray($is) }())`;
       }
       // A reference type: mutable boxes carry an accessor on value,
       // shared snapshot boxes a data property; the pointee is read

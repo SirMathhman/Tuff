@@ -18,11 +18,16 @@ import type {
   MemberExpression,
   Parameter,
   Statement,
+  StructField,
+  StructLiteral,
+  StructLiteralField,
   TypeName,
   UnaryExpression,
 } from "./ast.ts";
 import type { CheckError, CheckResult, ElementKind } from "./kinds.ts";
 import type { Binding, ValueType } from "./scopes.ts";
+import type { StructTable } from "./structs.ts";
+import { prepareStructs } from "./structs.ts";
 import { err, ok } from "../types.ts";
 import {
   arrayElementKind,
@@ -62,6 +67,7 @@ function globalScope(): Map<string, Binding> {
       tag: undefined,
       annotation: undefined,
       functionDecl: undefined,
+      structName: undefined,
     });
   }
   return scope;
@@ -78,6 +84,11 @@ export function checkProgram(
   statements: Statement[]
 ): Result<Statement[], Error> {
   try {
+    // The struct table is prepared first: every struct declaration in the
+    // program is collected, and every struct name the program writes is
+    // checked to resolve, before a single statement is checked.
+    const structs = prepareStructs(statements);
+    if (!structs.isOk) return checkError(structs.error, tuffSource);
     // A program that is a single block takes its value from the block.
     let program = statements;
     const sole = program[0];
@@ -85,7 +96,7 @@ export function checkProgram(
       program = sole.statements;
     }
     const scopes: Map<string, Binding>[] = [globalScope()];
-    const checked = checkStatements(program, scopes, true);
+    const checked = checkStatements(program, scopes, true, structs.value);
     if (!checked.isOk) return checkError(checked.error, tuffSource);
     return ok(program);
   } catch (e) {
@@ -117,7 +128,8 @@ function checkError(
 function checkStatements(
   statements: Statement[],
   scopes: Map<string, Binding>[],
-  isProgram: boolean
+  isProgram: boolean,
+  structs: StructTable
 ): CheckResult<ValueType> {
   if (isProgram && statements.length > 0) {
     const last = statements[statements.length - 1];
@@ -139,7 +151,7 @@ function checkStatements(
   for (let index = 0; index < statements.length; index++) {
     const statement = statements[index];
     if (statement === undefined) continue;
-    const valueType = checkStatement(statement, scopes);
+    const valueType = checkStatement(statement, scopes, structs);
     if (!valueType.isOk) return valueType;
     if (isProgram && index === statements.length - 1) {
       programValueType = valueType.value;
@@ -160,10 +172,16 @@ function checkStatements(
 // statements discard their value, so they contribute none.
 function checkStatement(
   statement: Statement,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
+  if (statement.kind === "struct") {
+    // A struct declaration contributes no value; its name is already
+    // registered (hoisting), so there is nothing here to check.
+    return { isOk: true, value: undefined };
+  }
   if (statement.kind === "let") {
-    const init = checkExpression(statement.init, scopes);
+    const init = checkExpression(statement.init, scopes, structs);
     if (!init.isOk) return init;
     const depth = scopes.length - 1;
     // A reference to a variable declared at a deeper scope dies with that
@@ -223,6 +241,7 @@ function checkStatement(
         tag: specific ?? collapseTag(tagOf(statement.init, (n) => lookup(n, scopes)?.tag, callableLookup(scopes))),
         annotation: statement.type,
         functionDecl: initDecl,
+        structName: structNameOf(statement.type, statement.init, scopes),
       });
     }
     return { isOk: true, value: undefined };
@@ -231,7 +250,7 @@ function checkStatement(
     // A block statement's value is discarded, so its statements need no
     // final expression; it still scopes its declarations.
     scopes.push(new Map());
-    const inner = checkStatements(statement.statements, scopes, false);
+    const inner = checkStatements(statement.statements, scopes, false, structs);
     scopes.pop();
     if (!inner.isOk) return inner;
     return { isOk: true, value: undefined };
@@ -241,10 +260,10 @@ function checkStatement(
     // checked before the condition's kind rule, mirroring the if
     // expression's walk-first-then-check order; the body runs in its own
     // scope, like a block statement's.
-    const condition = checkExpression(statement.condition, scopes);
+    const condition = checkExpression(statement.condition, scopes, structs);
     if (!condition.isOk) return condition;
     scopes.push(new Map());
-    const body = checkStatement(statement.body, scopes);
+    const body = checkStatement(statement.body, scopes, structs);
     scopes.pop();
     if (!body.isOk) return body;
     const conditionChecked = checkIfCondition(statement.condition, "while");
@@ -254,28 +273,52 @@ function checkStatement(
   if (statement.kind === "fn") {
     // A function declaration contributes no value; the signature is
     // already registered (hoisting), so here only the body is checked.
-    return checkFunction(statement, scopes);
+    return checkFunction(statement, scopes, structs);
   }
-  return checkExpression(statement.expression, scopes);
+  return checkExpression(statement.expression, scopes, structs);
+}
+
+// The struct a let binding's value is: the annotation's struct when the
+// binding is annotated with one, otherwise the initializer's — a literal
+// names its struct, and a variable carries the struct its own binding
+// records. Anything else is not a struct.
+function structNameOf(
+  annotation: BaseType | FnType | undefined,
+  init: Expression,
+  scopes: Map<string, Binding>[]
+): string | undefined {
+  if (
+    annotation !== undefined &&
+    typeof annotation !== "string" &&
+    annotation.kind === "structType"
+  ) {
+    return annotation.name;
+  }
+  if (init.kind === "structLiteral") return init.name;
+  if (init.kind === "identifier") {
+    return lookup(init.name, scopes)?.structName;
+  }
+  return undefined;
 }
 
 // The kind dispatcher: each expression kind has a helper of its own; the
 // literal kinds carry no defect the checker can see.
 function checkExpression(
   expression: Expression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   if (expression.kind === "assign") {
-    return checkAssignExpression(expression, scopes);
+    return checkAssignExpression(expression, scopes, structs);
   }
   if (expression.kind === "borrow") {
-    return checkBorrowExpression(expression, scopes);
+    return checkBorrowExpression(expression, scopes, structs);
   }
   if (expression.kind === "deref") {
-    return checkDerefExpression(expression, scopes);
+    return checkDerefExpression(expression, scopes, structs);
   }
   if (expression.kind === "blockExpr") {
-    return checkBlockExpression(expression, scopes);
+    return checkBlockExpression(expression, scopes, structs);
   }
   if (expression.kind === "identifier") {
     const binding = lookup(expression.name, scopes);
@@ -291,31 +334,34 @@ function checkExpression(
     return { isOk: true, value: binding.type };
   }
   if (expression.kind === "unary") {
-    return checkUnaryExpression(expression, scopes);
+    return checkUnaryExpression(expression, scopes, structs);
   }
   if (expression.kind === "binary") {
-    return checkBinaryExpression(expression, scopes);
+    return checkBinaryExpression(expression, scopes, structs);
   }
   if (expression.kind === "call") {
-    return checkCallExpression(expression, scopes);
+    return checkCallExpression(expression, scopes, structs);
   }
   if (expression.kind === "member") {
-    return checkMemberExpression(expression, scopes);
+    return checkMemberExpression(expression, scopes, structs);
   }
   if (expression.kind === "index") {
-    return checkIndexExpression(expression, scopes);
+    return checkIndexExpression(expression, scopes, structs);
   }
   if (expression.kind === "array") {
-    return checkArrayExpression(expression, scopes);
+    return checkArrayExpression(expression, scopes, structs);
+  }
+  if (expression.kind === "structLiteral") {
+    return checkStructLiteralExpression(expression, scopes, structs);
   }
   if (expression.kind === "if") {
-    return checkIfExpression(expression, scopes);
+    return checkIfExpression(expression, scopes, structs);
   }
   if (expression.kind === "match") {
-    return checkMatchExpression(expression, scopes);
+    return checkMatchExpression(expression, scopes, structs);
   }
   if (expression.kind === "is") {
-    return checkIsExpression(expression, scopes);
+    return checkIsExpression(expression, scopes, structs);
   }
   return { isOk: true, value: undefined };
 }
@@ -324,14 +370,15 @@ function checkExpression(
 // and the assigned value is walked.
 function checkAssignExpression(
   expression: AssignExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   const target = expression.target;
   // A deref target's operand type is resolved once here and reused for the
   // annotation check, which reaches the borrowed variable through it.
   let derefOperand: ValueType | undefined;
   if (target.kind === "deref") {
-    const operandType = checkExpression(target.operand, scopes);
+    const operandType = checkExpression(target.operand, scopes, structs);
     if (!operandType.isOk) return operandType;
     if (operandType.value === undefined) {
       return fail(
@@ -388,7 +435,7 @@ function checkAssignExpression(
         "Declare the variable with let mut, or remove the assignment"
       );
     }
-    const index = checkExpression(target.index, scopes);
+    const index = checkExpression(target.index, scopes, structs);
     if (!index.isOk) return index;
     if (binding.arrayKind !== undefined) {
       const valueKind = elementKind(expression.value);
@@ -407,7 +454,7 @@ function checkAssignExpression(
       "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
     );
   }
-  const value = checkExpression(expression.value, scopes);
+  const value = checkExpression(expression.value, scopes, structs);
   if (!value.isOk) return value;
   // The annotation outlives the initializer: an assignment to an annotated
   // binding must satisfy it too, and assignment through a reference
@@ -448,18 +495,26 @@ function updateBindingAfterAssign(
     specific ?? collapseTag(tagOf(value, (n) => lookup(n, scopes)?.tag, callableLookup(scopes)));
   // A function value carries its declaration through assignment, like an
   // annotation: an assigned function name rebinds the declaration;
-  // anything else leaves the binding without one.
+  // anything else leaves the binding without one. A struct value likewise
+  // carries its struct through assignment.
   binding.functionDecl =
     value.kind === "identifier"
       ? lookup(value.name, scopes)?.functionDecl
       : undefined;
+  binding.structName =
+    value.kind === "structLiteral"
+      ? value.name
+      : value.kind === "identifier"
+        ? lookup(value.name, scopes)?.structName
+        : undefined;
 }
 
 // A borrow: &mut requires a let mut variable target; & walks its operand
 // and reports the reference it creates.
 function checkBorrowExpression(
   expression: BorrowExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   if (expression.mutable) {
     // A mutable reference aliases a variable so it can be assigned
@@ -497,7 +552,7 @@ function checkBorrowExpression(
       },
     };
   }
-  const operand = checkExpression(expression.operand, scopes);
+  const operand = checkExpression(expression.operand, scopes, structs);
   if (!operand.isOk) return operand;
   // A borrow of a variable aliases that variable's slot; a borrow of any
   // other expression snapshots its value, which never dies.
@@ -518,9 +573,10 @@ function checkBorrowExpression(
 // A dereference: only reference values can be dereferenced.
 function checkDerefExpression(
   expression: DerefExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
-  const operandType = checkExpression(expression.operand, scopes);
+  const operandType = checkExpression(expression.operand, scopes, structs);
   if (!operandType.isOk) return operandType;
   if (operandType.value === undefined) {
     return fail(
@@ -535,7 +591,8 @@ function checkDerefExpression(
 // A block in expression position: its value is its final expression's.
 function checkBlockExpression(
   expression: BlockExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   if (expression.statements.length === 0) {
     return fail(
@@ -564,8 +621,8 @@ function checkBlockExpression(
   for (const statement of expression.statements) {
     const checked =
       statement === last
-        ? checkExpression(statement.expression, scopes)
-        : checkStatement(statement, scopes);
+        ? checkExpression(statement.expression, scopes, structs)
+        : checkStatement(statement, scopes, structs);
     if (!checked.isOk) {
       scopes.pop();
       return checked;
@@ -580,9 +637,10 @@ function checkBlockExpression(
 // against the operator table.
 function checkUnaryExpression(
   expression: UnaryExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
-  const operand = checkExpression(expression.operand, scopes);
+  const operand = checkExpression(expression.operand, scopes, structs);
   if (!operand.isOk) return operand;
   const kinds = checkOperandKinds(expression.op, [expression.operand]);
   if (!kinds.isOk) return kinds;
@@ -596,11 +654,12 @@ function checkUnaryExpression(
 // operator table.
 function checkBinaryExpression(
   expression: BinaryExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
-  const left = checkExpression(expression.left, scopes);
+  const left = checkExpression(expression.left, scopes, structs);
   if (!left.isOk) return left;
-  const right = checkExpression(expression.right, scopes);
+  const right = checkExpression(expression.right, scopes, structs);
   if (!right.isOk) return right;
   const equality = checkEqualityOperands(
     expression.op,
@@ -652,13 +711,14 @@ function checkLiteralOverflow(
 // walked as before.
 function checkCallExpression(
   expression: CallExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   if (expression.callee.kind === "identifier") {
     const binding = lookup(expression.callee.name, scopes);
     if (binding !== undefined) {
       if (binding.functionDecl !== undefined) {
-        return checkFunctionCall(expression, binding.functionDecl, scopes);
+        return checkFunctionCall(expression, binding.functionDecl, scopes, structs);
       }
       const annotation = binding.annotation;
       if (
@@ -670,15 +730,16 @@ function checkCallExpression(
           expression,
           expression.callee.name,
           annotation,
-          scopes
+          scopes,
+          structs
         );
       }
     }
   }
-  const callee = checkExpression(expression.callee, scopes);
+  const callee = checkExpression(expression.callee, scopes, structs);
   if (!callee.isOk) return callee;
   for (const arg of expression.args) {
-    const checked = checkExpression(arg, scopes);
+    const checked = checkExpression(arg, scopes, structs);
     if (!checked.isOk) return checked;
   }
   return { isOk: true, value: undefined };
@@ -693,7 +754,8 @@ function checkFnTypeCall(
   expression: CallExpression,
   calleeName: string,
   annotation: FnType,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   if (expression.args.length !== annotation.params.length) {
     const given = expression.args.length;
@@ -709,7 +771,7 @@ function checkFnTypeCall(
   for (let i = 0; i < annotation.params.length; i++) {
     const arg = expression.args[i] as Expression;
     const paramType = annotation.params[i] as BaseType;
-    const argType = checkExpression(arg, scopes);
+    const argType = checkExpression(arg, scopes, structs);
     if (!argType.isOk) return argType;
     const argCheck = checkAnnotationWithHead(
       `The Tuff program passes argument ${i + 1} to '${calleeName}'`,
@@ -730,7 +792,8 @@ function checkFnTypeCall(
 function checkFunctionCall(
   expression: CallExpression,
   decl: FunctionDeclaration,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   if (expression.args.length !== decl.params.length) {
     const given = expression.args.length;
@@ -746,7 +809,7 @@ function checkFunctionCall(
   for (let i = 0; i < decl.params.length; i++) {
     const arg = expression.args[i] as Expression;
     const param = decl.params[i] as Parameter;
-    const argType = checkExpression(arg, scopes);
+    const argType = checkExpression(arg, scopes, structs);
     if (!argType.isOk) return argType;
     const argCheck = checkAnnotation(
       param.name,
@@ -765,7 +828,8 @@ function checkFunctionCall(
 // value is checked against the return type.
 function checkFunction(
   statement: FunctionDeclaration,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   const depth = scopes.length;
   const paramScope = new Map<string, Binding>();
@@ -781,10 +845,14 @@ function checkFunction(
       tag: specific,
       annotation: param.type,
       functionDecl: undefined,
+      structName:
+        typeof param.type !== "string" && param.type.kind === "structType"
+          ? param.type.name
+          : undefined,
     });
   }
   scopes.push(paramScope);
-  const bodyType = checkExpression(statement.body, scopes);
+  const bodyType = checkExpression(statement.body, scopes, structs);
   if (!bodyType.isOk) {
     scopes.pop();
     return bodyType;
@@ -852,8 +920,9 @@ function inferReturnType(
 // a body the checker cannot type — a block ending in a block-local
 // variable — is allowed, since the checker rejects only defects it can
 // see. A call's tag and kind come from the callee's return type, so
-// nested calls are checked, and a function-value body carries its
-// declaration's signature, so it is checked strictly too.
+// nested calls are checked, a function-value body carries its
+// declaration's signature, and a struct literal body names its struct,
+// so those are checked strictly too.
 function checkReturnAnnotation(
   name: string,
   returnType: NonNullable<FunctionDeclaration["returnType"]>,
@@ -867,7 +936,12 @@ function checkReturnAnnotation(
   const functionInit =
     body.kind === "identifier" &&
     lookup(body.name, scopes)?.functionDecl !== undefined;
-  if (tag === undefined && kind === undefined && !functionInit) {
+  if (
+    tag === undefined &&
+    kind === undefined &&
+    !functionInit &&
+    body.kind !== "structLiteral"
+  ) {
     return { isOk: true, value: undefined };
   }
   return checkAnnotation(name, returnType, body, bodyType, scopes);
@@ -911,6 +985,7 @@ function registerFunction(
     tag: undefined,
     annotation: undefined,
     functionDecl: decl,
+    structName: undefined,
   });
   return { isOk: true, value: undefined };
 }
@@ -918,9 +993,10 @@ function registerFunction(
 // A member access: the object is walked.
 function checkMemberExpression(
   expression: MemberExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
-  const object = checkExpression(expression.object, scopes);
+  const object = checkExpression(expression.object, scopes, structs);
   if (!object.isOk) return object;
   return { isOk: true, value: undefined };
 }
@@ -928,11 +1004,12 @@ function checkMemberExpression(
 // An index access: the object and the index are walked.
 function checkIndexExpression(
   expression: IndexExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
-  const object = checkExpression(expression.object, scopes);
+  const object = checkExpression(expression.object, scopes, structs);
   if (!object.isOk) return object;
-  const index = checkExpression(expression.index, scopes);
+  const index = checkExpression(expression.index, scopes, structs);
   if (!index.isOk) return index;
   return { isOk: true, value: undefined };
 }
@@ -941,10 +1018,11 @@ function checkIndexExpression(
 // homogeneous.
 function checkArrayExpression(
   expression: ArrayLiteral,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
   for (const element of expression.elements) {
-    const checked = checkExpression(element, scopes);
+    const checked = checkExpression(element, scopes, structs);
     if (!checked.isOk) return checked;
   }
   // Tuff arrays are homogeneous: every element must share one type.
@@ -965,18 +1043,91 @@ function checkArrayExpression(
   return { isOk: true, value: undefined };
 }
 
+// A struct literal: every field value is walked first (first-defect
+// policy), keeping each value's type for the annotation check below; then
+// the field list is matched against the struct declaration — no unknown
+// field, no field initialized twice, no declared field left out — and
+// each value is checked against its field's declared type with the same
+// rules a let annotation applies.
+function checkStructLiteralExpression(
+  expression: StructLiteral,
+  scopes: Map<string, Binding>[],
+  structs: StructTable
+): CheckResult<ValueType> {
+  const valueTypes: ValueType[] = [];
+  for (const field of expression.fields) {
+    const checked = checkExpression(field.value, scopes, structs);
+    if (!checked.isOk) return checked;
+    valueTypes.push(checked.value);
+  }
+  const decl = structs.get(expression.name);
+  if (decl === undefined) {
+    // prepareStructs already rejected unknown names; this is unreachable.
+    return fail(
+      `The Tuff program constructs the unknown struct '${expression.name}'`,
+      "A struct literal's name must name a struct declared in the program; this one names none",
+      "Declare the struct, or construct a value of a declared type"
+    );
+  }
+  for (let i = 0; i < expression.fields.length; i++) {
+    const field = expression.fields[i] as StructLiteralField;
+    if (!decl.fields.some((declared) => declared.name === field.name)) {
+      return fail(
+        `The Tuff program initializes the unknown field '${field.name}' of struct '${decl.name}'`,
+        `A struct literal may initialize only the fields its struct declares; '${decl.name}' declares no field '${field.name}'`,
+        `Initialize only the fields '${decl.name}' declares, or declare the field in the struct`
+      );
+    }
+    const twice = expression.fields.some(
+      (other, j) => j !== i && other.name === field.name
+    );
+    if (twice) {
+      return fail(
+        `The Tuff program initializes the field '${field.name}' of struct '${decl.name}' twice`,
+        "A struct literal initializes each field at most once; this literal initializes one twice",
+        "Initialize each field once"
+      );
+    }
+  }
+  for (const declared of decl.fields) {
+    if (!expression.fields.some((field) => field.name === declared.name)) {
+      return fail(
+        `The Tuff program's struct literal is missing the field '${declared.name}' of struct '${decl.name}'`,
+        `A struct literal must initialize every field its struct declares; this literal omits '${decl.name}''s field '${declared.name}'`,
+        `Initialize the field, or remove it from the '${decl.name}' declaration`
+      );
+    }
+  }
+  for (let i = 0; i < expression.fields.length; i++) {
+    const field = expression.fields[i] as StructLiteralField;
+    const declared = decl.fields.find(
+      (declaredField) => declaredField.name === field.name
+    ) as StructField;
+    const checked = checkAnnotationWithHead(
+      `The Tuff program initializes the field '${field.name}' of struct '${decl.name}'`,
+      declared.type,
+      field.value,
+      valueTypes[i],
+      scopes
+    );
+    if (!checked.isOk) return checked;
+  }
+  return { isOk: true, value: undefined };
+}
+
 // An if expression: the three parts are walked first (first-defect
 // policy), then the kind rules in kinds.ts check the condition and the
 // branches.
 function checkIfExpression(
   expression: IfExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
-  const condition = checkExpression(expression.condition, scopes);
+  const condition = checkExpression(expression.condition, scopes, structs);
   if (!condition.isOk) return condition;
-  const then = checkExpression(expression.then, scopes);
+  const then = checkExpression(expression.then, scopes, structs);
   if (!then.isOk) return then;
-  const alternative = checkExpression(expression.alternative, scopes);
+  const alternative = checkExpression(expression.alternative, scopes, structs);
   if (!alternative.isOk) return alternative;
   const conditionChecked = checkIfCondition(expression.condition);
   if (!conditionChecked.isOk) return conditionChecked;
@@ -995,12 +1146,13 @@ function checkIfExpression(
 // resolve.
 function checkMatchExpression(
   expression: MatchExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
-  const scrutinee = checkExpression(expression.scrutinee, scopes);
+  const scrutinee = checkExpression(expression.scrutinee, scopes, structs);
   if (!scrutinee.isOk) return scrutinee;
   for (const clause of expression.cases) {
-    const body = checkExpression(clause.body, scopes);
+    const body = checkExpression(clause.body, scopes, structs);
     if (!body.isOk) return body;
   }
   const patterns = checkMatchPatterns(expression.scrutinee, expression.cases);
@@ -1020,9 +1172,10 @@ function checkMatchExpression(
 // type name, and an untypeable operand is checked when the program runs.
 function checkIsExpression(
   expression: IsExpression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): CheckResult<ValueType> {
-  const operand = checkExpression(expression.operand, scopes);
+  const operand = checkExpression(expression.operand, scopes, structs);
   if (!operand.isOk) return operand;
   return { isOk: true, value: undefined };
 }

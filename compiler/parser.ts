@@ -12,6 +12,8 @@ import type {
   Parameter,
   SharedRefType,
   Statement,
+  StructField,
+  StructLiteralField,
   TypeName,
 } from "./ast.ts";
 import { intRange, TYPE_NAMES } from "./kinds.ts";
@@ -116,10 +118,48 @@ function createParser(tokens: Token[]) {
     if (token.kind === "ident" && token.text === "while") {
       return parseWhile();
     }
+    if (token.kind === "ident" && token.text === "struct") {
+      return parseStruct();
+    }
     if (atPunct("{")) {
       return parseBlockStatement();
     }
     return parseExpressionStatement();
+  }
+
+  // A struct declaration: struct Name { field : Type, ... }. The keyword
+  // is an identifier token; fields are name : type pairs separated by
+  // commas. Struct names are program-wide and hoisted, like function
+  // names, so the declaration contributes no value and registers nothing
+  // at runtime.
+  function parseStruct(): ParseResult<Statement> {
+    next(); // "struct"
+    const name = expectIdent();
+    if (!name.isOk) return name;
+    const open = expectPunct("{");
+    if (!open.isOk) return open;
+    const fields: StructField[] = [];
+    if (!atPunct("}")) {
+      for (;;) {
+        const fieldName = expectIdent();
+        if (!fieldName.isOk) return fieldName;
+        const colon = expectPunct(":");
+        if (!colon.isOk) return colon;
+        const fieldType = parseType();
+        if (!fieldType.isOk) return fieldType;
+        fields.push({ name: fieldName.value.text, type: fieldType.value });
+        if (!atPunct(",")) break;
+        next();
+      }
+    }
+    const close = expectPunct("}");
+    if (!close.isOk) return close;
+    const end = expectStatementEnd();
+    if (!end.isOk) return end;
+    return {
+      isOk: true,
+      value: { kind: "struct", name: name.value.text, fields: fields },
+    };
   }
 
   // A function declaration: fn name(param : Type, ...) : ReturnType => body;
@@ -509,6 +549,12 @@ function createParser(tokens: Token[]) {
       if (token.text === "true" || token.text === "false") {
         return { isOk: true, value: { kind: "boolean", text: token.text } };
       }
+      // An identifier followed by '{' is a struct literal: the name names
+      // a struct declaration, and the braces hold its field initializers.
+      // The checker resolves the name against the program's structs.
+      if (atPunct("{")) {
+        return parseStructLiteral(token.text);
+      }
       return { isOk: true, value: { kind: "identifier", name: token.text } };
     }
     if (atPunct("(")) {
@@ -547,6 +593,34 @@ function createParser(tokens: Token[]) {
     return fail(
       `Expected an expression but found ${describe(token)} at offset ${token.offset}`
     );
+  }
+
+  // A struct literal: Name { field : value, ... }. The braces hold one
+  // initializer per field — a field name, ':', and its value — separated
+  // by commas; the checker verifies the name and the field list against
+  // the struct declaration.
+  function parseStructLiteral(name: string): ParseResult<Expression> {
+    next(); // "{"
+    const fields: StructLiteralField[] = [];
+    if (!atPunct("}")) {
+      for (;;) {
+        const fieldName = expectIdent();
+        if (!fieldName.isOk) return fieldName;
+        const colon = expectPunct(":");
+        if (!colon.isOk) return colon;
+        const value = parseExpression();
+        if (!value.isOk) return value;
+        fields.push({ name: fieldName.value.text, value: value.value });
+        if (!atPunct(",")) break;
+        next();
+      }
+    }
+    const close = expectPunct("}");
+    if (!close.isOk) return close;
+    return {
+      isOk: true,
+      value: { kind: "structLiteral", name: name, fields: fields },
+    };
   }
 
   // An if expression: if (condition) then else alternative. The keyword
@@ -745,13 +819,19 @@ function createParser(tokens: Token[]) {
       return parseRefType();
     }
     const typeName = TYPE_NAMES.find((name) => name === token.text);
-    if (typeName === undefined) {
-      return fail(
-        `Expected a type name but found ${describe(token)} at offset ${token.offset}`
-      );
+    if (typeName !== undefined) {
+      next();
+      return { isOk: true, value: typeName };
     }
-    next();
-    return { isOk: true, value: typeName };
+    // An identifier that is not a type name is a struct name: the checker
+    // resolves it against the program's struct declarations.
+    if (token.kind === "ident") {
+      next();
+      return { isOk: true, value: { kind: "structType", name: token.text } };
+    }
+    return fail(
+      `Expected a type name but found ${describe(token)} at offset ${token.offset}`
+    );
   }
 
   // A reference type: *mut Name or *Name. The pointee is a type name or

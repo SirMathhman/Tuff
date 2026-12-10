@@ -869,3 +869,33 @@ test('executeTuff("fn f1() => 100U8; fn f2() => 300I32; let mut g = f1; g = f2; 
     )
   ).toEqual({ isOk: true, value: 0 });
 });
+
+test('executeTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 };  pt.x + pt.y") => 7 (the spec case)', () => {
+  expect(
+    executeTuff(
+      "struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 };  pt.x + pt.y"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+
+test('executeTuff("Foo { x : 1 }") => Err (unknown struct)', () => {
+  const result = executeTuff("Foo { x : 1 }");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("struct Point { x : I32, y : I32 } let p = Point { x : 3 }; 1") => Err (a literal must initialize every declared field)', () => {
+  const result = executeTuff(
+    "struct Point { x : I32, y : I32 } let p = Point { x : 3 }; 1"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("struct Point { x : I32 } let p = Point { x : true }; 1") => Err (a field value must satisfy its declared type)', () => {
+  const result = executeTuff(
+    "struct Point { x : I32 } let p = Point { x : true }; 1"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

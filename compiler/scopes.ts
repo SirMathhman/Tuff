@@ -45,6 +45,13 @@ export interface Binding {
    * to a function value; undefined otherwise.
    */
   functionDecl: FunctionDeclaration | undefined;
+  /**
+   * The name of the struct this name's value is — the struct its
+   * annotation or initializer names — or undefined when the value is not
+   * a struct. A struct annotation's check resolves a variable initializer
+   * through this to its struct.
+   */
+  structName: string | undefined;
 }
 
 /**
