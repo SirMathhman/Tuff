@@ -40,10 +40,12 @@ function annotationText(annotation: BaseType | FnType): string {
   return annotation.kind === "mutRefType" ? `*mut ${inner}` : `*${inner}`;
 }
 
-// The element kind a type name implies: Bool is boolean, every other
-// name is number.
+// The element kind a type name implies: Bool is boolean, Str is
+// string, and every other name is number.
 function kindOfName(name: TypeName): ElementKind {
-  return name === "Bool" ? "boolean" : "number";
+  if (name === "Bool") return "boolean";
+  if (name === "Str") return "string";
+  return "number";
 }
 
 /**
@@ -177,8 +179,9 @@ export function checkAssignmentAnnotation(
 // known value fits the range; Bool accepts a boolean. A declaration is a
 // promise the checker verifies, so an initializer it cannot tag satisfies
 // no integer name — mirroring how an untagged operand satisfies no
-// suffixed type in an is check. Bool's rule stays with the kind machinery:
-// a value the checker cannot type suits a Bool annotation.
+// suffixed type in an is check. Bool's and Str's rules stay with the kind
+// machinery: a value the checker cannot type suits a Bool or Str
+// annotation.
 function checkNameAnnotation(
   head: string,
   annotation: TypeName,
@@ -201,6 +204,17 @@ function checkNameAnnotation(
       bad(`a value of type ${kind}`),
       "A Bool declaration requires boolean values; the checker can see this one is not a boolean",
       "Use boolean values, or annotate with the value's actual type"
+    );
+  }
+  if (annotation === "Str") {
+    const kind = elementKind(init, callableLookup(scopes));
+    if (kind === undefined || kind === "string") {
+      return { isOk: true, value: undefined };
+    }
+    return fail(
+      bad(`a value of type ${kind}`),
+      "A Str declaration requires string values; the checker can see this one is not a string",
+      "Use string values, or annotate with the value's actual type"
     );
   }
   const tag = tagOf(init, (n) => lookup(n, scopes)?.tag, callableLookup(scopes));
@@ -500,6 +514,20 @@ function checkPointeeChain(
         `${head} but its pointee is a value of type ${kind}`,
         `${text} requires a boolean pointee; the pointee is a value of type ${kind}`,
         "Point at a boolean value, or annotate with the pointee's actual type"
+      );
+    }
+    if (pointee === "Str") {
+      // A Str pointee follows the kind machinery, like a Bool pointee:
+      // a pointee the checker cannot type suits it.
+      const kind =
+        expr.kind === "borrow" ? elementKind(expr.operand) : undefined;
+      if (kind === undefined || kind === "string") {
+        return { isOk: true, value: undefined };
+      }
+      return fail(
+        `${head} but its pointee is a value of type ${kind}`,
+        `${text} requires a string pointee; the pointee is a value of type ${kind}`,
+        "Point at a string value, or annotate with the pointee's actual type"
       );
     }
     const tag = pointeeTagOf(expr, type, scopes);

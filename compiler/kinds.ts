@@ -74,6 +74,7 @@ export const TYPE_NAMES: TypeName[] = [
   "I8",
   "I16",
   "I32",
+  "Str",
 ];
 
 /**

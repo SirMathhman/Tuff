@@ -842,6 +842,11 @@ function createParser(tokens: Token[]) {
     const typeName = TYPE_NAMES.find((name) => name === token.text);
     if (typeName !== undefined) {
       next();
+      // The postfix length notation belongs to Str alone: Str[3] is
+      // the array type [Str; 3], the string counterpart of [I32; 3].
+      if (typeName === "Str" && atPunct("[")) {
+        return parseStrPostfix();
+      }
       return { isOk: true, value: typeName };
     }
     // An identifier that is not a type name is a struct name: the checker
@@ -883,15 +888,8 @@ function createParser(tokens: Token[]) {
     }
     const semi = expectPunct(";");
     if (!semi.isOk) return semi;
-    const lengthToken = peek();
-    // The length is a plain number: a suffixed or fractional token is
-    // not a length (Number("2U8") would silently be NaN).
-    if (lengthToken.kind !== "number" || !/^\d+$/.test(lengthToken.text)) {
-      return fail(
-        `Expected an array length but found ${describe(lengthToken)} at offset ${lengthToken.offset}`
-      );
-    }
-    next();
+    const length = parseArrayLength();
+    if (!length.isOk) return length;
     const close = expectPunct("]");
     if (!close.isOk) return close;
     return {
@@ -899,7 +897,41 @@ function createParser(tokens: Token[]) {
       value: {
         kind: "arrayType",
         element: element,
-        length: Number(lengthToken.text),
+        length: length.value,
+      },
+    };
+  }
+
+  // The array length token: a plain number. A suffixed or fractional
+  // token is not a length (Number("2U8") would silently be NaN).
+  function parseArrayLength(): ParseResult<number> {
+    const lengthToken = peek();
+    if (lengthToken.kind !== "number" || !/^\d+$/.test(lengthToken.text)) {
+      return fail(
+        `Expected an array length but found ${describe(lengthToken)} at offset ${lengthToken.offset}`
+      );
+    }
+    next();
+    return { isOk: true, value: Number(lengthToken.text) };
+  }
+
+  // The Str postfix notation: after the Str name is consumed, a
+  // following [Length] turns it into the array type [Str; Length].
+  // The notation belongs to Str alone; every other type name keeps the
+  // single prefix spelling.
+  function parseStrPostfix(): ParseResult<ArrayType> {
+    const open = expectPunct("[");
+    if (!open.isOk) return open;
+    const length = parseArrayLength();
+    if (!length.isOk) return length;
+    const close = expectPunct("]");
+    if (!close.isOk) return close;
+    return {
+      isOk: true,
+      value: {
+        kind: "arrayType",
+        element: "Str",
+        length: length.value,
       },
     };
   }
@@ -940,7 +972,15 @@ function createParser(tokens: Token[]) {
         );
       }
       next();
-      pointee = name;
+      // The pointee may carry the Str postfix notation: *Str[3] points
+      // at the array type [Str; 3].
+      if (name === "Str" && atPunct("[")) {
+        const postfix = parseStrPostfix();
+        if (!postfix.isOk) return postfix;
+        pointee = postfix.value;
+      } else {
+        pointee = name;
+      }
     }
     return {
       isOk: true,

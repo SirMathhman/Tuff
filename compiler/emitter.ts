@@ -123,6 +123,7 @@ const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
   I8: (operand) => intCheck(operand, ...INTEGER_RANGES.I8),
   I16: (operand) => intCheck(operand, ...INTEGER_RANGES.I16),
   I32: (operand) => intCheck(operand, ...INTEGER_RANGES.I32),
+  Str: (operand) => `typeof ${operand} === "string"`,
 };
 
 // The check for one reference level's pointee, at the property path that
@@ -526,6 +527,13 @@ function emitIsCheck(
     // operand can carry side effects, so it is bound once; $is and
     // $struct cannot collide with a Tuff name.
     return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && !Array.isArray($is) && $is.$struct === "${type.name}" }())`;
+  }
+  // A string is its own *Str: the literal is a pointer to its static
+  // data, so the shared-reference-to-Str check asks whether the operand
+  // is a string — no box is involved, and a reference box (a Tuff
+  // reference, not a static-data pointer) fails it.
+  if (type.kind === "sharedRefType" && type.pointee === "Str") {
+    return `(${TYPE_CHECKS.Str(operand)})`;
   }
   // A reference type: mutable boxes carry an accessor on value,
   // shared snapshot boxes a data property; the pointee is read

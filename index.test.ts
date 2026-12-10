@@ -914,6 +914,59 @@ test('executeTuff("let array = [1, 2]; array is [I32; 3]") => 0 (an array is che
   ).toEqual({ isOk: true, value: 0 });
 });
 
+test("executeTuff('\"test\" is *Str') => 1", () => {
+  expect(executeTuff('"test" is *Str')).toEqual({ isOk: true, value: 1 });
+});
+
+test("executeTuff('\"test\" is Str[4]') => 0", () => {
+  expect(executeTuff('"test" is Str[4]')).toEqual({ isOk: true, value: 0 });
+});
+
+test("executeTuff('5 is *Str') => 0 (a non-string fails *Str)", () => {
+  expect(executeTuff("5 is *Str")).toEqual({ isOk: true, value: 0 });
+});
+
+test("executeTuff('let s = \"test\"; &s is *Str') => 0 (a reference box is not static-data pointer)", () => {
+  expect(executeTuff('let s = "test"; &s is *Str')).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+
+test("executeTuff('[\"a\", \"b\", \"c\", \"d\"] is Str[4]') => 1 (the postfix array checks its elements)", () => {
+  expect(executeTuff('["a", "b", "c", "d"] is Str[4]')).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test("executeTuff('let a = [\"x\", \"y\", \"z\"]; &a is *Str[3]') => 1 (the pointee carries the Str postfix)", () => {
+  expect(
+    executeTuff('let a = ["x", "y", "z"]; &a is *Str[3]')
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test("executeTuff('let s : Str = \"ok\"; s.length') => 2 (a Str annotation accepts strings)", () => {
+  expect(executeTuff('let s : Str = "ok"; s.length')).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+
+test("executeTuff('let s : Str = 1; 0') => Err (a Str annotation rejects non-strings)", () => {
+  const result = executeTuff("let s : Str = 1; 0");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test("executeTuff('let a = [\"x\", \"y\", \"z\"]; let ptr : *Str[3] = &a; ptr[0].length') => 1 (*Str[3] points at an array of Strs)", () => {
+  expect(
+    executeTuff(
+      'let a = ["x", "y", "z"]; let ptr : *Str[3] = &a; ptr[0].length'
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(
