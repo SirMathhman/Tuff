@@ -1068,6 +1068,12 @@ test("executeTuff('let x = 1; this.y') => Err (an unresolvable member is the und
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
 
+test("executeTuff('this') => Err (bare this stays the undefined name)", () => {
+  const result = executeTuff("this");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(

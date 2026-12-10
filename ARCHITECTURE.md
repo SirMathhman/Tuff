@@ -50,6 +50,14 @@
 - A reference annotation's pointee chain is checked against what the initializer reveals: the pointee must be statically visible — a borrow of a variable, or a variable bound to a borrow — an array pointee's element kind must match the annotation's and its length too when the pointee is a literal and the type carries one, an unsized pointee constraining no length anywhere, and a nested reference pointee must be a reference of matching mutability. A pointee the checker cannot see is a defect.
 - A shared reference is read-only: neither `*r = v` nor `r[i] = v` reaches through one; an element write through a mutable reference is checked against the pointee array's kind, as a write to a `let mut` array is.
 
+### Scope prefix
+
+- `this.x` is exactly `x`: a member whose object is the name `this` desugars at parse time to the plain identifier, so every rule downstream — resolution, mutability, assignment, borrow, dereference, tags, the member rules — sees the identifier the prefix would have wrapped, and diagnostics name it too: `this.y` is the undefined-name error for `y`.
+- Lookup is the scope stack's: innermost wins — `this.x` in a function reads the parameter, and a block-local binding shadows — and full lookup applies, so a runtime host binding reads through the prefix exactly as its bare name: `this.process` is `process`.
+- Every form composes: `this.x = v` assigns to `x` under `x`'s mutability rules, and `this.f()`, `this.a[0]`, `&this.x`, `*this.r`, and `this.x is T` are exactly their bare forms.
+- The prefix has meaning only before `.`: bare `this`, `this[0]`, and `this(...)` are ordinary identifier reads and undefined-name errors.
+- `this` never reads a binding of its own name: a `let`, parameter, or `fn` named `this` passes the checker and fails at execution — see Potential Problems.
+
 ## Structure
 
 Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.
@@ -60,7 +68,7 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 
 - `types.ts` — `Result`, `Ok`/`Err`, the `ok`/`err` constructors, and the error interface (rename to `TuffError`; see Future Work).
 - `compiler/ast.ts`, `compiler/kinds.ts` — the AST node interfaces; element kinds, operator tables, operand-kind checks.
-- `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer and the recursive-descent parser producing the AST; internal failures are `Result` values, converted to `Err` at the exported boundary.
+- `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer and the recursive-descent parser producing the AST, desugaring the `this.` prefix as it parses; internal failures are `Result` values, converted to `Err` at the exported boundary.
 - `compiler/scopes.ts`, `compiler/annotations.ts` — the scope/binding model and the annotation checks.
 - `compiler/structs.ts` — the program-wide type tables: they collect every struct and alias, verify every type name resolves, resolve alias uses in place, and resolve the struct an expression is — one exhaustive shared traversal serves the three passes.
 - `compiler/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, and return type inference.
@@ -82,9 +90,13 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - The `{ a: 1 }` test only asserts the old block heuristic's message is absent; it should pin the real parse error.
 - Integer annotations reject untagged values: `a.x = a.x + 1` on a `mut` field fails — no temp-variable detour rescues it — as does `let x : I32 = arr[0]`; kinds must become visible through names. `Bool` and `Str` annotations and pointees inherit the gap in mirror: `let s : Str = x` binds when `x` is an integer, and a `*Str` pointee over an array borrow passes, because the kind machinery cannot see through names.
 
-### Boundaries and leaks
+### Boundaries
 
 - Robustness boundaries are uneven: `emitProgram` can throw across a module boundary, and deep nesting can overflow the stack in any stage; every boundary must convert that into `Err`.
+- JavaScript reserved words stay bindable: a `let`, parameter, or `fn` name the engine will not bind (`this`, `function`, `class`) passes the checker and fails at execution as the engine's syntax error mapped to `Err(runtime)` — compile decides everything before execution, so name validation belongs to the checker. Struct fields are the exception: JavaScript allows reserved-word property names, and a field named `this` reads normally.
+
+### Leaks
+
 - JavaScript semantics leak through unchecked positions: indexing past a value's end or reading a member no type declares yields undefined, and a program ending in it exits 0 as if valueless; `true`/`false` are expression-position literals but not keywords elsewhere.
 - Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it. The emitter's environment carries the same staleness: rebinding a reference name updates its tag but not the variable it records borrowing.
 - Indexing auto-derefs one box level only: a reference to a reference passes the checker's pointee chain, but `r[0]` indexes the inner box and yields undefined; and an index through a reference whose pointee is not an array (`p[0]` on `*I32`) reads undefined silently, though the binding's annotation says the pointee is no array. Auto-deref tracks recorded names and borrow expressions only — a reference reaching an index through a member read or a call yields undefined too.
@@ -113,6 +125,7 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - Count `length` in code points, matching character literals, so a character outside the basic multilingual plane counts once.
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.
+- Reject JavaScript reserved words as binding names in the checker — `let`, parameter, and `fn` names the engine will not bind — so the defect is a compile error with a fix rather than an execution failure; field names stay unrestricted, as JavaScript allows reserved-word property names.
 
 ### Compiler and tooling
 
