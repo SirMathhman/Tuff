@@ -171,8 +171,10 @@ function emitStatement(
   if (statement.kind === "fn") {
     // A function declaration emits a JavaScript function declaration;
     // JavaScript hoists it, so the function is available at every call
-    // site. The body is emitted in an environment of its parameters.
-    const inner: TagEnv = new Map();
+    // site. The body is emitted in an environment that starts from the
+    // enclosing environment (so captured variables keep their tags) and
+    // then overlays the parameters.
+    const inner: TagEnv = new Map(env);
     for (const param of statement.params) {
       const pinned = specificTagOf(
         typeof param.type === "string" ? param.type : undefined

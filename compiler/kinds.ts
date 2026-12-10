@@ -2,6 +2,7 @@ import type { Result } from "../types.ts";
 import type {
   CaseClause,
   Expression,
+  FunctionDeclaration,
   IntTypeName,
   Tag,
   TypeName,
@@ -141,16 +142,19 @@ export function specificTagOf(
 /**
  * The tag an expression's value carries, or undefined when the expression
  * produces no tagged number: suffixed and plain integer literals carry a
- * tag, an identifier read yields its binding's tag, and arithmetic merges
- * its operands' tags. The lookup supplies binding tags, by name, when
- * bindings are in scope.
+ * tag, an identifier read yields its binding's tag, arithmetic merges
+ * its operands' tags, and a function call carries its callee's return
+ * tag. The lookup supplies binding tags, by name, when bindings are in
+ * scope; the function lookup supplies return tags by callee name.
  * @param expression - the expression to inspect
  * @param lookup - the binding-tag lookup, when bindings are in scope
+ * @param functionLookup - the function-declaration lookup, for call tags
  * @returns the value's tag, or undefined
  */
 export function tagOf(
   expression: Expression,
-  lookup?: (name: string) => Tag | undefined
+  lookup?: (name: string) => Tag | undefined,
+  functionLookup?: (name: string) => FunctionDeclaration | undefined
 ): Tag | undefined {
   switch (expression.kind) {
     case "number":
@@ -159,13 +163,13 @@ export function tagOf(
       return lookup?.(expression.name);
     case "unary":
       return expression.op === "+" || expression.op === "-"
-        ? tagOf(expression.operand, lookup)
+        ? tagOf(expression.operand, lookup, functionLookup)
         : undefined;
     case "binary":
       return ARITHMETIC_OPS.includes(expression.op)
         ? mergeTags(
-            tagOf(expression.left, lookup),
-            tagOf(expression.right, lookup)
+            tagOf(expression.left, lookup, functionLookup),
+            tagOf(expression.right, lookup, functionLookup)
           )
         : undefined;
     case "blockExpr": {
@@ -173,8 +177,20 @@ export function tagOf(
       // tag is that expression's tag.
       const last = expression.statements[expression.statements.length - 1];
       return last !== undefined && last.kind === "expr"
-        ? tagOf(last.expression, lookup)
+        ? tagOf(last.expression, lookup, functionLookup)
         : undefined;
+    }
+    case "call": {
+      // A call's value is its callee's return value, which carries the
+      // return type's tag.
+      if (expression.callee.kind !== "identifier" || functionLookup === undefined) {
+        return undefined;
+      }
+      const decl = functionLookup(expression.callee.name);
+      if (decl === undefined) return undefined;
+      return specificTagOf(
+        typeof decl.returnType === "string" ? decl.returnType : undefined
+      ) ?? (decl.returnType === "Int" ? "Int" : undefined);
     }
     default:
       return undefined;
@@ -263,7 +279,10 @@ const OPERAND_KINDS: Record<string, OperandRule> = {
  * @param expression - the expression to inspect
  * @returns its element kind, or undefined
  */
-export function elementKind(expression: Expression): ElementKind | undefined {
+export function elementKind(
+  expression: Expression,
+  functionLookup?: (name: string) => FunctionDeclaration | undefined
+): ElementKind | undefined {
   switch (expression.kind) {
     case "number":
     case "character":
@@ -276,8 +295,28 @@ export function elementKind(expression: Expression): ElementKind | undefined {
       // A block expression's kind is its final expression's kind.
       const last = expression.statements[expression.statements.length - 1];
       return last !== undefined && last.kind === "expr"
-        ? elementKind(last.expression)
+        ? elementKind(last.expression, functionLookup)
         : undefined;
+    }
+    case "call": {
+      // A call's kind is its callee's return kind: the return type's kind
+      // for a name annotation, or the element kind of an array or
+      // reference annotation.
+      if (expression.callee.kind !== "identifier" || functionLookup === undefined) {
+        return undefined;
+      }
+      const decl = functionLookup(expression.callee.name);
+      if (decl === undefined) return undefined;
+      if (typeof decl.returnType === "string") {
+        return decl.returnType === "Bool" ? "boolean" : "number";
+      }
+      if (decl.returnType.kind === "arrayType") {
+        return decl.returnType.element === "Bool" ? "boolean" : "number";
+      }
+      // A reference return's kind is the pointee's kind, but references
+      // are never kinds the element table decides; treat them as
+      // untypeable.
+      return undefined;
     }
     default:
       return undefined;

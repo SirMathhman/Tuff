@@ -209,7 +209,7 @@ function checkStatement(
         // Int is the supertype and never makes the binding an Int itself,
         // so a specific initializer keeps its tag and a generic one
         // collapses to I32.
-        tag: specific ?? collapseTag(tagOf(statement.init, (name) => lookup(name, scopes)?.tag)),
+        tag: specific ?? collapseTag(tagOf(statement.init, (n) => lookup(n, scopes)?.tag, (n) => lookup(n, scopes)?.functionDecl)),
         annotation: statement.type,
         functionDecl: undefined,
       });
@@ -439,7 +439,7 @@ function updateBindingAfterAssign(
   binding.type = valueType;
   binding.arrayKind = arrayElementKind(binding.annotation) ?? arrayKindOf(value);
   binding.tag =
-    specific ?? collapseTag(tagOf(value, (name) => lookup(name, scopes)?.tag));
+    specific ?? collapseTag(tagOf(value, (n) => lookup(n, scopes)?.tag, (n) => lookup(n, scopes)?.functionDecl));
 }
 
 // A borrow: &mut requires a let mut variable target; & walks its operand
@@ -735,8 +735,9 @@ function checkFunction(
 // Check a function body against the return type. A body whose tag and
 // kind the checker can see is checked strictly against the annotation;
 // a body the checker cannot type — a block ending in a block-local
-// variable, a call — is allowed, since the checker rejects only defects
-// it can see.
+// variable — is allowed, since the checker rejects only defects it can
+// see. A call's tag and kind come from the callee's return type, so
+// nested calls are checked.
 function checkReturnAnnotation(
   name: string,
   returnType: FunctionDeclaration["returnType"],
@@ -744,8 +745,12 @@ function checkReturnAnnotation(
   bodyType: ValueType,
   scopes: Map<string, Binding>[]
 ): CheckResult<undefined> {
-  const tag = tagOf(body, (n) => lookup(n, scopes)?.tag);
-  const kind = elementKind(body);
+  const tag = tagOf(
+    body,
+    (n) => lookup(n, scopes)?.tag,
+    (n) => lookup(n, scopes)?.functionDecl
+  );
+  const kind = elementKind(body, (n) => lookup(n, scopes)?.functionDecl);
   if (tag === undefined && kind === undefined) {
     return { isOk: true, value: undefined };
   }

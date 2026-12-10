@@ -74,6 +74,20 @@ export function checkAnnotation(
   scopes: Map<string, Binding>[]
 ): CheckResult<undefined> {
   const head = `The Tuff program declares '${name}' as ${annotationText(annotation)}`;
+  return checkAnnotationWithHead(head, annotation, init, initType, scopes);
+}
+
+/**
+ * Check an annotation with a custom opening phrase, for contexts where
+ * "declares 'name' as" is misleading (call arguments, return values).
+ */
+function checkAnnotationWithHead(
+  head: string,
+  annotation: TypeName | ArrayType | MutRefType | SharedRefType,
+  init: Expression,
+  initType: ValueType,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
   if (typeof annotation === "string") {
     return checkNameAnnotation(head, annotation, init, false, scopes);
   }
@@ -165,7 +179,7 @@ function checkNameAnnotation(
       "Use boolean values, or annotate with the value's actual type"
     );
   }
-  const tag = tagOf(init, (name) => lookup(name, scopes)?.tag);
+  const tag = tagOf(init, (n) => lookup(n, scopes)?.tag, (n) => lookup(n, scopes)?.functionDecl);
   if (tag === undefined) {
     return fail(
       bad("a value that is not an integer"),
