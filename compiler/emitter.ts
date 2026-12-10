@@ -1,5 +1,6 @@
 import type {
   Expression,
+  IsExpression,
   MutRefType,
   SharedRefType,
   Statement,
@@ -394,82 +395,8 @@ function emitExpression(
         fns
       )}; ${arms.join(" ")} }())`;
     }
-    case "is": {
-      // A tag known at compile time decides the check: the operand is
-      // then a pure literal, identifier, or literal arithmetic, safe to
-      // drop in favor of the constant. An operand carrying a call or an
-      // assignment keeps its evaluation — the comma form decides the
-      // constant without dropping the code that runs. An untagged
-      // operand satisfies no suffixed type. is Bool is always a shape
-      // check: booleans carry no tag.
-      const operand = emitExpression(expression.operand, env, fns);
-      const type = expression.type;
-      if (typeof type === "string") {
-        if (type === "Bool") return `(${TYPE_CHECKS.Bool(operand)})`;
-        const tag = tagOf(expression.operand, tagLookup(env), fnLookup(fns));
-        if (type === "Int") {
-          if (tag === undefined) return `(${TYPE_CHECKS.Int(operand)})`;
-          return isPureValue(expression.operand)
-            ? "true"
-            : `((${operand}), true)`;
-        }
-        if (tag === undefined) return `((${operand}), false)`;
-        const verdict = collapseTag(tag) === type;
-        return isPureValue(expression.operand)
-          ? verdict
-            ? "true"
-            : "false"
-          : `((${operand}), ${verdict})`;
-      }
-      if (type.kind === "arrayType") {
-        // When the operand is an array literal, its elements' tags can
-        // decide the check at compile time: one element statically
-        // outside the element type fails the whole array. The comma form
-        // keeps the operand's evaluation for side effects.
-        if (expression.operand.kind === "array") {
-          for (const element of expression.operand.elements) {
-            const elementTag = tagOf(element, tagLookup(env), fnLookup(fns));
-            if (
-              elementTag !== undefined &&
-              !tagSatisfies(elementTag, type.element)
-            ) {
-              return `((${operand}), false)`;
-            }
-          }
-        }
-        // An array type reads the operand three times, so the IIFE binds
-        // it once; $is and $element cannot collide with Tuff names.
-        return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
-      }
-      if (type.kind === "fnType") {
-        // A function type is a runtime shape check: a function value is
-        // a JavaScript function, and no other Tuff value is one.
-        return `(typeof (${operand}) === "function")`;
-      }
-      if (type.kind === "structType") {
-        // A struct value carries a hidden name brand, so the check is
-        // exact: a non-null, non-array object branded as this struct. A
-        // reference box or any other object carries no such brand. The
-        // operand can carry side effects, so it is bound once; $is and
-        // $struct cannot collide with a Tuff name.
-        return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && !Array.isArray($is) && $is.$struct === "${type.name}" }())`;
-      }
-      // A reference type: mutable boxes carry an accessor on value,
-      // shared snapshot boxes a data property; the pointee is read
-      // through .value either way. When the operand is a variable bound
-      // to a borrow, the borrowed variable's current tag decides the
-      // pointee at compile time; assignment through the reference (*y = v)
-      // cannot update that tag, a disclosed limitation.
-      let pointeeTag: Tag | undefined;
-      if (expression.operand.kind === "identifier") {
-        const binding = env.get(expression.operand.name);
-        const borrowed = binding?.borrowedFrom;
-        if (borrowed !== undefined) {
-          pointeeTag = env.get(borrowed)?.tag;
-        }
-      }
-      return refTypeCheck(operand, type, pointeeTag);
-    }
+    case "is":
+      return emitIsCheck(expression, env, fns);
     case "blockExpr": {
       // A block expression's value is its final expression's value; its
       // bindings stay inside the expression.
@@ -477,4 +404,86 @@ function emitExpression(
       return `(function () { ${emitStatements(expression.statements, true, inner, fns)} }())`;
     }
   }
+}
+
+// Emits the runtime shape check for an is expression: the operand is
+// emitted once, and each type form decides its check. A tag known at
+// compile time decides the check: the operand is then a pure literal,
+// identifier, or literal arithmetic, safe to drop in favor of the
+// constant. An operand carrying a call or an assignment keeps its
+// evaluation — the comma form decides the constant without dropping the
+// code that runs. An untagged operand satisfies no suffixed type. is
+// Bool is always a shape check: booleans carry no tag.
+function emitIsCheck(
+  expression: IsExpression,
+  env: TagEnv,
+  fns: FnDecls
+): string {
+  const operand = emitExpression(expression.operand, env, fns);
+  const type = expression.type;
+  if (typeof type === "string") {
+    if (type === "Bool") return `(${TYPE_CHECKS.Bool(operand)})`;
+    const tag = tagOf(expression.operand, tagLookup(env), fnLookup(fns));
+    if (type === "Int") {
+      if (tag === undefined) return `(${TYPE_CHECKS.Int(operand)})`;
+      return isPureValue(expression.operand)
+        ? "true"
+        : `((${operand}), true)`;
+    }
+    if (tag === undefined) return `((${operand}), false)`;
+    const verdict = collapseTag(tag) === type;
+    return isPureValue(expression.operand)
+      ? verdict
+        ? "true"
+        : "false"
+      : `((${operand}), ${verdict})`;
+  }
+  if (type.kind === "arrayType") {
+    // When the operand is an array literal, its elements' tags can
+    // decide the check at compile time: one element statically
+    // outside the element type fails the whole array. The comma form
+    // keeps the operand's evaluation for side effects.
+    if (expression.operand.kind === "array") {
+      for (const element of expression.operand.elements) {
+        const elementTag = tagOf(element, tagLookup(env), fnLookup(fns));
+        if (
+          elementTag !== undefined &&
+          !tagSatisfies(elementTag, type.element)
+        ) {
+          return `((${operand}), false)`;
+        }
+      }
+    }
+    // An array type reads the operand three times, so the IIFE binds
+    // it once; $is and $element cannot collide with Tuff names.
+    return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
+  }
+  if (type.kind === "fnType") {
+    // A function type is a runtime shape check: a function value is
+    // a JavaScript function, and no other Tuff value is one.
+    return `(typeof (${operand}) === "function")`;
+  }
+  if (type.kind === "structType") {
+    // A struct value carries a hidden name brand, so the check is
+    // exact: a non-null, non-array object branded as this struct. A
+    // reference box or any other object carries no such brand. The
+    // operand can carry side effects, so it is bound once; $is and
+    // $struct cannot collide with a Tuff name.
+    return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && !Array.isArray($is) && $is.$struct === "${type.name}" }())`;
+  }
+  // A reference type: mutable boxes carry an accessor on value,
+  // shared snapshot boxes a data property; the pointee is read
+  // through .value either way. When the operand is a variable bound
+  // to a borrow, the borrowed variable's current tag decides the
+  // pointee at compile time; assignment through the reference (*y = v)
+  // cannot update that tag, a disclosed limitation.
+  let pointeeTag: Tag | undefined;
+  if (expression.operand.kind === "identifier") {
+    const binding = env.get(expression.operand.name);
+    const borrowed = binding?.borrowedFrom;
+    if (borrowed !== undefined) {
+      pointeeTag = env.get(borrowed)?.tag;
+    }
+  }
+  return refTypeCheck(operand, type, pointeeTag);
 }

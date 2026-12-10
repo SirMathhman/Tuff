@@ -769,6 +769,10 @@ function createParser(tokens: Token[]) {
       }
       return { isOk: true, value: { kind: "character", char: token.text } };
     }
+    if (token.kind === "string") {
+      next();
+      return { isOk: true, value: { kind: "string", text: token.text } };
+    }
     if (
       token.kind === "ident" &&
       (token.text === "true" || token.text === "false")

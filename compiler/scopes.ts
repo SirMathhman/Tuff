@@ -81,9 +81,10 @@ export function lookup(
 }
 
 /**
- * Whether an expression's value is a string: a string literal, or a name
- * whose binding records a string value. A name the checker cannot see the
- * value of is not one; anything else is not one.
+ * Whether an expression's value is a string: a string literal, a name
+ * whose binding records a string value, or a block expression whose
+ * final expression is one. A name the checker cannot see the value of is
+ * not one; anything else is not one.
  * @param expression - the expression to inspect
  * @param scopes - the scope stack, innermost last
  * @returns whether the expression's value is a string
@@ -96,6 +97,15 @@ export function isStringExpression(
   if (expression.kind === "identifier") {
     const binding = lookup(expression.name, scopes);
     return binding !== undefined && binding.isString;
+  }
+  if (expression.kind === "blockExpr") {
+    // A block expression's value is its final expression's value, so its
+    // string-ness is that expression's — mirroring how elementKind
+    // resolves a block expression's kind.
+    const last = expression.statements[expression.statements.length - 1];
+    return last !== undefined && last.kind === "expr"
+      ? isStringExpression(last.expression, scopes)
+      : false;
   }
   return false;
 }

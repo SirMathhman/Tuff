@@ -1143,3 +1143,80 @@ test('executeTuff(\'"a" + 1\') => Err (arithmetic requires numbers)', () => {
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+
+test('executeTuff(\'let s = "a\\qb"; s.length\') => Err (an unknown escape)', () => {
+  const result = executeTuff('let s = "a\\qb"; s.length');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.message).toContain("unknown escape");
+});
+
+test('executeTuff(\'let s = "abc\') => Err (an unclosed literal)', () => {
+  const result = executeTuff('let s = "abc');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.message).toContain("not closed");
+});
+
+test('executeTuff(\'let s = "a\\\\b"; s.length\') => 3 (the backslash escape)', () => {
+  expect(executeTuff('let s = "a\\\\b"; s.length')).toEqual({ isOk: true, value: 3 });
+});
+
+test('executeTuff(\'let s = "a\\"b"; s.length\') => 3 (the quote escape)', () => {
+  expect(executeTuff('let s = "a\\"b"; s.length')).toEqual({ isOk: true, value: 3 });
+});
+
+test('executeTuff(\'"".length\') => 0 (the empty string)', () => {
+  expect(executeTuff('"".length')).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff(\'"a" == 1\') => Err (equality requires matching kinds)', () => {
+  const result = executeTuff('"a" == 1');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff(\'if ("a") 1 else 2\') => Err (a condition must be boolean)', () => {
+  const result = executeTuff('if ("a") 1 else 2');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff(\'if (true) "a" else 1\') => Err (if branches share one kind)', () => {
+  const result = executeTuff('if (true) "a" else 1');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff(\'let mut s = 1; s = "a"; s.length\') => 1 (string-ness follows assignment)', () => {
+  expect(executeTuff('let mut s = 1; s = "a"; s.length')).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff(\'let mut arr = ["a"]; arr[0] = 1; 0\') => Err (elements match the array kind)', () => {
+  const result = executeTuff('let mut arr = ["a"]; arr[0] = 1; 0');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff(\'match ("a") { case 1 => 2; case _ => 3; }\') => Err (a pattern shares the scrutinee kind)', () => {
+  const result = executeTuff('match ("a") { case 1 => 2; case _ => 3; }');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff(\'"test"\') => Err (a string is never a valid exit code)', () => {
+  const result = executeTuff('"test"');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("type");
+});
+
+test('executeTuff(\'let s = { "a" }; s.bogus\') => Err (string-ness survives a block)', () => {
+  const result = executeTuff('let s = { "a" }; s.bogus');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff(\'let s = "a"; match (s) { case "a" => 1; case _ => 2; }\') => 1 (a string pattern)', () => {
+  expect(executeTuff('let s = "a"; match (s) { case "a" => 1; case _ => 2; }')).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});

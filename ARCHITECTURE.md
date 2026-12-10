@@ -30,10 +30,11 @@
 
 ### Strings
 
-- A literal `"text"` evaluates to its characters; `\"`, `\\`, `\n`, `\t`, and `\r` escape inside it, and an unknown escape or a literal that never closes is a defect.
-- Strings carry the string kind: arithmetic, ordering, and logical operators reject them, equality and if branches require matching kinds, and conditions must be boolean.
-- A string value has one member, `length`, yielding its character count; any other member of a value the checker can see is a string is a compile error. String-ness is recorded on let bindings and follows assignment — a string literal, or a name bound to one.
-- The checker cannot see string-ness through a call, a dereference, or a branch, and those positions suit every kind; a string is never a valid exit code.
+- A literal `"text"` evaluates to its characters; `\"`, `\\`, `\n`, `\t`, and `\r` escape inside it, and an unknown escape or a literal that never closes is a defect. A literal may span lines: a raw newline is one of its characters.
+- Strings carry the string kind: arithmetic, ordering, and logical operators reject them, equality, if branches, and match arms and patterns require matching kinds, and conditions must be boolean.
+- A string value has one member, `length`, yielding its length in UTF-16 code units — a character outside the basic multilingual plane counts twice, though a character literal is one code point; see Future Work. Any other member of a value the checker can see is a string is a compile error.
+- String-ness is recorded on let bindings and follows assignment — a string literal, a block expression whose value is one, or a name bound to one. The member rule consults that record; the operator kind rules do not, so a name bound to a string suits every operator and its misuse fails only at runtime.
+- The checker cannot see string-ness through a call, a dereference, an index, or a branch, and those positions suit every kind; a string is never a valid exit code.
 
 ## Structure
 
@@ -56,23 +57,32 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 
 ### Size and tooling
 
-TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type. The class ban's closure factories structurally trip `max-lines-per-function` (the rule counts inner functions toward the container), so `createParser` and `createExpressionChecker` carry standing warnings; clearing them means threading state through parameters. `bun run lint` and `bunx tsc --noEmit` gate changes.
+TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type. The class ban's closure factories structurally trip `max-lines-per-function` (the rule counts inner functions toward the container), so `createParser` and `createExpressionChecker` carry standing warnings; clearing them means threading state through parameters. `check-expressions.ts`, `parser.ts`, and `index.test.ts` also warn at the file limit; the test file splits mechanically into topical files, the compiler files carry their factory closures. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
+
+### Coverage and reporting
 
 - Checker coverage is partial: escape checking runs only at `let` initialization; the shape check runs before statement checking, masking inner defects; only the first defect is reported.
 - The duplicate-binding message misattributes runtime-provided bindings: `let process = 1` reports `process` declared twice.
 - The `{ a: 1 }` test only asserts the old block heuristic's message is absent; it should pin the real parse error.
-- The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias for `instanceof Error`.
-- Robustness boundaries are uneven: `emitProgram` can throw across a module boundary, and deep nesting can overflow the stack in any stage; every boundary must convert that into `Err`.
-- JavaScript semantics leak through unchecked positions: indexing past a value's end silently exits 0; `true`/`false` are expression-position literals but not keywords elsewhere.
-- Type-name corners: names are program-wide (a nested declaration is visible everywhere; `fn` names are not); a struct or alias may be named after a built-in type (the built-in wins — the declaration goes dead or dual); one name may be both a struct and an alias (the alias silently wins type positions); a `__proto__` field emits as a prototype assignment; and statement-start keywords are identifier tokens (`type` mis-parses at statement start).
 - Integer annotations reject untagged values: `a.x = a.x + 1` on a `mut` field fails — no temp-variable detour rescues it — as does `let x : I32 = arr[0]`; kinds must become visible through names.
+
+### Boundaries and leaks
+
+- Robustness boundaries are uneven: `emitProgram` can throw across a module boundary, and deep nesting can overflow the stack in any stage; every boundary must convert that into `Err`.
+- JavaScript semantics leak through unchecked positions: indexing past a value's end or reading a member no type declares yields undefined, and a program ending in it exits 0 as if valueless; `true`/`false` are expression-position literals but not keywords elsewhere.
+- Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it.
+
+### Names and messages
+
+- Type-name corners: names are program-wide (a nested declaration is visible everywhere; `fn` names are not); a struct or alias may be named after a built-in type (the built-in wins — the declaration goes dead or dual); one name may be both a struct and an alias (the alias silently wins type positions); a `__proto__` field emits as a prototype assignment; and statement-start keywords are identifier tokens (`type` mis-parses at statement start).
+- The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias for `instanceof Error`.
 - Struct annotation failures say "initializes" even when the value is assigned, and write "a A" for a vowel-initial struct name.
 
 ## Security Concerns
 
-- Trust boundary: Tuff source is untrusted input. It runs through `new Function` with full Bun/Node privileges — filesystem, network, and process access are all reachable, and member access or calls on host bindings (`args.constructor`, `process.exit.constructor`) reach arbitrary JS internals. This is arbitrary code execution by design of the current stub, not a finished security model.
+- Trust boundary: Tuff source is untrusted input. It runs through `new Function` with full Bun/Node privileges — filesystem, network, and process access are all reachable, and member access or calls on host bindings (`args.constructor`, `process.exit.constructor`) reach arbitrary JS internals. The string member restriction is a type rule, not a control: the same reach exists on any value whose type the checker cannot see — a call result, a dereference, an index, a branch, a reference, or a string bound through a block-local name. This is arbitrary code execution by design of the current stub, not a finished security model.
 - Required controls (all missing): sandboxed execution (worker thread or `vm` with no ambient globals), a capability-based host API where only explicitly injected bindings (`process` stub, `args`) are reachable, and resource limits (time, memory, output size).
 - Untrusted source is also untrusted parser input: the lexer and parser must tolerate adversarial input (deep recursion, huge files) without crashing the host.
 - No network or model-sourced input is accepted yet; if `executeTuff` ever receives model-generated source, treat it as adversarial at every stage, including prompt-injection-shaped comments or identifiers.
@@ -82,6 +92,7 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - Track reference types through every expression position so escape errors are caught wherever a reference flows, not only at `let` initialization.
 - Report multiple diagnostics per program instead of failing on the first defect.
 - Static types for program values, so non-integer values are rejected at compile time rather than as runtime type errors, and operator checks see each binding's kind through its name or a struct field's declared type.
+- Count `length` in code points, matching character literals, so a character outside the basic multilingual plane counts once.
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.

@@ -74,6 +74,64 @@ export function fail(message: string): ParseResult<never> {
   return { isOk: false, error: { message } };
 }
 
+// What reading a string literal yields: its unescaped text and the
+// position just past its closing quote.
+interface StringRead {
+  text: string;
+  pos: number;
+}
+
+/**
+ * Reads the string literal starting at its opening quote: the characters
+ * run to the closing quote, and a backslash escapes the next character.
+ * The text is returned unescaped; the emitter re-escapes it for
+ * JavaScript.
+ * @param source - the program text
+ * @param pos - the index of the opening quote
+ * @param offset - the literal's starting offset, named in the defect
+ * @returns the unescaped text and the position after the closing quote,
+ * or a parse failure
+ */
+function readStringLiteral(
+  source: string,
+  pos: number,
+  offset: number
+): ParseResult<StringRead> {
+  pos++; // the opening quote
+  let text = "";
+  let segment = pos;
+  let closed = false;
+  while (pos < source.length) {
+    const current = source[pos] as string;
+    if (current === '"') {
+      closed = true;
+      pos++;
+      break;
+    }
+    if (current === "\\") {
+      const next = source[pos + 1] ?? "";
+      const unescaped = STRING_ESCAPES[next];
+      if (unescaped === undefined) {
+        return fail(
+          `The string literal at offset ${offset} contains the unknown escape sequence '\\${next}': Tuff strings escape only \\", \\\\, \\n, \\t, and \\r; replace the unknown escape with a valid one or the character itself`
+        );
+      }
+      text += source.slice(segment, pos) + unescaped;
+      pos += 2;
+      segment = pos;
+      continue;
+    }
+    pos++;
+  }
+  if (!closed) {
+    return fail(
+      `The string literal starting at offset ${offset} is not closed: every string literal ends with a closing double quote before the end of the program; add the closing double quote`
+    );
+  }
+  text += source.slice(segment, pos - 1);
+  return { isOk: true, value: { text: text, pos: pos } };
+}
+
 /**
  * Tokenizes Tuff source text.
  * @param source - the program text
@@ -149,42 +207,10 @@ export function tokenize(source: string): ParseResult<Token[]> {
       pos++;
       tokens.push({ kind: "char", text: charText, offset });
     } else if (char === '"') {
-      // A string literal: its characters run to the closing quote, and a
-      // backslash escapes the next character. The token's text is the
-      // unescaped string; the emitter re-escapes it for JavaScript.
-      pos++;
-      let text = "";
-      let segment = pos;
-      let closed = false;
-      while (pos < source.length) {
-        const current = source[pos] as string;
-        if (current === '"') {
-          closed = true;
-          pos++;
-          break;
-        }
-        if (current === "\\") {
-          const next = source[pos + 1] ?? "";
-          const unescaped = STRING_ESCAPES[next];
-          if (unescaped === undefined) {
-            return fail(
-              `The string literal at offset ${offset} contains the unknown escape sequence '\\${next}': Tuff strings escape only \\", \\\\, \\n, \\t, and \\r; replace the unknown escape with a valid one or the character itself`
-            );
-          }
-          text += source.slice(segment, pos) + unescaped;
-          pos += 2;
-          segment = pos;
-          continue;
-        }
-        pos++;
-      }
-      if (!closed) {
-        return fail(
-          `The string literal starting at offset ${offset} is not closed: every string literal ends with a closing double quote before the end of the program; add the closing double quote`
-        );
-      }
-      text += source.slice(segment, pos - 1);
-      tokens.push({ kind: "string", text: text, offset });
+      const read = readStringLiteral(source, pos, offset);
+      if (!read.isOk) return fail(read.error.message);
+      pos = read.value.pos;
+      tokens.push({ kind: "string", text: read.value.text, offset });
     } else {
       const punct = PUNCTUATION.find((p) => source.startsWith(p, pos));
       if (punct === undefined) {

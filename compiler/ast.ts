@@ -255,6 +255,7 @@ export type MatchPattern =
   | NumberLiteral
   | BooleanLiteral
   | CharacterLiteral
+  | StringLiteral
   | WildcardPattern;
 
 /** A type-check expression: the operand's runtime type against a type name, array type, or reference type. */
