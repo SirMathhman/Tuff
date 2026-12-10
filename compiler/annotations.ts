@@ -538,37 +538,7 @@ function checkPointeeChain(
     );
   }
   if (pointee.kind === "arrayType") {
-    // An array pointee must be a known array whose element kind matches
-    // the annotation's element type. The pointee site is statically
-    // visible only when the initializer borrows a variable or is a
-    // variable bound to a borrow; a pointee the checker cannot see is a
-    // defect it cannot verify the annotation against, mirroring the
-    // nested reference pointee's rule.
-    const site = pointeeSiteOf(expr, type, scopes);
-    if (site === undefined) {
-      return fail(
-        `${head} but the checker cannot see its pointee`,
-        `${text} expects an array pointee; the initializer reveals no pointee to check`,
-        "Initialize with a borrow of a variable, or a variable bound to a borrow"
-      );
-    }
-    const kind = arrayKindAtSite(site.expr, scopes);
-    if (kind === undefined) {
-      return fail(
-        `${head} but its pointee is not an array`,
-        `${text} expects an array pointee; the pointee is not a known array`,
-        "Point at an array value, or annotate with a pointee type the value fits"
-      );
-    }
-    const wanted = kindOfName(pointee.element);
-    if (kind !== wanted) {
-      return fail(
-        `${head} but its pointee is a ${kind} array`,
-        `${text} requires ${wanted} elements; the pointee is an array of ${kind} elements`,
-        `Point at an array of ${wanted} values, or annotate with the pointee's actual type`
-      );
-    }
-    return { isOk: true, value: undefined };
+    return checkArrayPointee(head, pointee, expr, type, scopes);
   }
   // A nested reference pointee: the pointee must itself be a reference of
   // matching mutability, and its pointee continues the chain. The pointee
@@ -600,6 +570,61 @@ function checkPointeeChain(
     );
   }
   return checkPointeeChain(head, pointee.pointee, site.expr, site.type, scopes);
+}
+
+// Check an array pointee against the annotation's array type: the
+// pointee site must be a known array whose element kind matches the
+// annotation's element type, and whose length matches the annotation's
+// when the site is an array literal, whose length is statically visible
+// there — a variable site reveals only the binding's array kind, not
+// its length, mirroring the array annotation's rule for a variable
+// initializer. A pointee the checker cannot see is a defect it cannot
+// verify the annotation against, mirroring the nested reference
+// pointee's rule.
+function checkArrayPointee(
+  head: string,
+  pointee: ArrayType,
+  expr: Expression,
+  type: ValueType,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const text = annotationText(pointee);
+  const site = pointeeSiteOf(expr, type, scopes);
+  if (site === undefined) {
+    return fail(
+      `${head} but the checker cannot see its pointee`,
+      `${text} expects an array pointee; the initializer reveals no pointee to check`,
+      "Initialize with a borrow of a variable, or a variable bound to a borrow"
+    );
+  }
+  const kind = arrayKindAtSite(site.expr, scopes);
+  if (kind === undefined) {
+    return fail(
+      `${head} but its pointee is not an array`,
+      `${text} expects an array pointee; the pointee is not a known array`,
+      "Point at an array value, or annotate with a pointee type the value fits"
+    );
+  }
+  const wanted = kindOfName(pointee.element);
+  if (kind !== wanted) {
+    return fail(
+      `${head} but its pointee is a ${kind} array`,
+      `${text} requires ${wanted} elements; the pointee is an array of ${kind} elements`,
+      `Point at an array of ${wanted} values, or annotate with the pointee's actual type`
+    );
+  }
+  if (
+    site.expr.kind === "array" &&
+    site.expr.elements.length !== pointee.length
+  ) {
+    const given = site.expr.elements.length;
+    return fail(
+      `${head} but its pointee holds ${given} element${given === 1 ? "" : "s"}`,
+      `${text} has exactly ${pointee.length} element${pointee.length === 1 ? "" : "s"}; the pointee is an array of ${given}`,
+      `Point at an array of ${pointee.length} elements, or annotate with the pointee array's actual length`
+    );
+  }
+  return { isOk: true, value: undefined };
 }
 
 // The pointee site of a reference value: the expression whose value the

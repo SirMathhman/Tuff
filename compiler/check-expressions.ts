@@ -304,8 +304,12 @@ export function createExpressionChecker(
     return { isOk: true, value: undefined };
   }
 
-  // An index target: the array must be a let mut variable, and the
-  // assigned value must suit the array's element kind.
+  // An index target: a plain variable's array must be a let mut
+  // variable whose element kind suits the assigned value; a reference
+  // binding decides its place by the reference, not the binding — a
+  // shared reference is read-only, like a deref target, and a mutable
+  // reference's element write is checked against the array the
+  // reference points at.
   function checkIndexTarget(
     target: IndexExpression,
     value: Expression,
@@ -316,6 +320,35 @@ export function createExpressionChecker(
     if (object.kind !== "identifier") return notAVariable();
     const binding = lookup(object.name, scopes);
     if (binding === undefined) return undefinedPlaceName(object.name);
+    if (binding.type !== undefined) {
+      if (!binding.type.mutable) {
+        return fail(
+          `The Tuff program assigns to an element of '${object.name}' through a shared reference`,
+          "A shared reference (&) is read-only; only a mutable reference (&mut) can be assigned through, and an element write reaches the pointee through it",
+          "Create the reference with &mut, or assign to the array variable directly"
+        );
+      }
+      const index = checkExpression(target.index, scopes, structs);
+      if (!index.isOk) return index;
+      // The pointee array's kind decides the assigned value's kind,
+      // when the reference records the variable it borrows and that
+      // binding reveals a kind; a snapshot borrow reveals none, and
+      // the checker rejects only defects it can see.
+      const borrowed = binding.type.borrowedFrom;
+      const aliased =
+        borrowed !== undefined ? lookup(borrowed, scopes) : undefined;
+      if (aliased !== undefined && aliased.arrayKind !== undefined) {
+        const valueKind = elementKind(value);
+        if (valueKind !== undefined && valueKind !== aliased.arrayKind) {
+          return fail(
+            `The Tuff program assigns a value of type ${valueKind} to the ${aliased.arrayKind} array '${borrowed}' that '${object.name}' points at`,
+            "Tuff arrays are homogeneous — every element of an array must have the same type",
+            "Assign a value of the array's type, or point at an array of the value's type"
+          );
+        }
+      }
+      return { isOk: true, value: undefined };
+    }
     if (!binding.mutable) return immutablePlace(object.name, "element");
     const index = checkExpression(target.index, scopes, structs);
     if (!index.isOk) return index;

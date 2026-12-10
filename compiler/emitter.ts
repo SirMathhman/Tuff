@@ -1,8 +1,6 @@
 import type {
   ArrayType,
-  BaseType,
   Expression,
-  FnType,
   IsExpression,
   MutRefType,
   SharedRefType,
@@ -11,7 +9,13 @@ import type {
   TypeName,
 } from "./ast.ts";
 import type { Callable } from "./kinds.ts";
-import { collapseTag, INTEGER_RANGES, specificTagOf, tagOf } from "./kinds.ts";
+import {
+  collapseTag,
+  INTEGER_RANGES,
+  isRefAnnotation,
+  specificTagOf,
+  tagOf,
+} from "./kinds.ts";
 
 // The tag environment: each binding contributes its own tag, the variable
 // it borrows when its initializer was a borrow of a variable, the tag
@@ -26,20 +30,10 @@ interface TaggedBinding {
   borrowedFrom: string | undefined;
   pinnedTag: Tag | undefined;
   // Whether the binding holds a reference box: set from the initializer's
-  // shape (a borrow) or a reference-type annotation. An assignment does
-  // not update it, mirroring borrowedFrom's staleness.
+  // shape (a borrow or a reference copied from another binding) or a
+  // reference-type annotation. An assignment does not update it,
+  // mirroring borrowedFrom's staleness.
   isRef: boolean;
-}
-
-// Whether an annotation is a reference type: a *T or *mut T annotation
-// binds its name to a reference box even when the initializer is not a
-// borrow expression, so an index through the name auto-derefs.
-function isRefAnnotation(type: BaseType | FnType | undefined): boolean {
-  return (
-    type !== undefined &&
-    typeof type !== "string" &&
-    (type.kind === "mutRefType" || type.kind === "sharedRefType")
-  );
 }
 
 // Whether an expression's value is a reference box: a name the
@@ -241,10 +235,14 @@ function emitStatement(
       pinnedTag: pinned,
       // A borrow initializer produces a box directly; a reference-type
       // annotation does too, even when the initializer is a name bound
-      // to a reference.
+      // to a reference; and a name bound to a reference carries its
+      // reference-ness into a binding it is copied into, mirroring the
+      // function-value tracking below.
       isRef:
         statement.init.kind === "borrow" ||
-        isRefAnnotation(statement.type),
+        isRefAnnotation(statement.type) ||
+        (statement.init.kind === "identifier" &&
+          env.get(statement.init.name)?.isRef === true),
     });
     // A let bound to a function value inherits the function's return
     // type, so a call through the new name resolves to the tag a direct

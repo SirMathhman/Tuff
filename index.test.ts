@@ -774,6 +774,88 @@ test('executeTuff("let a = &[1, 2, 3]; let p : *[I32; 3] = a; 0") => Err (an inv
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
 
+test('executeTuff("let array = [1, 2, 3]; let mut ptr : *[I32; 3] = &array; ptr[0] = 5; ptr[1]") => Err (a write through a shared reference)', () => {
+  const result = executeTuff(
+    "let array = [1, 2, 3]; let mut ptr : *[I32; 3] = &array; ptr[0] = 5; ptr[1]"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let mut array = [1, 2, 3]; let mut ptr : *mut [I32; 3] = &mut array; ptr[0] = true; ptr[1] + ptr[2]") => Err (the pointee array kind decides an element assignment)', () => {
+  const result = executeTuff(
+    "let mut array = [1, 2, 3]; let mut ptr : *mut [I32; 3] = &mut array; ptr[0] = true; ptr[1] + ptr[2]"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let mut array = [1, 2, 3]; let mut ptr : *mut [I32; 3] = &mut array; ptr[0] = 10; ptr[0] + ptr[1]") => 12 (a write through a mutable reference)', () => {
+  expect(
+    executeTuff(
+      "let mut array = [1, 2, 3]; let mut ptr : *mut [I32; 3] = &mut array; ptr[0] = 10; ptr[0] + ptr[1]"
+    )
+  ).toEqual({ isOk: true, value: 12 });
+});
+
+test('executeTuff("let mut array = [1, 2, 3]; let p = &mut array; p[0] = 10; p[0]") => 10 (a write through a mutable reference held by an immutable binding)', () => {
+  expect(
+    executeTuff("let mut array = [1, 2, 3]; let p = &mut array; p[0] = 10; p[0]")
+  ).toEqual({ isOk: true, value: 10 });
+});
+
+test('executeTuff("fn f(p : *mut [I32; 3]) => { p[0] = 5; p[0] }; let mut a = [1, 2, 3]; f(&mut a)") => 5 (a write through a mutable reference parameter; needs R2)', () => {
+  expect(
+    executeTuff(
+      "fn f(p : *mut [I32; 3]) => { p[0] = 5; p[0] }; let mut a = [1, 2, 3]; f(&mut a)"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});
+
+test('executeTuff("fn f(p : *mut I32) => { *p = 5; *p }; let mut x = 1; f(&mut x)") => 5 (assigning through a mutable reference parameter)', () => {
+  expect(
+    executeTuff("fn f(p : *mut I32) => { *p = 5; *p }; let mut x = 1; f(&mut x)")
+  ).toEqual({ isOk: true, value: 5 });
+});
+
+test('executeTuff("fn f(p : *mut I32) => *p; let mut x = 1; f(&mut x)") => 1 (reading through a mutable reference parameter)', () => {
+  expect(
+    executeTuff("fn f(p : *mut I32) => *p; let mut x = 1; f(&mut x)")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("fn f(p : *I32) => *p; let x = 1; f(&x)") => 1 (reading through a shared reference parameter)', () => {
+  expect(
+    executeTuff("fn f(p : *I32) => *p; let x = 1; f(&x)")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let ptr : *[I32; 5] = &[1, 2, 3]; ptr[0]") => Err (the pointee array length must match the annotation)', () => {
+  const result = executeTuff("let ptr : *[I32; 5] = &[1, 2, 3]; ptr[0]");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("let ptr : *[I32; 3] = &[1, 2, 3]; ptr[0] + ptr[1] + ptr[2]") => 6 (a reference to an array literal)', () => {
+  expect(
+    executeTuff("let ptr : *[I32; 3] = &[1, 2, 3]; ptr[0] + ptr[1] + ptr[2]")
+  ).toEqual({ isOk: true, value: 6 });
+});
+
+test('executeTuff("let array = [1, 2, 3]; let p = &array; let q = p; q[0]") => 1 (indexing through a reference copied into another binding)', () => {
+  expect(
+    executeTuff("let array = [1, 2, 3]; let p = &array; let q = p; q[0]")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("fn f(p : *[I32; 3]) => { let q = p; q[0] }; let array = [1, 2, 3]; f(&array)") => 1 (indexing through a reference copied inside a function)', () => {
+  expect(
+    executeTuff(
+      "fn f(p : *[I32; 3]) => { let q = p; q[0] }; let array = [1, 2, 3]; f(&array)"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(

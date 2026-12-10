@@ -1,7 +1,9 @@
 import type { Result } from "../types.ts";
 import type {
+  BaseType,
   CaseClause,
   Expression,
+  FnType,
   FunctionDeclaration,
   IntTypeName,
   Tag,
@@ -147,6 +149,24 @@ export function specificTagOf(
   return name !== undefined && intRange(name) !== undefined
     ? (name as IntTypeName)
     : undefined;
+}
+
+/**
+ * Whether an annotation is a reference type: a *T or *mut T annotation.
+ * The checker records reference-ness for a reference-annotated binding
+ * or parameter; the emitter boxes such a name so an index through it
+ * auto-derefs.
+ * @param type - the annotation to inspect, if any
+ * @returns whether it is a mutable or shared reference type
+ */
+export function isRefAnnotation(
+  type: BaseType | FnType | undefined
+): boolean {
+  return (
+    type !== undefined &&
+    typeof type !== "string" &&
+    (type.kind === "mutRefType" || type.kind === "sharedRefType")
+  );
 }
 
 /**

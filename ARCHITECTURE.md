@@ -3,7 +3,7 @@
 ## Definitions
 
 - **Tuff program**: a statement sequence ending in an expression; a single-block program takes its statements: `let`/`let mut` bindings, `fn`, `struct`, and `type` declarations, blocks (value discarded), expression statements, and while loops; `;` is optional before `}`, end of program, or after `}`.
-- **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, `let mut` array elements, and `mut` fields.
+- **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, array elements of a `let mut` array or of a mutable reference's pointee, and `mut` fields.
 - **Block and if expressions**: `{ ... }` takes its final expression's value; `if (c) a else b` selects a branch, else required (no unit value).
 - **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Kind rules: arithmetic/ordering on numbers, logical on booleans, equality and if branches on matching kinds, conditions on boolean; untypeable operands suit every kind.
 - **References**: `&E` borrows (a snapshot), `&mut E` aliases a mutable variable, `*E` dereferences. Block-local references cannot outlive their blocks; references are never valid program values.
@@ -34,13 +34,22 @@
 - Strings carry the string kind: arithmetic, ordering, and logical operators reject them, equality, if branches, and match arms and patterns require matching kinds, and conditions must be boolean.
 - A string value has one member, `length`, yielding its length in UTF-16 code units — a character outside the basic multilingual plane counts twice, though a character literal is one code point; see Future Work. Any other member of a value the checker can see is a string is a compile error.
 - String-ness is recorded on let bindings and follows assignment — a string literal, a block expression whose value is one, or a name bound to one. The member rule consults that record; the operator kind rules do not, so a name bound to a string suits every operator and its misuse fails only at runtime.
-- The checker cannot see string-ness through a call, a dereference, an index, or a branch, and those positions suit every kind; a string is never a valid exit code.
+- The checker cannot see string-ness through a call, a dereference, an index, a reference, or a branch, and those positions suit every kind; a string is never a valid exit code.
+
+### References
+
+- A reference type's pointee is a type name, an array type, or another reference — `*I32`, `*mut [I32; 3]`, `**I32` — written with the one type grammar every annotation site shares.
+- Indexing through a reference auto-derefs its box: `ptr[0]` reads the pointee's element, the same read `(*ptr)[0]` makes. Reference-ness is recorded per binding — a borrow initializer or a reference-type annotation, on a `let` or a parameter — and follows a reference copied into another binding, so every visible reference auto-derefs.
+- A reference annotation's pointee chain is checked against what the initializer reveals: the pointee must be statically visible — a borrow of a variable, or a variable bound to a borrow — an array pointee's element kind must match the annotation's and its length too when the pointee is a literal, and a nested reference pointee must be a reference of matching mutability. A pointee the checker cannot see is a defect.
+- A shared reference is read-only: neither `*r = v` nor `r[i] = v` reaches through one; an element write through a mutable reference is checked against the pointee array's kind, as a write to a `let mut` array is.
 
 ## Structure
 
 Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.
 
-Modules:
+The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, names, references, types), never by an accidental runtime throw.
+
+### Modules
 
 - `types.ts` — `Result`, `Ok`/`Err`, the `ok`/`err` constructors, and the error interface (rename to `TuffError`; see Future Work).
 - `compiler/ast.ts`, `compiler/kinds.ts` — the AST node interfaces; element kinds, operator tables, operand-kind checks.
@@ -49,15 +58,13 @@ Modules:
 - `compiler/structs.ts` — the program-wide type tables: they collect every struct and alias, verify every type name resolves, resolve alias uses in place, and resolve the struct an expression is — one exhaustive shared traversal serves the three passes.
 - `compiler/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, and return type inference.
 - `compiler/check-expressions.ts` — the expression dispatcher and per-kind checks; it takes the statement checker and function registrar as parameters (the block-expression bridge), keeping the graph acyclic.
-- `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }`, block expressions as IIFEs, compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
+- `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs, compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
 - `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (runs emitted code with host bindings).
 - `index.ts` — the public `executeTuff` API only.
 
-The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, names, references, types), never by an accidental runtime throw.
-
 ### Size and tooling
 
-TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type. The class ban's closure factories structurally trip `max-lines-per-function` (the rule counts inner functions toward the container), so `createParser` and `createExpressionChecker` carry standing warnings; clearing them means threading state through parameters. `check-expressions.ts`, `parser.ts`, and `index.test.ts` also warn at the file limit; the test file splits mechanically into topical files, the compiler files carry their factory closures. `bun run lint` and `bunx tsc --noEmit` gate changes.
+TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). The root sits at the file limit; new top-level concerns belong in subdirectories — `compiler/` sits at the same limit, so its next module groups the folder into stage subdirectories (parse, check, emit) rather than joining it. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type. Standing `max-lines-per-function` warnings: the class ban's closure factories structurally trip the rule (it counts inner functions toward the container), so `createParser` and `createExpressionChecker` carry them — clearing them means threading state through parameters — and `emitExpression` is a flat exhaustive dispatcher whose cases run one to six lines each, which per-kind helpers mirroring `check-expressions.ts` would clear. Standing file-limit warnings: `check-expressions.ts`, `parser.ts`, and `index.test.ts` — the test file splits mechanically into topical files — plus `annotations.ts`, whose reference and pointee cluster would split cleanly into its own module once `compiler/` is grouped into subdirectories. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
 
@@ -72,13 +79,14 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 
 - Robustness boundaries are uneven: `emitProgram` can throw across a module boundary, and deep nesting can overflow the stack in any stage; every boundary must convert that into `Err`.
 - JavaScript semantics leak through unchecked positions: indexing past a value's end or reading a member no type declares yields undefined, and a program ending in it exits 0 as if valueless; `true`/`false` are expression-position literals but not keywords elsewhere.
-- Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it.
+- Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it. The emitter's environment carries the same staleness: rebinding a reference name updates its tag but not the variable it records borrowing.
+- Indexing auto-derefs one box level only: a reference to a reference passes the checker's pointee chain, but `r[0]` indexes the inner box and yields undefined; and an index through a reference whose pointee is not an array (`p[0]` on `*I32`) reads undefined silently, though the binding's annotation says the pointee is no array.
 
 ### Names and messages
 
 - Type-name corners: names are program-wide (a nested declaration is visible everywhere; `fn` names are not); a struct or alias may be named after a built-in type (the built-in wins — the declaration goes dead or dual); one name may be both a struct and an alias (the alias silently wins type positions); a `__proto__` field emits as a prototype assignment; and statement-start keywords are identifier tokens (`type` mis-parses at statement start).
 - The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias for `instanceof Error`.
-- Struct annotation failures say "initializes" even when the value is assigned, and write "a A" for a vowel-initial struct name.
+- Struct annotation failures say "initializes" even when the value is assigned, and write "a A" for a vowel-initial struct name; the immutable-place failures write "a element".
 
 ## Security Concerns
 
@@ -89,12 +97,18 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 
 ## Future Work
 
+### Language
+
 - Track reference types through every expression position so escape errors are caught wherever a reference flows, not only at `let` initialization.
-- Report multiple diagnostics per program instead of failing on the first defect.
 - Static types for program values, so non-integer values are rejected at compile time rather than as runtime type errors, and operator checks see each binding's kind through its name or a struct field's declared type.
+- Decide indexing through a reference at compile time: the binding's annotation says whether the pointee is an array, so an index through a reference whose pointee is not one is rejected rather than silently reading undefined.
 - Count `length` in code points, matching character literals, so a character outside the basic multilingual plane counts once.
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.
+
+### Compiler and tooling
+
+- Report multiple diagnostics per program instead of failing on the first defect.
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.
 - Sandboxed execution with capability injection, per the Security Concerns section.
 - A CLI entry point mapping `Err` to a nonzero exit plus printed diagnostics.

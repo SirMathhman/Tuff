@@ -20,6 +20,7 @@ import {
   collapseTag,
   elementKind,
   fail,
+  isRefAnnotation,
   specificTagOf,
   tagOf,
 } from "./kinds.ts";
@@ -303,9 +304,19 @@ function checkFunction(
     const specific = specificTagOf(
       typeof param.type === "string" ? param.type : undefined
     );
+    // A reference-type annotation binds the parameter to a reference:
+    // dereferences and assignments through it are checked like a
+    // let-bound reference's. The reference records no borrowed variable
+    // — a parameter aliases whatever the caller passed, which the
+    // checker does not track through the call — so a pointee chain
+    // through a parameter stays invisible, per the strict rule.
+    const isMutRef =
+      typeof param.type !== "string" && param.type.kind === "mutRefType";
     paramScope.set(param.name, {
       depth,
-      type: undefined,
+      type: isRefAnnotation(param.type)
+        ? { depth: depth, mutable: isMutRef, borrowedFrom: undefined }
+        : undefined,
       mutable: false,
       arrayKind: arrayElementKind(param.type),
       // Every parameter is annotated, and no annotation names a string,
