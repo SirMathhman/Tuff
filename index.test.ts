@@ -619,3 +619,35 @@ test('executeTuff("100U8 + 1 is U8") => 1 (U8 + Int becomes U8)', () => {
 test('executeTuff("[1, 2] is [U8; 2]") => 0 (element tags decide: a plain integer is not U8)', () => {
   expect(executeTuff("[1, 2] is [U8; 2]")).toEqual({ isOk: true, value: 0 });
 });
+
+test('executeTuff("let x = 0; let y = &x; &y is **I32") => 1', () => {
+  expect(executeTuff("let x = 0; let y = &x; &y is **I32")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test('executeTuff("let mut x = 0; let y = &mut x; &y is **mut I32") => 1 (mixed nesting)', () => {
+  expect(
+    executeTuff("let mut x = 0; let y = &mut x; &y is **mut I32")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let x = 0; let y = &x; &y is *I32") => 0 (the pointee is a box, not an integer)', () => {
+  expect(executeTuff("let x = 0; let y = &x; &y is *I32")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+
+test('executeTuff("let mut x = 0; let y = &mut x; &y is **I32") => 0 (the inner box is a mutable one)', () => {
+  expect(
+    executeTuff("let mut x = 0; let y = &mut x; &y is **I32")
+  ).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("let x = 0; let y = &x; let z = &y; &z is ***I32") => 1 (three levels)', () => {
+  expect(
+    executeTuff("let x = 0; let y = &x; let z = &y; &z is ***I32")
+  ).toEqual({ isOk: true, value: 1 });
+});

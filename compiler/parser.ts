@@ -636,29 +636,7 @@ function createParser(tokens: Token[]) {
       };
     }
     if (token.kind === "punct" && token.text === "*") {
-      next(); // "*"
-      // The mut keyword is optional: *mut Name is a mutable reference
-      // type; *Name is a shared one.
-      let mutable = false;
-      const mutToken = peek();
-      if (mutToken.kind === "ident" && mutToken.text === "mut") {
-        next();
-        mutable = true;
-      }
-      const pointeeToken = peek();
-      const pointee = TYPE_NAMES.find((name) => name === pointeeToken.text);
-      if (pointee === undefined) {
-        return fail(
-          `Expected a type name but found ${describe(pointeeToken)} at offset ${pointeeToken.offset}`
-        );
-      }
-      next();
-      return {
-        isOk: true,
-        value: mutable
-          ? { kind: "mutRefType", pointee: pointee }
-          : { kind: "sharedRefType", pointee: pointee },
-      };
+      return parseRefType();
     }
     const typeName = TYPE_NAMES.find((name) => name === token.text);
     if (typeName === undefined) {
@@ -668,6 +646,44 @@ function createParser(tokens: Token[]) {
     }
     next();
     return { isOk: true, value: typeName };
+  }
+
+  // A reference type: *mut Name or *Name. The pointee is a type name or
+  // another reference type, so **I32 and *mut *I32 parse at any depth.
+  function parseRefType(): ParseResult<MutRefType | SharedRefType> {
+    next(); // "*"
+    // The mut keyword is optional: *mut Name is a mutable reference
+    // type; *Name is a shared one.
+    let mutable = false;
+    const mutToken = peek();
+    if (mutToken.kind === "ident" && mutToken.text === "mut") {
+      next();
+      mutable = true;
+    }
+    const pointeeToken = peek();
+    let pointee: TypeName | MutRefType | SharedRefType;
+    if (pointeeToken.kind === "punct" && pointeeToken.text === "*") {
+      const nested = parseRefType();
+      if (!nested.isOk) return nested;
+      pointee = nested.value;
+    } else {
+      const name = TYPE_NAMES.find(
+        (candidate) => candidate === pointeeToken.text
+      );
+      if (name === undefined) {
+        return fail(
+          `Expected a type name but found ${describe(pointeeToken)} at offset ${pointeeToken.offset}`
+        );
+      }
+      next();
+      pointee = name;
+    }
+    return {
+      isOk: true,
+      value: mutable
+        ? { kind: "mutRefType", pointee: pointee }
+        : { kind: "sharedRefType", pointee: pointee },
+    };
   }
 
   function parseProgram(): ParseResult<Statement[]> {

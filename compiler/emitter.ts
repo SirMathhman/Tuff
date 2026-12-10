@@ -1,4 +1,11 @@
-import type { Expression, Statement, Tag, TypeName } from "./ast.ts";
+import type {
+  Expression,
+  MutRefType,
+  SharedRefType,
+  Statement,
+  Tag,
+  TypeName,
+} from "./ast.ts";
 import { collapseTag, INTEGER_RANGES, tagOf } from "./kinds.ts";
 
 // The tag environment: each binding contributes its own tag and the
@@ -50,30 +57,45 @@ const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
   I32: (operand) => intCheck(operand, ...INTEGER_RANGES.I32),
 };
 
-// A reference-type check: $is must be a non-null object with a "value"
-// property — an accessor for a mutable box, a data property for a shared
-// snapshot box — and its pointee must satisfy the inner type. A pointee
-// tag known at compile time decides the pointee; the box shape is always
-// checked at runtime. This is the one place the box shapes the emitter
-// produces are relied on; the borrow emission and these checks must stay
-// in step.
-function refTypeCheck(
-  operand: string,
-  pointee: TypeName,
-  accessor: boolean,
+// The check for one reference level's pointee, at the property path that
+// reaches it: a type name uses the type table, or a tag known at compile
+// time decides it; a nested reference type recurses with the deeper path.
+// Paths below the outermost binding are pure property chains of a box,
+// so nested levels inline their box check without a binding of their own.
+function pointeeCheckAt(
+  pointee: TypeName | MutRefType | SharedRefType,
+  path: string,
   pointeeTag: Tag | undefined
 ): string {
-  if (pointeeTag !== undefined && !tagSatisfies(pointeeTag, pointee)) {
-    // The operand is a pure identifier read; the pointee's tag already
-    // fails the type, so the whole check is false.
-    return "false";
+  if (typeof pointee === "string") {
+    if (pointeeTag !== undefined) {
+      return tagSatisfies(pointeeTag, pointee) ? "true" : "false";
+    }
+    return TYPE_CHECKS[pointee](path);
   }
-  const comparison = accessor ? "===" : "!==";
-  const pointeeCheck =
-    pointeeTag !== undefined && tagSatisfies(pointeeTag, pointee)
-      ? ""
-      : ` && ${TYPE_CHECKS[pointee]("$is.value")}`;
-  return `(function () { const $is = ${operand}; if (typeof $is !== "object" || $is === null) return false; const $desc = Object.getOwnPropertyDescriptor($is, "value"); return $desc !== undefined && typeof $desc.get ${comparison} "function"${pointeeCheck} }())`;
+  const comparison = pointee.kind === "mutRefType" ? "===" : "!==";
+  return `(typeof ${path} === "object" && ${path} !== null && typeof Object.getOwnPropertyDescriptor(${path}, "value")?.get ${comparison} "function" && ${pointeeCheckAt(
+    pointee.pointee,
+    `${path}.value`,
+    undefined
+  )})`;
+}
+
+// A reference-type check: the outermost box must be a non-null object
+// with an accessor on "value" for a mutable box or a data property for a
+// shared snapshot box, and its pointee must satisfy the inner type. The
+// operand can carry side effects, so the outermost level binds it once in
+// an IIFE; nested levels read pure property paths of that binding. This
+// is the one place the box shapes the emitter produces are relied on;
+// the borrow emission and these checks must stay in step.
+function refTypeCheck(
+  operand: string,
+  type: MutRefType | SharedRefType,
+  pointeeTag: Tag | undefined
+): string {
+  const comparison = type.kind === "mutRefType" ? "===" : "!==";
+  const inner = pointeeCheckAt(type.pointee, "$is.value", pointeeTag);
+  return `(function () { const $is = ${operand}; if (typeof $is !== "object" || $is === null) return false; const $desc = Object.getOwnPropertyDescriptor($is, "value"); return $desc !== undefined && typeof $desc.get ${comparison} "function" && ${inner} }())`;
 }
 
 /**
@@ -271,12 +293,7 @@ function emitExpression(expression: Expression, env: TagEnv): string {
           pointeeTag = env.get(borrowed)?.tag;
         }
       }
-      return refTypeCheck(
-        operand,
-        type.pointee,
-        type.kind === "mutRefType",
-        pointeeTag
-      );
+      return refTypeCheck(operand, type, pointeeTag);
     }
     case "blockExpr": {
       // A block expression's value is its final expression's value; its
