@@ -29,6 +29,7 @@ export type Expression =
   | NumberLiteral
   | TemplateLiteral
   | BooleanLiteral
+  | CharacterLiteral
   | Identifier
   | BlockExpression
   | BorrowExpression
@@ -54,6 +55,12 @@ export interface TemplateLiteral {
 export interface BooleanLiteral {
   kind: "boolean";
   text: string;
+}
+
+/** A character literal; its value is the character's code point. */
+export interface CharacterLiteral {
+  kind: "character";
+  char: string;
 }
 
 /** A name: a let-declared variable or a runtime-provided name. */
@@ -110,7 +117,7 @@ export interface MemberExpression {
 }
 
 interface Token {
-  // ident | number | template | punct | eof
+  // ident | number | template | char | punct | eof
   kind: string;
   text: string;
   offset: number;
@@ -220,6 +227,20 @@ function tokenize(source: string): ParseResult<Token[]> {
       const text = source.slice(start, pos);
       pos++;
       tokens.push({ kind: "template", text: "`" + text + "`", offset });
+    } else if (char === "'") {
+      pos++;
+      const start = pos;
+      while (pos < source.length && source[pos] !== "'") {
+        pos++;
+      }
+      if (pos >= source.length) {
+        return fail(
+          `Unexpected character ''' at offset ${offset}: the character literal is not closed`
+        );
+      }
+      const charText = source.slice(start, pos);
+      pos++;
+      tokens.push({ kind: "char", text: charText, offset });
     } else {
       const punct = PUNCTUATION.find((p) => source.startsWith(p, pos));
       if (punct === undefined) {
@@ -474,6 +495,15 @@ function createParser(tokens: Token[]) {
     if (token.kind === "template") {
       next();
       return { isOk: true, value: { kind: "template", text: token.text } };
+    }
+    if (token.kind === "char") {
+      next();
+      if (token.text.length !== 1) {
+        return fail(
+          `Expected a single character inside the character literal at offset ${token.offset}, but found '${token.text}'`
+        );
+      }
+      return { isOk: true, value: { kind: "character", char: token.text } };
     }
     if (token.kind === "ident") {
       next();

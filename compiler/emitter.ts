@@ -39,6 +39,8 @@ function emitExpression(expression: Expression): string {
     case "template":
     case "boolean":
       return expression.text;
+    case "character":
+      return String(expression.char.codePointAt(0));
     case "identifier":
       return expression.name;
     case "borrow":
