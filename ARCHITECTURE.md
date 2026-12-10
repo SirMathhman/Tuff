@@ -7,7 +7,7 @@
 - **Block expression**: `{ ... }` in expression position; its value is its final expression's value. Blocks compose in expression position.
 - **References**: `&E` borrows, `*E` dereferences. A reference to a block-local variable cannot outlive its block. A reference is never a valid program value.
 - **Exit code**: the finite integer a program evaluates to; anything else is a type error. A program with no value (e.g. ending in `process.exit`) exits with the code `process.exit` set, subject to the same contract.
-- **Result**: the `Ok<T> | Err<X>` monad. Every fallible function returns a `Result`; exceptions must never cross a module boundary.
+- **Result**: the `Ok<T> | Err<X>` monad. Every fallible function returns a `Result`; throw statements are banned project-wide, and exceptions must never cross a module boundary.
 - **TuffError**: a structured error carrying `kind`, `message` (what), `context` (where/what caused it), `purpose` (why it is an error), and `fix` (how to make it go away). An error missing any field is a defect.
 - **Compile vs runtime**: compile covers everything decided before execution (parse, then names, then references and types); runtime covers behavior during execution (throws, exit codes).
 - Invariants: the file-level import graph is a DAG; nothing imports `index.ts`; recursion within a file is fine, cycles between files are not.
@@ -19,7 +19,7 @@ Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → 
 Modules:
 
 - `types.ts` — `Result`, `Ok`/`Err`, the `ok`/`err` constructors, and the error interface (rename to `TuffError`; see Future Work).
-- `compiler/parser.ts` — recursive-descent parser (with its tokenizer) producing the AST; internal throws are converted to `Err` at the exported boundary.
+- `compiler/parser.ts` — recursive-descent parser (with its tokenizer) producing the AST; internal failures are returned as `Result` values and converted to `Err` at the exported boundary.
 - `compiler/checker.ts` — scope tracking and name resolution, mutability rules (assignment only to `let mut` targets), reference and escape rules, program and block shape.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }`, block expressions as IIFEs, compound expressions fully parenthesized.
 - `runtime/host.ts` — the `process` stub and `args`.
