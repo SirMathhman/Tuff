@@ -2,7 +2,7 @@
 
 ## Definitions
 
-- **Tuff program**: source text given to `executeTuff`. Today it must be a single expression, optionally wrapped in a block; the target language is a small, safe scripting language whose result is the process exit code.
+- **Tuff program**: source text given to `executeTuff`. A program is a single expression, or a block: a block's statements may precede its final expression, and the block's value is that final expression's value; an empty block exits 0. The value rule should be compositional — a block nested anywhere behaves like a block at the top level. The target language is a small, safe scripting language whose result is the process exit code.
 - **Exit code**: the integer a program evaluates to. A program's value is its exit code; a program with no value exits 0. Only finite integers are valid exit codes; anything else is a type error.
 - **Result**: the `Ok<T> | Err<X>` monad. Every fallible function returns a `Result`; exceptions must never cross a module boundary.
 - **TuffError**: a structured error carrying `kind` (a discriminant, ideally a union type), `message` (what), `context` (where/what caused it), `purpose` (why it is an error), and `fix` (how to make it go away). An error missing any field is a defect.
@@ -25,6 +25,8 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 ## Potential Problems
 
 - The error interface is named `Error`, shadowing JavaScript's global; the `TuffError` union promised in Definitions is not yet the real type, and the shadow makes `instanceof Error` checks inside the runtime ambiguous.
+- The block-value rule is not compositional: a nested block (`{ { 1 } }`) is rejected as "not a single expression". The rule should be recursive — a block anywhere takes its value from its final expression — which a real emitter gets by emitting block statements as expressions instead of splicing preamble text.
+- One error (`notASingleExpression`) covers two distinct defects: a top-level program that is not one expression, and a block that does not end in one. The message misleads the second case; separate sub-kinds should report each.
 - `transpileModule` diagnostics are syntactic only; semantic defects (undefined names, type mismatches) surface as runtime throws until a checker exists.
 - The generated code is transpiled twice per call (diagnostics pass, then execute pass); one transpile should serve both.
 - Empty `compilerOptions` leaves `target` at the compiler's old default; pin options explicitly to avoid silent downleveling.
