@@ -131,9 +131,9 @@ test('executeTuff("fn f1() => 100U8; fn f2() => 300I32; let mut g = f1; g = f2; 
     )
   ).toEqual({ isOk: true, value: 0 });
 });
-test('executeTuff("fn foo() => { out let bar = 1; this.bar } foo().bar") => 1 (a body declaring out bindings returns a record of them)', () => {
+test('executeTuff("fn foo() => { out let bar = 1; this } foo().bar") => 1 (a body declaring out bindings returns a record of them)', () => {
   expect(
-    executeTuff("fn foo() => { out let bar = 1; this.bar } foo().bar")
+    executeTuff("fn foo() => { out let bar = 1; this } foo().bar")
   ).toEqual({ isOk: true, value: 1 });
 });
 test("executeTuff('out let x = 1; x') => Err (out let is a parse error outside a function body)", () => {
