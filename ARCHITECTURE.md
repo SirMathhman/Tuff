@@ -69,15 +69,19 @@
 
 - The view is a value the checker cannot type: it suits every kind like any other untypeable operand, passes the member-exposure `is` form only for its own names and fails every other `is` check, and as a program value is the object type error; `this[0]` and `this(...)` follow the value — undefined exits 0, the engine's not-a-function error.
 - Read-only by construction: the view has no setters, and a member write is caught by member-assignment rules before emission. `this` is not a place: assigning it or taking a mutable reference to it is a compile error that names the scope view.
+
+### Naming views
+
 - `Global.this` names the program view explicitly: the same value the top-level `this` reads — untypeable, not a place, is-rules as for `this` — reachable from any function despite the per-function shadow. `Global.this.x` is a real member read, the view's getter firing live, not the desugar that makes `this.x` exactly `x`; a write through it is a member write on the read-only view.
 - `Global` is contextual like `out`: only the `Global.this` form means the view — everywhere else an ordinary name, and a binding named `Global` does not disable the form. `Global.x` and bare `Global` are undefined-name errors.
+- `X.this` names the view of the function X — what bare `this` reads inside X's body: the program's for a top-level X, its stamped chain for one nested beyond. Only a declared fn name is legal — a let, parameter, struct or host name, or an undeclared name is a compile error; a let named like the fn passes only when its init carries the declaration. The view object resolves where the reference stands, so a binding shadowed there shadows member reads — the is-form asks existence only.
 
 ### Nested views
 
 - A function nested beyond the program's top level stamps its view at the declaration point: the union of every scope-stack name there — enclosing functions' bindings, block-local lets and fns — host names excluded. The checker writes the list; the emitter prepends the function's own `const $this`, which shadows the program's inside the body, so bare `this` is per-function with no special-casing.
 - Membership is order-sensitive: lets register in order, so a name declared after the nested function is not in its view; fns hoist, so hoisted siblings — including the function itself — are.
 - Parameters: enclosing functions' parameters join the view, the function's own do not — the stamp precedes the parameter scope. A parameter is not a declared name, so is-forms never target one; parameter members are observable only through the view as a value.
-- The view is per-function, not per-site: bare `this` inside a block outside any function reads the program view; `Global.this` reaches it from any depth (Using the view). A top-level function keeps the program view — its chain would list the same names, so shadowing nothing changes nothing.
+- The view is per-function, not per-site: bare `this` inside a block outside any function reads the program view; `Global.this` and `X.this` reach views by name from any depth (Naming views). A top-level function keeps the program view — its chain would list the same names, so shadowing nothing changes nothing.
 - A nested function's own body bindings are not in its view — they are declared deeper; the `this.x` desugar reaches them through JS closures, and the desugar and the view never meet.
 
 ### Moves
@@ -120,7 +124,7 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 
 - `types.ts` — `Result`, `Ok`/`Err`, the `ok`/`err` constructors, and the error interface (rename to `TuffError`; see Future Work).
 - `compiler/ast.ts`, `compiler/kinds.ts` — the AST node interfaces; element kinds, operator tables, operand-kind checks.
-- `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer and the recursive-descent parser producing the AST, desugaring the `this.` prefix and the `Global.this` form as it parses; internal failures are `Result` values, converted to `Err` at the exported boundary.
+- `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer and the recursive-descent parser producing the AST, desugaring the `this.` prefix, the `Global.this` and `X.this` forms as it parses; internal failures are `Result` values, converted to `Err` at the exported boundary.
 - `compiler/scopes.ts`, `compiler/annotations.ts` — the scope/binding model and the annotation checks.
 - `compiler/structs.ts` — the program-wide type tables: they collect every struct and alias, verify every type name resolves, resolve alias uses in place, and resolve the struct an expression is — one exhaustive shared traversal serves the three passes.
 - `compiler/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, scope-view stamping, and return type inference.
