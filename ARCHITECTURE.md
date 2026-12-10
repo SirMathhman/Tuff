@@ -3,7 +3,7 @@
 ## Definitions
 
 - **Tuff program**: source text given to `executeTuff`. Today it must be a single expression, optionally wrapped in a block; the target language is a small, safe scripting language whose result is the process exit code.
-- **Exit code**: the integer a program evaluates to. A program's value is its exit code; a program with no value exits 0. Only numbers are valid exit codes.
+- **Exit code**: the integer a program evaluates to. A program's value is its exit code; a program with no value exits 0. Only finite integers are valid exit codes; anything else is a type error.
 - **Result**: the `Ok<T> | Err<X>` monad. Every fallible function returns a `Result`; exceptions must never cross a module boundary.
 - **TuffError**: a structured error carrying `kind` (a discriminant, ideally a union type), `message` (what), `context` (where/what caused it), `purpose` (why it is an error), and `fix` (how to make it go away). An error missing any field is a defect.
 - **Compile vs runtime**: compile covers everything decided before execution (parse, name resolution, types); runtime covers behavior during execution (throws, exit codes).
@@ -24,8 +24,7 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 
 ## Potential Problems
 
-- The `startsWith("{")`/`endsWith("}")` block heuristic misreads object literals (`{a: 1}`) as blocks; replace it with an AST check that the program is a single expression or a true block statement.
-- Non-number program values (strings, objects) silently become exit code 0 instead of an error; the value-is-exit-code contract needs enforcement.
+- The error interface is named `Error`, shadowing JavaScript's global; the `TuffError` union promised in Definitions is not yet the real type, and the shadow makes `instanceof Error` checks inside the runtime ambiguous.
 - `transpileModule` diagnostics are syntactic only; semantic defects (undefined names, type mismatches) surface as runtime throws until a checker exists.
 - The generated code is transpiled twice per call (diagnostics pass, then execute pass); one transpile should serve both.
 - Empty `compilerOptions` leaves `target` at the compiler's old default; pin options explicitly to avoid silent downleveling.
@@ -41,7 +40,7 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 ## Future Work
 
 - A real Tuff frontend — lexer, parser to AST, checker, emitter — replacing "Tuff is TypeScript" with an actual language boundary.
-- `Error.kind` as a union type with compile sub-kinds (`parse`, `name`, `type`) so callers can branch on defect class.
+- `TuffError`: rename the `Error` interface, move it into `types.ts`, and make it a union with compile sub-kinds (`parse`, `name`, `type`) so callers can branch on defect class without shadowing the global `Error`.
 - Sandboxed execution with capability injection, per the Security Concerns section.
 - A CLI entry point mapping `Err` to a nonzero exit plus printed diagnostics.
 - Package scripts (`test`, `lint`) and a lint config enforcing the file-size limit and directory limits.

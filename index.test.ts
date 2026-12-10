@@ -47,6 +47,24 @@ test('executeTuff("1 + `a`") => Err (non-number program value)', () => {
   expect(result.isOk).toBe(false);
 });
 
+test('executeTuff("1.5") => Err (non-integer exit code)', () => {
+  const result = executeTuff("1.5");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("type");
+});
+
+test('executeTuff("NaN") => Err (non-finite exit code)', () => {
+  const result = executeTuff("NaN");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("type");
+});
+
+test('executeTuff("Infinity") => Err (non-finite exit code)', () => {
+  const result = executeTuff("Infinity");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("type");
+});
+
 test('executeTuff("process.exit(3)") => 3 still works', () => {
   expect(executeTuff("process.exit(3)")).toEqual({ isOk: true, value: 3 });
 });

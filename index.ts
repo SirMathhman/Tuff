@@ -127,16 +127,21 @@ export function executeTuff(
       "temp.exe",
       ...args,
     ]);
-    if (typeof programValue === "number") return ok(programValue);
+    if (typeof programValue === "number" && Number.isInteger(programValue))
+      return ok(programValue);
     // A program with no value exits with the code process.exit set.
     if (programValue === undefined) return ok(exitCode);
+    const evaluated =
+      typeof programValue === "number"
+        ? String(programValue)
+        : `a value of type ${typeof programValue}`;
     return err({
       kind: "type",
-      message: `The Tuff program's value must be a number, but it evaluated to a value of type ${typeof programValue}`,
+      message: `The Tuff program's value must be a finite integer, but it evaluated to ${evaluated}`,
       context: `executeTuff running the Tuff program: ${tuffSource}`,
       purpose:
-        "A Tuff program's value is its exit code, so it must be a number",
-      fix: "Make the Tuff program evaluate to a number",
+        "A Tuff program's value is its exit code, so it must be a finite integer",
+      fix: "Make the Tuff program evaluate to a finite integer",
     });
   } catch (e) {
     return err({
