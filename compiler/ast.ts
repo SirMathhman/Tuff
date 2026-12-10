@@ -1,5 +1,9 @@
-/** A Tuff statement: a let binding, an expression statement, or a block. */
-export type Statement = LetStatement | ExpressionStatement | BlockStatement;
+/** A Tuff statement: a let binding, an expression statement, a block, or a while loop. */
+export type Statement =
+  | LetStatement
+  | ExpressionStatement
+  | BlockStatement
+  | WhileStatement;
 
 /** A let binding: a name, an initializer, and whether the binding is mutable. */
 export interface LetStatement {
@@ -19,6 +23,13 @@ export interface ExpressionStatement {
 export interface BlockStatement {
   kind: "block";
   statements: Statement[];
+}
+
+/** A while loop: a condition and a single body statement; its value is discarded. */
+export interface WhileStatement {
+  kind: "while";
+  condition: Expression;
+  body: Statement;
 }
 
 /** Any Tuff expression. */

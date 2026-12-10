@@ -257,6 +257,35 @@ test('executeTuff("let mut x = 1; x += true; x") => Err (kind mismatch)', () => 
   }
 });
 
+test('executeTuff("let mut x = 0; while (x < 4) { x +=1; } x") => 4', () => {
+  expect(executeTuff("let mut x = 0; while (x < 4) { x +=1; } x")).toEqual({
+    isOk: true,
+    value: 4,
+  });
+});
+
+test('executeTuff("let mut x = 0; while (x < 2) x += 1; x") => 2 (bare body)', () => {
+  expect(executeTuff("let mut x = 0; while (x < 2) x += 1; x")).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+
+test('executeTuff("while (false) let y = 1; 1") => 1 (bare let body)', () => {
+  expect(executeTuff("while (false) let y = 1; 1")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test('executeTuff("while (1) { } 1") => Err (condition must be boolean)', () => {
+  const result = executeTuff("while (1) { } 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

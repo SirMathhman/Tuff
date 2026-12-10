@@ -172,20 +172,23 @@ export function checkEqualityOperands(
 }
 
 /**
- * Check an if condition: it must be a known boolean. Conditions the
+ * Check a condition: it must be a known boolean. Conditions the
  * checker cannot type suit every kind.
  * @param condition - the condition expression
+ * @param construct - the syntax the condition belongs to; its name appears in the defect
  * @returns a failure when the condition is a known non-boolean, otherwise success
  */
 export function checkIfCondition(
-  condition: Expression
+  condition: Expression,
+  construct: "if" | "while" = "if"
 ): CheckResult<undefined> {
   const kind = elementKind(condition);
   if (kind !== undefined && kind !== "boolean") {
+    const an = construct === "if";
     return fail(
-      `The Tuff program tests a value of type ${kind} as an if condition`,
-      `An if condition must be a boolean; a value of type ${kind} is not a boolean`,
-      "Make the condition a boolean, or remove the if"
+      `The Tuff program tests a value of type ${kind} as ${an ? "an" : "a"} ${construct} condition`,
+      `${an ? "An" : "A"} ${construct} condition must be a boolean; a value of type ${kind} is not a boolean`,
+      `Make the condition a boolean, or remove the ${construct}`
     );
   }
   return { isOk: true, value: undefined };

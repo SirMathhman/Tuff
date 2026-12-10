@@ -188,6 +188,21 @@ function checkStatement(
     if (!inner.isOk) return inner;
     return { isOk: true, value: undefined };
   }
+  if (statement.kind === "while") {
+    // A while loop contributes no value. The condition and body are
+    // checked before the condition's kind rule, mirroring the if
+    // expression's walk-first-then-check order; the body runs in its own
+    // scope, like a block statement's.
+    const condition = checkExpression(statement.condition, scopes);
+    if (!condition.isOk) return condition;
+    scopes.push(new Map());
+    const body = checkStatement(statement.body, scopes);
+    scopes.pop();
+    if (!body.isOk) return body;
+    const conditionChecked = checkIfCondition(statement.condition, "while");
+    if (!conditionChecked.isOk) return conditionChecked;
+    return { isOk: true, value: undefined };
+  }
   return checkExpression(statement.expression, scopes);
 }
 

@@ -29,6 +29,14 @@ function emitStatement(statement: Statement, isFinal: boolean): string {
     // A block statement's value is discarded.
     return `{ ${emitStatements(statement.statements, false)} }`;
   }
+  if (statement.kind === "while") {
+    // The body is wrapped in braces so every body statement — including a
+    // bare let — is a valid JS loop body; the loop contributes no value.
+    return `while (${emitExpression(statement.condition)}) { ${emitStatement(
+      statement.body,
+      false
+    )} }`;
+  }
   const expression = emitExpression(statement.expression);
   return isFinal ? `return (${expression});` : `${expression};`;
 }

@@ -96,6 +96,9 @@ function createParser(tokens: Token[]) {
     if (token.kind === "ident" && token.text === "let") {
       return parseLet();
     }
+    if (token.kind === "ident" && token.text === "while") {
+      return parseWhile();
+    }
     if (atPunct("{")) {
       return parseBlockStatement();
     }
@@ -137,6 +140,24 @@ function createParser(tokens: Token[]) {
     return {
       isOk: true,
       value: { kind: "block", statements: statements.value },
+    };
+  }
+
+  // A while loop: a parenthesized condition and a single-statement body.
+  // The keyword is an identifier token; the loop contributes no value.
+  function parseWhile(): ParseResult<Statement> {
+    next(); // "while"
+    const open = expectPunct("(");
+    if (!open.isOk) return open;
+    const condition = parseExpression();
+    if (!condition.isOk) return condition;
+    const close = expectPunct(")");
+    if (!close.isOk) return close;
+    const body = parseStatement();
+    if (!body.isOk) return body;
+    return {
+      isOk: true,
+      value: { kind: "while", condition: condition.value, body: body.value },
     };
   }
 
