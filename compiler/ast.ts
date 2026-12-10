@@ -36,7 +36,8 @@ export type Expression =
   | CallExpression
   | MemberExpression
   | IndexExpression
-  | ArrayLiteral;
+  | ArrayLiteral
+  | IfExpression;
 
 /** A numeric literal, kept as written in the source. */
 export interface NumberLiteral {
@@ -128,4 +129,12 @@ export interface IndexExpression {
 export interface ArrayLiteral {
   kind: "array";
   elements: Expression[];
+}
+
+/** An if expression: a boolean condition selects between two branch expressions; the else branch is required. */
+export interface IfExpression {
+  kind: "if";
+  condition: Expression;
+  then: Expression;
+  alternative: Expression;
 }

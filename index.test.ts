@@ -176,6 +176,44 @@ test('executeTuff("1 === 2") => Err (=== is not a Tuff operator)', () => {
   }
 });
 
+test('executeTuff("let x = if (true) 2 else 3; x") => 2', () => {
+  expect(executeTuff("let x = if (true) 2 else 3; x")).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+
+test('executeTuff("let x = if (false) 2 else 3; x") => 3', () => {
+  expect(executeTuff("let x = if (false) 2 else 3; x")).toEqual({
+    isOk: true,
+    value: 3,
+  });
+});
+
+test('executeTuff("if (1) 2 else 3") => Err (condition must be boolean)', () => {
+  const result = executeTuff("if (1) 2 else 3");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("if (true) 1 else true") => Err (branches must share a kind)', () => {
+  const result = executeTuff("if (true) 1 else true");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("if (true) 2") => Err (else is required)', () => {
+  const result = executeTuff("if (true) 2");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

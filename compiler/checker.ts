@@ -8,6 +8,7 @@ import type {
   CallExpression,
   DerefExpression,
   Expression,
+  IfExpression,
   IndexExpression,
   MemberExpression,
   Statement,
@@ -228,6 +229,9 @@ function checkExpression(
   }
   if (expression.kind === "array") {
     return checkArrayExpression(expression, scopes);
+  }
+  if (expression.kind === "if") {
+    return checkIfExpression(expression, scopes);
   }
   return { isOk: true, value: undefined };
 }
@@ -534,6 +538,42 @@ function checkArrayExpression(
         "Give every element the same type, or split the values into separate arrays"
       );
     }
+  }
+  return { isOk: true, value: undefined };
+}
+
+// An if expression: the condition must be a known boolean, and the two
+// branches must share one known kind; all three parts are walked first.
+function checkIfExpression(
+  expression: IfExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const condition = checkExpression(expression.condition, scopes);
+  if (!condition.isOk) return condition;
+  const then = checkExpression(expression.then, scopes);
+  if (!then.isOk) return then;
+  const alternative = checkExpression(expression.alternative, scopes);
+  if (!alternative.isOk) return alternative;
+  const conditionKind = elementKind(expression.condition);
+  if (conditionKind !== undefined && conditionKind !== "boolean") {
+    return fail(
+      `The Tuff program tests a value of type ${conditionKind} as an if condition`,
+      `An if condition must be a boolean; a value of type ${conditionKind} is not a boolean`,
+      "Make the condition a boolean, or remove the if"
+    );
+  }
+  const thenKind = elementKind(expression.then);
+  const alternativeKind = elementKind(expression.alternative);
+  if (
+    thenKind !== undefined &&
+    alternativeKind !== undefined &&
+    thenKind !== alternativeKind
+  ) {
+    return fail(
+      `The Tuff program's if branches have different types: ${thenKind} and ${alternativeKind}`,
+      "An if expression takes its value from one branch, so both branches must share one type; here they differ",
+      "Give both branches values of the same type, or restructure the if"
+    );
   }
   return { isOk: true, value: undefined };
 }

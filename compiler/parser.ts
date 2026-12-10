@@ -296,6 +296,9 @@ function createParser(tokens: Token[]) {
       return { isOk: true, value: { kind: "character", char: token.text } };
     }
     if (token.kind === "ident") {
+      if (token.text === "if") {
+        return parseIf();
+      }
       next();
       if (token.text === "true" || token.text === "false") {
         return { isOk: true, value: { kind: "boolean", text: token.text } };
@@ -338,6 +341,39 @@ function createParser(tokens: Token[]) {
     return fail(
       `Expected an expression but found ${describe(token)} at offset ${token.offset}`
     );
+  }
+
+  // An if expression: if (condition) then else alternative. The keyword
+  // is an identifier token; the condition is parenthesized, and else is
+  // required because Tuff has no unit value.
+  function parseIf(): ParseResult<Expression> {
+    next(); // "if"
+    const open = expectPunct("(");
+    if (!open.isOk) return open;
+    const condition = parseExpression();
+    if (!condition.isOk) return condition;
+    const close = expectPunct(")");
+    if (!close.isOk) return close;
+    const then = parseExpression();
+    if (!then.isOk) return then;
+    const elseToken = peek();
+    if (!(elseToken.kind === "ident" && elseToken.text === "else")) {
+      return fail(
+        `Expected 'else' but found ${describe(elseToken)} at offset ${elseToken.offset}`
+      );
+    }
+    next();
+    const alternative = parseExpression();
+    if (!alternative.isOk) return alternative;
+    return {
+      isOk: true,
+      value: {
+        kind: "if",
+        condition: condition.value,
+        then: then.value,
+        alternative: alternative.value,
+      },
+    };
   }
 
   function parseProgram(): ParseResult<Statement[]> {
