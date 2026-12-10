@@ -346,10 +346,12 @@ function emitStatement(
 // body — the final expression evaluates and discards its value like any
 // other statement — and the return is one lazy getter per out binding,
 // the shape the scope view uses, so the record reads the bindings live.
-// A reserved-word out name is a valid property name; the engine's own
-// `arguments`/`eval` bindings are the view's pre-existing corner,
-// unchanged here. Returns undefined when the body declares no out
-// bindings, leaving the caller the ordinary emission.
+// An out binding is an `out let` or an `out fn`: an out function's
+// getter returns its hoisted function declaration, so the record member
+// is callable. A reserved-word out name is a valid property name; the
+// engine's own `arguments`/`eval` bindings are the view's pre-existing
+// corner, unchanged here. Returns undefined when the body declares no
+// out bindings, leaving the caller the ordinary emission.
 function emitOutRecordFunction(
   statement: FunctionDeclaration,
   inner: TagEnv,
@@ -359,7 +361,10 @@ function emitOutRecordFunction(
   if (body.kind !== "blockExpr") return undefined;
   const outNames: string[] = [];
   for (const bodyStatement of body.statements) {
-    if (bodyStatement.kind === "let" && bodyStatement.out) {
+    if (
+      (bodyStatement.kind === "let" || bodyStatement.kind === "fn") &&
+      bodyStatement.out
+    ) {
       outNames.push(bodyStatement.name);
     }
   }

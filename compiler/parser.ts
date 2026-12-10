@@ -110,9 +110,9 @@ function createParser(tokens: Token[]) {
 
   // The statement-list parser. allowOut opens the `out` keyword: only a
   // function body's statement list passes it true, and there `out` is
-  // consumed only when it directly precedes `let` — elsewhere, or before
-  // anything other than `let`, it is a plain identifier like any other
-  // keyword-shaped name.
+  // consumed only when it directly precedes `let` or `fn` — elsewhere, or
+  // before anything other than those, it is a plain identifier like any
+  // other keyword-shaped name.
   function parseStatement(allowOut: boolean): ParseResult<Statement> {
     const token = peek();
     if (token.kind === "ident" && token.text === "let") {
@@ -120,16 +120,13 @@ function createParser(tokens: Token[]) {
     }
     if (allowOut && token.kind === "ident" && token.text === "out") {
       const following = tokens[pos + 1];
-      if (
-        following !== undefined &&
-        following.kind === "ident" &&
-        following.text === "let"
-      ) {
-        return parseLet(true);
+      if (following !== undefined && following.kind === "ident") {
+        if (following.text === "let") return parseLet(true);
+        if (following.text === "fn") return parseFunction(true);
       }
     }
     if (token.kind === "ident" && token.text === "fn") {
-      return parseFunction();
+      return parseFunction(false);
     }
     if (token.kind === "ident" && token.text === "while") {
       return parseWhile();
@@ -222,8 +219,11 @@ function createParser(tokens: Token[]) {
   // so `=> { ... }` parses as one. Parameters and the return type take the
   // same type grammar the is operator and let annotations use. The return
   // type is optional; when it is omitted the declaration's returnType is
-  // undefined and the checker infers a type from the body.
-  function parseFunction(): ParseResult<Statement> {
+  // undefined and the checker infers a type from the body. The out flag
+  // comes from the statement dispatch, as in parseLet: the dispatch
+  // consumes `out` only where the flag is open and `fn` follows.
+  function parseFunction(out: boolean): ParseResult<Statement> {
+    if (out) next(); // "out"
     next(); // "fn"
     const name = expectIdent();
     if (!name.isOk) return name;
@@ -283,6 +283,7 @@ function createParser(tokens: Token[]) {
         params: params,
         returnType: returnType,
         body: body.value,
+        out: out,
       },
     };
   }

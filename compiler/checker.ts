@@ -368,7 +368,7 @@ function checkFunction(
   // no Tuff type can name. The return type is therefore never inferred,
   // and an explicit annotation on the declaration is the visible defect —
   // it claims a type the function cannot return.
-  if (declaresOutLets(statement.body)) {
+  if (declaresOutBindings(statement.body)) {
     if (statement.returnType !== undefined) {
       scopes.pop();
       return fail(
@@ -402,13 +402,15 @@ function checkFunction(
 }
 
 // Whether a function body declares out bindings at its top level: the
-// parser admits `out let` only in a function body's statement list, so a
-// body with any is a record-returning one — its return value is a record
-// of the out bindings, which no Tuff type can name.
-function declaresOutLets(body: Expression): boolean {
+// parser admits `out let` and `out fn` only in a function body's
+// statement list, so a body with any is a record-returning one — its
+// return value is a record of the out bindings, which no Tuff type can
+// name.
+function declaresOutBindings(body: Expression): boolean {
   if (body.kind !== "blockExpr") return false;
   return body.statements.some(
-    (statement) => statement.kind === "let" && statement.out
+    (statement) =>
+      (statement.kind === "let" || statement.kind === "fn") && statement.out
   );
 }
 

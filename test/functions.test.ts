@@ -136,6 +136,11 @@ test('executeTuff("fn foo() => { out let bar = 1; this } foo().bar") => 1 (a bod
     executeTuff("fn foo() => { out let bar = 1; this } foo().bar")
   ).toEqual({ isOk: true, value: 1 });
 });
+test('executeTuff("fn foo() => { out fn get() => 1; this } foo().get()") => 1 (an out function is a callable member of the record)', () => {
+  expect(
+    executeTuff("fn foo() => { out fn get() => 1; this } foo().get()")
+  ).toEqual({ isOk: true, value: 1 });
+});
 test("executeTuff('out let x = 1; x') => Err (out let is a parse error outside a function body)", () => {
   const result = executeTuff("out let x = 1; x");
   expect(result.isOk).toBe(false);

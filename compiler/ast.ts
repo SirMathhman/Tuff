@@ -24,7 +24,7 @@ export interface Parameter {
   type: BaseType | FnType;
 }
 
-/** A function declaration: a name, annotated parameters, an optional return type, and an expression body. */
+/** A function declaration: a name, annotated parameters, an optional return type, an expression body, and whether it is an output binding. */
 export interface FunctionDeclaration {
   kind: "fn";
   name: string;
@@ -36,6 +36,13 @@ export interface FunctionDeclaration {
    */
   returnType: BaseType | FnType | undefined;
   body: Expression;
+  /**
+   * Whether the declaration was marked `out fn` in a function body's
+   * statement list: an out function becomes a member of the record the
+   * function returns — a callable member. Only that statement list
+   * admits the keyword; everywhere else `out` is a plain identifier.
+   */
+  out: boolean;
 }
 
 /** A struct declaration: a name and its field declarations. Struct names are program-wide and hoisted, like function names. */
