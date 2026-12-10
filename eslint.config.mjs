@@ -109,7 +109,8 @@ export default tseslint.config(
       ],
       // Failures are returned as Result values and converted at each
       // module's exported boundary; nothing may throw. Classes are banned:
-      // use plain functions and object literals.
+      // use plain functions and object literals. Inline type literals are
+      // banned: declare a named interface instead.
       "no-restricted-syntax": [
         "error",
         {
@@ -121,6 +122,11 @@ export default tseslint.config(
           selector: "ClassDeclaration",
           message:
             "Class declarations are banned; use plain functions and object literals",
+        },
+        {
+          selector: "TSTypeLiteral",
+          message:
+            "Inline type literals are banned; declare a named interface instead",
         },
       ],
       // Public API surface: every exported member is documented.

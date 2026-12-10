@@ -45,19 +45,28 @@ export type ElementKind = "number" | "boolean" | "array";
 // operators work on, and the operator list each family names.
 type OperatorGroup = "arithmetic" | "logical" | "comparison";
 
-const GROUP_WORDS: Record<OperatorGroup, { noun: string; family: string }> = {
+// The message words for one operator group.
+interface GroupWords {
+  noun: string;
+  family: string;
+}
+
+const GROUP_WORDS: Record<OperatorGroup, GroupWords> = {
   arithmetic: { noun: "number", family: "+, -, *, /, %" },
   logical: { noun: "boolean", family: "||, &&, !" },
   comparison: { noun: "number", family: "<, >, <=, >=" },
 };
 
+// The rule one table operator applies to its operands.
+interface OperandRule {
+  kind: ElementKind;
+  group: OperatorGroup;
+}
+
 // The operand kind each table operator requires. The equality operators
 // (==, !=) sit outside the table: their operands must share one known
 // kind rather than share one required kind.
-const OPERAND_KINDS: Record<
-  string,
-  { kind: ElementKind; group: OperatorGroup }
-> = {
+const OPERAND_KINDS: Record<string, OperandRule> = {
   "+": { kind: "number", group: "arithmetic" },
   "-": { kind: "number", group: "arithmetic" },
   "*": { kind: "number", group: "arithmetic" },

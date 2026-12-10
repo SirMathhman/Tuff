@@ -1,11 +1,16 @@
 /**
+ * The `process` stub a Tuff program can reach: only `exit`.
+ */
+export interface ProcessStub {
+  exit(code: number): void;
+}
+
+/**
  * The host bindings a compiled Tuff program can reach: the `process` stub
  * (only `exit`) and the argument vector.
  */
 export interface Host {
-  process: {
-    exit(code: number): void;
-  };
+  process: ProcessStub;
   args: string[];
   getExitCode(): number;
 }

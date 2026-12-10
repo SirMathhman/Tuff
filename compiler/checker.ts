@@ -26,10 +26,16 @@ import {
   fail,
 } from "./kinds.ts";
 
-// A value type: undefined for a plain value, or a reference to a variable at
-// some scope depth (-1 for host/global bindings, which never die). A
-// mutable reference can additionally be assigned through.
-type ValueType = undefined | { depth: number; mutable: boolean };
+// A reference to a variable at some scope depth (-1 for host/global
+// bindings, which never die). A mutable reference can additionally be
+// assigned through.
+interface Reference {
+  depth: number;
+  mutable: boolean;
+}
+
+// A value type: undefined for a plain value, or a reference.
+type ValueType = undefined | Reference;
 
 interface Binding {
   depth: number;
