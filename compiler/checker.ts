@@ -80,12 +80,29 @@ function checkStatements(
       );
     }
   }
-  for (const statement of statements) {
-    checkStatement(statement, scopes);
+  let programValueType: ValueType = null;
+  statements.forEach((statement, index) => {
+    const valueType = checkStatement(statement, scopes);
+    if (isProgram && index === statements.length - 1) {
+      programValueType = valueType;
+    }
+  });
+  // A program's value is its exit code, and a reference is never one.
+  if (isProgram && programValueType !== null) {
+    throw new CheckError(
+      "The Tuff program's value is a reference",
+      "A program's value is its exit code, and a reference is never a valid exit code; this program ends in a reference",
+      "End the program with a value expression, or dereference the reference"
+    );
   }
 }
 
-function checkStatement(statement: Statement, scopes: Map<string, Binding>[]): void {
+// Returns the type of the value the statement contributes. `let` and block
+// statements discard their value, so they contribute none.
+function checkStatement(
+  statement: Statement,
+  scopes: Map<string, Binding>[]
+): ValueType {
   if (statement.kind === "let") {
     const initType = checkExpression(statement.init, scopes);
     const depth = scopes.length - 1;
@@ -113,7 +130,7 @@ function checkStatement(statement: Statement, scopes: Map<string, Binding>[]): v
         mutable: statement.mutable,
       });
     }
-    return;
+    return null;
   }
   if (statement.kind === "block") {
     // A block statement's value is discarded, so its statements need no
@@ -121,9 +138,9 @@ function checkStatement(statement: Statement, scopes: Map<string, Binding>[]): v
     scopes.push(new Map());
     checkStatements(statement.statements, scopes, false);
     scopes.pop();
-    return;
+    return null;
   }
-  checkExpression(statement.expression, scopes);
+  return checkExpression(statement.expression, scopes);
 }
 
 function checkExpression(expression: Expression, scopes: Map<string, Binding>[]): ValueType {

@@ -2,7 +2,8 @@
 
 ## Definitions
 
-- **Tuff program**: a statement sequence ending in an expression. Statements are immutable `let` bindings, block statements (value discarded), and expression statements; `;` is optional before `}` or end of program. A program that is a single block takes the block's statements.
+- **Tuff program**: a statement sequence ending in an expression. Statements are `let` bindings (immutable) and `let mut` bindings (mutable), block statements (value discarded), and expression statements; `;` is optional before `}` or end of program. A program that is a single block takes the block's statements.
+- **Assignment**: an expression whose value is the assigned value; permitted only to `let mut` targets, so a program may end in one.
 - **Block expression**: `{ ... }` in expression position; its value is its final expression's value. Blocks compose in expression position.
 - **References**: `&E` borrows, `*E` dereferences. A reference to a block-local variable cannot outlive its block. A reference is never a valid program value.
 - **Exit code**: the finite integer a program evaluates to; anything else is a type error. A program with no value (e.g. ending in `process.exit`) exits with the code `process.exit` set, subject to the same contract.
@@ -19,7 +20,7 @@ Modules:
 
 - `types.ts` — `Result`, `Ok`/`Err`, the `ok`/`err` constructors, and the error interface (rename to `TuffError`; see Future Work).
 - `compiler/parser.ts` — recursive-descent parser (with its tokenizer) producing the AST; internal throws are converted to `Err` at the exported boundary.
-- `compiler/checker.ts` — scope tracking, immutability (assignment rejected), reference and escape rules, program and block shape.
+- `compiler/checker.ts` — scope tracking and name resolution, mutability rules (assignment only to `let mut` targets), reference and escape rules, program and block shape.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }`, block expressions as IIFEs, compound expressions fully parenthesized.
 - `runtime/host.ts` — the `process` stub and `args`.
 - `runtime/executor.ts` — runs emitted code with the host bindings injected.
@@ -30,6 +31,8 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 ## Potential Problems
 
 - Escape checking runs only at `let` initialization; references flowing through call arguments or binary operands are unchecked.
+- The duplicate-binding message claims a name was declared twice even when the first binding is runtime-provided: `let process = 1` reports that `process` is declared twice.
+- The shape check runs before statement checking, so an inner defect is masked (`let mut x = 0; { let x = 1; x = 2; }` reports the shape error, not the immutable assignment); the checker reports only its first defect.
 - Template-literal interpolation (`${...}`) passes through to JavaScript unchecked; it can reference undefined names or inject arbitrary JS.
 - The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias to keep `instanceof Error` pointing at the global.
 - The emitter has no exception boundary: unlike parser and checker, `emitProgram` can throw across a module boundary.
@@ -46,6 +49,7 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 ## Future Work
 
 - Track reference types through every expression position so escape errors are caught wherever a reference flows, not only at `let` initialization.
+- Report multiple diagnostics per program instead of failing on the first defect.
 - Static types for program values, so non-integer values are rejected at compile time rather than as runtime type errors.
 - Parse template interpolation as Tuff expressions instead of passing it through to JavaScript.
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.
