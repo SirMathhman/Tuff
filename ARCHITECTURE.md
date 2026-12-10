@@ -35,9 +35,9 @@ Size and tooling: TypeScript files warn past 500 effective lines and functions p
 
 ## Potential Problems
 
-- Escape checking runs only at `let` initialization; references flowing through call arguments or binary operands are unchecked.
+- Escape checking runs only at `let` initialization; references flowing through call arguments, binary operands, or array elements are unchecked.
 - The duplicate-binding message claims a name was declared twice even when the first binding is runtime-provided: `let process = 1` reports that `process` is declared twice.
-- The shape check runs before statement checking, so an inner defect is masked (`let mut x = 0; { let x = 1; x = 2; }` reports the shape error, not the immutable assignment); the checker reports only its first defect.
+- The shape check runs before statement checking, so an inner defect is masked; the checker reports only its first defect.
 - The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias to keep `instanceof Error` pointing at the global.
 - The emitter has no exception boundary: unlike parser and checker, `emitProgram` can throw across a module boundary.
 - Pathological nesting can overflow the stack in lexer, parser, checker, or emitter recursion; every boundary must convert that into `Err`.
