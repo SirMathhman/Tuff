@@ -1049,6 +1049,13 @@ test("executeTuff('fn f() => 7; this.f()') => 7 (a top-level function reads thro
   ).toEqual({ isOk: true, value: 7 });
 });
 
+test("executeTuff('fn get() => 1; this.get()') => 1 (a function named get calls through the prefix)", () => {
+  expect(executeTuff("fn get() => 1; this.get()")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
 test("executeTuff('let mut x = 1; this.x = 2; this.x') => 2 (assignment through this assigns the binding)", () => {
   expect(executeTuff("let mut x = 1; this.x = 2; this.x")).toEqual({
     isOk: true,
