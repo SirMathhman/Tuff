@@ -3,11 +3,11 @@
 ## Definitions
 
 - **Tuff program**: a statement sequence ending in an expression. Statements are `let` and `let mut` bindings, block statements (value discarded), and expression statements; `;` is optional before `}` or end of program. A single-block program takes the block's statements.
-- **Assignment**: an expression whose value is the assigned value; permitted only to `let mut` targets.
-- **Block expression**: `{ ... }` in expression position; its value is its final expression's value. Blocks compose in expression position.
-- **Character literal**: `'c'` evaluates to its Unicode code point, so characters compose with the integer exit-code contract.
-- **References**: `&E` borrows, `*E` dereferences. A reference to a block-local variable cannot outlive its block. A reference is never a valid program value.
-- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans, which convert C-style (true → 1, false → 0). A program with no value exits with the code `process.exit` set, under the same contract.
+- **Assignment**: an expression whose value is the assigned value; permitted only to `let mut` bindings and mutable-reference dereferences.
+- **Block expression**: `{ ... }` in expression position; its value is its final expression's value.
+- **Character literal**: `'c'` evaluates to its Unicode code point.
+- **References**: `&E` borrows (a snapshot), `&mut E` borrows a mutable variable (an alias, supporting `*y = v`), `*E` dereferences. A reference to a block-local variable cannot outlive its block; a reference is never a valid program value.
+- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans, which convert C-style (true → 1, false → 0). A program with no value exits with the code `process.exit` set.
 - **Result**: the `Ok<T> | Err<X>` monad. Every fallible function returns a `Result`; throw statements are banned project-wide, and exceptions must never cross a module boundary.
 - **TuffError**: a structured error carrying `kind`, `message` (what), `context` (where/what caused it), `purpose` (why), and `fix` (how to fix it). An error missing any field is a defect.
 - **Compile vs runtime**: compile covers everything decided before execution (parse, then names, then references and types); runtime covers behavior during execution (throws, exit codes).
