@@ -6,8 +6,13 @@ import { execute } from "./runtime/executor.ts";
 import { err, ok } from "./types.ts";
 import type { Error, Result } from "./types.ts";
 
-// Orchestrates the pipeline: compile (parse, check, emit), execute, then
-// map the program's value to a Result.
+/**
+ * Orchestrates the pipeline: compile (parse, check, emit), execute, then
+ * map the program's value to a Result.
+ * @param tuffSource - the program text
+ * @param args - additional command-line arguments
+ * @returns the program's exit code, or an error
+ */
 export function executeTuff(
   tuffSource: string,
   ...args: string[]

@@ -1,8 +1,12 @@
 import type { Expression, Statement } from "./parser.ts";
 
-// Emits the JavaScript function body for a checked Tuff program. The body
-// returns the program's value; references are boxed as `{ value }` objects
-// and dereferenced by reading `.value`.
+/**
+ * Emits the JavaScript function body for a checked Tuff program. The body
+ * returns the program's value; references are boxed as `{ value }` objects
+ * and dereferenced by reading `.value`.
+ * @param statements - the checked statements
+ * @returns the function body source
+ */
 export function emitProgram(statements: Statement[]): string {
   if (statements.length === 0) return "return 0";
   return emitStatements(statements, true);

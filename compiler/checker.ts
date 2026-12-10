@@ -40,6 +40,12 @@ function globalScope(): Map<string, Binding> {
   return scope;
 }
 
+/**
+ * Checks a parsed program: names, mutability, references, and shape.
+ * @param tuffSource - the program text, for error context
+ * @param statements - the parsed statements
+ * @returns the resolved statements to emit, or a check error
+ */
 export function checkProgram(
   tuffSource: string,
   statements: Statement[]

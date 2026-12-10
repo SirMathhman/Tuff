@@ -1,8 +1,10 @@
 import type { Error, Result } from "../types.ts";
 import { err } from "../types.ts";
 
+/** A Tuff statement: a let binding, an expression statement, or a block. */
 export type Statement = LetStatement | ExpressionStatement | BlockStatement;
 
+/** A let binding: a name, an initializer, and whether the binding is mutable. */
 export interface LetStatement {
   kind: "let";
   name: string;
@@ -10,16 +12,19 @@ export interface LetStatement {
   mutable: boolean;
 }
 
+/** An expression statement; its value is discarded unless it is the final statement of a program or block. */
 export interface ExpressionStatement {
   kind: "expr";
   expression: Expression;
 }
 
+/** A block statement: nested statements whose value is discarded. */
 export interface BlockStatement {
   kind: "block";
   statements: Statement[];
 }
 
+/** Any Tuff expression. */
 export type Expression =
   | NumberLiteral
   | TemplateLiteral
@@ -33,41 +38,49 @@ export type Expression =
   | CallExpression
   | MemberExpression;
 
+/** A numeric literal, kept as written in the source. */
 export interface NumberLiteral {
   kind: "number";
   text: string;
 }
 
+/** A template literal, kept as written in the source. */
 export interface TemplateLiteral {
   kind: "template";
   text: string;
 }
 
+/** A true or false literal. */
 export interface BooleanLiteral {
   kind: "boolean";
   text: string;
 }
 
+/** A name: a let-declared variable or a runtime-provided name. */
 export interface Identifier {
   kind: "identifier";
   name: string;
 }
 
+/** A block in expression position; its value is its final expression's value. */
 export interface BlockExpression {
   kind: "blockExpr";
   statements: Statement[];
 }
 
+/** A borrow: &E creates a reference to its operand. */
 export interface BorrowExpression {
   kind: "borrow";
   operand: Expression;
 }
 
+/** A dereference: *E reads the value a reference points to. */
 export interface DerefExpression {
   kind: "deref";
   operand: Expression;
 }
 
+/** A binary operation: left op right. */
 export interface BinaryExpression {
   kind: "binary";
   op: string;
@@ -75,18 +88,21 @@ export interface BinaryExpression {
   right: Expression;
 }
 
+/** An assignment: target = value; only let mut targets are permitted. */
 export interface AssignExpression {
   kind: "assign";
   target: Expression;
   value: Expression;
 }
 
+/** A call: the callee invoked with arguments. */
 export interface CallExpression {
   kind: "call";
   callee: Expression;
   args: Expression[];
 }
 
+/** A member access: object.property. */
 export interface MemberExpression {
   kind: "member";
   object: Expression;
@@ -501,6 +517,11 @@ function createParser(tokens: Token[]) {
   return { parseProgram };
 }
 
+/**
+ * Parses Tuff source text into statements.
+ * @param tuffSource - the program text to parse
+ * @returns the parsed statements, or a parse error
+ */
 export function parseTuff(tuffSource: string): Result<Statement[], Error> {
   try {
     const lexed = tokenize(tuffSource);
