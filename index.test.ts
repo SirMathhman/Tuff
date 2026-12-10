@@ -120,6 +120,30 @@ test('executeTuff("1 && 2") => Err (logical operators require booleans)', () => 
   }
 });
 
+test('executeTuff("-true") => Err (unary minus requires numbers)', () => {
+  const result = executeTuff("-true");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("true % 2") => Err (arithmetic requires numbers)', () => {
+  const result = executeTuff("true % 2");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("7 % 2") => 1', () => {
+  expect(executeTuff("7 % 2")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("2 != 1") => 1', () => {
+  expect(executeTuff("2 != 1")).toEqual({ isOk: true, value: 1 });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

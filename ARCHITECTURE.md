@@ -2,16 +2,16 @@
 
 ## Definitions
 
-- **Tuff program**: a statement sequence ending in an expression. Statements are `let` and `let mut` bindings, block statements (value discarded), and expression statements; `;` is optional before `}` or end of program. A single-block program takes the block's statements.
+- **Tuff program**: a statement sequence ending in an expression; a single-block program takes the block's statements. Statements are `let` and `let mut` bindings, block statements (value discarded), and expression statements; `;` is optional before `}` or end of program.
 - **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, and `let mut` array elements.
-- **Block expression**: `{ ... }` in expression position; its value is its final expression's value.
-- **Literals**: `'c'` evaluates to its Unicode code point; array literals are homogeneous.
-- **References**: `&E` borrows (a snapshot), `&mut E` borrows a mutable variable (an alias, supporting `*y = v`), `*E` dereferences. A reference to a block-local variable cannot outlive its block; a reference is never a valid program value.
-- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans (true → 1, false → 0). A program with no value exits with the code `process.exit` set.
-- **Result**: the `Ok<T> | Err<X>` monad. Every fallible function returns a `Result`; throw statements are banned project-wide, and exceptions must never cross a module boundary.
-- **TuffError**: a structured error carrying `kind`, `message` (what), `context` (where/what caused it), `purpose` (why), and `fix` (how to fix it). An error missing any field is a defect.
-- **Compile vs runtime**: compile covers everything decided before execution (parse, then names, then references and types); runtime covers behavior during execution (throws, exit codes).
-- Invariants: the file-level import graph is a DAG; nothing imports `index.ts`; recursion within a file is fine, cycles between files are not.
+- **Block expression**: `{ ... }` in expression position; its value is its final expression.
+- **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Operators check operand kinds — arithmetic on numbers, logical on booleans — rejecting known mismatches; untypeable operands suit every kind.
+- **References**: `&E` borrows (a snapshot), `&mut E` aliases a mutable variable (supporting `*y = v`), `*E` dereferences. A block-local reference cannot outlive its block; a reference is never a valid program value.
+- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans (true → 1, false → 0). A program with no value exits with `process.exit`'s code.
+- **Result**: the `Ok<T> | Err<X>` monad every fallible function returns; throw statements are banned project-wide, and exceptions must never cross a module boundary.
+- **TuffError**: a structured error carrying `kind`, `message` (what), `context` (cause), `purpose` (why), and `fix` (how). An error missing any field is a defect.
+- **Compile vs runtime**: compile covers everything decided before execution (parse, names, references, types); runtime covers behavior during execution (throws, exit codes).
+- Invariants: the file-level import graph is a DAG; nothing imports `index.ts`; within-file recursion is fine, cross-file cycles are not.
 
 ## Structure
 
@@ -23,7 +23,7 @@ Modules:
 - `compiler/ast.ts` — the AST node interfaces.
 - `compiler/lexer.ts` — the tokenizer.
 - `compiler/parser.ts` — recursive-descent parser producing the AST; internal failures are `Result` values, converted to `Err` at the exported boundary.
-- `compiler/checker.ts` — scope tracking and name resolution, mutability and assignment rules, reference and escape rules, program and block shape.
+- `compiler/checker.ts` — scope tracking and name resolution, mutability and assignment rules, reference and escape rules, operator operand kinds, program and block shape.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }`, block expressions as IIFEs, compound expressions fully parenthesized.
 - `runtime/host.ts` — the `process` stub and `args`.
 - `runtime/executor.ts` — runs emitted code with the host bindings injected.
@@ -31,7 +31,7 @@ Modules:
 
 The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, then names, then references and types), never by an accidental runtime throw.
 
-Size and tooling: TypeScript files warn past 500 effective lines and functions past 100 (`max-lines`, `max-lines-per-function` — warning level: the limits inform decisions, they do not force splits); every folder holds at most 10 direct files and 10 direct subdirectories, review-enforced because no linter rule expresses it. The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements, class declarations, exports missing JSDoc, and `null` as a type: failures are `Result` values; behavior uses plain functions and interfaces. `bun run lint` and `bunx tsc --noEmit` gate changes.
+Size and tooling: TypeScript files warn past 500 effective lines and functions past 100 (`max-lines`, `max-lines-per-function`, warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories, review-enforced because no linter rule expresses it. The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements, class declarations, exports missing JSDoc, and `null` as a type: failures are `Result` values; behavior uses plain functions and interfaces. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
 
@@ -44,7 +44,7 @@ Size and tooling: TypeScript files warn past 500 effective lines and functions p
 - One test still asserts against a dead stub's error message (`'=>' expected`); it should pin the real parse error instead.
 - The class ban's closure factories structurally trip `max-lines-per-function` — the rule counts inner functions toward the container — so `createParser` carries a standing warning; clearing it means threading parser state through parameters.
 - Indexing past a value's end silently exits 0: `args[10]` evaluates to undefined, and an undefined final value flows through the no-value exit path — JavaScript semantics, unchecked.
-- `true`/`false` are literals in expression position but not keywords elsewhere: `let true = 1` fails with a runtime JS SyntaxError instead of a compile error, `args.true` silently exits 0, and booleans coerce under JavaScript semantics in operations (`true + 1` => 2).
+- `true`/`false` are literals in expression position but not keywords elsewhere: `let true = 1` fails with a runtime JS SyntaxError instead of a compile error, and `args.true` silently exits 0. Operand-kind checks cover `+ - * / %` (unary and binary) and `|| && !`, but not the comparisons, which still coerce under JavaScript semantics (`1 < true` => 0).
 
 ## Security Concerns
 
@@ -57,7 +57,7 @@ Size and tooling: TypeScript files warn past 500 effective lines and functions p
 
 - Track reference types through every expression position so escape errors are caught wherever a reference flows, not only at `let` initialization.
 - Report multiple diagnostics per program instead of failing on the first defect.
-- Static types for program values, so non-integer values are rejected at compile time rather than as runtime type errors.
+- Static types for program values, so non-integer values are rejected at compile time rather than as runtime type errors, and operator checks see each binding's kind through its name.
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.
 - Sandboxed execution with capability injection, per the Security Concerns section.
 - A CLI entry point mapping `Err` to a nonzero exit plus printed diagnostics.

@@ -1,5 +1,18 @@
 import type { Error, Result } from "../types.ts";
-import type { Expression, Statement } from "./ast.ts";
+import type {
+  ArrayLiteral,
+  AssignExpression,
+  BinaryExpression,
+  BlockExpression,
+  BorrowExpression,
+  CallExpression,
+  DerefExpression,
+  Expression,
+  IndexExpression,
+  MemberExpression,
+  Statement,
+  UnaryExpression,
+} from "./ast.ts";
 import { err, ok } from "../types.ts";
 
 interface CheckError {
@@ -31,20 +44,21 @@ type ValueType = undefined | { depth: number; mutable: boolean };
 // kind — the checker rejects only defects it can see.
 type ElementKind = "number" | "boolean" | "array";
 
-// The binary operators the checker requires number operands for.
-const ARITHMETIC_OPS = ["+", "-", "*", "/"];
-
-// The binary logical operators; ! is the unary member of the same rule.
-const LOGICAL_OPS = ["||", "&&"];
-
-// The defect for a logical operator applied to a known non-boolean operand.
-function logicalDefect(op: string, kind: string): CheckResult<never> {
-  return fail(
-    `The Tuff program applies ${op} to a value of type ${kind}`,
-    `Tuff's logical operators (||, &&, !) work on booleans; a value of type ${kind} is not a boolean`,
-    "Give the operator boolean operands, or remove the operation"
-  );
-}
+// The operand kind each checked operator requires, and the family the error
+// message names. Operators outside this table (the comparisons) are unchecked.
+const OPERAND_KINDS: Record<
+  string,
+  { kind: ElementKind; group: "arithmetic" | "logical" }
+> = {
+  "+": { kind: "number", group: "arithmetic" },
+  "-": { kind: "number", group: "arithmetic" },
+  "*": { kind: "number", group: "arithmetic" },
+  "/": { kind: "number", group: "arithmetic" },
+  "%": { kind: "number", group: "arithmetic" },
+  "!": { kind: "boolean", group: "logical" },
+  "||": { kind: "boolean", group: "logical" },
+  "&&": { kind: "boolean", group: "logical" },
+};
 
 function elementKind(expression: Expression): ElementKind | undefined {
   switch (expression.kind) {
@@ -58,6 +72,39 @@ function elementKind(expression: Expression): ElementKind | undefined {
     default:
       return undefined;
   }
+}
+
+// The defect for an operator applied to a known operand of the wrong kind.
+function operandDefect(
+  op: string,
+  kind: ElementKind,
+  group: "arithmetic" | "logical"
+): CheckResult<never> {
+  const noun = group === "arithmetic" ? "number" : "boolean";
+  const family = group === "arithmetic" ? "+, -, *, /, %" : "||, &&, !";
+  return fail(
+    `The Tuff program applies ${op} to a value of type ${kind}`,
+    `Tuff's ${group} operators (${family}) work on ${noun}s; a value of type ${kind} is not a ${noun}`,
+    `Give the operator ${noun} operands, or remove the operation`
+  );
+}
+
+// Check every operand of an operator against its required kind. Operands
+// the checker cannot type suit every kind; operators outside the table
+// are unchecked.
+function checkOperandKinds(
+  op: string,
+  operands: Expression[]
+): CheckResult<undefined> {
+  const rule = OPERAND_KINDS[op];
+  if (rule === undefined) return { isOk: true, value: undefined };
+  for (const operand of operands) {
+    const kind = elementKind(operand);
+    if (kind !== undefined && kind !== rule.kind) {
+      return operandDefect(op, kind, rule.group);
+    }
+  }
+  return { isOk: true, value: undefined };
 }
 
 // The element kind of an array literal; homogeneity is already checked
@@ -226,191 +273,23 @@ function checkStatement(
   return checkExpression(statement.expression, scopes);
 }
 
+// The kind dispatcher: each expression kind has a helper of its own; the
+// literal kinds carry no defect the checker can see.
 function checkExpression(
   expression: Expression,
   scopes: Map<string, Binding>[]
 ): CheckResult<ValueType> {
   if (expression.kind === "assign") {
-    const target = expression.target;
-    if (target.kind === "deref") {
-      const operandType = checkExpression(target.operand, scopes);
-      if (!operandType.isOk) return operandType;
-      if (operandType.value === undefined) {
-        return fail(
-          "The Tuff program assigns through a value that is not a reference",
-          "Assigning through *y requires y to hold a reference; this value is not a reference",
-          "Assign through a mutable reference, or to a variable declared with let mut"
-        );
-      }
-      if (!operandType.value.mutable) {
-        return fail(
-          "The Tuff program assigns through a shared reference",
-          "A shared reference (&) is read-only; only a mutable reference (&mut) can be assigned through",
-          "Create the reference with &mut, or assign to the variable directly"
-        );
-      }
-    } else if (target.kind === "identifier") {
-      const binding = lookup(target.name, scopes);
-      if (binding === undefined) {
-        return fail(
-          `The Tuff program assigns to an undefined name: '${target.name}'`,
-          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
-          "Declare the name with let before using it, or replace it with a name that resolves"
-        );
-      }
-      if (!binding.mutable) {
-        return fail(
-          `The Tuff program assigns to the immutable variable '${target.name}'`,
-          "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
-          "Declare the variable with let mut, or remove the assignment"
-        );
-      }
-    } else if (target.kind === "index") {
-      const object = target.object;
-      if (object.kind !== "identifier") {
-        return fail(
-          "The Tuff program assigns to something that is not a variable",
-          "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), and elements of a let mut variable",
-          "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
-        );
-      }
-      const binding = lookup(object.name, scopes);
-      if (binding === undefined) {
-        return fail(
-          `The Tuff program assigns to an undefined name: '${object.name}'`,
-          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
-          "Declare the name with let before using it, or replace it with a name that resolves"
-        );
-      }
-      if (!binding.mutable) {
-        return fail(
-          `The Tuff program mutates an element of the immutable variable '${object.name}'`,
-          "Tuff bindings are immutable unless declared with let mut; mutating an element of an immutable binding would change its value",
-          "Declare the variable with let mut, or remove the assignment"
-        );
-      }
-      const index = checkExpression(target.index, scopes);
-      if (!index.isOk) return index;
-      if (binding.arrayKind !== undefined) {
-        const valueKind = elementKind(expression.value);
-        if (valueKind !== undefined && valueKind !== binding.arrayKind) {
-          return fail(
-            `The Tuff program assigns a value of type ${valueKind} to the ${binding.arrayKind} array '${object.name}'`,
-            "Tuff arrays are homogeneous — every element of an array must have the same type",
-            "Assign a value of the array's type, or build a new array of the value's type"
-          );
-        }
-      }
-    } else {
-      return fail(
-        "The Tuff program assigns to something that is not a variable",
-        "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), and elements of a let mut variable",
-        "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
-      );
-    }
-    const value = checkExpression(expression.value, scopes);
-    if (!value.isOk) return value;
-    if (target.kind === "identifier") {
-      // Keep the binding's type current: rebinding a variable must not
-      // leave a stale mutable type or array kind behind.
-      const binding = lookup(target.name, scopes);
-      if (binding !== undefined) {
-        binding.type = value.value;
-        binding.arrayKind = arrayKindOf(expression.value);
-      }
-    }
-    return { isOk: true, value: undefined };
+    return checkAssignExpression(expression, scopes);
   }
   if (expression.kind === "borrow") {
-    if (expression.mutable) {
-      // A mutable reference aliases a variable so it can be assigned
-      // through; only a let mut binding may be borrowed this way.
-      if (expression.operand.kind !== "identifier") {
-        return fail(
-          "The Tuff program takes a mutable reference to something that is not a variable",
-          "A mutable reference (&mut) can be assigned through, so its target must be a variable",
-          "Take a mutable reference to a let mut variable, or use a shared reference (&) instead"
-        );
-      }
-      const binding = lookup(expression.operand.name, scopes);
-      if (binding === undefined) {
-        return fail(
-          `The Tuff program takes a mutable reference to an undefined name: '${expression.operand.name}'`,
-          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
-          "Declare the name with let before using it, or replace it with a name that resolves"
-        );
-      }
-      if (!binding.mutable) {
-        return fail(
-          `The Tuff program takes a mutable reference to the immutable variable '${expression.operand.name}'`,
-          "Only a let mut binding can be mutably borrowed, because a mutable reference can assign through its variable",
-          "Declare the variable with let mut, or use a shared reference (&) if it is only read through"
-        );
-      }
-      return {
-        isOk: true,
-        value: { depth: binding.depth, mutable: true },
-      };
-    }
-    const operand = checkExpression(expression.operand, scopes);
-    if (!operand.isOk) return operand;
-    // A borrow of a variable aliases that variable's slot; a borrow of any
-    // other expression snapshots its value, which never dies.
-    if (expression.operand.kind === "identifier") {
-      const binding = lookup(expression.operand.name, scopes);
-      return {
-        isOk: true,
-        value: {
-          depth: binding !== undefined ? binding.depth : -1,
-          mutable: false,
-        },
-      };
-    }
-    return { isOk: true, value: { depth: -1, mutable: false } };
+    return checkBorrowExpression(expression, scopes);
   }
   if (expression.kind === "deref") {
-    const operandType = checkExpression(expression.operand, scopes);
-    if (!operandType.isOk) return operandType;
-    if (operandType.value === undefined) {
-      return fail(
-        "The Tuff program dereferences a value that is not a reference",
-        "Only reference values — created with & or &mut — can be dereferenced with *",
-        "Deref only references, or remove the *"
-      );
-    }
-    return { isOk: true, value: undefined };
+    return checkDerefExpression(expression, scopes);
   }
   if (expression.kind === "blockExpr") {
-    if (expression.statements.length === 0) {
-      return fail(
-        "The Tuff block does not end in an expression",
-        "A block's value is its final expression's value; this block is empty and has no value",
-        "End the block with an expression"
-      );
-    }
-    const last = expression.statements[expression.statements.length - 1];
-    if (last === undefined || last.kind !== "expr") {
-      return fail(
-        "The Tuff block does not end in an expression",
-        "A block's value is its final expression's value; this block ends in something else",
-        "End the block with an expression"
-      );
-    }
-    scopes.push(new Map());
-    let valueType: ValueType = undefined;
-    for (const statement of expression.statements) {
-      const checked =
-        statement === last
-          ? checkExpression(statement.expression, scopes)
-          : checkStatement(statement, scopes);
-      if (!checked.isOk) {
-        scopes.pop();
-        return checked;
-      }
-      if (statement === last) valueType = checked.value;
-    }
-    scopes.pop();
-    return { isOk: true, value: valueType };
+    return checkBlockExpression(expression, scopes);
   }
   if (expression.kind === "identifier") {
     const binding = lookup(expression.name, scopes);
@@ -424,90 +303,321 @@ function checkExpression(
     return { isOk: true, value: binding.type };
   }
   if (expression.kind === "unary") {
-    const operand = checkExpression(expression.operand, scopes);
-    if (!operand.isOk) return operand;
-    // ! is a logical operator: a known non-boolean operand is a defect.
-    if (expression.op === "!") {
-      const kind = elementKind(expression.operand);
-      if (kind !== undefined && kind !== "boolean") {
-        return logicalDefect("!", kind);
-      }
-    }
-    return { isOk: true, value: undefined };
+    return checkUnaryExpression(expression, scopes);
   }
   if (expression.kind === "binary") {
-    const left = checkExpression(expression.left, scopes);
-    if (!left.isOk) return left;
-    const right = checkExpression(expression.right, scopes);
-    if (!right.isOk) return right;
-    // The arithmetic operators work on numbers; a known non-number
-    // operand is a defect the checker can see.
-    if (ARITHMETIC_OPS.includes(expression.op)) {
-      for (const operand of [expression.left, expression.right]) {
-        const kind = elementKind(operand);
-        if (kind !== undefined && kind !== "number") {
-          return fail(
-            `The Tuff program applies ${expression.op} to a value of type ${kind}`,
-            `Tuff's arithmetic operators (+, -, *, /) work on numbers; a value of type ${kind} is not a number`,
-            "Give the operator number operands, or remove the operation"
-          );
-        }
-      }
-    }
-    // The logical operators work on booleans; a known non-boolean
-    // operand is a defect the checker can see.
-    if (LOGICAL_OPS.includes(expression.op)) {
-      for (const operand of [expression.left, expression.right]) {
-        const kind = elementKind(operand);
-        if (kind !== undefined && kind !== "boolean") {
-          return logicalDefect(expression.op, kind);
-        }
-      }
-    }
-    return { isOk: true, value: undefined };
+    return checkBinaryExpression(expression, scopes);
   }
   if (expression.kind === "call") {
-    const callee = checkExpression(expression.callee, scopes);
-    if (!callee.isOk) return callee;
-    for (const arg of expression.args) {
-      const checked = checkExpression(arg, scopes);
-      if (!checked.isOk) return checked;
-    }
-    return { isOk: true, value: undefined };
+    return checkCallExpression(expression, scopes);
   }
   if (expression.kind === "member") {
-    const object = checkExpression(expression.object, scopes);
-    if (!object.isOk) return object;
-    return { isOk: true, value: undefined };
+    return checkMemberExpression(expression, scopes);
   }
   if (expression.kind === "index") {
-    const object = checkExpression(expression.object, scopes);
-    if (!object.isOk) return object;
-    const index = checkExpression(expression.index, scopes);
-    if (!index.isOk) return index;
-    return { isOk: true, value: undefined };
+    return checkIndexExpression(expression, scopes);
   }
   if (expression.kind === "array") {
-    for (const element of expression.elements) {
-      const checked = checkExpression(element, scopes);
-      if (!checked.isOk) return checked;
+    return checkArrayExpression(expression, scopes);
+  }
+  return { isOk: true, value: undefined };
+}
+
+// Assignment: the target is checked for name, mutability, and array kind,
+// and the assigned value is walked.
+function checkAssignExpression(
+  expression: AssignExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const target = expression.target;
+  if (target.kind === "deref") {
+    const operandType = checkExpression(target.operand, scopes);
+    if (!operandType.isOk) return operandType;
+    if (operandType.value === undefined) {
+      return fail(
+        "The Tuff program assigns through a value that is not a reference",
+        "Assigning through *y requires y to hold a reference; this value is not a reference",
+        "Assign through a mutable reference, or to a variable declared with let mut"
+      );
     }
-    // Tuff arrays are homogeneous: every element must share one type.
-    let firstKind: ElementKind | undefined;
-    for (const element of expression.elements) {
-      const kind = elementKind(element);
-      if (kind === undefined) continue;
-      if (firstKind === undefined) {
-        firstKind = kind;
-      } else if (kind !== firstKind) {
+    if (!operandType.value.mutable) {
+      return fail(
+        "The Tuff program assigns through a shared reference",
+        "A shared reference (&) is read-only; only a mutable reference (&mut) can be assigned through",
+        "Create the reference with &mut, or assign to the variable directly"
+      );
+    }
+  } else if (target.kind === "identifier") {
+    const binding = lookup(target.name, scopes);
+    if (binding === undefined) {
+      return fail(
+        `The Tuff program assigns to an undefined name: '${target.name}'`,
+        "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+        "Declare the name with let before using it, or replace it with a name that resolves"
+      );
+    }
+    if (!binding.mutable) {
+      return fail(
+        `The Tuff program assigns to the immutable variable '${target.name}'`,
+        "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
+        "Declare the variable with let mut, or remove the assignment"
+      );
+    }
+  } else if (target.kind === "index") {
+    const object = target.object;
+    if (object.kind !== "identifier") {
+      return fail(
+        "The Tuff program assigns to something that is not a variable",
+        "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), and elements of a let mut variable",
+        "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
+      );
+    }
+    const binding = lookup(object.name, scopes);
+    if (binding === undefined) {
+      return fail(
+        `The Tuff program assigns to an undefined name: '${object.name}'`,
+        "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+        "Declare the name with let before using it, or replace it with a name that resolves"
+      );
+    }
+    if (!binding.mutable) {
+      return fail(
+        `The Tuff program mutates an element of the immutable variable '${object.name}'`,
+        "Tuff bindings are immutable unless declared with let mut; mutating an element of an immutable binding would change its value",
+        "Declare the variable with let mut, or remove the assignment"
+      );
+    }
+    const index = checkExpression(target.index, scopes);
+    if (!index.isOk) return index;
+    if (binding.arrayKind !== undefined) {
+      const valueKind = elementKind(expression.value);
+      if (valueKind !== undefined && valueKind !== binding.arrayKind) {
         return fail(
-          `The Tuff array literal mixes element types: ${firstKind} and ${kind}`,
-          "Tuff arrays are homogeneous — every element of an array literal must have the same type",
-          "Give every element the same type, or split the values into separate arrays"
+          `The Tuff program assigns a value of type ${valueKind} to the ${binding.arrayKind} array '${object.name}'`,
+          "Tuff arrays are homogeneous — every element of an array must have the same type",
+          "Assign a value of the array's type, or build a new array of the value's type"
         );
       }
     }
-    return { isOk: true, value: undefined };
+  } else {
+    return fail(
+      "The Tuff program assigns to something that is not a variable",
+      "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), and elements of a let mut variable",
+      "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
+    );
+  }
+  const value = checkExpression(expression.value, scopes);
+  if (!value.isOk) return value;
+  if (target.kind === "identifier") {
+    // Keep the binding's type current: rebinding a variable must not
+    // leave a stale mutable type or array kind behind.
+    const binding = lookup(target.name, scopes);
+    if (binding !== undefined) {
+      binding.type = value.value;
+      binding.arrayKind = arrayKindOf(expression.value);
+    }
+  }
+  return { isOk: true, value: undefined };
+}
+
+// A borrow: &mut requires a let mut variable target; & walks its operand
+// and reports the reference it creates.
+function checkBorrowExpression(
+  expression: BorrowExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  if (expression.mutable) {
+    // A mutable reference aliases a variable so it can be assigned
+    // through; only a let mut binding may be borrowed this way.
+    if (expression.operand.kind !== "identifier") {
+      return fail(
+        "The Tuff program takes a mutable reference to something that is not a variable",
+        "A mutable reference (&mut) can be assigned through, so its target must be a variable",
+        "Take a mutable reference to a let mut variable, or use a shared reference (&) instead"
+      );
+    }
+    const binding = lookup(expression.operand.name, scopes);
+    if (binding === undefined) {
+      return fail(
+        `The Tuff program takes a mutable reference to an undefined name: '${expression.operand.name}'`,
+        "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+        "Declare the name with let before using it, or replace it with a name that resolves"
+      );
+    }
+    if (!binding.mutable) {
+      return fail(
+        `The Tuff program takes a mutable reference to the immutable variable '${expression.operand.name}'`,
+        "Only a let mut binding can be mutably borrowed, because a mutable reference can assign through its variable",
+        "Declare the variable with let mut, or use a shared reference (&) if it is only read through"
+      );
+    }
+    return {
+      isOk: true,
+      value: { depth: binding.depth, mutable: true },
+    };
+  }
+  const operand = checkExpression(expression.operand, scopes);
+  if (!operand.isOk) return operand;
+  // A borrow of a variable aliases that variable's slot; a borrow of any
+  // other expression snapshots its value, which never dies.
+  if (expression.operand.kind === "identifier") {
+    const binding = lookup(expression.operand.name, scopes);
+    return {
+      isOk: true,
+      value: {
+        depth: binding !== undefined ? binding.depth : -1,
+        mutable: false,
+      },
+    };
+  }
+  return { isOk: true, value: { depth: -1, mutable: false } };
+}
+
+// A dereference: only reference values can be dereferenced.
+function checkDerefExpression(
+  expression: DerefExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const operandType = checkExpression(expression.operand, scopes);
+  if (!operandType.isOk) return operandType;
+  if (operandType.value === undefined) {
+    return fail(
+      "The Tuff program dereferences a value that is not a reference",
+      "Only reference values — created with & or &mut — can be dereferenced with *",
+      "Deref only references, or remove the *"
+    );
+  }
+  return { isOk: true, value: undefined };
+}
+
+// A block in expression position: its value is its final expression's.
+function checkBlockExpression(
+  expression: BlockExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  if (expression.statements.length === 0) {
+    return fail(
+      "The Tuff block does not end in an expression",
+      "A block's value is its final expression's value; this block is empty and has no value",
+      "End the block with an expression"
+    );
+  }
+  const last = expression.statements[expression.statements.length - 1];
+  if (last === undefined || last.kind !== "expr") {
+    return fail(
+      "The Tuff block does not end in an expression",
+      "A block's value is its final expression's value; this block ends in something else",
+      "End the block with an expression"
+    );
+  }
+  scopes.push(new Map());
+  let valueType: ValueType = undefined;
+  for (const statement of expression.statements) {
+    const checked =
+      statement === last
+        ? checkExpression(statement.expression, scopes)
+        : checkStatement(statement, scopes);
+    if (!checked.isOk) {
+      scopes.pop();
+      return checked;
+    }
+    if (statement === last) valueType = checked.value;
+  }
+  scopes.pop();
+  return { isOk: true, value: valueType };
+}
+
+// A unary operator: the operand is walked, and !, +, - check its kind
+// against the operator table.
+function checkUnaryExpression(
+  expression: UnaryExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const operand = checkExpression(expression.operand, scopes);
+  if (!operand.isOk) return operand;
+  const kinds = checkOperandKinds(expression.op, [expression.operand]);
+  if (!kinds.isOk) return kinds;
+  return { isOk: true, value: undefined };
+}
+
+// A binary operation: both operands are walked, and the operator checks
+// their kinds against the operator table.
+function checkBinaryExpression(
+  expression: BinaryExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const left = checkExpression(expression.left, scopes);
+  if (!left.isOk) return left;
+  const right = checkExpression(expression.right, scopes);
+  if (!right.isOk) return right;
+  const kinds = checkOperandKinds(expression.op, [
+    expression.left,
+    expression.right,
+  ]);
+  if (!kinds.isOk) return kinds;
+  return { isOk: true, value: undefined };
+}
+
+// A call: the callee and every argument are walked.
+function checkCallExpression(
+  expression: CallExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const callee = checkExpression(expression.callee, scopes);
+  if (!callee.isOk) return callee;
+  for (const arg of expression.args) {
+    const checked = checkExpression(arg, scopes);
+    if (!checked.isOk) return checked;
+  }
+  return { isOk: true, value: undefined };
+}
+
+// A member access: the object is walked.
+function checkMemberExpression(
+  expression: MemberExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const object = checkExpression(expression.object, scopes);
+  if (!object.isOk) return object;
+  return { isOk: true, value: undefined };
+}
+
+// An index access: the object and the index are walked.
+function checkIndexExpression(
+  expression: IndexExpression,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const object = checkExpression(expression.object, scopes);
+  if (!object.isOk) return object;
+  const index = checkExpression(expression.index, scopes);
+  if (!index.isOk) return index;
+  return { isOk: true, value: undefined };
+}
+
+// An array literal: every element is walked, and the literal must be
+// homogeneous.
+function checkArrayExpression(
+  expression: ArrayLiteral,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  for (const element of expression.elements) {
+    const checked = checkExpression(element, scopes);
+    if (!checked.isOk) return checked;
+  }
+  // Tuff arrays are homogeneous: every element must share one type.
+  let firstKind: ElementKind | undefined;
+  for (const element of expression.elements) {
+    const kind = elementKind(element);
+    if (kind === undefined) continue;
+    if (firstKind === undefined) {
+      firstKind = kind;
+    } else if (kind !== firstKind) {
+      return fail(
+        `The Tuff array literal mixes element types: ${firstKind} and ${kind}`,
+        "Tuff arrays are homogeneous — every element of an array must have the same type",
+        "Give every element the same type, or split the values into separate arrays"
+      );
+    }
   }
   return { isOk: true, value: undefined };
 }
