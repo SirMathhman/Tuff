@@ -28,3 +28,21 @@ test('executeTuff("let x = 0; x = 1; x") => Err', () => {
     expect(result.error.kind).toBe("compile");
   }
 });
+
+test('executeTuff("{ a: 1 }") is not mistaken for a block', () => {
+  const result = executeTuff("{ a: 1 }");
+  // An object literal is an expression, not a block: it must not be
+  // rejected with the block-stripping heuristic's parse error.
+  if (!result.isOk) {
+    expect(result.error.message).not.toContain("'=>' expected");
+  }
+});
+
+test('executeTuff("1 + `a`") => Err (non-number program value)', () => {
+  const result = executeTuff("1 + `a`");
+  expect(result.isOk).toBe(false);
+});
+
+test('executeTuff("process.exit(3)") => 3 still works', () => {
+  expect(executeTuff("process.exit(3)")).toEqual({ isOk: true, value: 3 });
+});

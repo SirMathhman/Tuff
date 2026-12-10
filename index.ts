@@ -1,7 +1,9 @@
 import * as ts from "typescript";
 
+type ErrorKind = "compile" | "runtime" | "type";
+
 interface Error {
-  kind: string;
+  kind: ErrorKind;
 
   // What the error is
   message: string;
@@ -34,12 +36,28 @@ function compileTuffToTS(tuffSource: string): Result<string, Error> {
   // block (a block's value is its expression's value). The program's
   // value is its exit code, so compile it as a return statement.
   const program = tuffSource.trim();
-  const body =
-    program.startsWith("{") && program.endsWith("}")
-      ? program.slice(1, -1).trim()
-      : program;
-  if (body === "") return ok("return 0");
-  const generatedTS = `return (${body})`;
+  if (program === "") return ok("return 0");
+  const sourceFile = ts.createSourceFile(
+    "program.ts",
+    program,
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const statements = sourceFile.statements;
+  // A single block statement takes its value from its contents.
+  let body = statements;
+  const first = statements.length === 1 ? statements[0] : undefined;
+  if (first !== undefined && ts.isBlock(first)) {
+    body = first.statements;
+    // An empty block has no value and exits 0.
+    if (body.length === 0) return ok("return 0");
+  }
+  // The program's value must be a single expression.
+  const statement = body.length === 1 ? body[0] : undefined;
+  if (statement === undefined || !ts.isExpressionStatement(statement)) {
+    return err(notASingleExpression(tuffSource));
+  }
+  const generatedTS = `return (${statement.expression.getText(sourceFile)})`;
   const diagnostics = ts.transpileModule(generatedTS, {
     compilerOptions: {},
     reportDiagnostics: true,
@@ -54,11 +72,22 @@ function compileTuffToTS(tuffSource: string): Result<string, Error> {
         .join("; ")}`,
       context: `compileTuffToTS compiling the Tuff program: ${tuffSource}`,
       purpose:
-        "A Tuff program must be a single expression, optionally wrapped in a block; this program does not parse as one",
-      fix: "Rewrite the Tuff program as a single expression",
+        "A Tuff program must compile to valid TypeScript; this program has syntax errors",
+      fix: "Fix the Tuff program's syntax so it compiles",
     });
   }
   return ok(generatedTS);
+}
+
+function notASingleExpression(tuffSource: string): Error {
+  return {
+    kind: "compile",
+    message: "The Tuff program is not a single expression",
+    context: `compileTuffToTS compiling the Tuff program: ${tuffSource}`,
+    purpose:
+      "A Tuff program must be a single expression, optionally wrapped in a block (a block's value is its expression's value); this program contains statements that do not form a single expression",
+    fix: "Rewrite the Tuff program as a single expression, optionally wrapped in a block",
+  };
 }
 
 function ok<T>(value: T): Result<T, Error> {
@@ -98,7 +127,17 @@ export function executeTuff(
       "temp.exe",
       ...args,
     ]);
-    return ok(typeof programValue === "number" ? programValue : exitCode);
+    if (typeof programValue === "number") return ok(programValue);
+    // A program with no value exits with the code process.exit set.
+    if (programValue === undefined) return ok(exitCode);
+    return err({
+      kind: "type",
+      message: `The Tuff program's value must be a number, but it evaluated to a value of type ${typeof programValue}`,
+      context: `executeTuff running the Tuff program: ${tuffSource}`,
+      purpose:
+        "A Tuff program's value is its exit code, so it must be a number",
+      fix: "Make the Tuff program evaluate to a number",
+    });
   } catch (e) {
     return err({
       kind: "runtime",
