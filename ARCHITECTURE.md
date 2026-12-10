@@ -3,11 +3,11 @@
 ## Definitions
 
 - **Tuff program**: a statement sequence ending in an expression. Statements are `let` and `let mut` bindings, block statements (value discarded), and expression statements; `;` is optional before `}` or end of program. A single-block program takes the block's statements.
-- **Assignment**: an expression whose value is the assigned value; permitted only to `let mut` bindings and mutable-reference dereferences.
+- **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, and `let mut` array elements.
 - **Block expression**: `{ ... }` in expression position; its value is its final expression's value.
 - **Literals**: `'c'` evaluates to its Unicode code point; array literals are homogeneous.
 - **References**: `&E` borrows (a snapshot), `&mut E` borrows a mutable variable (an alias, supporting `*y = v`), `*E` dereferences. A reference to a block-local variable cannot outlive its block; a reference is never a valid program value.
-- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans, which convert C-style (true → 1, false → 0). A program with no value exits with the code `process.exit` set.
+- **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans (true → 1, false → 0). A program with no value exits with the code `process.exit` set.
 - **Result**: the `Ok<T> | Err<X>` monad. Every fallible function returns a `Result`; throw statements are banned project-wide, and exceptions must never cross a module boundary.
 - **TuffError**: a structured error carrying `kind`, `message` (what), `context` (where/what caused it), `purpose` (why), and `fix` (how to fix it). An error missing any field is a defect.
 - **Compile vs runtime**: compile covers everything decided before execution (parse, then names, then references and types); runtime covers behavior during execution (throws, exit codes).
