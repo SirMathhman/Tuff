@@ -54,6 +54,20 @@ test('executeTuff("let array = [1, true]; array[0]") => Err', () => {
   }
 });
 
+test('executeTuff("let mut array = [0]; array[0] = 1; array[0]") => 1', () => {
+  expect(
+    executeTuff("let mut array = [0]; array[0] = 1; array[0]")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("let mut array = [0]; array[0] = true; array[0]") => Err', () => {
+  const result = executeTuff("let mut array = [0]; array[0] = true; array[0]");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

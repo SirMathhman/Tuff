@@ -45,10 +45,23 @@ function elementKind(expression: Expression): ElementKind | undefined {
   }
 }
 
+// The element kind of an array literal; homogeneity is already checked
+// before a literal is bound, so the first known kind is the kind. Other
+// expressions carry no array kind.
+function arrayKindOf(expression: Expression): ElementKind | undefined {
+  if (expression.kind !== "array") return undefined;
+  for (const element of expression.elements) {
+    const kind = elementKind(element);
+    if (kind !== undefined) return kind;
+  }
+  return undefined;
+}
+
 interface Binding {
   depth: number;
   type: ValueType;
   mutable: boolean;
+  arrayKind: ElementKind | undefined;
 }
 
 // Names the runtime provides beyond let declarations: the host bindings
@@ -56,7 +69,12 @@ interface Binding {
 function globalScope(): Map<string, Binding> {
   const scope = new Map<string, Binding>();
   for (const name of ["process", "args", "NaN", "Infinity"]) {
-    scope.set(name, { depth: -1, type: undefined, mutable: false });
+    scope.set(name, {
+      depth: -1,
+      type: undefined,
+      mutable: false,
+      arrayKind: undefined,
+    });
   }
   return scope;
 }
@@ -176,6 +194,7 @@ function checkStatement(
         depth,
         type: init.value,
         mutable: statement.mutable,
+        arrayKind: arrayKindOf(statement.init),
       });
     }
     return { isOk: true, value: undefined };
@@ -204,7 +223,7 @@ function checkExpression(
       if (operandType.value === undefined) {
         return fail(
           "The Tuff program assigns through a value that is not a reference",
-          "Besides variables, the only assignment target is a dereferenced reference (*y)",
+          "Assigning through *y requires y to hold a reference; this value is not a reference",
           "Assign through a mutable reference, or to a variable declared with let mut"
         );
       }
@@ -231,20 +250,59 @@ function checkExpression(
           "Declare the variable with let mut, or remove the assignment"
         );
       }
+    } else if (target.kind === "index") {
+      const object = target.object;
+      if (object.kind !== "identifier") {
+        return fail(
+          "The Tuff program assigns to something that is not a variable",
+          "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), and elements of a let mut variable",
+          "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
+        );
+      }
+      const binding = lookup(object.name, scopes);
+      if (binding === undefined) {
+        return fail(
+          `The Tuff program assigns to an undefined name: '${object.name}'`,
+          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+          "Declare the name with let before using it, or replace it with a name that resolves"
+        );
+      }
+      if (!binding.mutable) {
+        return fail(
+          `The Tuff program mutates an element of the immutable variable '${object.name}'`,
+          "Tuff bindings are immutable unless declared with let mut; mutating an element of an immutable binding would change its value",
+          "Declare the variable with let mut, or remove the assignment"
+        );
+      }
+      const index = checkExpression(target.index, scopes);
+      if (!index.isOk) return index;
+      if (binding.arrayKind !== undefined) {
+        const valueKind = elementKind(expression.value);
+        if (valueKind !== undefined && valueKind !== binding.arrayKind) {
+          return fail(
+            `The Tuff program assigns a value of type ${valueKind} to the ${binding.arrayKind} array '${object.name}'`,
+            "Tuff arrays are homogeneous — every element of an array must have the same type",
+            "Assign a value of the array's type, or build a new array of the value's type"
+          );
+        }
+      }
     } else {
       return fail(
         "The Tuff program assigns to something that is not a variable",
-        "Assignment targets are variables declared with let mut and mutable-reference dereferences (*y)",
-        "Assign to a let mut variable, or through a mutable reference"
+        "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), and elements of a let mut variable",
+        "Assign to a let mut variable, through a mutable reference, or to an element of a let mut variable"
       );
     }
     const value = checkExpression(expression.value, scopes);
     if (!value.isOk) return value;
     if (target.kind === "identifier") {
-      // Keep the binding's type current: rebinding a reference variable
-      // must not leave a stale mutable type behind.
+      // Keep the binding's type current: rebinding a variable must not
+      // leave a stale mutable type or array kind behind.
       const binding = lookup(target.name, scopes);
-      if (binding !== undefined) binding.type = value.value;
+      if (binding !== undefined) {
+        binding.type = value.value;
+        binding.arrayKind = arrayKindOf(expression.value);
+      }
     }
     return { isOk: true, value: undefined };
   }
