@@ -346,9 +346,12 @@ function emitExpression(
         .map((element) => emitExpression(element, env, fns))
         .join(", ")}]`;
     case "structLiteral":
-      // A struct value is a plain JavaScript object; the parentheses keep
-      // a literal in statement position from reading as a block.
-      return `({ ${expression.fields
+      // A struct value is a plain JavaScript object carrying a hidden
+      // name brand, so `is Name` is exact; the parentheses keep a literal
+      // in statement position from reading as a block. The $struct key
+      // cannot collide with a Tuff field name: Tuff identifiers cannot
+      // contain '$'.
+      return `({ $struct : "${expression.name}", ${expression.fields
         .map(
           (field) =>
             `${field.name} : ${emitExpression(field.value, env, fns)}`
@@ -433,10 +436,12 @@ function emitExpression(
         return `(typeof (${operand}) === "function")`;
       }
       if (type.kind === "structType") {
-        // A struct value is a plain object: a non-null, non-array object
-        // shape check. The operand can carry side effects, so it is bound
-        // once; $is cannot collide with a Tuff name.
-        return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && !Array.isArray($is) }())`;
+        // A struct value carries a hidden name brand, so the check is
+        // exact: a non-null, non-array object branded as this struct. A
+        // reference box or any other object carries no such brand. The
+        // operand can carry side effects, so it is bound once; $is and
+        // $struct cannot collide with a Tuff name.
+        return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && !Array.isArray($is) && $is.$struct === "${type.name}" }())`;
       }
       // A reference type: mutable boxes carry an accessor on value,
       // shared snapshot boxes a data property; the pointee is read

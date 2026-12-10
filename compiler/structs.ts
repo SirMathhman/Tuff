@@ -6,6 +6,8 @@ import type {
   Statement,
   StructDeclaration,
 } from "./ast.ts";
+import type { Binding } from "./scopes.ts";
+import { callableLookup, lookup } from "./scopes.ts";
 import { fail } from "./kinds.ts";
 
 /** The program's struct table: every struct declaration, keyed by name. */
@@ -28,6 +30,81 @@ export function prepareStructs(
   const validated = validateUses(statements, table);
   if (!validated.isOk) return validated;
   return { isOk: true, value: table };
+}
+
+/**
+ * Resolves the struct an expression's value is: a literal names its
+ * struct, a variable carries the struct its binding records, a call
+ * carries its callee's return struct, a dereference reaches the struct
+ * through the variable the reference borrows, and an if, a match, or an
+ * array-literal index resolves when every branch, arm, or element is the
+ * same struct. Anything else — or a mismatch — resolves to no struct.
+ * @param expression - the expression to resolve
+ * @param scopes - the scope stack, innermost last
+ * @returns the struct's name, or undefined
+ */
+export function structOf(
+  expression: Expression,
+  scopes: Map<string, Binding>[]
+): string | undefined {
+  switch (expression.kind) {
+    case "structLiteral":
+      return expression.name;
+    case "identifier":
+      return lookup(expression.name, scopes)?.structName;
+    case "call": {
+      if (expression.callee.kind !== "identifier") return undefined;
+      const returnType = callableLookup(scopes)(
+        expression.callee.name
+      )?.returnType;
+      return returnType !== undefined &&
+        typeof returnType !== "string" &&
+        returnType.kind === "structType"
+        ? returnType.name
+        : undefined;
+    }
+    case "deref": {
+      // The dereferenced reference records the variable it borrows; that
+      // variable's struct is the pointee's struct.
+      if (expression.operand.kind === "identifier") {
+        const borrowed = lookup(expression.operand.name, scopes)?.type
+          ?.borrowedFrom;
+        if (borrowed !== undefined) {
+          return lookup(borrowed, scopes)?.structName;
+        }
+      }
+      return undefined;
+    }
+    case "if": {
+      const then = structOf(expression.then, scopes);
+      const alternative = structOf(expression.alternative, scopes);
+      return then !== undefined && then === alternative ? then : undefined;
+    }
+    case "match":
+      return oneStructOf(expression.cases.map((clause) => clause.body), scopes);
+    case "index": {
+      if (expression.object.kind !== "array") return undefined;
+      return oneStructOf(expression.object.elements, scopes);
+    }
+    default:
+      return undefined;
+  }
+}
+
+// The one struct every expression in the list is, or undefined when any
+// expression resolves to no struct or the structs differ.
+function oneStructOf(
+  expressions: Expression[],
+  scopes: Map<string, Binding>[]
+): string | undefined {
+  let resolved: string | undefined;
+  for (const expression of expressions) {
+    const name = structOf(expression, scopes);
+    if (name === undefined) return undefined;
+    if (resolved === undefined) resolved = name;
+    else if (resolved !== name) return undefined;
+  }
+  return resolved;
 }
 
 // Collects every struct declaration in a statement list into the table,
@@ -55,6 +132,17 @@ function collectFromStatement(
         "A struct name is declared once per program; a second declaration would collide with the first",
         "Use a different name, or remove the second declaration"
       );
+    }
+    const seen = new Set<string>();
+    for (const field of statement.fields) {
+      if (seen.has(field.name)) {
+        return fail(
+          `The Tuff program declares the field '${field.name}' of struct '${statement.name}' twice`,
+          "A struct declares each field name once; a second declaration would collide with the first",
+          "Use a different field name, or remove the second declaration"
+        );
+      }
+      seen.add(field.name);
     }
     table.set(statement.name, statement);
     return { isOk: true, value: undefined };

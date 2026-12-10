@@ -18,6 +18,7 @@ import {
   tagOf,
 } from "./kinds.ts";
 import { callableLookup, lookup } from "./scopes.ts";
+import { structOf } from "./structs.ts";
 
 // Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32,
 // (I32, U8) => Bool, Point.
@@ -382,47 +383,28 @@ function checkFnAnnotation(
   return { isOk: true, value: undefined };
 }
 
-// Check a value against a struct annotation. The value is the annotated
-// struct when it is a literal of that struct — the literal's own check
-// verifies the field list — a variable whose binding records that struct,
-// or a call to a function returning that struct. A declaration whose
-// return type is not yet known matches any return; the checker rejects
-// only defects it can see. Anything else is not the annotated struct.
+// Check a value against a struct annotation. Any expression whose value
+// resolves to the annotated struct is accepted — a literal of it, a
+// variable, a call, a dereference, a branch, or an index — with
+// struct-ness resolved through the expression rather than through fixed
+// syntactic forms. A literal of a different struct keeps its dedicated
+// mismatch message. Anything that does not resolve to the annotated
+// struct is not it.
 function checkStructAnnotation(
   head: string,
   name: string,
   init: Expression,
   scopes: Map<string, Binding>[]
 ): CheckResult<undefined> {
-  if (init.kind === "structLiteral") {
-    if (init.name === name) return { isOk: true, value: undefined };
+  if (init.kind === "structLiteral" && init.name !== name) {
     return fail(
       `${head} but initializes it with a ${init.name} value`,
       `A ${name} declaration accepts only ${name} values; this initializer is a ${init.name}`,
       `Initialize with a ${name} value, or annotate with ${init.name}`
     );
   }
-  if (init.kind === "identifier") {
-    const structName = lookup(init.name, scopes)?.structName;
-    if (structName === name) return { isOk: true, value: undefined };
-    return fail(
-      `${head} but initializes it with a value that is not a ${name}`,
-      `A ${name} declaration accepts only ${name} values; this variable holds none`,
-      `Initialize with a ${name} value, or annotate with the value's actual type`
-    );
-  }
-  if (init.kind === "call" && init.callee.kind === "identifier") {
-    const returnType = callableLookup(scopes)(init.callee.name)?.returnType;
-    // An uninferrable return type matches: the checker rejects only
-    // defects it can see.
-    if (returnType === undefined) return { isOk: true, value: undefined };
-    if (
-      typeof returnType !== "string" &&
-      returnType.kind === "structType" &&
-      returnType.name === name
-    ) {
-      return { isOk: true, value: undefined };
-    }
+  if (structOf(init, scopes) === name) {
+    return { isOk: true, value: undefined };
   }
   return fail(
     `${head} but initializes it with a value that is not a ${name}`,
