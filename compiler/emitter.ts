@@ -463,15 +463,17 @@ function emitExpression(
       // X.this inside an out fn member of X reads X's record: the
       // record the member belongs to — the same lazy getters the
       // record fn returns, inlined where the member stands, so the
-      // out bindings are read live through the closure.
+      // out bindings are read live through the closure. Both emitted
+      // literals are parenthesized — the parentheses keep a literal in
+      // statement position from reading as a block.
       const memberRecord = fnFrames[fnFrames.length - 1]?.memberRecord;
       if (
         expression.viewOf !== undefined &&
         expression.viewOf === memberRecord
       ) {
-        return `{ ${outBindingNames(expression.viewOf.body)
+        return `({ ${outBindingNames(expression.viewOf.body)
           .map((name) => `get ${name}() { return ${name} }`)
-          .join(", ")} }`;
+          .join(", ")} })`;
       }
       // Everywhere else X.this reads the named function's view: a
       // top-level function carries no list, and the undefined list
@@ -481,9 +483,9 @@ function emitExpression(
       // resolved where the reference stands.
       const names = expression.viewOf?.viewNames;
       if (names === undefined) return "$global";
-      return `{ ${names
+      return `({ ${names
         .map((name) => `get ${name}() { return ${name} }`)
-        .join(", ")} }`;
+        .join(", ")} })`;
     }
     case "borrow": {
       const operand = emitExpression(expression.operand, env, fns);

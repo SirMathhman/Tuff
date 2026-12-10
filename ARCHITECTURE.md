@@ -79,7 +79,7 @@
 
 - `Global.this` names the program view explicitly: the same value the top-level `this` reads — untypeable, not a place, is-rules as for `this` — reachable from any function despite the per-function shadow. `Global.this.x` is a real member read, the view's getter firing live, not the desugar that makes `this.x` exactly `x`; a write through it is a member write on the read-only view.
 - `Global` is contextual like `out`: only the `Global.this` form means the view — everywhere else an ordinary name, and a binding named `Global` does not disable the form. `Global.x` and bare `Global` are undefined-name errors.
-- `X.this` names the view of the function X — what bare `this` reads inside X's body: the program's for a top-level X, its stamped chain for one nested beyond. Only a declared fn name is legal — a let, parameter, struct or host name, or an undeclared name is a compile error; a let named like the fn passes only when its init carries the declaration. The view object resolves where the reference stands, so a binding shadowed there shadows member reads — the is-form asks existence only.
+- `X.this` names the view of the function X — what bare `this` reads inside X's body: the program's for a top-level X, its stamped chain for one nested beyond — or, inside an out fn member of X, X's record itself (Record promise). Only a declared fn name is legal — a let, parameter, struct or host name, or an undeclared name is a compile error; a let named like the fn passes only when its init carries the declaration. The view object resolves where the reference stands, so a binding shadowed there shadows member reads — the is-form asks existence only.
 
 ### Nested views
 
@@ -110,6 +110,11 @@
 - An out fn's getter returns its hoisted declaration: the member is callable through the record (`foo().get()`), and a fn value is never a move source — moves otherwise apply inside the body as they do to any binding.
 - The body's final expression must still exist and is checked; its emitted code evaluates and discards the value — side effects preserved — and the record replaces it.
 - A record is no Tuff type: the return is never inferred, so a call to an out body is an untagged value — operator operands suit it, Bool and Str bind it, integer/array/struct checks reject it — and an explicit return annotation on an out body is a compile error: omit it or move the bindings.
+
+### Record promise
+
+- A `: X` return annotation whose X names a declared fn is a record-return promise: the prepass admits the name at the return annotation only, the checker owns its validity — X must resolve to a fn declaration whose body declares out bindings, or the annotation is a compile error — and the body value is then neither checked nor typed, like Void, since a record is no Tuff type. The promise is loose by design: `: X => 5` is accepted and 5 flows, because the checker cannot check that a body is a record, and membership is not gated — a non-member carrying the promise is accepted too, its body flowing as written.
+- Inside X's out fn member, `X.this` reads X's record: the same lazy getters the record fn returns, inlined where the member stands — fresh per read, live through the closure, getters without setters, so the record cannot be written through. The rule is the innermost fn's membership: an unannotated member reads the record too, a plain fn nested in the member keeps its view, and a member of a member reads its own enclosing record.
 
 ### Member exposure
 
