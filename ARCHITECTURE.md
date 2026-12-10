@@ -36,7 +36,6 @@ Size and tooling: TypeScript files warn past 500 effective lines and functions p
 - Escape checking runs only at `let` initialization; references flowing through call arguments or binary operands are unchecked.
 - The duplicate-binding message claims a name was declared twice even when the first binding is runtime-provided: `let process = 1` reports that `process` is declared twice.
 - The shape check runs before statement checking, so an inner defect is masked (`let mut x = 0; { let x = 1; x = 2; }` reports the shape error, not the immutable assignment); the checker reports only its first defect.
-- Template-literal interpolation (`${...}`) passes through to JavaScript unchecked; it can reference undefined names or inject arbitrary JS.
 - The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias to keep `instanceof Error` pointing at the global.
 - The emitter has no exception boundary: unlike parser and checker, `emitProgram` can throw across a module boundary.
 - Pathological nesting can overflow the stack in lexer, parser, checker, or emitter recursion; every boundary must convert that into `Err`.
@@ -56,7 +55,6 @@ Size and tooling: TypeScript files warn past 500 effective lines and functions p
 - Track reference types through every expression position so escape errors are caught wherever a reference flows, not only at `let` initialization.
 - Report multiple diagnostics per program instead of failing on the first defect.
 - Static types for program values, so non-integer values are rejected at compile time rather than as runtime type errors.
-- Parse template interpolation as Tuff expressions instead of passing it through to JavaScript.
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.
 - Sandboxed execution with capability injection, per the Security Concerns section.
 - A CLI entry point mapping `Err` to a nonzero exit plus printed diagnostics.
