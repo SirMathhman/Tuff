@@ -92,6 +92,34 @@ test('executeTuff("true + 1") => Err (arithmetic requires numbers)', () => {
   }
 });
 
+test('executeTuff("true && false") => 0', () => {
+  expect(executeTuff("true && false")).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("false || true") => 1', () => {
+  expect(executeTuff("false || true")).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("!true") => 0', () => {
+  expect(executeTuff("!true")).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("!1") => Err (logical operators require booleans)', () => {
+  const result = executeTuff("!1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("1 && 2") => Err (logical operators require booleans)', () => {
+  const result = executeTuff("1 && 2");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });

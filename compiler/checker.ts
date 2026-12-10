@@ -34,6 +34,18 @@ type ElementKind = "number" | "boolean" | "array";
 // The binary operators the checker requires number operands for.
 const ARITHMETIC_OPS = ["+", "-", "*", "/"];
 
+// The binary logical operators; ! is the unary member of the same rule.
+const LOGICAL_OPS = ["||", "&&"];
+
+// The defect for a logical operator applied to a known non-boolean operand.
+function logicalDefect(op: string, kind: string): CheckResult<never> {
+  return fail(
+    `The Tuff program applies ${op} to a value of type ${kind}`,
+    `Tuff's logical operators (||, &&, !) work on booleans; a value of type ${kind} is not a boolean`,
+    "Give the operator boolean operands, or remove the operation"
+  );
+}
+
 function elementKind(expression: Expression): ElementKind | undefined {
   switch (expression.kind) {
     case "number":
@@ -414,6 +426,13 @@ function checkExpression(
   if (expression.kind === "unary") {
     const operand = checkExpression(expression.operand, scopes);
     if (!operand.isOk) return operand;
+    // ! is a logical operator: a known non-boolean operand is a defect.
+    if (expression.op === "!") {
+      const kind = elementKind(expression.operand);
+      if (kind !== undefined && kind !== "boolean") {
+        return logicalDefect("!", kind);
+      }
+    }
     return { isOk: true, value: undefined };
   }
   if (expression.kind === "binary") {
@@ -432,6 +451,16 @@ function checkExpression(
             `Tuff's arithmetic operators (+, -, *, /) work on numbers; a value of type ${kind} is not a number`,
             "Give the operator number operands, or remove the operation"
           );
+        }
+      }
+    }
+    // The logical operators work on booleans; a known non-boolean
+    // operand is a defect the checker can see.
+    if (LOGICAL_OPS.includes(expression.op)) {
+      for (const operand of [expression.left, expression.right]) {
+        const kind = elementKind(operand);
+        if (kind !== undefined && kind !== "boolean") {
+          return logicalDefect(expression.op, kind);
         }
       }
     }
