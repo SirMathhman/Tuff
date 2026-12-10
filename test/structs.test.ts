@@ -153,3 +153,24 @@ test('executeTuff("struct A { mut x : I32 } let mut n = 5; n.x = 4; 1") => Err (
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+test('executeTuff("struct Box<T> { value : T } let b = Box<I32> { value : 5 }; b.value") => 5 (a generic struct literal instantiates its type parameter from its type arguments, and the read of the erased value passes through)', () => {
+  expect(
+    executeTuff(
+      "struct Box<T> { value : T } let b = Box<I32> { value : 5 }; b.value"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});
+test('executeTuff("struct Box<T> { value : T } let b = Box { value : 5 }; let y : I32 = b.value; y") => 5 (a generic struct literal without type arguments infers the parameter from its field initializer, and the instantiated field type tags the member read so an integer annotation accepts it)', () => {
+  expect(
+    executeTuff(
+      "struct Box<T> { value : T } let b = Box { value : 5 }; let y : I32 = b.value; y"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});
+test('executeTuff("struct P { x : I32 } let p = P { x : 3 }; let y : I32 = p.x; y") => 3 (a field read of a plain struct carries the field type, so an integer annotation accepts the read)', () => {
+  expect(
+    executeTuff(
+      "struct P { x : I32 } let p = P { x : 3 }; let y : I32 = p.x; y"
+    )
+  ).toEqual({ isOk: true, value: 3 });
+});

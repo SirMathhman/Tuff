@@ -134,18 +134,20 @@ export function inferTypeFrom(
 /**
  * The type-argument validity: a concrete type name — an integer name,
  * Bool, or Str, which the parser reads as a type-name literal, or a
- * struct the program declares. A type parameter of another function
+ * struct the program declares. A type parameter of another declaration
  * cannot be forwarded as an argument, and an array or reference type
  * names no instantiation.
- * @param typeArg - the type argument the call was written with
- * @param calleeName - the called function's name, for the error
+ * @param typeArg - the type argument the call or literal was written with
+ * @param targetName - the called function's or constructed struct's name, for the error
  * @param structs - the program's struct table
+ * @param inferAdvice - the phrase naming what infers the parameters when the type arguments are omitted — a call infers them from its arguments, a struct literal from its field initializers
  * @returns a failure when the argument names no concrete type
  */
 export function validateTypeArg(
   typeArg: BaseType,
-  calleeName: string,
-  structs: StructTable
+  targetName: string,
+  structs: StructTable,
+  inferAdvice: string
 ): CheckResult<undefined> {
   if (typeof typeArg === "string") return { isOk: true, value: undefined };
   if (typeArg.kind === "structType" && structs.has(typeArg.name)) {
@@ -158,8 +160,8 @@ export function validateTypeArg(
         ? "an array type"
         : "a reference type";
   return fail(
-    `The Tuff program passes ${described} as a type argument to '${calleeName}', which is not a concrete type name`,
+    `The Tuff program passes ${described} as a type argument to '${targetName}', which is not a concrete type name`,
     `A type argument instantiates a type parameter and must be a name — an integer name, Bool, Str, or a struct the program declares — and ${described} names none`,
-    `Pass a concrete type name as the type argument, or omit the type arguments so the call infers them from its arguments`
+    `Pass a concrete type name as the type argument, or omit the type arguments so ${inferAdvice}`
   );
 }

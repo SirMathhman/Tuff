@@ -61,6 +61,16 @@ export interface Binding {
    */
   structName: string | undefined;
   /**
+   * Each type parameter's instantiated type when this name's value was
+   * initialized by a generic struct literal, carried from the literal's
+   * checker stamp, or undefined when the value is no struct or the struct
+   * declares no type parameters. A member read of the name substitutes
+   * the field types through it, so the read satisfies the instantiated
+   * field's annotation; a position no initializer resolved stands
+   * undefined, and the read stays untagged.
+   */
+  structTypeArgs?: (BaseType | undefined)[];
+  /**
    * The name this binding moved its array or struct into — a let
    * initializer, an assignment target, or a call it was passed to — or
    * undefined while the binding holds its value. A moved binding is
@@ -144,6 +154,28 @@ export function markMove(
   }
   source.movedInto = into;
   return { isOk: true, value: source };
+}
+
+/**
+ * The struct instantiation a value carries: a generic struct literal's
+ * checker stamp, or the stamp the binding an identifier names carries.
+ * Anything else — a call, a member read, a plain literal — carries no
+ * instantiation, so a member of such a value substitutes no field type.
+ * @param expression - the value to inspect
+ * @param scopes - the scope stack, innermost last
+ * @returns each type parameter's instantiated type, or undefined
+ */
+export function structTypeArgsOf(
+  expression: Expression,
+  scopes: Map<string, Binding>[]
+): (BaseType | undefined)[] | undefined {
+  if (expression.kind === "structLiteral") {
+    return expression.instantiatedTypeArgs;
+  }
+  if (expression.kind === "identifier") {
+    return lookup(expression.name, scopes)?.structTypeArgs;
+  }
+  return undefined;
 }
 
 /**

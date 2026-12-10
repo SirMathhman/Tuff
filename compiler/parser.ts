@@ -146,13 +146,32 @@ function createParser(tokens: Token[]) {
   // A struct declaration: struct Name { [mut] field : Type, ... }. The
   // keyword is an identifier token; fields are an optional mut, a name,
   // ':', and a type, separated by commas. A field declared mut is
-  // assignable through a struct value held by a let mut variable. Struct
-  // names are program-wide and hoisted, like function names, so the
-  // declaration contributes no value and registers nothing at runtime.
+  // assignable through a struct value held by a let mut variable. A type
+  // parameter list may stand between the name and the field list, as a
+  // function's stands between its name and its parameters. Struct names
+  // are program-wide and hoisted, like function names, so the declaration
+  // contributes no value and registers nothing at runtime.
   function parseStruct(): ParseResult<Statement> {
     next(); // "struct"
     const name = expectIdent();
     if (!name.isOk) return name;
+    // A type parameter list between the name and the field list:
+    // struct Box<T> { ... }. The names are types inside this declaration's
+    // field annotations, and every literal instantiates them — from its
+    // own type arguments or by inference from its field initializers.
+    const typeParams: string[] = [];
+    if (atPunct("<")) {
+      next(); // "<"
+      for (;;) {
+        const typeParam = expectIdent();
+        if (!typeParam.isOk) return typeParam;
+        typeParams.push(typeParam.value.text);
+        if (!atPunct(",")) break;
+        next();
+      }
+      const closeTypeParams = expectPunct(">");
+      if (!closeTypeParams.isOk) return closeTypeParams;
+    }
     const open = expectPunct("{");
     if (!open.isOk) return open;
     const fields: StructField[] = [];
@@ -188,7 +207,12 @@ function createParser(tokens: Token[]) {
     if (!end.isOk) return end;
     return {
       isOk: true,
-      value: { kind: "struct", name: name.value.text, fields: fields },
+      value: {
+        kind: "struct",
+        name: name.value.text,
+        typeParams: typeParams,
+        fields: fields,
+      },
     };
   }
 
@@ -621,7 +645,7 @@ function createParser(tokens: Token[]) {
         // the position is restored and the expression ends here, so
         // the binary tier parses the operator.
         const save = pos;
-        const scanned = scanTypeArgs();
+        const scanned = scanTypeArgs("(");
         if (!scanned.isOk) {
           pos = save;
           return expression;
@@ -672,11 +696,12 @@ function createParser(tokens: Token[]) {
   }
 
   // The speculative type-argument list: '<' type (',' type)* '>' with
-  // '(' immediately after — the shape a generic call has. The caller
+  // the caller's follow token immediately after — '(' for a generic
+  // call's shape, '{' for a generic struct literal's. The caller
   // restores pos on failure and reads the operator as a comparison;
   // a failure's message never surfaces, because '<' is one until the
-  // call's shape proves otherwise.
-  function scanTypeArgs(): ParseResult<BaseType[]> {
+  // list's shape proves otherwise.
+  function scanTypeArgs(follow: string): ParseResult<BaseType[]> {
     next(); // "<"
     const typeArgs: BaseType[] = [];
     for (;;) {
@@ -692,8 +717,8 @@ function createParser(tokens: Token[]) {
     }
     const close = expectPunct(">");
     if (!close.isOk) return close;
-    if (!atPunct("(")) {
-      return fail(`Type arguments must be followed by '('`);
+    if (!atPunct(follow)) {
+      return fail(`Type arguments must be followed by '${follow}'`);
     }
     return { isOk: true, value: typeArgs };
   }
@@ -780,6 +805,19 @@ function createParser(tokens: Token[]) {
       if (atPunct("{")) {
         return parseStructLiteral(token.text);
       }
+      // An identifier followed by '<' starts a type-argument list only
+      // when the list closes with '>' immediately followed by '{' — the
+      // generic struct literal's shape. Any other reading leaves '<' the
+      // comparison operator: the position is restored and the identifier
+      // stands, so the postfix tier still sees the comparison's operands.
+      if (atPunct("<")) {
+        const save = pos;
+        const scanned = scanTypeArgs("{");
+        if (scanned.isOk) {
+          return parseStructLiteral(token.text, scanned.value);
+        }
+        pos = save;
+      }
       return { isOk: true, value: { kind: "identifier", name: token.text } };
     }
     if (atPunct("(")) {
@@ -820,11 +858,15 @@ function createParser(tokens: Token[]) {
     );
   }
 
-  // A struct literal: Name { field : value, ... }. The braces hold one
-  // initializer per field — a field name, ':', and its value — separated
-  // by commas; the checker verifies the name and the field list against
-  // the struct declaration.
-  function parseStructLiteral(name: string): ParseResult<Expression> {
+  // A struct literal: Name { field : value, ... }, optionally with a
+  // type-argument list between the name and the braces — Name<T> { ... }.
+  // The braces hold one initializer per field — a field name, ':', and
+  // its value — separated by commas; the checker verifies the name, the
+  // type arguments, and the field list against the struct declaration.
+  function parseStructLiteral(
+    name: string,
+    typeArgs?: BaseType[]
+  ): ParseResult<Expression> {
     next(); // "{"
     const fields: StructLiteralField[] = [];
     if (!atPunct("}")) {
@@ -844,7 +886,12 @@ function createParser(tokens: Token[]) {
     if (!close.isOk) return close;
     return {
       isOk: true,
-      value: { kind: "structLiteral", name: name, fields: fields },
+      value: {
+        kind: "structLiteral",
+        name: name,
+        typeArgs: typeArgs,
+        fields: fields,
+      },
     };
   }
 

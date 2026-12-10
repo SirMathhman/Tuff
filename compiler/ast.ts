@@ -66,10 +66,20 @@ export interface FunctionDeclaration {
   viewNames: string[] | undefined;
 }
 
-/** A struct declaration: a name and its field declarations. Struct names are program-wide and hoisted, like function names. */
+/** A struct declaration: a name, its type parameters, and its field declarations. Struct names are program-wide and hoisted, like function names. */
 export interface StructDeclaration {
   kind: "struct";
   name: string;
+  /**
+   * The type parameters written between the name and the field list —
+   * `struct Box<T>` declares one, T. A type parameter's name is a type
+   * inside the declaration's field annotations, and every literal
+   * instantiates the parameters: from the literal's explicit type
+   * arguments, or inferred from the field initializers when the literal
+   * carries none. The parser produces the list — possibly empty — and no
+   * other stage writes it.
+   */
+  typeParams: string[];
   fields: StructField[];
 }
 
@@ -285,6 +295,17 @@ export interface MemberExpression {
   kind: "member";
   object: Expression;
   property: string;
+  /**
+   * The field's type after type-parameter substitution, stamped by the
+   * checker on a struct field read whose substituted field type is fully
+   * resolved: the tag and kind readers take the stamp, so a read of an
+   * instantiated field satisfies an annotation the field's type fits.
+   * Undefined when the object is no struct value, the struct declares no
+   * such field, the declaration carries no type parameters (the field's
+   * declared type stands as stamped), or a substitution left a type
+   * parameter unresolved.
+   */
+  fieldType?: BaseType | FnType;
 }
 
 /** An index access: object[index]. */
@@ -300,10 +321,26 @@ export interface ArrayLiteral {
   elements: Expression[];
 }
 
-/** A struct literal: the name of the struct it constructs and its field initializers. */
+/** A struct literal: the name of the struct it constructs, its type arguments, and its field initializers. */
 export interface StructLiteral {
   kind: "structLiteral";
   name: string;
+  /**
+   * The explicit type arguments the literal was written with —
+   * `Box<I32> { value : 5 }` carries one — or undefined when the literal
+   * carried none, and the checker then infers a generic struct's type
+   * parameters from the field initializers.
+   */
+  typeArgs?: BaseType[];
+  /**
+   * Each type parameter's instantiated type after the literal resolved
+   * them, stamped by the checker on a generic struct's literal: an
+   * explicit type argument's or an inferred one's, undefined at a
+   * position no initializer resolved. A binding initialized by the
+   * literal carries the stamp, and a member read of the binding
+   * substitutes the field types through it.
+   */
+  instantiatedTypeArgs?: (BaseType | undefined)[];
   fields: StructLiteralField[];
 }
 

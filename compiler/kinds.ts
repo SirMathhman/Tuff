@@ -195,9 +195,10 @@ function tagOfAnnotation(type: BaseType | FnType | undefined): Tag | undefined {
  * The tag an expression's value carries, or undefined when the expression
  * produces no tagged number: suffixed and plain integer literals carry a
  * tag, an identifier read yields its binding's tag, arithmetic merges
- * its operands' tags, and a function call carries its callee's return
- * tag. The lookup supplies binding tags, by name, when bindings are in
- * scope; the callable lookup supplies return types by callee name.
+ * its operands' tags, a function call carries its callee's return tag,
+ * and a struct field read carries its field's instantiated tag. The
+ * lookup supplies binding tags, by name, when bindings are in scope; the
+ * callable lookup supplies return types by callee name.
  * @param expression - the expression to inspect
  * @param lookup - the binding-tag lookup, when bindings are in scope
  * @param functionLookup - the callable lookup, for call tags
@@ -246,6 +247,15 @@ export function tagOf(
       const decl = functionLookup(expression.callee.name);
       if (decl === undefined) return undefined;
       return tagOfAnnotation(decl.returnType);
+    }
+    case "member": {
+      // A struct field read carries the tag of its field's instantiated
+      // type — the checker's stamp — and a field no concrete type names
+      // (an unresolved type parameter's) leaves the read untagged, as
+      // every untypeable position does.
+      return expression.fieldType !== undefined
+        ? tagOfAnnotation(expression.fieldType)
+        : undefined;
     }
     default:
       return undefined;
@@ -331,7 +341,8 @@ const OPERAND_KINDS: Record<string, OperandRule> = {
 /**
  * The element kind an expression literal carries, or undefined when the
  * checker cannot type the expression. A call's kind is its callee's
- * return type's kind; the callable lookup supplies return types by
+ * return type's kind and a struct field read's is its field's
+ * instantiated type's kind; the callable lookup supplies return types by
  * callee name.
  * @param expression - the expression to inspect
  * @param functionLookup - the callable lookup, for call kinds
@@ -392,6 +403,18 @@ export function elementKind(
       // A reference return's kind is the pointee's kind, but references
       // are never kinds the element table decides; treat them as
       // untypeable.
+      return undefined;
+    }
+    case "member": {
+      // A struct field read's kind comes from the checker's stamp — the
+      // field's instantiated type — under the same rules a call's return
+      // kind follows: a name maps through the kind table, an array type
+      // through its element, and anything else (a struct, a reference,
+      // a function type, or no stamp at all) is untypeable.
+      const stamp = expression.fieldType;
+      if (stamp === undefined) return undefined;
+      if (typeof stamp === "string") return kindOfName(stamp);
+      if (stamp.kind === "arrayType") return kindOfName(stamp.element);
       return undefined;
     }
     default:

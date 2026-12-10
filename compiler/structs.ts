@@ -370,7 +370,16 @@ function validatePass(
         return validateType(statement.target, table, aliases);
       }
       if (statement.kind === "struct") {
+        // A type parameter's name is a type inside its own declaration's
+        // field annotations — the substitution happens at every literal —
+        // so the struct and alias demand does not reach it, as in a
+        // function's parameter and return annotations.
+        const isTypeParam = (type: BaseType | FnType): boolean =>
+          typeof type !== "string" &&
+          type.kind === "structType" &&
+          statement.typeParams.includes(type.name);
         for (const field of statement.fields) {
+          if (isTypeParam(field.type)) continue;
           const checked = validateType(field.type, table, aliases);
           if (!checked.isOk) return checked;
         }

@@ -18,6 +18,7 @@ import {
   isStringExpression,
   lookup,
   markMove,
+  structTypeArgsOf,
 } from "../scopes.ts";
 import {
   arrayKindOf,
@@ -244,6 +245,10 @@ function checkStatement(
         annotation: statement.type,
         functionDecl: initDecl,
         structName: structNameOf(statement.type, statement.init, scopes, structs),
+        // A generic struct literal's instantiation rides the binding:
+        // its member reads substitute the field types through it, and a
+        // move or an assignment carries it like the struct name.
+        structTypeArgs: structTypeArgsOf(statement.init, scopes),
         movedInto: undefined,
       });
       // An initializer that names a binding holding a movable value — an

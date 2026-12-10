@@ -19,6 +19,7 @@ import type {
   NamedViewExpression,
   Parameter,
   Statement,
+  StructDeclaration,
   StructField,
   StructLiteral,
   StructLiteralField,
@@ -39,6 +40,7 @@ import {
   isStringExpression,
   lookup,
   markMove,
+  structTypeArgsOf,
 } from "../scopes.ts";
 import {
   arrayKindOf,
@@ -81,13 +83,18 @@ type FunctionRegistrar = (
 ) => CheckResult<undefined>;
 
 /**
- * The resolved target of a member assignment: the declared field and the
- * name of the struct that declares it. The field travels from the target
- * check to the declared-type check that runs after the value is walked.
+ * The resolved target of a member assignment: the declared field, the
+ * name of the struct that declares it, and the field's instantiated type
+ * for the declared-type check that runs after the value is walked — the
+ * declared type itself for a struct that declares no type parameters, the
+ * substituted type when the object's instantiation resolved the field's
+ * parameters, and undefined when a substitution left one unresolved,
+ * which leaves the assignment's field check unchecked.
  */
 interface MemberAssignTarget {
   field: StructField;
   struct: string;
+  checkType: BaseType | FnType | undefined;
 }
 
 // The assignment failures shared by every target kind: an undefined place
@@ -349,12 +356,13 @@ export function createExpressionChecker(
       scopes
     );
     if (!annotation.isOk) return annotation;
-    // A field's declared type applies to a field assignment just as an
+    // A field's instantiated type applies to a field assignment just as an
     // annotation applies to a binding: the assigned value must satisfy it.
-    if (memberTarget !== undefined) {
+    // An unresolved type parameter's field leaves the check unchecked.
+    if (memberTarget !== undefined && memberTarget.checkType !== undefined) {
       const fieldCheck = checkAnnotationWithHead(
         `The Tuff program assigns to the field '${memberTarget.field.name}' of struct '${memberTarget.struct}'`,
-        memberTarget.field.type,
+        memberTarget.checkType,
         expression.value,
         value.value,
         scopes
@@ -545,7 +553,14 @@ export function createExpressionChecker(
         `Declare the field with mut, or remove the assignment`
       );
     }
-    return { isOk: true, value: { field: field, struct: decl.name } };
+    return {
+      isOk: true,
+      value: {
+        field: field,
+        struct: decl.name,
+        checkType: instantiatedFieldType(object, field, decl, scopes),
+      },
+    };
   }
 
   // Apply an assignment's effects to a variable binding: the type, array
@@ -580,6 +595,11 @@ export function createExpressionChecker(
         ? lookup(value.name, scopes)?.functionDecl
         : undefined;
     binding.structName = structOf(value, scopes, structs);
+    // A struct value carries its instantiation through assignment like
+    // its struct name: a generic literal's stamp rebinds the parameters,
+    // a generic name rebinds theirs, and anything else leaves the binding
+    // without an instantiation.
+    binding.structTypeArgs = structTypeArgsOf(value, scopes);
     binding.isString = isStringExpression(value, scopes);
   }
 
@@ -1035,7 +1055,8 @@ export function createExpressionChecker(
         const valid = validateTypeArg(
           typeArgs[i] as BaseType,
           decl.name,
-          structs
+          structs,
+          "the call infers them from its arguments"
         );
         if (!valid.isOk) return valid;
         given[i] = typeArgs[i];
@@ -1064,7 +1085,9 @@ export function createExpressionChecker(
   // A member access: the object is walked; a string value's member must
   // be length, its one member, and a struct value's member must be a
   // field the value's struct declares — a name the value's type does not
-  // have would silently read undefined.
+  // have would silently read undefined. A field the struct declares
+  // stamps the read with its instantiated type, so the read satisfies an
+  // annotation the field's type fits.
   function checkMemberExpression(
     expression: MemberExpression,
     scopes: Map<string, Binding>[],
@@ -1085,18 +1108,54 @@ export function createExpressionChecker(
     const structName = structOf(expression.object, scopes, structs);
     if (structName !== undefined) {
       const decl = structs.get(structName);
-      if (
-        decl !== undefined &&
-        !decl.fields.some((field) => field.name === expression.property)
-      ) {
-        return fail(
-          `The Tuff program reads the unknown field '${expression.property}' of struct '${structName}'`,
-          `A struct value only has the fields its declaration names; '${structName}' declares no field '${expression.property}'`,
-          `Read a field '${structName}' declares, or declare the field in the struct`
+      if (decl !== undefined) {
+        const field = decl.fields.find(
+          (declared) => declared.name === expression.property
+        );
+        if (field === undefined) {
+          return fail(
+            `The Tuff program reads the unknown field '${expression.property}' of struct '${structName}'`,
+            `A struct value only has the fields its declaration names; '${structName}' declares no field '${expression.property}'`,
+            `Read a field '${structName}' declares, or declare the field in the struct`
+          );
+        }
+        expression.fieldType = instantiatedFieldType(
+          expression.object,
+          field,
+          decl,
+          scopes
         );
       }
     }
     return { isOk: true, value: undefined };
+  }
+
+  // The field's instantiated type for a member read: the declared type
+  // itself when the struct declares no type parameters, the substituted
+  // type when the object's instantiation resolved every parameter inside
+  // the field's type, and undefined when a parameter stayed unresolved —
+  // an unchecked position, like a call's. The object's instantiation
+  // comes from a generic struct literal's stamp or the binding it
+  // initialized; anything else carries none, so a generic struct's field
+  // read stays untagged.
+  function instantiatedFieldType(
+    object: Expression,
+    field: StructField,
+    decl: StructDeclaration,
+    scopes: Map<string, Binding>[]
+  ): BaseType | FnType | undefined {
+    if (decl.typeParams.length === 0) return field.type;
+    const given = structTypeArgsOf(object, scopes);
+    if (given === undefined) return undefined;
+    const substituted = substituteTypeParams(
+      field.type,
+      decl.typeParams,
+      given
+    );
+    const unresolved = new Set(
+      decl.typeParams.filter((_, i) => given[i] === undefined)
+    );
+    return containsTypeParam(substituted, unresolved) ? undefined : substituted;
   }
 
   // An index access: the object and the index are walked.
@@ -1145,8 +1204,12 @@ export function createExpressionChecker(
   // policy), keeping each value's type for the annotation check below; then
   // the field list is matched against the struct declaration — no unknown
   // field, no field initialized twice, no declared field left out — and
-  // each value is checked against its field's declared type with the same
-  // rules a let annotation applies.
+  // each value is checked against its field's instantiated type with the
+  // same rules a let annotation applies. A generic struct's literal first
+  // instantiates the declaration's type parameters — from its own type
+  // arguments or by inference from the field initializers — and stamps
+  // the instantiation on the literal, so a binding it initializes carries
+  // it to its member reads.
   function checkStructLiteralExpression(
     expression: StructLiteral,
     scopes: Map<string, Binding>[],
@@ -1196,14 +1259,33 @@ export function createExpressionChecker(
         );
       }
     }
+    const instantiation = instantiateStructTypeParams(
+      expression,
+      decl,
+      scopes,
+      structs
+    );
+    if (!instantiation.isOk) return instantiation;
+    const { given, unresolved } = instantiation.value;
+    if (given.length > 0) {
+      expression.instantiatedTypeArgs = given;
+    }
     for (let i = 0; i < expression.fields.length; i++) {
       const field = expression.fields[i] as StructLiteralField;
       const declared = decl.fields.find(
         (declaredField) => declaredField.name === field.name
       ) as StructField;
+      const fieldType = substituteTypeParams(
+        declared.type,
+        decl.typeParams,
+        given
+      );
+      // A type parameter no initializer resolved leaves its field
+      // unchecked, like any other untypeable position.
+      if (containsTypeParam(fieldType, unresolved)) continue;
       const checked = checkAnnotationWithHead(
         `The Tuff program initializes the field '${field.name}' of struct '${decl.name}'`,
-        declared.type,
+        fieldType,
         field.value,
         valueTypes[i],
         scopes
@@ -1211,6 +1293,73 @@ export function createExpressionChecker(
       if (!checked.isOk) return checked;
     }
     return { isOk: true, value: undefined };
+  }
+
+  // A generic struct literal's instantiation: the literal's explicit type
+  // arguments when it carries them — validated as concrete type names, one
+  // per declared parameter — or inference from the field initializers. The
+  // first field declaring a parameter infers it from its initializer; a
+  // parameter no initializer resolves infers nothing. A struct that
+  // declares no type parameters takes no type arguments at all.
+  function instantiateStructTypeParams(
+    expression: StructLiteral,
+    decl: StructDeclaration,
+    scopes: Map<string, Binding>[],
+    structs: StructTable
+  ): CheckResult<Instantiation> {
+    if (expression.typeArgs !== undefined && decl.typeParams.length === 0) {
+      const givenCount = expression.typeArgs.length;
+      const givenWord = givenCount === 1 ? "" : "s";
+      return fail(
+        `The Tuff program passes ${givenCount} type argument${givenWord} to '${decl.name}', which declares no type parameters`,
+        `'${decl.name}' declares a concrete field list — no type parameters — so a literal constructing it carries no type arguments`,
+        `Remove the type arguments from the literal, or declare type parameters on '${decl.name}'`
+      );
+    }
+    const given: (BaseType | undefined)[] = decl.typeParams.map(
+      () => undefined
+    );
+    const typeArgs = expression.typeArgs;
+    if (typeArgs !== undefined) {
+      if (typeArgs.length !== decl.typeParams.length) {
+        const givenCount = typeArgs.length;
+        const expected = decl.typeParams.length;
+        const givenWord = givenCount === 1 ? "" : "s";
+        const expectedWord = expected === 1 ? "" : "s";
+        return fail(
+          `The Tuff program passes ${givenCount} type argument${givenWord} to '${decl.name}', which declares ${expected} type parameter${expectedWord}`,
+          `'${decl.name}' declares ${expected} type parameter${expectedWord} — ${decl.typeParams.join(", ")} — and a struct literal supplies either one type argument per parameter or none at all, so the initializers can infer them`,
+          `Pass ${expected} type argument${expectedWord}, or omit the type arguments entirely`
+        );
+      }
+      for (let i = 0; i < typeArgs.length; i++) {
+        const valid = validateTypeArg(
+          typeArgs[i] as BaseType,
+          decl.name,
+          structs,
+          "the literal infers them from its field initializers"
+        );
+        if (!valid.isOk) return valid;
+        given[i] = typeArgs[i];
+      }
+    } else {
+      for (const field of decl.fields) {
+        if (typeof field.type !== "string" && field.type.kind === "structType") {
+          const index = decl.typeParams.indexOf(field.type.name);
+          if (index === -1 || given[index] !== undefined) continue;
+          const init = expression.fields.find(
+            (literalField) => literalField.name === field.name
+          );
+          if (init === undefined) continue;
+          const inferred = inferTypeFrom(init.value, scopes);
+          if (inferred !== undefined) given[index] = inferred;
+        }
+      }
+    }
+    const unresolved = new Set(
+      decl.typeParams.filter((_, i) => given[i] === undefined)
+    );
+    return { isOk: true, value: { given: given, unresolved: unresolved } };
   }
 
   // An if expression: the three parts are walked first (first-defect
