@@ -41,6 +41,7 @@ Size and tooling: TypeScript files warn past 500 effective lines and functions p
 - Pathological nesting can overflow the stack in lexer, parser, checker, or emitter recursion; every boundary must convert that into `Err`.
 - One test still asserts against a dead stub's error message (`'=>' expected`); it should pin the real parse error instead.
 - The class ban's closure factories structurally trip `max-lines-per-function` — the rule counts inner functions toward the container — so `createParser` carries a standing warning; clearing it means threading parser state through parameters.
+- Indexing past a value's end silently exits 0: `args[10]` evaluates to undefined, and an undefined final value flows through the no-value exit path — JavaScript semantics, unchecked.
 - `true`/`false` are literals in expression position but not keywords elsewhere: `let true = 1` fails with a runtime JS SyntaxError instead of a compile error, `args.true` silently exits 0, and booleans coerce under JavaScript semantics in operations (`true + 1` => 2).
 
 ## Security Concerns
