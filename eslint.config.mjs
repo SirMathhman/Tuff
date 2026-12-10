@@ -140,6 +140,10 @@ export default tseslint.config(
       ],
       // Public API surface: every exported member is documented.
       "tuff/require-jsdoc-on-export": "error",
+      // Parentheses appear only where the position requires them —
+      // the generated code is held to the same discipline as the
+      // project's source, and the lint gate applies this config to it.
+      "no-extra-parens": "error",
       // null as a type is banned; null as a value is fine.
       "tuff/ban-null-type": "error",
     },

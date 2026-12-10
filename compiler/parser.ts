@@ -91,7 +91,7 @@ function createParser(tokens: Token[]) {
     const token = peek();
     if (
       token.kind === "eof" ||
-      (token.kind === "punct" && token.text === "}")
+      token.kind === "punct" && token.text === "}"
     ) {
       return { isOk: true, value: token };
     }

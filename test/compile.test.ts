@@ -25,7 +25,7 @@ test('compileTuff("let x = 1; x") wraps the emitted body in the self-running sha
       'const $hostArgs: string[] = ["temp.exe", ...process.argv.slice(2)];',
       "const $programValue: unknown = ((process: ProcessStub, args: string[]) => {",
       "const x = 1;",
-      "return (x);",
+      "return x;",
       "})($hostProcess, $hostArgs);",
       "const $finalValue: unknown =",
       "  $programValue === undefined ? $exitCode : $programValue;",

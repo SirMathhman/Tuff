@@ -152,16 +152,20 @@ const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
 // time decides it; a nested reference type recurses with the deeper path.
 // Paths below the outermost binding are pure property chains of a box,
 // so nested levels inline their box check without a binding of their own.
+// minTier is the slot the check lands in: a typeof comparison wraps at
+// equality, an && chain at logical-and, a constant never, and a nested
+// check into a parent && chain lands one tier tighter than the chain.
 function pointeeCheckAt(
   pointee: TypeName | ArrayType | MutRefType | SharedRefType,
   path: string,
-  pointeeTag: Tag | undefined
+  pointeeTag: Tag | undefined,
+  minTier: number
 ): string {
   if (typeof pointee === "string") {
     if (pointeeTag !== undefined) {
       return tagSatisfies(pointeeTag, pointee) ? "true" : "false";
     }
-    return TYPE_CHECKS[pointee](path);
+    return wrapIfLooser(TYPE_CHECKS[pointee](path), TIERS.equality, minTier);
   }
   if (pointee.kind === "arrayType") {
     // An array pointee: the path must hold an array whose every element
@@ -173,14 +177,23 @@ function pointeeCheckAt(
       pointee.length !== undefined
         ? ` && ${path}.length === ${pointee.length}`
         : "";
-    return `(Array.isArray(${path})${lengthClause} && ${path}.every(($element) => ${TYPE_CHECKS[pointee.element]("$element")}))`;
+    return wrapIfLooser(
+      `Array.isArray(${path})${lengthClause} && ${path}.every(($element) => ${TYPE_CHECKS[pointee.element]("$element")})`,
+      TIERS.and,
+      minTier
+    );
   }
   const comparison = pointee.kind === "mutRefType" ? "===" : "!==";
-  return `(typeof ${path} === "object" && ${path} !== null && typeof Object.getOwnPropertyDescriptor(${path}, "value")?.get ${comparison} "function" && ${pointeeCheckAt(
-    pointee.pointee,
-    `${path}.value`,
-    undefined
-  )})`;
+  return wrapIfLooser(
+    `typeof ${path} === "object" && ${path} !== null && typeof Object.getOwnPropertyDescriptor(${path}, "value")?.get ${comparison} "function" && ${pointeeCheckAt(
+      pointee.pointee,
+      `${path}.value`,
+      undefined,
+      TIERS.and + 1
+    )}`,
+    TIERS.and,
+    minTier
+  );
 }
 
 // A reference-type check: the outermost box must be a non-null object
@@ -196,7 +209,12 @@ function refTypeCheck(
   pointeeTag: Tag | undefined
 ): string {
   const comparison = type.kind === "mutRefType" ? "===" : "!==";
-  const inner = pointeeCheckAt(type.pointee, "$is.value", pointeeTag);
+  const inner = pointeeCheckAt(
+    type.pointee,
+    "$is.value",
+    pointeeTag,
+    TIERS.and + 1
+  );
   return `(function () { const $is = ${operand}; if (typeof $is !== "object" || $is === null) return false; const $desc = Object.getOwnPropertyDescriptor($is, "value"); return $desc !== undefined && typeof $desc.get ${comparison} "function" && ${inner} }())`;
 }
 
@@ -696,8 +714,8 @@ function emitStatement(
       isRef:
         statement.init.kind === "borrow" ||
         isRefAnnotation(statement.type) ||
-        (statement.init.kind === "identifier" &&
-          env.get(statement.init.name)?.isRef === true),
+        statement.init.kind === "identifier" &&
+          env.get(statement.init.name)?.isRef === true,
     });
     // A let bound to a function value inherits the function's return
     // type, so a call through the new name resolves to the tag a direct
@@ -719,7 +737,12 @@ function emitStatement(
     const pragma = statement.mutable
       ? "// eslint-disable-next-line prefer-const\n"
       : "";
-    return `${pragma}${declaration} ${statement.name} = ${emitExpression(statement.init, env, fns)};`;
+    return `${pragma}${declaration} ${statement.name} = ${emitExpression(
+      statement.init,
+      env,
+      fns,
+      TIERS.assignment
+    )};`;
   }
   if (statement.kind === "struct") {
     // A struct declaration emits nothing: the struct exists only at
@@ -740,7 +763,12 @@ function emitStatement(
     // The body is wrapped in braces so every body statement — including a
     // bare let — is a valid JS loop body; the loop contributes no value.
     // The body gets a copy of the environment so its bindings stay inside.
-    return `while (${emitExpression(statement.condition, env, fns)}) { ${emitStatement(
+    return `while (${emitExpression(
+      statement.condition,
+      env,
+      fns,
+      TIERS.sequence
+    )}) { ${emitStatement(
       statement.body,
       false,
       new Map(env),
@@ -783,8 +811,10 @@ function emitStatement(
     try {
       const outFunction = emitOutRecordFunction(statement, inner, bodyFns);
       if (outFunction !== undefined) return outFunction;
-      const body = emitExpression(statement.body, inner, bodyFns);
-      return `function ${statement.name}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}return (${body}); }`;
+      // The body stands in a return slot, which takes any expression
+      // bare — a comma sequence included.
+      const body = emitExpression(statement.body, inner, bodyFns, TIERS.sequence);
+      return `function ${statement.name}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}return ${body}; }`;
     } finally {
       fnFrames.pop();
     }
@@ -800,8 +830,25 @@ function emitStatement(
   ) {
     return "";
   }
-  const expression = emitExpression(statement.expression, env, fns);
-  if (isFinal) return `return (${expression});`;
+  // The final statement returns its value: the return slot takes any
+  // expression bare, a sequence included. A discarded statement keeps
+  // its sequence bare too, and an object literal's parens stand — the
+  // statement-start flag — where a bare brace would read as a block.
+  if (isFinal) {
+    return `return ${emitExpression(
+      statement.expression,
+      env,
+      fns,
+      TIERS.sequence
+    )};`;
+  }
+  const expression = emitExpression(
+    statement.expression,
+    env,
+    fns,
+    TIERS.sequence,
+    true
+  );
   // A discarded expression statement must satisfy the generated code's
   // no-unused-expressions: the rule allows a call or an assignment, and
   // rejects any other shape — a literal, a member read, an if's ternary.
@@ -882,10 +929,86 @@ function outBindingNames(body: Expression): string[] {
   return names;
 }
 
+// The precedence tiers the emission respects, loosest first, mirroring
+// the parser's TIERS table: sequence, conditional and assignment, then
+// the binary operators ||, &&, equality, relational, additive, and
+// multiplicative, then unary, postfix, and primary. Conditional and
+// assignment share a tier: every value position — return, initializer,
+// argument, property, sequence element, ternary branch — takes both
+// bare, and the rule flags parens around either there. The project's
+// no-extra-parens rule rejects every paren a position does not require,
+// and the lint gate applies it to the generated code, so a subexpression
+// is wrapped only when its tier is looser than the slot's minimum. The
+// slots: a binary's left operand at the operator's tier, its right one
+// tier tighter — a same-tier right operand needs the parens for
+// associativity, and the rule never flags them — a base or callee at
+// postfix, a typeof operand at unary, a ternary's condition one tier
+// above the conditional, and an is check wraps its own form.
+const TIERS = {
+  sequence: 1,
+  conditional: 3,
+  assignment: 3,
+  or: 4,
+  and: 5,
+  equality: 6,
+  comparison: 7,
+  additive: 8,
+  multiplicative: 9,
+  unary: 10,
+  postfix: 11,
+  primary: 12,
+};
+
+// The tier a binary operator's expression sits at, from the parser's
+// TIERS table.
+function binaryTier(op: string): number {
+  switch (op) {
+    case "||":
+      return TIERS.or;
+    case "&&":
+      return TIERS.and;
+    case "==":
+    case "!=":
+      return TIERS.equality;
+    case "<":
+    case ">":
+    case "<=":
+    case ">=":
+      return TIERS.comparison;
+    case "+":
+    case "-":
+      return TIERS.additive;
+    case "*":
+    case "/":
+    case "%":
+      return TIERS.multiplicative;
+  }
+  // The parser's operator set is closed; an op outside it cannot reach
+  // emission. The fallback sits at the loosest tier so an unexpected
+  // op wraps maximally rather than emit too little.
+  return TIERS.sequence;
+}
+
+// Wraps emitted text only when its tier is looser than the slot's
+// minimum requires.
+function wrapIfLooser(text: string, tier: number, minTier: number): string {
+  return tier < minTier ? `(${text})` : text;
+}
+
+// Wraps an object-literal emission only where the expression stands at
+// a statement start, where a bare brace would read as a block; every
+// other position takes the literal bare, and the rule flags parens
+// around it there.
+function guardStatementStart(object: string, statementStart: boolean): string {
+  return statementStart ? `(${object})` : object;
+}
+
 function emitExpression(
   expression: Expression,
   env: TagEnv,
-  fns: FnDecls
+  fns: FnDecls,
+  minTier: number,
+  statementStart = false
 ): string {
   switch (expression.kind) {
     case "number":
@@ -912,52 +1035,91 @@ function emitExpression(
       // X.this inside an out fn member of X reads X's record: the
       // record the member belongs to — the same lazy getters the
       // record fn returns, inlined where the member stands, so the
-      // out bindings are read live through the closure. Both emitted
-      // literals are parenthesized — the parentheses keep a literal in
-      // statement position from reading as a block.
+      // out bindings are read live through the closure. Everywhere
+      // else X.this reads the named function's view: a top-level
+      // function carries no list, and the undefined list reads the
+      // program's view through $global — the name no function-local
+      // shadow reaches. A nested function's stamped list emits the
+      // same lazy-getter object its own view uses, resolved where
+      // the reference stands. The getter object's parens stand only
+      // at a statement start, where a bare brace reads as a block.
       const memberRecord = fnFrames[fnFrames.length - 1]?.memberRecord;
       if (
         expression.viewOf !== undefined &&
         expression.viewOf === memberRecord
       ) {
-        return `({ ${outBindingNames(expression.viewOf.body)
-          .map((name) => `get ${name}() { return ${name} }`)
-          .join(", ")} })`;
+        return guardStatementStart(
+          `{ ${outBindingNames(expression.viewOf.body)
+            .map((name) => `get ${name}() { return ${name} }`)
+            .join(", ")} }`,
+          statementStart
+        );
       }
-      // Everywhere else X.this reads the named function's view: a
-      // top-level function carries no list, and the undefined list
-      // reads the program's view through $global — the name no
-      // function-local shadow reaches. A nested function's stamped
-      // list emits the same lazy-getter object its own view uses,
-      // resolved where the reference stands.
       const names = expression.viewOf?.viewNames;
       if (names === undefined) return "$global";
-      return `({ ${names
-        .map((name) => `get ${name}() { return ${name} }`)
-        .join(", ")} })`;
+      return guardStatementStart(
+        `{ ${names
+          .map((name) => `get ${name}() { return ${name} }`)
+          .join(", ")} }`,
+        statementStart
+      );
     }
     case "borrow": {
-      const operand = emitExpression(expression.operand, env, fns);
-      if (expression.mutable) {
-        // A mutable reference aliases its variable: reads and writes
-        // through it reach the variable itself.
-        return `({ get value() { return (${operand}) }, set value(next) { (${operand}) = next } })`;
-      }
-      return `({ value: (${operand}) })`;
+      const operand = emitExpression(
+        expression.operand,
+        env,
+        fns,
+        TIERS.assignment
+      );
+      // A mutable reference aliases its variable: reads and writes
+      // through it reach the variable itself. The getter's return and
+      // the setter's target take the operand bare — the rule flags
+      // parens around them in every position.
+      const object = expression.mutable
+        ? `{ get value() { return ${operand} }, set value(next) { ${operand} = next } }`
+        : `{ value: ${operand} }`;
+      return guardStatementStart(object, statementStart);
     }
     case "deref":
-      return `(${emitExpression(expression.operand, env, fns)}).value`;
-    case "unary":
-      return `(${expression.op}${emitExpression(expression.operand, env, fns)})`;
-    case "binary":
-      return `(${emitExpression(expression.left, env, fns)} ${expression.op} ${emitExpression(
-        expression.right,
+      return `${emitExpression(
+        expression.operand,
         env,
-        fns
-      )})`;
+        fns,
+        TIERS.postfix
+      )}.value`;
+    case "unary":
+      return wrapIfLooser(
+        `${expression.op}${emitExpression(
+          expression.operand,
+          env,
+          fns,
+          TIERS.unary
+        )}`,
+        TIERS.unary,
+        minTier
+      );
+    case "binary": {
+      // The left operand wraps only below the operator's tier; the
+      // right one one tier tighter — a same-tier right operand needs
+      // the parens for associativity, and the rule never flags them.
+      const tier = binaryTier(expression.op);
+      const left = emitExpression(expression.left, env, fns, tier);
+      const right = emitExpression(expression.right, env, fns, tier + 1);
+      return wrapIfLooser(`${left} ${expression.op} ${right}`, tier, minTier);
+    }
     case "assign": {
-      const target = emitExpression(expression.target, env, fns);
-      const value = emitExpression(expression.value, env, fns);
+      const target = emitExpression(
+        expression.target,
+        env,
+        fns,
+        TIERS.postfix
+      );
+      const value = emitExpression(
+        expression.value,
+        env,
+        fns,
+        TIERS.assignment
+      );
       // A plain-variable assignment updates the binding's tag to the
       // value's, unless a specific integer annotation pins it; assignment
       // through a reference (*y = v) cannot reach the aliased variable's
@@ -984,113 +1146,209 @@ function emitExpression(
           fns.delete(expression.target.name);
         }
       }
-      return `(${target} = ${value})`;
+      return wrapIfLooser(`${target} = ${value}`, TIERS.assignment, minTier);
     }
     case "call":
-      return `(${emitExpression(expression.callee, env, fns)})(${expression.args
-        .map((arg) => emitExpression(arg, env, fns))
-        .join(", ")})`;
+      return wrapIfLooser(
+        `${emitExpression(
+          expression.callee,
+          env,
+          fns,
+          TIERS.postfix
+        )}(${expression.args
+          .map((arg) => emitExpression(arg, env, fns, TIERS.assignment))
+          .join(", ")})`,
+        TIERS.postfix,
+        minTier
+      );
     case "member":
-      return `(${emitExpression(expression.object, env, fns)}).${expression.property}`;
+      return wrapIfLooser(
+        `${emitExpression(
+          expression.object,
+          env,
+          fns,
+          TIERS.postfix
+        )}.${expression.property}`,
+        TIERS.postfix,
+        minTier
+      );
     case "index": {
-      const object = emitExpression(expression.object, env, fns);
-      const index = emitExpression(expression.index, env, fns);
+      const object = emitExpression(
+        expression.object,
+        env,
+        fns,
+        TIERS.postfix
+      );
+      const index = emitExpression(
+        expression.index,
+        env,
+        fns,
+        TIERS.assignment
+      );
       // Indexing through a reference reads its pointee: the box is
       // dereferenced so the index reaches the value it points at — an
       // array in the pointer-to-array case.
-      if (isReferenceObject(expression.object, env)) {
-        return `(${object}.value)[${index}]`;
-      }
-      return `(${object})[${index}]`;
+      const base = isReferenceObject(expression.object, env)
+        ? `${object}.value`
+        : object;
+      return wrapIfLooser(`${base}[${index}]`, TIERS.postfix, minTier);
     }
     case "array":
       return `[${expression.elements
-        .map((element) => emitExpression(element, env, fns))
+        .map((element) =>
+          emitExpression(element, env, fns, TIERS.assignment)
+        )
         .join(", ")}]`;
     case "structLiteral":
       // A struct value is a plain JavaScript object carrying a hidden
-      // name brand, so `is Name` is exact; the parentheses keep a literal
-      // in statement position from reading as a block. The $struct key
-      // cannot collide with a Tuff field name: Tuff identifiers cannot
-      // contain '$'.
-      return `({ $struct : "${expression.name}", ${expression.fields
-        .map(
-          (field) =>
-            `${field.name} : ${emitExpression(field.value, env, fns)}`
-        )
-        .join(", ")} })`;
+      // name brand, so `is Name` is exact. The $struct key cannot
+      // collide with a Tuff field name: Tuff identifiers cannot contain
+      // '$'. The literal's parens stand only at a statement start,
+      // where a bare brace reads as a block.
+      return guardStatementStart(
+        `{ $struct : "${expression.name}", ${expression.fields
+          .map(
+            (field) =>
+              `${field.name} : ${emitExpression(
+                field.value,
+                env,
+                fns,
+                TIERS.assignment
+              )}`
+          )
+          .join(", ")} }`,
+        statementStart
+      );
     case "if":
-      return `(${emitExpression(expression.condition, env, fns)} ? ${emitExpression(
-        expression.then,
-        env,
-        fns
-      )} : ${emitExpression(expression.alternative, env, fns)})`;
+      // The condition sits one tier above the conditional — a nested
+      // conditional there needs its parens; the branches take the
+      // conditional bare, its right-associativity making the nesting
+      // parse the same.
+      return wrapIfLooser(
+        `${emitExpression(
+          expression.condition,
+          env,
+          fns,
+          TIERS.or
+        )} ? ${emitExpression(
+          expression.then,
+          env,
+          fns,
+          TIERS.conditional
+        )} : ${emitExpression(
+          expression.alternative,
+          env,
+          fns,
+          TIERS.conditional
+        )}`,
+        TIERS.conditional,
+        minTier
+      );
     case "match": {
       // The scrutinee is evaluated once and bound to $match — a name no
       // Tuff identifier can collide with; the first matching case wins.
       // The checker guarantees a matching case exists: a _ case, or
-      // patterns covering every value of a boolean scrutinee.
+      // patterns covering every value of a boolean scrutinee. The
+      // emitted IIFE wraps itself — the rule spares IIFE parens in
+      // every position — each arm's body stands in a return, bare to
+      // the sequence tier, and the pattern a right operand of ===.
       const arms = expression.cases.map((clause) => {
-        const body = emitExpression(clause.body, env, fns);
+        const body = emitExpression(clause.body, env, fns, TIERS.sequence);
         if (clause.pattern.kind === "wildcard") return `return ${body};`;
         return `if ($match === ${emitExpression(
           clause.pattern,
           env,
-          fns
+          fns,
+          TIERS.comparison + 1
         )}) return ${body};`;
       });
       return `(function () { const $match = ${emitExpression(
         expression.scrutinee,
         env,
-        fns
+        fns,
+        TIERS.assignment
       )}; ${arms.join(" ")} }())`;
     }
     case "is":
-      return emitIsCheck(expression, env, fns);
+      // The is check's form decides its tier — a comma sequence, a
+      // typeof comparison, a call, an IIFE — so emitIsCheck wraps the
+      // finished text itself.
+      return emitIsCheck(expression, env, fns, minTier);
     case "blockExpr": {
       // A block expression's value is its final expression's value; its
-      // bindings stay inside the expression.
+      // bindings stay inside the expression. The IIFE wraps itself —
+      // the rule spares IIFE parens in every position.
       const inner: TagEnv = new Map(env);
       return `(function () { ${emitStatements(expression.statements, true, inner, fns)} }())`;
     }
   }
 }
 
-// Emits the runtime shape check for an is expression: the operand is
-// emitted once, and each type form decides its check. A tag known at
+// Emits the runtime shape check for an is expression: each type form
+// decides its check, and the finished text wraps at the tier its form
+// sits at. The operand is emitted at the tier the form's slot takes: a
+// typeof operand at unary, where a loose operand keeps its own parens
+// because typeof binds tighter than every binary operator, and an
+// initializer, argument, or sequence slot at assignment. A tag known at
 // compile time decides the check: the operand is then a pure literal,
 // identifier, or literal arithmetic, safe to drop in favor of the
 // constant. An operand carrying a call or an assignment keeps its
 // evaluation — the comma form decides the constant without dropping the
-// code that runs. An untagged operand satisfies no suffixed type. is
-// Bool and is Str are always shape checks: neither booleans nor
-// strings carry a tag.
+// code that runs, the sequence wrapping only where the slot requires
+// it. An untagged operand satisfies no suffixed type. is Bool and is
+// Str are always shape checks: neither booleans nor strings carry a
+// tag.
 function emitIsCheck(
   expression: IsExpression,
   env: TagEnv,
-  fns: FnDecls
+  fns: FnDecls,
+  minTier: number
 ): string {
-  const operand = emitExpression(expression.operand, env, fns);
+  const typeofOperand = () =>
+    emitExpression(expression.operand, env, fns, TIERS.unary);
+  const slotOperand = () =>
+    emitExpression(expression.operand, env, fns, TIERS.assignment);
   const type = expression.type;
   if (typeof type === "string") {
     // Bool and Str are shape checks: neither booleans nor strings
     // carry a tag, so the tag machinery never decides either.
-    if (type === "Bool" || type === "Str")
-      return `(${TYPE_CHECKS[type](operand)})`;
+    if (type === "Bool" || type === "Str") {
+      return wrapIfLooser(
+        TYPE_CHECKS[type](typeofOperand()),
+        TIERS.equality,
+        minTier
+      );
+    }
     const tag = tagOf(expression.operand, tagLookup(env), fnLookup(fns));
     if (type === "Int") {
-      if (tag === undefined) return `(${TYPE_CHECKS.Int(operand)})`;
+      if (tag === undefined) {
+        return wrapIfLooser(
+          TYPE_CHECKS.Int(slotOperand()),
+          TIERS.postfix,
+          minTier
+        );
+      }
       return isPureValue(expression.operand)
         ? "true"
-        : `((${operand}), true)`;
+        : wrapIfLooser(`${slotOperand()}, true`, TIERS.sequence, minTier);
     }
-    if (tag === undefined) return `((${operand}), false)`;
+    if (tag === undefined) {
+      return wrapIfLooser(
+        `${slotOperand()}, false`,
+        TIERS.sequence,
+        minTier
+      );
+    }
     const verdict = collapseTag(tag) === type;
     return isPureValue(expression.operand)
       ? verdict
         ? "true"
         : "false"
-      : `((${operand}), ${verdict})`;
+      : wrapIfLooser(
+          `${slotOperand()}, ${verdict}`,
+          TIERS.sequence,
+          minTier
+        );
   }
   if (type.kind === "arrayType") {
     // When the operand is an array literal, its elements' tags can
@@ -1104,7 +1362,11 @@ function emitIsCheck(
           elementTag !== undefined &&
           !tagSatisfies(elementTag, type.element)
         ) {
-          return `((${operand}), false)`;
+          return wrapIfLooser(
+            `${slotOperand()}, false`,
+            TIERS.sequence,
+            minTier
+          );
         }
       }
     }
@@ -1112,12 +1374,17 @@ function emitIsCheck(
     // it once; $is and $element cannot collide with Tuff names. The
     // length is always present here: an is operand's type is parsed at
     // a strict site, and the unsized form belongs to pointees alone.
-    return `(function () { const $is = ${operand}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
+    // The IIFE wraps itself.
+    return `(function () { const $is = ${slotOperand()}; return Array.isArray($is) && $is.length === ${type.length} && $is.every(($element) => ${TYPE_CHECKS[type.element]("$element")}) }())`;
   }
   if (type.kind === "fnType") {
     // A function type is a runtime shape check: a function value is
     // a JavaScript function, and no other Tuff value is one.
-    return `(typeof (${operand}) === "function")`;
+    return wrapIfLooser(
+      `typeof ${typeofOperand()} === "function"`,
+      TIERS.equality,
+      minTier
+    );
   }
   if (type.kind === "structType") {
     // The member-exposure form (the checker's stamp): the target is a
@@ -1126,30 +1393,36 @@ function emitIsCheck(
     // property. The scope view exposes every top-level let and fn, an
     // out record exposes its bindings, a struct exposes its fields;
     // nothing else does. The operand can carry side effects, so it is
-    // bound once; $is cannot collide with a Tuff name.
+    // bound once; $is cannot collide with a Tuff name. The IIFE wraps
+    // itself.
     if (expression.exposure) {
-      return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && Object.prototype.hasOwnProperty.call($is, "${type.name}") }())`;
+      return `(function () { const $is = ${slotOperand()}; return typeof $is === "object" && $is !== null && Object.prototype.hasOwnProperty.call($is, "${type.name}") }())`;
     }
     // A struct value carries a hidden name brand, so the check is
     // exact: a non-null, non-array object branded as this struct. A
     // reference box or any other object carries no such brand. The
     // operand can carry side effects, so it is bound once; $is and
     // $struct cannot collide with a Tuff name.
-    return `(function () { const $is = ${operand}; return typeof $is === "object" && $is !== null && !Array.isArray($is) && $is.$struct === "${type.name}" }())`;
+    return `(function () { const $is = ${slotOperand()}; return typeof $is === "object" && $is !== null && !Array.isArray($is) && $is.$struct === "${type.name}" }())`;
   }
   // A string is its own *Str: the literal is a pointer to its static
   // data, so the shared-reference-to-Str check asks whether the operand
   // is a string — no box is involved, and a reference box (a Tuff
   // reference, not a static-data pointer) fails it.
   if (type.kind === "sharedRefType" && type.pointee === "Str") {
-    return `(${TYPE_CHECKS.Str(operand)})`;
+    return wrapIfLooser(
+      TYPE_CHECKS.Str(typeofOperand()),
+      TIERS.equality,
+      minTier
+    );
   }
   // A reference type: mutable boxes carry an accessor on value,
   // shared snapshot boxes a data property; the pointee is read
   // through .value either way. When the operand is a variable bound
   // to a borrow, the borrowed variable's current tag decides the
   // pointee at compile time; assignment through the reference (*y = v)
-  // cannot update that tag, a disclosed limitation.
+  // cannot update that tag, a disclosed limitation. The IIFE wraps
+  // itself.
   let pointeeTag: Tag | undefined;
   if (expression.operand.kind === "identifier") {
     const binding = env.get(expression.operand.name);
@@ -1158,5 +1431,5 @@ function emitIsCheck(
       pointeeTag = env.get(borrowed)?.tag;
     }
   }
-  return refTypeCheck(operand, type, pointeeTag);
+  return refTypeCheck(slotOperand(), type, pointeeTag);
 }
