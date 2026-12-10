@@ -1,6 +1,7 @@
 import type {
   ArrayType,
   Expression,
+  FunctionDeclaration,
   IsExpression,
   MutRefType,
   SharedRefType,
@@ -330,43 +331,45 @@ function emitStatement(
         bodyFns.set(param.name, { returnType: param.type.returnType });
       }
     }
-    // A body that declares out bindings at its top level returns the
-    // record of them: the block's statements emit inline in the function
-    // body — the final expression evaluates and discards its value like
-    // any other statement — and the return is one lazy getter per out
-    // binding, the shape the scope view uses, so the record reads the
-    // bindings live. A reserved-word out name is a valid property name;
-    // the engine's own `arguments`/`eval` bindings are the view's
-    // pre-existing corner, unchanged here.
-    if (statement.body.kind === "blockExpr") {
-      const outNames: string[] = [];
-      for (const bodyStatement of statement.body.statements) {
-        if (bodyStatement.kind === "let" && bodyStatement.out) {
-          outNames.push(bodyStatement.name);
-        }
-      }
-      if (outNames.length > 0) {
-        const bodyStatements = emitStatements(
-          statement.body.statements,
-          false,
-          inner,
-          bodyFns
-        );
-        const members = outNames
-          .map((name) => `get ${name}() { return ${name} }`)
-          .join(", ");
-        const paramList = statement.params
-          .map((param) => param.name)
-          .join(", ");
-        return `function ${statement.name}(${paramList}) { ${bodyStatements}\nreturn { ${members} }; }`;
-      }
-    }
+    const outFunction = emitOutRecordFunction(statement, inner, bodyFns);
+    if (outFunction !== undefined) return outFunction;
     const body = emitExpression(statement.body, inner, bodyFns);
     const paramList = statement.params.map((param) => param.name).join(", ");
     return `function ${statement.name}(${paramList}) { return (${body}); }`;
   }
   const expression = emitExpression(statement.expression, env, fns);
   return isFinal ? `return (${expression});` : `${expression};`;
+}
+
+// A function body that declares out bindings at its top level emits the
+// record of them: the block's statements emit inline in the function
+// body — the final expression evaluates and discards its value like any
+// other statement — and the return is one lazy getter per out binding,
+// the shape the scope view uses, so the record reads the bindings live.
+// A reserved-word out name is a valid property name; the engine's own
+// `arguments`/`eval` bindings are the view's pre-existing corner,
+// unchanged here. Returns undefined when the body declares no out
+// bindings, leaving the caller the ordinary emission.
+function emitOutRecordFunction(
+  statement: FunctionDeclaration,
+  inner: TagEnv,
+  bodyFns: FnDecls
+): string | undefined {
+  const body = statement.body;
+  if (body.kind !== "blockExpr") return undefined;
+  const outNames: string[] = [];
+  for (const bodyStatement of body.statements) {
+    if (bodyStatement.kind === "let" && bodyStatement.out) {
+      outNames.push(bodyStatement.name);
+    }
+  }
+  if (outNames.length === 0) return undefined;
+  const bodyStatements = emitStatements(body.statements, false, inner, bodyFns);
+  const members = outNames
+    .map((name) => `get ${name}() { return ${name} }`)
+    .join(", ");
+  const paramList = statement.params.map((param) => param.name).join(", ");
+  return `function ${statement.name}(${paramList}) { ${bodyStatements}\nreturn { ${members} }; }`;
 }
 
 function emitExpression(

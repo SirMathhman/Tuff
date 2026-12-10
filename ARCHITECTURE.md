@@ -76,6 +76,15 @@
 - A call names its callee as the destination; a non-identifier callee names none.
 - Only transfers the checker can name move: a source through a dereference or a field target, a call-initialized binding whose kind it cannot see, or a member read through the scope view leaves the source alive — the kinds-through-names family.
 
+### Out bindings
+
+- `out let` is a contextual keyword valid only in a function body's statement list: such a body returns a record of exactly its out bindings as members — not the extended scope view — and every other position keeps `out` a plain identifier: top level, nested blocks, while and if bodies, and before anything but `let`.
+- A parenthesized block body (`=> ({ ... })`) goes through the expression grammar and is not a function body for this purpose: `out` stays an identifier there.
+- The record reads its bindings live through one lazy getter per out binding, in declaration order, under the raw identifier names — the scope-view shape — so a member read through the record is not a transfer point, and moves apply inside the body as they do to any binding.
+- The body's final expression must still exist and is checked; its emitted code evaluates and discards the value — side effects preserved — and the record replaces it.
+- A record is no Tuff type: the return is never inferred, a call to an out body suits every kind, and an explicit return annotation on an out body is a compile error — omit it or move the bindings.
+- `out` never shadows the identifier: a binding, parameter, fn, or field named `out` works unchanged beside the keyword.
+
 ## Structure
 
 Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.
@@ -91,7 +100,7 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 - `compiler/structs.ts` — the program-wide type tables: they collect every struct and alias, verify every type name resolves, resolve alias uses in place, and resolve the struct an expression is — one exhaustive shared traversal serves the three passes.
 - `compiler/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, and return type inference.
 - `compiler/check-expressions.ts` — the expression dispatcher and per-kind checks; it takes the statement checker and function registrar as parameters (the block-expression bridge), keeping the graph acyclic.
-- `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs, compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
+- `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
 - `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (runs emitted code with host bindings).
 - `index.ts` — the public `executeTuff` API only.
 
@@ -122,6 +131,7 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 ### Names and messages
 
 - Type-name corners: names are program-wide (a nested declaration is visible everywhere; `fn` names are not); a struct or alias may be named after a built-in type (the built-in wins — the declaration goes dead or dual); one name may be both a struct and an alias (the alias silently wins type positions); a `__proto__` field emits as a prototype assignment; and statement-start keywords are identifier tokens (`type` mis-parses at statement start).
+- Getter-shaped member reads — the scope view and a record's members — return the engine's own `arguments` object for a binding named `arguments`, the getter's own `arguments` shadowing it; a binding named `eval` reads correctly.
 - The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias for `instanceof Error`.
 - Struct annotation failures say "initializes" even when the value is assigned, and write "a A" for a vowel-initial struct name; the immutable-place failures write "a element".
 

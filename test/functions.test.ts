@@ -136,3 +136,21 @@ test('executeTuff("fn foo() => { out let bar = 1; this.bar } foo().bar") => 1 (a
     executeTuff("fn foo() => { out let bar = 1; this.bar } foo().bar")
   ).toEqual({ isOk: true, value: 1 });
 });
+test("executeTuff('out let x = 1; x') => Err (out let is a parse error outside a function body)", () => {
+  const result = executeTuff("out let x = 1; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test("executeTuff('fn foo() => { let x = 1; { out let y = 2; y } } foo()') => Err (out let is rejected inside a nested block of a function body)", () => {
+  const result = executeTuff("fn foo() => { let x = 1; { out let y = 2; y } } foo()");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test("executeTuff('fn foo() : I32 => { out let bar = 1; bar } foo()') => Err (a return annotation on an out body names a record no type can satisfy)", () => {
+  const result = executeTuff("fn foo() : I32 => { out let bar = 1; bar } foo()");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+    expect(result.error.message).toContain("annotates the return type");
+  }
+});
