@@ -33,7 +33,7 @@ type Result<T, X> = Ok<T> | Err<X>;
 function compileTuffToTS(tuffSource: string): Result<string, Error> {
   // TODO: real Tuff compilation. For now a Tuff program is a single
   // expression that is already valid TypeScript, optionally wrapped in a
-  // block (a block's value is its expression's value). The program's
+  // block (a block's value is its final expression's value). The program's
   // value is its exit code, so compile it as a return statement.
   const program = tuffSource.trim();
   if (program === "") return ok("return 0");
@@ -46,18 +46,30 @@ function compileTuffToTS(tuffSource: string): Result<string, Error> {
   const statements = sourceFile.statements;
   // A single block statement takes its value from its contents.
   let body = statements;
+  let inBlock = false;
   const first = statements.length === 1 ? statements[0] : undefined;
   if (first !== undefined && ts.isBlock(first)) {
     body = first.statements;
+    inBlock = true;
     // An empty block has no value and exits 0.
     if (body.length === 0) return ok("return 0");
   }
-  // The program's value must be a single expression.
-  const statement = body.length === 1 ? body[0] : undefined;
-  if (statement === undefined || !ts.isExpressionStatement(statement)) {
+  // Outside a block, the program must be a single expression statement.
+  if (!inBlock && body.length !== 1) {
     return err(notASingleExpression(tuffSource));
   }
-  const generatedTS = `return (${statement.expression.getText(sourceFile)})`;
+  // The program's value is its final statement when that is an expression;
+  // inside a block, other statements may precede it.
+  const last = body[body.length - 1];
+  if (last === undefined || !ts.isExpressionStatement(last)) {
+    return err(notASingleExpression(tuffSource));
+  }
+  const preamble = body
+    .slice(0, body.length - 1)
+    .map((statement) => statement.getText(sourceFile))
+    .join("\n");
+  const value = `return (${last.expression.getText(sourceFile)})`;
+  const generatedTS = preamble === "" ? value : `${preamble}\n${value}`;
   const diagnostics = ts.transpileModule(generatedTS, {
     compilerOptions: {},
     reportDiagnostics: true,
@@ -85,8 +97,8 @@ function notASingleExpression(tuffSource: string): Error {
     message: "The Tuff program is not a single expression",
     context: `compileTuffToTS compiling the Tuff program: ${tuffSource}`,
     purpose:
-      "A Tuff program must be a single expression, optionally wrapped in a block (a block's value is its expression's value); this program contains statements that do not form a single expression",
-    fix: "Rewrite the Tuff program as a single expression, optionally wrapped in a block",
+      "A Tuff program must be a single expression, optionally wrapped in a block (a block's value is its final expression's value); this program contains statements that do not form a single expression",
+    fix: "Rewrite the Tuff program as a single expression, or as a block ending in an expression",
   };
 }
 

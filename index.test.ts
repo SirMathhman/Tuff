@@ -25,6 +25,13 @@ test('executeTuff("{ args.length }") => 1', () => {
   expect(executeTuff("{ args.length }")).toEqual({ isOk: true, value: 1 });
 });
 
+test('executeTuff("{ let x = args.length; x }") => 1', () => {
+  expect(executeTuff("{ let x = args.length; x }")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
 test('executeTuff("let x = 0; x = 1; x") => Err', () => {
   const result = executeTuff("let x = 0; x = 1; x");
   expect(result.isOk).toBe(false);
