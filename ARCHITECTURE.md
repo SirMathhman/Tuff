@@ -182,7 +182,12 @@ The pipeline's stages and the entry that runs them:
 - `compiler/check/generics.ts` — the generics' pure machinery: the instantiation result, type-argument substitution (fresh nodes — declarations are never mutated), struct-literal instantiation, inference from arguments or struct field initializers, type-argument validity, and a member read's field substitution. It imports only leaf modules (ast types, kinds, scopes, structs), keeping the check family's graph acyclic.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), the view scaffolding emits only when the program's own reads consume it — a scan mirroring the emission's view routing decides — compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand. Its alignment to the generated code's lint rules is the next section's subject.
 - `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (lints the emitted code against the project's own ESLint rules before it runs the code with the host bindings).
-- `index.ts` — the public `executeTuff` API only.
+
+### Entries
+
+- `index.ts` — the public API: `executeTuff` parses, checks, emits, and runs a program in-process, mapping its value to a `Result`; `compileTuff` stops at emission and wraps the body in the self-running template the CLI writes.
+- `cli.ts` — the compile entry: `bun cli.ts <file.tuff>` reads the source, calls `compileTuff`, and writes the artifact beside it — a `.tuff` name swaps its extension, anything else appends `.ts` — overwriting; a compile failure prints the error's four fields and exits 1.
+- The artifact is self-contained by construction: a recording process stub and argument vector mirroring `runtime/host.ts`, its value mapped to an exit code the way `executeTuff` maps it, and a header disabling the four rules the lint gate exempts — inside the tree that keeps `eslint .` error-free, the unused-disable warnings (severity 1) the accepted residue. Its type-cleanliness is best-effort: an emitted body can carry shapes the project's `tsc` rejects — an index read under `noUncheckedIndexedAccess`, an assignment through a getter-only view — while bun strips types and runs it regardless.
 
 ### The lint gate
 
