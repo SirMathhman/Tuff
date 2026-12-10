@@ -197,16 +197,252 @@ function refTypeCheck(
   return `(function () { const $is = ${operand}; if (typeof $is !== "object" || $is === null) return false; const $desc = Object.getOwnPropertyDescriptor($is, "value"); return $desc !== undefined && typeof $desc.get ${comparison} "function" && ${inner} }())`;
 }
 
+// The view references a program's emission makes, collected by the scan
+// below: whether a surviving bare this read reaches the program's own
+// view, whether a Global.this read or an unresolved named view reaches
+// $global, and which nested function declarations' own views a surviving
+// bare this read reaches. The project's lint rules apply to the generated
+// code like the project's own source, so a scaffolding piece no read
+// consumes is never emitted — a dead declaration is a lint defect in the
+// generated code.
+interface ViewRefs {
+  needsThis: boolean;
+  needsGlobal: boolean;
+  consumedFns: Set<FunctionDeclaration>;
+}
+
+// The nested function declarations whose own views a surviving bare this
+// read reaches, set by emitProgram before the statements emit and read by
+// scopeViewDecl at each declaration. Emission is a single synchronous
+// pass, so the set is written and read between programs without overlap.
+let viewConsumers = new Set<FunctionDeclaration>();
+
+// The scan: a walker mirroring the emission's own view routing. A bare
+// this read reaches the innermost function view that declares one — a
+// top-level function declares none, so its reads fall through to the
+// program's view — and a discarded statement position emits nothing, so
+// a bare this standing there consumes nothing. A named view reads its
+// record inline when it stands inside an out fn member of that record,
+// else $global when the named function carries no stamped list, else an
+// inlined getter object.
+function scanViewReferences(statements: Statement[]): ViewRefs {
+  const refs: ViewRefs = {
+    needsThis: false,
+    needsGlobal: false,
+    consumedFns: new Set(),
+  };
+  const fnStack: FunctionDeclaration[] = [];
+  scanViewStatements(statements, true, undefined, refs, fnStack);
+  // $global's initializer reads $this, so a program reaching $global
+  // reaches the program's view through it.
+  if (refs.needsGlobal) refs.needsThis = true;
+  return refs;
+}
+
+function scanViewStatements(
+  statements: Statement[],
+  lastReturns: boolean,
+  owner: FunctionDeclaration | undefined,
+  refs: ViewRefs,
+  fnStack: FunctionDeclaration[]
+): void {
+  for (let i = 0; i < statements.length; i++) {
+    const statement = statements[i] as Statement;
+    scanViewStatement(
+      statement,
+      lastReturns && i === statements.length - 1,
+      owner,
+      refs,
+      fnStack
+    );
+  }
+}
+
+function scanViewStatement(
+  statement: Statement,
+  isFinal: boolean,
+  owner: FunctionDeclaration | undefined,
+  refs: ViewRefs,
+  fnStack: FunctionDeclaration[]
+): void {
+  if (statement.kind === "let") {
+    scanViewExpression(statement.init, owner, refs, fnStack);
+    return;
+  }
+  if (statement.kind === "fn") {
+    fnStack.push(statement);
+    // A function declaring a view shadows the program's $this inside its
+    // body; one that declares none — a top-level function — passes the
+    // enclosing owner through, so its bare this reads reach the view the
+    // emission leaves in place.
+    const innerOwner =
+      statement.viewNames !== undefined ? statement : owner;
+    // Mirror emitOutRecordFunction's interception: a body declaring out
+    // bindings at its top level emits its statements inline with no
+    // final statement returning — the record return follows — so the
+    // scan reads that body's statements without lastReturns instead of
+    // scanning it as a block expression, whose final statement returns.
+    const body = statement.body;
+    if (body.kind === "blockExpr" && outBindingNames(body).length > 0) {
+      scanViewStatements(body.statements, false, innerOwner, refs, fnStack);
+    } else {
+      scanViewExpression(body, innerOwner, refs, fnStack);
+    }
+    fnStack.pop();
+    return;
+  }
+  if (statement.kind === "expr") {
+    // The emission skips a bare view statement — a this read in a
+    // discarded position emits nothing — so it consumes no view; a final
+    // statement returns its value and the read stands.
+    if (
+      !isFinal &&
+      statement.expression.kind === "identifier" &&
+      statement.expression.name === "this"
+    ) {
+      return;
+    }
+    scanViewExpression(statement.expression, owner, refs, fnStack);
+    return;
+  }
+  if (statement.kind === "block") {
+    scanViewStatements(statement.statements, false, owner, refs, fnStack);
+    return;
+  }
+  if (statement.kind === "while") {
+    scanViewExpression(statement.condition, owner, refs, fnStack);
+    scanViewStatement(statement.body, false, owner, refs, fnStack);
+    return;
+  }
+  // A struct or type alias declaration holds types, not expressions —
+  // nothing in it reaches a view.
+  if (statement.kind === "struct" || statement.kind === "typeAlias") return;
+  // The tripwire the traversal philosophy sets: a new Statement kind
+  // fails the build here instead of silently escaping the scan.
+  const unvisited: never = statement;
+  return unvisited;
+}
+
+function scanViewExpression(
+  expression: Expression,
+  owner: FunctionDeclaration | undefined,
+  refs: ViewRefs,
+  fnStack: FunctionDeclaration[]
+): void {
+  switch (expression.kind) {
+    case "number":
+    case "boolean":
+    case "character":
+    case "string":
+      return;
+    case "identifier":
+      if (expression.name === "this") {
+        if (expression.global) refs.needsGlobal = true;
+        else if (owner === undefined) refs.needsThis = true;
+        else refs.consumedFns.add(owner);
+      }
+      return;
+    case "namedView": {
+      // The emission's frame routing, mirrored: the innermost fn
+      // declaration's memberRecord — the enclosing declaration when the
+      // innermost is an out fn — is the record X.this reads inline.
+      const innermost = fnStack[fnStack.length - 1];
+      const memberRecord =
+        innermost !== undefined && innermost.out
+          ? fnStack[fnStack.length - 2]
+          : undefined;
+      if (
+        expression.viewOf !== undefined &&
+        expression.viewOf === memberRecord
+      ) {
+        return;
+      }
+      // No stamped list — the named function is top-level or the
+      // reference unresolved — reads the program's view through
+      // $global; a stamped list emits its getters inline.
+      if (expression.viewOf?.viewNames === undefined) refs.needsGlobal = true;
+      return;
+    }
+    case "unary":
+      scanViewExpression(expression.operand, owner, refs, fnStack);
+      return;
+    case "borrow":
+      scanViewExpression(expression.operand, owner, refs, fnStack);
+      return;
+    case "deref":
+      scanViewExpression(expression.operand, owner, refs, fnStack);
+      return;
+    case "is":
+      scanViewExpression(expression.operand, owner, refs, fnStack);
+      return;
+    case "binary":
+      scanViewExpression(expression.left, owner, refs, fnStack);
+      scanViewExpression(expression.right, owner, refs, fnStack);
+      return;
+    case "assign":
+      scanViewExpression(expression.target, owner, refs, fnStack);
+      scanViewExpression(expression.value, owner, refs, fnStack);
+      return;
+    case "member":
+      scanViewExpression(expression.object, owner, refs, fnStack);
+      return;
+    case "index":
+      scanViewExpression(expression.object, owner, refs, fnStack);
+      scanViewExpression(expression.index, owner, refs, fnStack);
+      return;
+    case "call":
+      scanViewExpression(expression.callee, owner, refs, fnStack);
+      for (const arg of expression.args) {
+        scanViewExpression(arg, owner, refs, fnStack);
+      }
+      return;
+    case "array":
+      for (const element of expression.elements) {
+        scanViewExpression(element, owner, refs, fnStack);
+      }
+      return;
+    case "structLiteral":
+      for (const field of expression.fields) {
+        scanViewExpression(field.value, owner, refs, fnStack);
+      }
+      return;
+    case "if":
+      scanViewExpression(expression.condition, owner, refs, fnStack);
+      scanViewExpression(expression.then, owner, refs, fnStack);
+      scanViewExpression(expression.alternative, owner, refs, fnStack);
+      return;
+    case "match":
+      scanViewExpression(expression.scrutinee, owner, refs, fnStack);
+      for (const clause of expression.cases) {
+        scanViewExpression(clause.body, owner, refs, fnStack);
+      }
+      return;
+    case "blockExpr":
+      // A block expression emits with its final statement returning, so
+      // its statements scan at lastReturns — mirroring the emission.
+      scanViewStatements(expression.statements, true, owner, refs, fnStack);
+      return;
+  }
+  const unvisited: never = expression;
+  return unvisited;
+}
+
 /**
  * Emits the JavaScript function body for a checked Tuff program: the
- * scope view a bare `this` reads, the reference `Global.this` reads,
- * then the statements. The body returns the program's value; references
- * are boxed as `{ value }` objects and dereferenced by reading `.value`.
+ * view scaffolding the program's own reads consume — a bare `this` reads
+ * the scope view, `Global.this` reads the program view through $global —
+ * then the statements. A scaffolding piece no read reaches is not
+ * emitted: the generated code is held to the project's lint rules like
+ * the project's own source. The body returns the program's value;
+ * references are boxed as `{ value }` objects and dereferenced by
+ * reading `.value`.
  * @param statements - the checked statements
  * @returns the function body source
  */
 export function emitProgram(statements: Statement[]): string {
   if (statements.length === 0) return "return 0";
+  const refs = scanViewReferences(statements);
+  viewConsumers = refs.consumedFns;
   // The scope view: a live getter per top-level let and fn declaration,
   // closing over the emitted body's bindings. The getters are lazy, so
   // the const may precede the declarations it reads; reading one before
@@ -214,18 +450,23 @@ export function emitProgram(statements: Statement[]): string {
   // setters, so a write through it never reaches a binding — it reads
   // only. $this cannot collide with a Tuff name: Tuff identifiers carry
   // no $.
-  const members: string[] = [];
-  for (const statement of statements) {
-    if (statement.kind === "let" || statement.kind === "fn") {
-      members.push(`get ${statement.name}() { return ${statement.name} }`);
+  const scaffolding: string[] = [];
+  if (refs.needsThis || refs.needsGlobal) {
+    const members: string[] = [];
+    for (const statement of statements) {
+      if (statement.kind === "let" || statement.kind === "fn") {
+        members.push(`get ${statement.name}() { return ${statement.name} }`);
+      }
     }
+    scaffolding.push(`const $this = { ${members.join(", ")} };`);
+    // Global.this reads the program's view through this reference: a
+    // function nested beyond the top level shadows $this with its own
+    // view, and $global is the name that shadowing cannot reach. Its
+    // initializer reads $this, so $global's presence carries $this.
+    if (refs.needsGlobal) scaffolding.push("const $global = $this;");
   }
-  const view = `const $this = { ${members.join(", ")} };`;
-  // Global.this reads the program's view through this reference: a
-  // function nested beyond the top level shadows $this with its own
-  // view, and $global is the name that shadowing cannot reach.
-  const globalRef = `const $global = $this;`;
-  return `${view}\n${globalRef}\n${emitStatements(statements, true, new Map(), new Map())}`;
+  const prefix = scaffolding.length > 0 ? `${scaffolding.join("\n")}\n` : "";
+  return `${prefix}${emitStatements(statements, true, new Map(), new Map())}`;
 }
 
 function emitStatements(
@@ -298,7 +539,16 @@ function emitStatement(
     } else {
       fns.delete(statement.name);
     }
-    return `let ${statement.name} = ${emitExpression(statement.init, env, fns)};`;
+    // A non-mut binding is never reassigned — the checker rejects every
+    // assignment to it — so it emits as const. A mut binding emits as
+    // let: the checker cannot promise it is reassigned, and a let the
+    // program never reassigns would fail prefer-const, so the disable
+    // covers the line — the line only, never the body.
+    const declaration = statement.mutable ? "let" : "const";
+    const pragma = statement.mutable
+      ? "// eslint-disable-next-line prefer-const\n"
+      : "";
+    return `${pragma}${declaration} ${statement.name} = ${emitExpression(statement.init, env, fns)};`;
   }
   if (statement.kind === "struct") {
     // A struct declaration emits nothing: the struct exists only at
@@ -369,8 +619,33 @@ function emitStatement(
       fnFrames.pop();
     }
   }
+  // A bare view statement emits nothing: the read stands in a discarded
+  // position, the view has no side effects, and a bare expression
+  // statement fails the generated code's lint rules — the emission drops
+  // it. A final statement returns its value and the read stands.
+  if (
+    !isFinal &&
+    statement.expression.kind === "identifier" &&
+    statement.expression.name === "this"
+  ) {
+    return "";
+  }
   const expression = emitExpression(statement.expression, env, fns);
-  return isFinal ? `return (${expression});` : `${expression};`;
+  if (isFinal) return `return (${expression});`;
+  // A discarded expression statement must satisfy the generated code's
+  // no-unused-expressions: the rule allows a call or an assignment, and
+  // rejects any other shape — a literal, a member read, an if's ternary.
+  // The rejection lands on the statement's own line, so a targeted
+  // disable on the line before covers it wherever the statement emits —
+  // inside a one-line block the pragma trails the opening brace, and
+  // the disable still covers the next line.
+  if (
+    statement.expression.kind !== "call" &&
+    statement.expression.kind !== "assign"
+  ) {
+    return `// eslint-disable-next-line @typescript-eslint/no-unused-expressions\n${expression};`;
+  }
+  return `${expression};`;
 }
 
 // The scope view a function's body sees: one live getter per name in the
@@ -380,8 +655,13 @@ function emitStatement(
 // own view; a top-level function carries no list and shadows nothing.
 // The getters are lazy, so the const may precede the declarations it
 // reads, and the exposure is-check asks existence without firing any.
+// The scan attributes each surviving bare this read to the innermost
+// function view that declares one: a function whose view no read reaches
+// emits no declaration — a dead view is a lint defect in the generated
+// code, and the generated code is held to the project's rules.
 function scopeViewDecl(statement: FunctionDeclaration): string {
   if (statement.viewNames === undefined) return "";
+  if (!viewConsumers.has(statement)) return "";
   const members = statement.viewNames
     .map((name) => `get ${name}() { return ${name} }`)
     .join(", ");
