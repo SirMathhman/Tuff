@@ -2,10 +2,10 @@
 
 ## Definitions
 
-- **Tuff program**: a statement sequence ending in an expression; a single-block program takes the block's statements. Statements are `let`/`let mut` bindings, blocks (value discarded), and expression statements; `;` is optional before `}`, end of program, or after `}`.
+- **Tuff program**: a statement sequence ending in an expression; a single-block program takes the block's statements. Statements are `let`/`let mut` bindings, blocks (value discarded), expression statements, and while loops; `;` is optional before `}`, end of program, or after `}`.
 - **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, and `let mut` array elements.
 - **Block and if expressions**: `{ ... }` takes its final expression's value; `if (c) a else b` selects a branch, else required (no unit value).
-- **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Kind rules: arithmetic and ordering on numbers, logical on booleans, equality and if branches on matching kinds, if conditions on boolean; untypeable operands suit every kind.
+- **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Kind rules: arithmetic and ordering on numbers, logical on booleans, equality and if branches on matching kinds, conditions on boolean; untypeable operands suit every kind.
 - **References**: `&E` borrows (a snapshot), `&mut E` aliases a mutable variable (supporting `*y = v`), `*E` dereferences. Block-local references cannot outlive their blocks; references are never valid program values.
 - **Exit code**: the finite integer a program evaluates to; anything else is a type error, except booleans (true → 1, false → 0). A valueless program exits with `process.exit`'s code.
 - **Result**: the `Ok<T> | Err<X>` monad every fallible function returns; throw statements are banned project-wide; exceptions must never cross a module boundary.
