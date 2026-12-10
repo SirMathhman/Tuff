@@ -721,3 +721,65 @@ test('executeTuff("let x = 100U8; let y : *mut U8 = &x;") => Err (a reference an
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+
+test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+
+test('executeTuff("fn add(first : I32, second : I32) : I32 => { let x = first + second; x }; add(3, 4)") => 7 (a block body)', () => {
+  expect(
+    executeTuff(
+      "fn add(first : I32, second : I32) : I32 => { let x = first + second; x }; add(3, 4)"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+
+test('executeTuff("fn factorial(n : I32) : I32 => if (n <= 1) { 1 } else { n * factorial(n - 1) }; factorial(5)") => 120 (recursion)', () => {
+  expect(
+    executeTuff(
+      "fn factorial(n : I32) : I32 => if (n <= 1) { 1 } else { n * factorial(n - 1) }; factorial(5)"
+    )
+  ).toEqual({ isOk: true, value: 120 });
+});
+
+test('executeTuff("fn isEven(n : I32) : Bool => if (n == 0) { true } else { isOdd(n - 1) }; fn isOdd(n : I32) : Bool => if (n == 0) { false } else { isEven(n - 1) }; isEven(4)") => 1 (mutual recursion)', () => {
+  expect(
+    executeTuff(
+      "fn isEven(n : I32) : Bool => if (n == 0) { true } else { isOdd(n - 1) }; fn isOdd(n : I32) : Bool => if (n == 0) { false } else { isEven(n - 1) }; isEven(4)"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("fn helper() : I32 => 42; fn main() : I32 => helper(); main()") => 42 (hoisting: call before declaration)', () => {
+  expect(
+    executeTuff(
+      "fn helper() : I32 => 42; fn main() : I32 => helper(); main()"
+    )
+  ).toEqual({ isOk: true, value: 42 });
+});
+
+test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4, 5)") => Err (arity mismatch)', () => {
+  const result = executeTuff(
+    "fn add(first : I32, second : I32) : I32 => first + second; add(3, 4, 5)"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(100U8, 2)") => Err (argument type mismatch)', () => {
+  const result = executeTuff(
+    "fn add(first : I32, second : I32) : I32 => first + second; add(100U8, 2)"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("fn f() : I32 => 100U8; f()") => Err (return type mismatch)', () => {
+  const result = executeTuff("fn f() : I32 => 100U8; f()");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

@@ -168,6 +168,14 @@ export function tagOf(
             tagOf(expression.right, lookup)
           )
         : undefined;
+    case "blockExpr": {
+      // A block expression's value is its final expression's value, so its
+      // tag is that expression's tag.
+      const last = expression.statements[expression.statements.length - 1];
+      return last !== undefined && last.kind === "expr"
+        ? tagOf(last.expression, lookup)
+        : undefined;
+    }
     default:
       return undefined;
   }
@@ -264,6 +272,13 @@ export function elementKind(expression: Expression): ElementKind | undefined {
       return "boolean";
     case "array":
       return "array";
+    case "blockExpr": {
+      // A block expression's kind is its final expression's kind.
+      const last = expression.statements[expression.statements.length - 1];
+      return last !== undefined && last.kind === "expr"
+        ? elementKind(last.expression)
+        : undefined;
+    }
     default:
       return undefined;
   }

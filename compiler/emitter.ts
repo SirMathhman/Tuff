@@ -168,6 +168,25 @@ function emitStatement(
       new Map(env)
     )} }`;
   }
+  if (statement.kind === "fn") {
+    // A function declaration emits a JavaScript function declaration;
+    // JavaScript hoists it, so the function is available at every call
+    // site. The body is emitted in an environment of its parameters.
+    const inner: TagEnv = new Map();
+    for (const param of statement.params) {
+      const pinned = specificTagOf(
+        typeof param.type === "string" ? param.type : undefined
+      );
+      inner.set(param.name, {
+        tag: pinned,
+        borrowedFrom: undefined,
+        pinnedTag: pinned,
+      });
+    }
+    const body = emitExpression(statement.body, inner);
+    const paramList = statement.params.map((param) => param.name).join(", ");
+    return `function ${statement.name}(${paramList}) { return (${body}); }`;
+  }
   const expression = emitExpression(statement.expression, env);
   return isFinal ? `return (${expression});` : `${expression};`;
 }

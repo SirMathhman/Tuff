@@ -1,6 +1,7 @@
 import type { ElementKind } from "./kinds.ts";
 import type {
   ArrayType,
+  FunctionDeclaration,
   MutRefType,
   SharedRefType,
   Tag,
@@ -27,7 +28,8 @@ export type ValueType = undefined | Reference;
  * A name's state in a scope: where it was declared, what it holds, whether
  * it can be assigned, and the type information the checker and emitter
  * track for it — its array element kind, its numeric tag, and the type
- * annotation its let binding carried, if any.
+ * annotation its let binding carried, if any. A name bound to a function
+ * declaration carries the declaration instead of value state.
  */
 export interface Binding {
   depth: number;
@@ -37,6 +39,8 @@ export interface Binding {
   tag: Tag | undefined;
   /** The let binding's type annotation, or undefined when unannotated. */
   annotation: TypeName | ArrayType | MutRefType | SharedRefType | undefined;
+  /** The function declaration when this name is a function, else undefined. */
+  functionDecl: FunctionDeclaration | undefined;
 }
 
 /**

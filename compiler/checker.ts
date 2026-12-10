@@ -8,11 +8,13 @@ import type {
   CallExpression,
   DerefExpression,
   Expression,
+  FunctionDeclaration,
   IfExpression,
   IndexExpression,
   IsExpression,
   MatchExpression,
   MemberExpression,
+  Parameter,
   Statement,
   UnaryExpression,
 } from "./ast.ts";
@@ -55,6 +57,7 @@ function globalScope(): Map<string, Binding> {
       arrayKind: undefined,
       tag: undefined,
       annotation: undefined,
+      functionDecl: undefined,
     });
   }
   return scope;
@@ -122,6 +125,12 @@ function checkStatements(
       );
     }
   }
+  // Hoisting: register every function declaration in this statement list
+  // into the current scope before the list is checked, so a function can
+  // be called before its declaration and functions can call each other in
+  // any order.
+  const registered = registerFunctions(statements, scopes);
+  if (!registered.isOk) return registered;
   let programValueType: ValueType = undefined;
   for (let index = 0; index < statements.length; index++) {
     const statement = statements[index];
@@ -202,6 +211,7 @@ function checkStatement(
         // collapses to I32.
         tag: specific ?? collapseTag(tagOf(statement.init, (name) => lookup(name, scopes)?.tag)),
         annotation: statement.type,
+        functionDecl: undefined,
       });
     }
     return { isOk: true, value: undefined };
@@ -229,6 +239,11 @@ function checkStatement(
     const conditionChecked = checkIfCondition(statement.condition, "while");
     if (!conditionChecked.isOk) return conditionChecked;
     return { isOk: true, value: undefined };
+  }
+  if (statement.kind === "fn") {
+    // A function declaration contributes no value; the signature is
+    // already registered (hoisting), so here only the body is checked.
+    return checkFunction(statement, scopes);
   }
   return checkExpression(statement.expression, scopes);
 }
@@ -258,6 +273,13 @@ function checkExpression(
         `The Tuff program refers to an undefined name: '${expression.name}'`,
         "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
         "Declare the name with let before using it, or replace it with a name that resolves"
+      );
+    }
+    if (binding.functionDecl !== undefined) {
+      return fail(
+        `The Tuff program uses the function '${expression.name}' as a value`,
+        "A function name is callable, not a value; it cannot be bound, passed, or read like one",
+        `Call '${expression.name}' with its arguments, or bind its result instead`
       );
     }
     return { isOk: true, value: binding.type };
@@ -518,6 +540,13 @@ function checkBlockExpression(
     );
   }
   scopes.push(new Map());
+  // Hoisting: a function declared inside this block is in scope for every
+  // statement in the block, including the ones that come before it.
+  const registered = registerFunctions(expression.statements, scopes);
+  if (!registered.isOk) {
+    scopes.pop();
+    return registered;
+  }
   let valueType: ValueType = undefined;
   for (const statement of expression.statements) {
     const checked =
@@ -602,17 +631,166 @@ function checkLiteralOverflow(
   );
 }
 
-// A call: the callee and every argument are walked.
+// A call: an identifier callee that names a registered function is a
+// function call — arity and argument types are checked against the
+// signature. Any other callee (a host member call, a variable) is walked
+// as before.
 function checkCallExpression(
   expression: CallExpression,
   scopes: Map<string, Binding>[]
 ): CheckResult<ValueType> {
+  if (expression.callee.kind === "identifier") {
+    const binding = lookup(expression.callee.name, scopes);
+    if (binding?.functionDecl !== undefined) {
+      return checkFunctionCall(expression, binding.functionDecl, scopes);
+    }
+  }
   const callee = checkExpression(expression.callee, scopes);
   if (!callee.isOk) return callee;
   for (const arg of expression.args) {
     const checked = checkExpression(arg, scopes);
     if (!checked.isOk) return checked;
   }
+  return { isOk: true, value: undefined };
+}
+
+// A function call: the argument count must match the parameter count, and
+// each argument is walked and checked against its parameter's type using
+// the same rules a let annotation applies. The call's value is the
+// function's return value, a plain value.
+function checkFunctionCall(
+  expression: CallExpression,
+  decl: FunctionDeclaration,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  if (expression.args.length !== decl.params.length) {
+    const given = expression.args.length;
+    const expected = decl.params.length;
+    const givenWord = given === 1 ? "" : "s";
+    const expectedWord = expected === 1 ? "" : "s";
+    return fail(
+      `The Tuff program calls '${decl.name}' with ${given} argument${givenWord} but it declares ${expected}`,
+      `'${decl.name}' declares ${expected} parameter${expectedWord}; a call must pass one argument per parameter`,
+      `Call '${decl.name}' with ${expected} argument${expectedWord}, or change its declaration`
+    );
+  }
+  for (let i = 0; i < decl.params.length; i++) {
+    const arg = expression.args[i] as Expression;
+    const param = decl.params[i] as Parameter;
+    const argType = checkExpression(arg, scopes);
+    if (!argType.isOk) return argType;
+    const argCheck = checkAnnotation(
+      param.name,
+      param.type,
+      arg,
+      argType.value,
+      scopes
+    );
+    if (!argCheck.isOk) return argCheck;
+  }
+  return { isOk: true, value: undefined };
+}
+
+// A function declaration: the signature is already registered (hoisting);
+// here the body is checked in a scope of its parameters, and the body's
+// value is checked against the return type.
+function checkFunction(
+  statement: FunctionDeclaration,
+  scopes: Map<string, Binding>[]
+): CheckResult<ValueType> {
+  const depth = scopes.length;
+  const paramScope = new Map<string, Binding>();
+  for (const param of statement.params) {
+    const specific = specificTagOf(
+      typeof param.type === "string" ? param.type : undefined
+    );
+    paramScope.set(param.name, {
+      depth,
+      type: undefined,
+      mutable: false,
+      arrayKind: arrayElementKind(param.type),
+      tag: specific,
+      annotation: param.type,
+      functionDecl: undefined,
+    });
+  }
+  scopes.push(paramScope);
+  const bodyType = checkExpression(statement.body, scopes);
+  if (!bodyType.isOk) {
+    scopes.pop();
+    return bodyType;
+  }
+  const returnCheck = checkReturnAnnotation(
+    statement.name,
+    statement.returnType,
+    statement.body,
+    bodyType.value,
+    scopes
+  );
+  scopes.pop();
+  if (!returnCheck.isOk) return returnCheck;
+  return { isOk: true, value: undefined };
+}
+
+// Check a function body against the return type. A body whose tag and
+// kind the checker can see is checked strictly against the annotation;
+// a body the checker cannot type — a block ending in a block-local
+// variable, a call — is allowed, since the checker rejects only defects
+// it can see.
+function checkReturnAnnotation(
+  name: string,
+  returnType: FunctionDeclaration["returnType"],
+  body: Expression,
+  bodyType: ValueType,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const tag = tagOf(body, (n) => lookup(n, scopes)?.tag);
+  const kind = elementKind(body);
+  if (tag === undefined && kind === undefined) {
+    return { isOk: true, value: undefined };
+  }
+  return checkAnnotation(name, returnType, body, bodyType, scopes);
+}
+
+// Hoisting: register every function declaration in a statement list into
+// the current scope before the list is checked, so a function can be
+// called before its declaration and functions can call each other in any
+// order.
+function registerFunctions(
+  statements: Statement[],
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  for (const statement of statements) {
+    if (statement.kind === "fn") {
+      const registered = registerFunction(statement, scopes);
+      if (!registered.isOk) return registered;
+    }
+  }
+  return { isOk: true, value: undefined };
+}
+
+function registerFunction(
+  decl: FunctionDeclaration,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const scope = scopes[scopes.length - 1];
+  if (scope === undefined) return { isOk: true, value: undefined };
+  if (scope.has(decl.name)) {
+    return fail(
+      `The Tuff program declares '${decl.name}' twice in the same scope`,
+      "A name declared with fn or let cannot be declared again in the same scope; the second declaration would collide with the first",
+      "Use a different name, or declare the second function in a nested block"
+    );
+  }
+  scope.set(decl.name, {
+    depth: scopes.length - 1,
+    type: undefined,
+    mutable: false,
+    arrayKind: undefined,
+    tag: undefined,
+    annotation: undefined,
+    functionDecl: decl,
+  });
   return { isOk: true, value: undefined };
 }
 

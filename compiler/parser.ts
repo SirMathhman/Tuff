@@ -8,6 +8,7 @@ import type {
   MatchPattern,
   MutRefType,
   NumberLiteral,
+  Parameter,
   SharedRefType,
   Statement,
   TypeName,
@@ -108,6 +109,9 @@ function createParser(tokens: Token[]) {
     if (token.kind === "ident" && token.text === "let") {
       return parseLet();
     }
+    if (token.kind === "ident" && token.text === "fn") {
+      return parseFunction();
+    }
     if (token.kind === "ident" && token.text === "while") {
       return parseWhile();
     }
@@ -115,6 +119,54 @@ function createParser(tokens: Token[]) {
       return parseBlockStatement();
     }
     return parseExpressionStatement();
+  }
+
+  // A function declaration: fn name(param : Type, ...) : ReturnType => body;
+  // The body is an expression — a block expression is already an expression,
+  // so `=> { ... }` parses as one. Parameters and the return type take the
+  // same type grammar the is operator and let annotations use.
+  function parseFunction(): ParseResult<Statement> {
+    next(); // "fn"
+    const name = expectIdent();
+    if (!name.isOk) return name;
+    const open = expectPunct("(");
+    if (!open.isOk) return open;
+    const params: Parameter[] = [];
+    if (!atPunct(")")) {
+      for (;;) {
+        const paramName = expectIdent();
+        if (!paramName.isOk) return paramName;
+        const colon = expectPunct(":");
+        if (!colon.isOk) return colon;
+        const paramType = parseType();
+        if (!paramType.isOk) return paramType;
+        params.push({ name: paramName.value.text, type: paramType.value });
+        if (!atPunct(",")) break;
+        next();
+      }
+    }
+    const close = expectPunct(")");
+    if (!close.isOk) return close;
+    const returnColon = expectPunct(":");
+    if (!returnColon.isOk) return returnColon;
+    const returnType = parseType();
+    if (!returnType.isOk) return returnType;
+    const arrow = expectPunct("=>");
+    if (!arrow.isOk) return arrow;
+    const body = parseExpression();
+    if (!body.isOk) return body;
+    const end = expectStatementEnd();
+    if (!end.isOk) return end;
+    return {
+      isOk: true,
+      value: {
+        kind: "fn",
+        name: name.value.text,
+        params: params,
+        returnType: returnType.value,
+        body: body.value,
+      },
+    };
   }
 
   function parseLet(): ParseResult<Statement> {

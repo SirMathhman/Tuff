@@ -1,9 +1,25 @@
-/** A Tuff statement: a let binding, an expression statement, a block, or a while loop. */
+/** A Tuff statement: a let binding, a function declaration, an expression statement, a block, or a while loop. */
 export type Statement =
   | LetStatement
+  | FunctionDeclaration
   | ExpressionStatement
   | BlockStatement
   | WhileStatement;
+
+/** A function parameter: a name and its annotated type. */
+export interface Parameter {
+  name: string;
+  type: TypeName | ArrayType | MutRefType | SharedRefType;
+}
+
+/** A function declaration: a name, annotated parameters, a return type, and an expression body. */
+export interface FunctionDeclaration {
+  kind: "fn";
+  name: string;
+  params: Parameter[];
+  returnType: TypeName | ArrayType | MutRefType | SharedRefType;
+  body: Expression;
+}
 
 /** A let binding: a name, an initializer, an optional type annotation, and whether the binding is mutable. */
 export interface LetStatement {
