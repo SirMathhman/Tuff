@@ -1,5 +1,6 @@
 import type {
   Expression,
+  FunctionDeclaration,
   MutRefType,
   SharedRefType,
   Statement,
@@ -23,9 +24,45 @@ interface TaggedBinding {
 
 type TagEnv = Map<string, TaggedBinding>;
 
+// The function map: the names of the functions declared in the statement
+// list being emitted, mapped to their declarations. A statement list's
+// functions are visible to every statement in the list — including the
+// ones before their declaration — mirroring the checker's hoisting, and
+// a nested list sees the enclosing lists' functions too.
+type FnDecls = Map<string, FunctionDeclaration>;
+
 // The name-to-tag lookup tagOf takes, over the emitter's environment.
 function tagLookup(env: TagEnv): (name: string) => Tag | undefined {
   return (name) => env.get(name)?.tag;
+}
+
+// The name-to-declaration lookup tagOf takes for a call's tag, over the
+// emitter's function map.
+function fnLookup(fns: FnDecls): (name: string) => FunctionDeclaration | undefined {
+  return (name) => fns.get(name);
+}
+
+// Whether an expression is a pure value read: a literal, a name, or an
+// operation over pure values. A tag-decided is check may drop its
+// operand in favor of the constant, and only a pure read is safe to
+// drop — a call or an assignment runs code whose effects the drop would
+// lose, so an impure operand keeps its evaluation in comma form.
+function isPureValue(expression: Expression): boolean {
+  switch (expression.kind) {
+    case "number":
+    case "character":
+    case "boolean":
+    case "identifier":
+      return true;
+    case "unary":
+      return isPureValue(expression.operand);
+    case "binary":
+      return (
+        isPureValue(expression.left) && isPureValue(expression.right)
+      );
+    default:
+      return false;
+  }
 }
 
 // A range check for one suffixed integer type. The check reads the
@@ -109,18 +146,26 @@ function refTypeCheck(
  */
 export function emitProgram(statements: Statement[]): string {
   if (statements.length === 0) return "return 0";
-  return emitStatements(statements, true, new Map());
+  return emitStatements(statements, true, new Map(), new Map());
 }
 
 function emitStatements(
   statements: Statement[],
   lastReturns: boolean,
-  env: TagEnv
+  env: TagEnv,
+  fns: FnDecls
 ): string {
+  // The hoisting mirror: every function in this statement list is
+  // collected before the statements are emitted, so a call site sees the
+  // callee's return tag even when it comes before the declaration.
+  const local: FnDecls = new Map(fns);
+  for (const statement of statements) {
+    if (statement.kind === "fn") local.set(statement.name, statement);
+  }
   const parts: string[] = [];
   statements.forEach((statement, index) => {
     const isFinal = lastReturns && index === statements.length - 1;
-    parts.push(emitStatement(statement, isFinal, env));
+    parts.push(emitStatement(statement, isFinal, env, local));
   });
   return parts.join("\n");
 }
@@ -128,7 +173,8 @@ function emitStatements(
 function emitStatement(
   statement: Statement,
   isFinal: boolean,
-  env: TagEnv
+  env: TagEnv,
+  fns: FnDecls
 ): string {
   if (statement.kind === "let") {
     // A specific integer annotation pins the binding's tag to the
@@ -140,7 +186,8 @@ function emitStatement(
     const pinned = specificTagOf(
       typeof statement.type === "string" ? statement.type : undefined
     );
-    const tag = pinned ?? collapseTag(tagOf(statement.init, tagLookup(env)));
+    const tag =
+      pinned ?? collapseTag(tagOf(statement.init, tagLookup(env), fnLookup(fns)));
     const borrowedFrom =
       statement.init.kind === "borrow" &&
       statement.init.operand.kind === "identifier"
@@ -151,21 +198,22 @@ function emitStatement(
       borrowedFrom: borrowedFrom,
       pinnedTag: pinned,
     });
-    return `let ${statement.name} = ${emitExpression(statement.init, env)};`;
+    return `let ${statement.name} = ${emitExpression(statement.init, env, fns)};`;
   }
   if (statement.kind === "block") {
     // A block statement's value is discarded; its bindings stay inside.
     const inner: TagEnv = new Map(env);
-    return `{ ${emitStatements(statement.statements, false, inner)} }`;
+    return `{ ${emitStatements(statement.statements, false, inner, fns)} }`;
   }
   if (statement.kind === "while") {
     // The body is wrapped in braces so every body statement — including a
     // bare let — is a valid JS loop body; the loop contributes no value.
     // The body gets a copy of the environment so its bindings stay inside.
-    return `while (${emitExpression(statement.condition, env)}) { ${emitStatement(
+    return `while (${emitExpression(statement.condition, env, fns)}) { ${emitStatement(
       statement.body,
       false,
-      new Map(env)
+      new Map(env),
+      fns
     )} }`;
   }
   if (statement.kind === "fn") {
@@ -185,15 +233,19 @@ function emitStatement(
         pinnedTag: pinned,
       });
     }
-    const body = emitExpression(statement.body, inner);
+    const body = emitExpression(statement.body, inner, fns);
     const paramList = statement.params.map((param) => param.name).join(", ");
     return `function ${statement.name}(${paramList}) { return (${body}); }`;
   }
-  const expression = emitExpression(statement.expression, env);
+  const expression = emitExpression(statement.expression, env, fns);
   return isFinal ? `return (${expression});` : `${expression};`;
 }
 
-function emitExpression(expression: Expression, env: TagEnv): string {
+function emitExpression(
+  expression: Expression,
+  env: TagEnv,
+  fns: FnDecls
+): string {
   switch (expression.kind) {
     case "number":
     case "boolean":
@@ -203,7 +255,7 @@ function emitExpression(expression: Expression, env: TagEnv): string {
     case "identifier":
       return expression.name;
     case "borrow": {
-      const operand = emitExpression(expression.operand, env);
+      const operand = emitExpression(expression.operand, env, fns);
       if (expression.mutable) {
         // A mutable reference aliases its variable: reads and writes
         // through it reach the variable itself.
@@ -212,17 +264,18 @@ function emitExpression(expression: Expression, env: TagEnv): string {
       return `({ value: (${operand}) })`;
     }
     case "deref":
-      return `(${emitExpression(expression.operand, env)}).value`;
+      return `(${emitExpression(expression.operand, env, fns)}).value`;
     case "unary":
-      return `(${expression.op}${emitExpression(expression.operand, env)})`;
+      return `(${expression.op}${emitExpression(expression.operand, env, fns)})`;
     case "binary":
-      return `(${emitExpression(expression.left, env)} ${expression.op} ${emitExpression(
+      return `(${emitExpression(expression.left, env, fns)} ${expression.op} ${emitExpression(
         expression.right,
-        env
+        env,
+        fns
       )})`;
     case "assign": {
-      const target = emitExpression(expression.target, env);
-      const value = emitExpression(expression.value, env);
+      const target = emitExpression(expression.target, env, fns);
+      const value = emitExpression(expression.value, env, fns);
       // A plain-variable assignment updates the binding's tag to the
       // value's, unless a specific integer annotation pins it; assignment
       // through a reference (*y = v) cannot reach the aliased variable's
@@ -230,75 +283,90 @@ function emitExpression(expression: Expression, env: TagEnv): string {
       if (expression.target.kind === "identifier") {
         const binding = env.get(expression.target.name);
         if (binding !== undefined && binding.pinnedTag === undefined) {
-          binding.tag = collapseTag(tagOf(expression.value, tagLookup(env)));
+          binding.tag = collapseTag(
+            tagOf(expression.value, tagLookup(env), fnLookup(fns))
+          );
         }
       }
       return `(${target} = ${value})`;
     }
     case "call":
-      return `(${emitExpression(expression.callee, env)})(${expression.args
-        .map((arg) => emitExpression(arg, env))
+      return `(${emitExpression(expression.callee, env, fns)})(${expression.args
+        .map((arg) => emitExpression(arg, env, fns))
         .join(", ")})`;
     case "member":
-      return `(${emitExpression(expression.object, env)}).${expression.property}`;
+      return `(${emitExpression(expression.object, env, fns)}).${expression.property}`;
     case "index":
-      return `(${emitExpression(expression.object, env)})[${emitExpression(
+      return `(${emitExpression(expression.object, env, fns)})[${emitExpression(
         expression.index,
-        env
+        env,
+        fns
       )}]`;
     case "array":
       return `[${expression.elements
-        .map((element) => emitExpression(element, env))
+        .map((element) => emitExpression(element, env, fns))
         .join(", ")}]`;
     case "if":
-      return `(${emitExpression(expression.condition, env)} ? ${emitExpression(
+      return `(${emitExpression(expression.condition, env, fns)} ? ${emitExpression(
         expression.then,
-        env
-      )} : ${emitExpression(expression.alternative, env)})`;
+        env,
+        fns
+      )} : ${emitExpression(expression.alternative, env, fns)})`;
     case "match": {
       // The scrutinee is evaluated once and bound to $match — a name no
       // Tuff identifier can collide with; the first matching case wins.
       // The checker guarantees a matching case exists: a _ case, or
       // patterns covering every value of a boolean scrutinee.
       const arms = expression.cases.map((clause) => {
-        const body = emitExpression(clause.body, env);
+        const body = emitExpression(clause.body, env, fns);
         if (clause.pattern.kind === "wildcard") return `return ${body};`;
         return `if ($match === ${emitExpression(
           clause.pattern,
-          env
+          env,
+          fns
         )}) return ${body};`;
       });
       return `(function () { const $match = ${emitExpression(
         expression.scrutinee,
-        env
+        env,
+        fns
       )}; ${arms.join(" ")} }())`;
     }
     case "is": {
       // A tag known at compile time decides the check: the operand is
       // then a pure literal, identifier, or literal arithmetic, safe to
-      // drop in favor of the constant. An untagged operand satisfies no
-      // suffixed type, and the comma form keeps its evaluation for side
-      // effects. is Bool is always a shape check: booleans carry no tag.
-      const operand = emitExpression(expression.operand, env);
+      // drop in favor of the constant. An operand carrying a call or an
+      // assignment keeps its evaluation — the comma form decides the
+      // constant without dropping the code that runs. An untagged
+      // operand satisfies no suffixed type. is Bool is always a shape
+      // check: booleans carry no tag.
+      const operand = emitExpression(expression.operand, env, fns);
       const type = expression.type;
       if (typeof type === "string") {
         if (type === "Bool") return `(${TYPE_CHECKS.Bool(operand)})`;
-        const tag = tagOf(expression.operand, tagLookup(env));
+        const tag = tagOf(expression.operand, tagLookup(env), fnLookup(fns));
         if (type === "Int") {
-          return tag !== undefined
+          if (tag === undefined) return `(${TYPE_CHECKS.Int(operand)})`;
+          return isPureValue(expression.operand)
             ? "true"
-            : `(${TYPE_CHECKS.Int(operand)})`;
+            : `((${operand}), true)`;
         }
         if (tag === undefined) return `((${operand}), false)`;
-        return collapseTag(tag) === type ? "true" : "false";
+        const verdict = collapseTag(tag) === type;
+        return isPureValue(expression.operand)
+          ? verdict
+            ? "true"
+            : "false"
+          : `((${operand}), ${verdict})`;
       }
       if (type.kind === "arrayType") {
         // When the operand is an array literal, its elements' tags can
         // decide the check at compile time: one element statically
-        // outside the element type fails the whole array.
+        // outside the element type fails the whole array. The comma form
+        // keeps the operand's evaluation for side effects.
         if (expression.operand.kind === "array") {
           for (const element of expression.operand.elements) {
-            const elementTag = tagOf(element, tagLookup(env));
+            const elementTag = tagOf(element, tagLookup(env), fnLookup(fns));
             if (
               elementTag !== undefined &&
               !tagSatisfies(elementTag, type.element)
@@ -331,7 +399,7 @@ function emitExpression(expression: Expression, env: TagEnv): string {
       // A block expression's value is its final expression's value; its
       // bindings stay inside the expression.
       const inner: TagEnv = new Map(env);
-      return `(function () { ${emitStatements(expression.statements, true, inner)} }())`;
+      return `(function () { ${emitStatements(expression.statements, true, inner, fns)} }())`;
     }
   }
 }
