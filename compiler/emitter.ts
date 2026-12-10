@@ -36,7 +36,6 @@ function emitStatement(statement: Statement, isFinal: boolean): string {
 function emitExpression(expression: Expression): string {
   switch (expression.kind) {
     case "number":
-    case "template":
     case "boolean":
       return expression.text;
     case "character":

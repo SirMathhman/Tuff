@@ -27,7 +27,6 @@ export interface BlockStatement {
 /** Any Tuff expression. */
 export type Expression =
   | NumberLiteral
-  | TemplateLiteral
   | BooleanLiteral
   | CharacterLiteral
   | Identifier
@@ -42,12 +41,6 @@ export type Expression =
 /** A numeric literal, kept as written in the source. */
 export interface NumberLiteral {
   kind: "number";
-  text: string;
-}
-
-/** A template literal, kept as written in the source. */
-export interface TemplateLiteral {
-  kind: "template";
   text: string;
 }
 
@@ -117,7 +110,7 @@ export interface MemberExpression {
 }
 
 interface Token {
-  // ident | number | template | char | punct | eof
+  // ident | number | char | punct | eof
   kind: string;
   text: string;
   offset: number;
@@ -213,20 +206,6 @@ function tokenize(source: string): ParseResult<Token[]> {
         text: source.slice(start, pos),
         offset,
       });
-    } else if (char === "`") {
-      pos++;
-      const start = pos;
-      while (pos < source.length && source[pos] !== "`") {
-        pos++;
-      }
-      if (pos >= source.length) {
-        return fail(
-          `Unexpected character '\`' at offset ${offset}: the template literal is not closed`
-        );
-      }
-      const text = source.slice(start, pos);
-      pos++;
-      tokens.push({ kind: "template", text: "`" + text + "`", offset });
     } else if (char === "'") {
       pos++;
       const start = pos;
@@ -491,10 +470,6 @@ function createParser(tokens: Token[]) {
     if (token.kind === "number") {
       next();
       return { isOk: true, value: { kind: "number", text: token.text } };
-    }
-    if (token.kind === "template") {
-      next();
-      return { isOk: true, value: { kind: "template", text: token.text } };
     }
     if (token.kind === "char") {
       next();
