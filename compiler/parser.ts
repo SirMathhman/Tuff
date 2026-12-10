@@ -14,6 +14,11 @@ const TIERS: string[][] = [
   ["*", "/", "%"],
 ];
 
+// The compound-assignment operators. Each desugars to plain assignment
+// with the base operator applied to the target and the assigned value:
+// x op= v is the same AST as x = x op v.
+const COMPOUND_OPS = ["+=", "-=", "*=", "/=", "%="];
+
 // The parser closes over its token list and position; the returned object
 // exposes only the program entry point.
 function createParser(tokens: Token[]) {
@@ -167,13 +172,36 @@ function createParser(tokens: Token[]) {
   function parseExpression(): ParseResult<Expression> {
     const left = parseBinary(0);
     if (!left.isOk) return left;
-    if (atPunct("=")) {
+    const token = peek();
+    if (
+      token.kind === "punct" &&
+      (token.text === "=" || COMPOUND_OPS.includes(token.text))
+    ) {
       next();
       const value = parseExpression();
       if (!value.isOk) return value;
+      if (token.text === "=") {
+        return {
+          isOk: true,
+          value: { kind: "assign", target: left.value, value: value.value },
+        };
+      }
+      // A compound assignment desugars to plain assignment with the base
+      // operator applied: x += 2 is the same AST as x = x + 2. The target
+      // node is shared between the two positions; the AST is immutable,
+      // and the checker only mutates its own bindings.
       return {
         isOk: true,
-        value: { kind: "assign", target: left.value, value: value.value },
+        value: {
+          kind: "assign",
+          target: left.value,
+          value: {
+            kind: "binary",
+            op: token.text.slice(0, -1),
+            left: left.value,
+            right: value.value,
+          },
+        },
       };
     }
     return left;

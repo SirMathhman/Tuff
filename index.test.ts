@@ -227,6 +227,36 @@ test('executeTuff("let mut x = 0; if (true) { x = 1; } else { x = 2; } x") => 1'
   ).toEqual({ isOk: true, value: 1 });
 });
 
+test('executeTuff("let mut x = 1; x += 2; x") => 3', () => {
+  expect(executeTuff("let mut x = 1; x += 2; x")).toEqual({
+    isOk: true,
+    value: 3,
+  });
+});
+
+test('executeTuff("let mut x = 5; x -= 2; x") => 3', () => {
+  expect(executeTuff("let mut x = 5; x -= 2; x")).toEqual({
+    isOk: true,
+    value: 3,
+  });
+});
+
+test('executeTuff("let x = 1; x += 2; x") => Err (immutable target)', () => {
+  const result = executeTuff("let x = 1; x += 2; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
+test('executeTuff("let mut x = 1; x += true; x") => Err (kind mismatch)', () => {
+  const result = executeTuff("let mut x = 1; x += true; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
