@@ -6,6 +6,10 @@ test('executeTuff("") => 0', () => {
   expect(executeTuff("")).toEqual({ isOk: true, value: 0 });
 });
 
+test('executeTuff("1") => 1', () => {
+  expect(executeTuff("1")).toEqual({ isOk: true, value: 1 });
+});
+
 test('executeTuff("args.length") => 1', () => {
   expect(executeTuff("args.length")).toEqual({ isOk: true, value: 1 });
 });
