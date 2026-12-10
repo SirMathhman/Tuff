@@ -28,11 +28,11 @@ Modules:
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }`, block expressions as IIFEs, compound expressions fully parenthesized.
 - `runtime/host.ts` — the `process` stub and `args`.
 - `runtime/executor.ts` — runs emitted code with the host bindings injected.
-- `index.ts` — the public `executeTuff` API and nothing else.
+- `index.ts` — the public `executeTuff` API only.
 
 The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, names, references, types), never by an accidental runtime throw.
 
-Size and tooling: TypeScript files warn past 500 effective lines and functions past 100 (`max-lines`, `max-lines-per-function`, warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced; no linter rule expresses it). The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements, class declarations, exports missing JSDoc, and `null` as a type: failures are `Result` values; behavior uses plain functions and interfaces. `bun run lint` and `bunx tsc --noEmit` gate changes.
+Size and tooling: TypeScript files warn past 500 effective lines and functions past 100 (`max-lines`, `max-lines-per-function`, warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced; no linter expresses it). The root sits at the file limit; new top-level concerns belong in subdirectories. ESLint errors on throw statements, class declarations, inline type literals, exports missing JSDoc, and `null` as a type: failures are `Result` values; behavior uses plain functions and interfaces. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
 
