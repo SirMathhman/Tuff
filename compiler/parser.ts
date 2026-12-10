@@ -23,6 +23,7 @@ export interface BlockStatement {
 export type Expression =
   | NumberLiteral
   | TemplateLiteral
+  | BooleanLiteral
   | Identifier
   | BlockExpression
   | BorrowExpression
@@ -39,6 +40,11 @@ export interface NumberLiteral {
 
 export interface TemplateLiteral {
   kind: "template";
+  text: string;
+}
+
+export interface BooleanLiteral {
+  kind: "boolean";
   text: string;
 }
 
@@ -455,6 +461,9 @@ function createParser(tokens: Token[]) {
     }
     if (token.kind === "ident") {
       next();
+      if (token.text === "true" || token.text === "false") {
+        return { isOk: true, value: { kind: "boolean", text: token.text } };
+      }
       return { isOk: true, value: { kind: "identifier", name: token.text } };
     }
     if (atPunct("(")) {

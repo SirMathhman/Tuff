@@ -23,6 +23,8 @@ export function executeTuff(
   const programValue = ran.value;
   // A program with no value exits with the code process.exit set.
   const value = programValue === undefined ? host.getExitCode() : programValue;
+  // A boolean value converts C-style: true exits 1, false exits 0.
+  if (typeof value === "boolean") return ok(value ? 1 : 0);
   if (typeof value === "number" && Number.isInteger(value)) return ok(value);
   const evaluated =
     typeof value === "number"
