@@ -20,3 +20,11 @@ test('executeTuff("args.length + args.length") => 2', () => {
 test('executeTuff("{ args.length }") => 1', () => {
   expect(executeTuff("{ args.length }")).toEqual({ isOk: true, value: 1 });
 });
+
+test('executeTuff("let x = 0; x = 1; x") => Err', () => {
+  const result = executeTuff("let x = 0; x = 1; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});

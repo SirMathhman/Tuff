@@ -39,7 +39,26 @@ function compileTuffToTS(tuffSource: string): Result<string, Error> {
       ? program.slice(1, -1).trim()
       : program;
   if (body === "") return ok("return 0");
-  return ok(`return (${body})`);
+  const generatedTS = `return (${body})`;
+  const diagnostics = ts.transpileModule(generatedTS, {
+    compilerOptions: {},
+    reportDiagnostics: true,
+  }).diagnostics;
+  if (diagnostics !== undefined && diagnostics.length > 0) {
+    return err({
+      kind: "compile",
+      message: `The compiled program failed to parse: ${diagnostics
+        .map((diagnostic) =>
+          ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")
+        )
+        .join("; ")}`,
+      context: `compileTuffToTS compiling the Tuff program: ${tuffSource}`,
+      purpose:
+        "A Tuff program must be a single expression, optionally wrapped in a block; this program does not parse as one",
+      fix: "Rewrite the Tuff program as a single expression",
+    });
+  }
+  return ok(generatedTS);
 }
 
 function ok<T>(value: T): Result<T, Error> {
