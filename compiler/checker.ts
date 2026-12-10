@@ -319,9 +319,10 @@ function checkFunction(
         : undefined,
       mutable: false,
       arrayKind: arrayElementKind(param.type),
-      // Every parameter is annotated, and no annotation names a string,
-      // so no parameter is one.
-      isString: false,
+      // A bare Str parameter is a string; a *Str parameter holds a
+      // box and a [Str; N] parameter holds an array, so neither is
+      // one.
+      isString: param.type === "Str",
       tag: specific,
       annotation: param.type,
       functionDecl: undefined,
@@ -380,8 +381,17 @@ function inferReturnType(
     const first = body.elements[0];
     if (first === undefined) return undefined;
     const tag = tagOf(first, (n) => lookup(n, scopes)?.tag, callable);
+    // With no tag to decide, the element kind picks the element name:
+    // a boolean element is Bool, a string element is Str, and anything
+    // else is Int.
+    const kind = elementKind(first, callable);
     const element: TypeName =
-      tag ?? (elementKind(first, callable) === "boolean" ? "Bool" : "Int");
+      tag ??
+      (kind === "boolean"
+        ? "Bool"
+        : kind === "string"
+          ? "Str"
+          : "Int");
     return {
       kind: "arrayType",
       element: element,

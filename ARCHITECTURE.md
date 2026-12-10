@@ -33,8 +33,15 @@
 - A literal `"text"` evaluates to its characters; `\"`, `\\`, `\n`, `\t`, and `\r` escape inside it, and an unknown escape or a literal that never closes is a defect. A literal may span lines: a raw newline is one of its characters.
 - Strings carry the string kind: arithmetic, ordering, and logical operators reject them, equality, if branches, and match arms and patterns require matching kinds, and conditions must be boolean.
 - A string value has one member, `length`, yielding its length in UTF-16 code units — a character outside the basic multilingual plane counts twice, though a character literal is one code point; see Future Work. Any other member of a value the checker can see is a string is a compile error.
-- String-ness is recorded on let bindings and follows assignment — a string literal, a block expression whose value is one, or a name bound to one. The member rule consults that record; the operator kind rules do not, so a name bound to a string suits every operator and its misuse fails only at runtime.
-- The checker cannot see string-ness through a call, a dereference, an index, a reference, or a branch, and those positions suit every kind; a string is never a valid exit code.
+- String-ness is recorded on let bindings and on a `Str`-annotated parameter, and follows assignment — a string literal, a block expression whose value is one, or a name bound to one. The member rule consults that record; the operator kind rules do not, so a name bound to a string suits every operator and its misuse fails only at runtime.
+- The checker cannot see string-ness through a call, a dereference, an index, a reference, a branch, or a member read, and those positions suit every kind; a string is never a valid exit code.
+
+### Str
+
+- The type name `Str` spells the string kind and plays for strings the role `I32` plays for integers: `[I32; 3]` corresponds to `Str[3]`, `*[I32; 3]` to `*Str[3]`, and `*[I32]` to `*Str`.
+- The postfix `Str[N]` belongs to `Str` alone and spells the array type `[Str; N]`, in bare position and as a pointee alike; every other type name keeps the single prefix spelling, and `I32[2]` is a parse error.
+- A `Str` annotation accepts a string the checker can see or cannot type, mirroring `Bool`, and `is Str` is a string shape check, so a `Str` binding passes it.
+- A string literal is a pointer to its static data: `is *Str` asks whether the operand is a string itself, and a Tuff reference box fails the check; `is *mut Str` keeps the box semantics — a mutable reference wrapping a string. The pointer mechanics are future work.
 
 ### References
 
@@ -73,7 +80,7 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - Checker coverage is partial: escape checking runs only at `let` initialization; the shape check runs before statement checking, masking inner defects; only the first defect is reported.
 - The duplicate-binding message misattributes runtime-provided bindings: `let process = 1` reports `process` declared twice.
 - The `{ a: 1 }` test only asserts the old block heuristic's message is absent; it should pin the real parse error.
-- Integer annotations reject untagged values: `a.x = a.x + 1` on a `mut` field fails — no temp-variable detour rescues it — as does `let x : I32 = arr[0]`; kinds must become visible through names.
+- Integer annotations reject untagged values: `a.x = a.x + 1` on a `mut` field fails — no temp-variable detour rescues it — as does `let x : I32 = arr[0]`; kinds must become visible through names. `Bool` and `Str` annotations and pointees inherit the gap in mirror: `let s : Str = x` binds when `x` is an integer, and a `*Str` pointee over an array borrow passes, because the kind machinery cannot see through names.
 
 ### Boundaries and leaks
 
@@ -102,6 +109,7 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - Track reference types through every expression position so escape errors are caught wherever a reference flows, not only at `let` initialization.
 - Static types for program values, so non-integer values are rejected at compile time rather than as runtime type errors, and operator checks see each binding's kind through its name or a struct field's declared type.
 - Decide indexing through a reference at compile time: the binding's annotation says whether the pointee is an array, so an index through a reference whose pointee is not one is rejected rather than silently reading undefined.
+- The pointer mechanics behind a string being its own `*Str`: literals become real pointers to their data, enabling a `*global Str` form; today's check is the type-level stand-in.
 - Count `length` in code points, matching character literals, so a character outside the basic multilingual plane counts once.
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.

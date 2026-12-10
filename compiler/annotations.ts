@@ -16,6 +16,7 @@ import {
   fail,
   foldableValue,
   INTEGER_RANGES,
+  kindOfName,
   tagOf,
 } from "./kinds.ts";
 import { callableLookup, lookup } from "./scopes.ts";
@@ -38,14 +39,6 @@ function annotationText(annotation: BaseType | FnType): string {
   if (annotation.kind === "structType") return annotation.name;
   const inner = annotationText(annotation.pointee);
   return annotation.kind === "mutRefType" ? `*mut ${inner}` : `*${inner}`;
-}
-
-// The element kind a type name implies: Bool is boolean, Str is
-// string, and every other name is number.
-function kindOfName(name: TypeName): ElementKind {
-  if (name === "Bool") return "boolean";
-  if (name === "Str") return "string";
-  return "number";
 }
 
 /**
@@ -433,7 +426,8 @@ function checkStructAnnotation(
 
 // Whether a declared type matches an annotation's, Int-aware: an Int in
 // the annotation accepts any integer name in a parameter or return
-// position, mirroring the let-annotation supertype rule; specific names
+// position, mirroring the let-annotation supertype rule — Bool and Str
+// are not integer names, so neither ever matches Int; specific names
 // match exactly; arrays match element-wise at equal length; references
 // match mutability and pointee; struct types match by name. The
 // comparison is flat: an Int in the declaration does not adapt to a
@@ -446,7 +440,7 @@ function typeMatches(
   if (typeof annotated === "string") {
     if (typeof declared !== "string") return false;
     if (declared === annotated) return true;
-    return annotated === "Int" && declared !== "Bool";
+    return annotated === "Int" && declared !== "Bool" && declared !== "Str";
   }
   if (typeof declared === "string") return false;
   if (annotated.kind === "arrayType") {

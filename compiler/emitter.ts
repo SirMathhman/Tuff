@@ -468,7 +468,8 @@ function emitExpression(
 // constant. An operand carrying a call or an assignment keeps its
 // evaluation — the comma form decides the constant without dropping the
 // code that runs. An untagged operand satisfies no suffixed type. is
-// Bool is always a shape check: booleans carry no tag.
+// Bool and is Str are always shape checks: neither booleans nor
+// strings carry a tag.
 function emitIsCheck(
   expression: IsExpression,
   env: TagEnv,
@@ -477,7 +478,10 @@ function emitIsCheck(
   const operand = emitExpression(expression.operand, env, fns);
   const type = expression.type;
   if (typeof type === "string") {
-    if (type === "Bool") return `(${TYPE_CHECKS.Bool(operand)})`;
+    // Bool and Str are shape checks: neither booleans nor strings
+    // carry a tag, so the tag machinery never decides either.
+    if (type === "Bool" || type === "Str")
+      return `(${TYPE_CHECKS[type](operand)})`;
     const tag = tagOf(expression.operand, tagLookup(env), fnLookup(fns));
     if (type === "Int") {
       if (tag === undefined) return `(${TYPE_CHECKS.Int(operand)})`;

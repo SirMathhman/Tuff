@@ -61,6 +61,18 @@ export function fail(
 export type ElementKind = "number" | "boolean" | "array" | "string";
 
 /**
+ * The element kind a type name implies: Bool is boolean, Str is
+ * string, and every other name is number.
+ * @param name - the type name to map
+ * @returns the kind the name's values carry
+ */
+export function kindOfName(name: TypeName): ElementKind {
+  if (name === "Bool") return "boolean";
+  if (name === "Str") return "string";
+  return "number";
+}
+
+/**
  * The type names the is operator recognizes. The parser validates a
  * name against this set; the emitter maps each name to its runtime
  * shape check.
@@ -346,10 +358,10 @@ export function elementKind(
         return undefined;
       }
       if (typeof decl.returnType === "string") {
-        return decl.returnType === "Bool" ? "boolean" : "number";
+        return kindOfName(decl.returnType);
       }
       if (decl.returnType.kind === "arrayType") {
-        return decl.returnType.element === "Bool" ? "boolean" : "number";
+        return kindOfName(decl.returnType.element);
       }
       // A reference return's kind is the pointee's kind, but references
       // are never kinds the element table decides; treat them as

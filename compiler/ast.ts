@@ -271,7 +271,7 @@ export interface StructType {
   name: string;
 }
 
-/** The type names the is operator recognizes; Str is the string type, and a string literal is a pointer to its static data — checked as *Str. */
+/** The type names the is operator recognizes. Str is the string type: a bare is Str is a string shape check, and a string literal — a pointer to its static data — is checked as *Str. */
 export type TypeName = "Int" | "Bool" | IntTypeName | "Str";
 
 /** The integer type names: each accepts a numeric literal suffix and carries a value range. */

@@ -967,6 +967,71 @@ test("executeTuff('let a = [\"x\", \"y\", \"z\"]; let ptr : *Str[3] = &a; ptr[0]
   ).toEqual({ isOk: true, value: 1 });
 });
 
+test("executeTuff('let s : Str = \"ok\"; s is Str') => 1 (a Str binding passes the Str is check)", () => {
+  expect(executeTuff('let s : Str = "ok"; s is Str')).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+
+test("executeTuff('\"x\" is Str') => 1 (a string literal passes the Str is check)", () => {
+  expect(executeTuff('"x" is Str')).toEqual({ isOk: true, value: 1 });
+});
+
+test("executeTuff('5 is Str') => 0 (a non-string fails the Str is check)", () => {
+  expect(executeTuff("5 is Str")).toEqual({ isOk: true, value: 0 });
+});
+
+test("executeTuff('fn f() : Str => \"hi\"; let s : Str = f(); s.length') => 2 (a Str-returning call suits a Str annotation)", () => {
+  expect(
+    executeTuff('fn f() : Str => "hi"; let s : Str = f(); s.length')
+  ).toEqual({ isOk: true, value: 2 });
+});
+
+test("executeTuff('fn f() : Str => \"hi\"; fn g() : Str => f(); g().length') => 2 (a Str-returning call suits a Str return annotation)", () => {
+  expect(
+    executeTuff('fn f() : Str => "hi"; fn g() : Str => f(); g().length')
+  ).toEqual({ isOk: true, value: 2 });
+});
+
+test("executeTuff('fn f() => [\"a\", \"b\"]; let g : () => [Str; 2] = f; g()[0].length') => 1 (a string array infers the Str element type)", () => {
+  expect(
+    executeTuff('fn f() => ["a", "b"]; let g : () => [Str; 2] = f; g()[0].length')
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test("executeTuff('fn f() => [1, 2]; let g : () => [Int; 2] = f; g()[0]') => 1 (integer array inference is unchanged)", () => {
+  expect(
+    executeTuff("fn f() => [1, 2]; let g : () => [Int; 2] = f; g()[0]")
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("fn h(x : (Int) => Int) => x(5); fn g(p : Str) => p.length; h(g)") => Err (an Int parameter type does not accept a Str parameter)', () => {
+  const result = executeTuff(
+    "fn h(x : (Int) => Int) => x(5); fn g(p : Str) => p.length; h(g)"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test("executeTuff('fn g(p : Str) => p.length; let f : (Str) => Int = g; f(\"ab\")') => 2 (a Str parameter matches a Str function type)", () => {
+  expect(
+    executeTuff('fn g(p : Str) => p.length; let f : (Str) => Int = g; f("ab")')
+  ).toEqual({ isOk: true, value: 2 });
+});
+
+test("executeTuff('fn g(p : Str) => p.foo; g(\"x\")') => Err (a Str parameter's members follow the string member rule)", () => {
+  const result = executeTuff('fn g(p : Str) => p.foo; g("x")');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test("executeTuff('fn g(p : Str) => p.length; g(\"x\")') => 1 (the string member rule still allows length)", () => {
+  expect(
+    executeTuff('fn g(p : Str) => p.length; g("x")')
+  ).toEqual({ isOk: true, value: 1 });
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(
