@@ -195,9 +195,18 @@ function createParser(tokens: Token[]) {
   function parseUnary(): ParseResult<Expression> {
     if (atPunct("&")) {
       next();
+      let mutable = false;
+      const maybeMut = peek();
+      if (maybeMut.kind === "ident" && maybeMut.text === "mut") {
+        next();
+        mutable = true;
+      }
       const operand = parseUnary();
       if (!operand.isOk) return operand;
-      return { isOk: true, value: { kind: "borrow", operand: operand.value } };
+      return {
+        isOk: true,
+        value: { kind: "borrow", operand: operand.value, mutable: mutable },
+      };
     }
     if (atPunct("*")) {
       next();

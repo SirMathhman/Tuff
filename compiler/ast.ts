@@ -66,10 +66,11 @@ export interface BlockExpression {
   statements: Statement[];
 }
 
-/** A borrow: &E creates a reference to its operand. */
+/** A borrow: &E creates a reference to its operand; &mut E creates a mutable reference. */
 export interface BorrowExpression {
   kind: "borrow";
   operand: Expression;
+  mutable: boolean;
 }
 
 /** A dereference: *E reads the value a reference points to. */

@@ -42,8 +42,15 @@ function emitExpression(expression: Expression): string {
       return String(expression.char.codePointAt(0));
     case "identifier":
       return expression.name;
-    case "borrow":
-      return `({ value: (${emitExpression(expression.operand)}) })`;
+    case "borrow": {
+      const operand = emitExpression(expression.operand);
+      if (expression.mutable) {
+        // A mutable reference aliases its variable: reads and writes
+        // through it reach the variable itself.
+        return `({ get value() { return (${operand}) }, set value(next) { (${operand}) = next } })`;
+      }
+      return `({ value: (${operand}) })`;
+    }
     case "deref":
       return `(${emitExpression(expression.operand)}).value`;
     case "binary":

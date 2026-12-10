@@ -20,9 +20,10 @@ function fail(
   return { isOk: false, error: { message, purpose, fix } };
 }
 
-// A value type: null for a plain value, or the scope depth of the variable
-// a reference points to (-1 for host/global bindings, which never die).
-type ValueType = number | null;
+// A value type: null for a plain value, or a reference to a variable at
+// some scope depth (-1 for host/global bindings, which never die). A
+// mutable reference can additionally be assigned through.
+type ValueType = null | { depth: number; mutable: boolean };
 
 interface Binding {
   depth: number;
@@ -135,7 +136,7 @@ function checkStatement(
     const depth = scopes.length - 1;
     // A reference to a variable declared at a deeper scope dies with that
     // scope, so it cannot be bound outside it.
-    if (init.value !== null && depth < init.value) {
+    if (init.value !== null && depth < init.value.depth) {
       return fail(
         "A reference to a block-local variable escapes its block",
         "A variable declared inside a block does not exist after the block ends, so a reference to it must not outlive the block; here it is bound outside the block that declares it",
@@ -177,42 +178,102 @@ function checkExpression(
 ): CheckResult<ValueType> {
   if (expression.kind === "assign") {
     const target = expression.target;
-    if (target.kind !== "identifier") {
+    if (target.kind === "deref") {
+      const operandType = checkExpression(target.operand, scopes);
+      if (!operandType.isOk) return operandType;
+      if (operandType.value === null) {
+        return fail(
+          "The Tuff program assigns through a value that is not a reference",
+          "Besides variables, the only assignment target is a dereferenced reference (*y)",
+          "Assign through a mutable reference, or to a variable declared with let mut"
+        );
+      }
+      if (!operandType.value.mutable) {
+        return fail(
+          "The Tuff program assigns through a shared reference",
+          "A shared reference (&) is read-only; only a mutable reference (&mut) can be assigned through",
+          "Create the reference with &mut, or assign to the variable directly"
+        );
+      }
+    } else if (target.kind === "identifier") {
+      const binding = lookup(target.name, scopes);
+      if (binding === undefined) {
+        return fail(
+          `The Tuff program assigns to an undefined name: '${target.name}'`,
+          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+          "Declare the name with let before using it, or replace it with a name that resolves"
+        );
+      }
+      if (!binding.mutable) {
+        return fail(
+          `The Tuff program assigns to the immutable variable '${target.name}'`,
+          "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
+          "Declare the variable with let mut, or remove the assignment"
+        );
+      }
+    } else {
       return fail(
         "The Tuff program assigns to something that is not a variable",
-        "Only variables — bindings declared with let or let mut — can be the target of an assignment",
-        "Assign to a variable declared with let mut"
-      );
-    }
-    const binding = lookup(target.name, scopes);
-    if (binding === undefined) {
-      return fail(
-        `The Tuff program assigns to an undefined name: '${target.name}'`,
-        "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
-        "Declare the name with let before using it, or replace it with a name that resolves"
-      );
-    }
-    if (!binding.mutable) {
-      return fail(
-        `The Tuff program assigns to the immutable variable '${target.name}'`,
-        "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
-        "Declare the variable with let mut, or remove the assignment"
+        "Assignment targets are variables declared with let mut and mutable-reference dereferences (*y)",
+        "Assign to a let mut variable, or through a mutable reference"
       );
     }
     const value = checkExpression(expression.value, scopes);
     if (!value.isOk) return value;
+    if (target.kind === "identifier") {
+      // Keep the binding's type current: rebinding a reference variable
+      // must not leave a stale mutable type behind.
+      const binding = lookup(target.name, scopes);
+      if (binding !== undefined) binding.type = value.value;
+    }
     return { isOk: true, value: null };
   }
   if (expression.kind === "borrow") {
+    if (expression.mutable) {
+      // A mutable reference aliases a variable so it can be assigned
+      // through; only a let mut binding may be borrowed this way.
+      if (expression.operand.kind !== "identifier") {
+        return fail(
+          "The Tuff program takes a mutable reference to something that is not a variable",
+          "A mutable reference (&mut) can be assigned through, so its target must be a variable",
+          "Take a mutable reference to a let mut variable, or use a shared reference (&) instead"
+        );
+      }
+      const binding = lookup(expression.operand.name, scopes);
+      if (binding === undefined) {
+        return fail(
+          `The Tuff program takes a mutable reference to an undefined name: '${expression.operand.name}'`,
+          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+          "Declare the name with let before using it, or replace it with a name that resolves"
+        );
+      }
+      if (!binding.mutable) {
+        return fail(
+          `The Tuff program takes a mutable reference to the immutable variable '${expression.operand.name}'`,
+          "Only a let mut binding can be mutably borrowed, because a mutable reference can assign through its variable",
+          "Declare the variable with let mut, or use a shared reference (&) if it is only read through"
+        );
+      }
+      return {
+        isOk: true,
+        value: { depth: binding.depth, mutable: true },
+      };
+    }
     const operand = checkExpression(expression.operand, scopes);
     if (!operand.isOk) return operand;
     // A borrow of a variable aliases that variable's slot; a borrow of any
     // other expression snapshots its value, which never dies.
     if (expression.operand.kind === "identifier") {
       const binding = lookup(expression.operand.name, scopes);
-      return { isOk: true, value: binding !== undefined ? binding.depth : -1 };
+      return {
+        isOk: true,
+        value: {
+          depth: binding !== undefined ? binding.depth : -1,
+          mutable: false,
+        },
+      };
     }
-    return { isOk: true, value: -1 };
+    return { isOk: true, value: { depth: -1, mutable: false } };
   }
   if (expression.kind === "deref") {
     const operandType = checkExpression(expression.operand, scopes);
@@ -220,7 +281,7 @@ function checkExpression(
     if (operandType.value === null) {
       return fail(
         "The Tuff program dereferences a value that is not a reference",
-        "Only reference values — created with & — can be dereferenced with *",
+        "Only reference values — created with & or &mut — can be dereferenced with *",
         "Deref only references, or remove the *"
       );
     }
