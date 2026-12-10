@@ -2,7 +2,7 @@
 
 ## Definitions
 
-- **Tuff program**: a statement sequence ending in an expression; a single-block program takes its statements: `let`/`let mut` bindings, `fn`, `struct`, and `type` declarations, blocks (value discarded), expression statements, and while loops; `;` is optional before `}`, end of program, or after `}`.
+- **Tuff program**: a statement sequence ending in an expression; a single-block program takes its statements: `let`/`let mut` bindings, `fn`, `struct`, and `type` declarations, blocks (value discarded), expression statements, and while loops; `;` is optional before `}`, end of program, or after a fn or struct declaration's `}`.
 - **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, array elements of a `let mut` array or of a mutable reference's pointee, and `mut` fields.
 - **Block and if expressions**: `{ ... }` takes its final expression's value; `if (c) a else b` selects a branch, else required (no unit value).
 - **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Kind rules: arithmetic/ordering on numbers, logical on booleans, equality and if branches on matching kinds, conditions on boolean; untypeable operands suit every kind.
@@ -60,12 +60,20 @@
 
 ### Scope view
 
-- Bare `this` evaluates to the program's live top-level scope object — the view the emission builds: one lazy getter per top-level `let` and `fn` declaration, closing over the body's bindings. `$this` cannot collide: Tuff identifiers carry no `$`.
-- Members are the program's top-level declarations and nothing else. Reads are live — a rebinding shows through — and fn declarations read through even when declared later; block-local bindings are not members, so the view reads the top-level binding.
+- Bare `this` evaluates to a live scope object — the view: one lazy getter per declaration, closing over bindings. A top-level function's view is the program's; a function nested beyond the top level carries its own `const $this`, shadowing the program's inside its body (Nested views). `$this` cannot collide: Tuff identifiers carry no `$`.
+- Members are declarations and nothing else. The program view lists the top-level ones: reads are live — a rebinding shows through — fns read through even when declared later, and block-local bindings are not members, so the view reads the top-level binding.
 - Host bindings are not members: the prefix reads scope names (`this.process` is `process`), while the view lists declarations — a view member named after a host binding is undefined.
 - The view is a value the checker cannot type: it suits every kind like any other untypeable operand, passes the member-exposure `is` form only for its own names and fails every other `is` check, and as a program value is the object type error; `this[0]` and `this(...)` follow the value — undefined exits 0, the engine's not-a-function error.
-- Read-only by construction: the view has no setters, and a member write is caught by the existing member-assignment rules before emission. `this` is not a place: assigning it or taking a mutable reference to it is a compile error that names the scope view.
-- The view is emitted for every non-empty program; a member read before its binding initializes is the engine's TDZ error mapped to `Err(runtime)` — liveness has no grace period.
+- Read-only by construction: the view has no setters, and a member write is caught by member-assignment rules before emission. `this` is not a place: assigning it or taking a mutable reference to it is a compile error that names the scope view.
+- A member read before its binding initializes is the engine's TDZ error mapped to `Err(runtime)` — liveness has no grace period.
+
+### Nested views
+
+- A function nested beyond the program's top level stamps its view at the declaration point: the union of every scope-stack name there — enclosing functions' bindings, block-local lets and fns — host names excluded. The checker writes the list; the emitter prepends the function's own `const $this`, which shadows the program's inside the body, so bare `this` is per-function with no special-casing.
+- Membership is order-sensitive: lets register in order, so a name declared after the nested function is not in its view; fns hoist, so hoisted siblings — including the function itself — are.
+- Parameters: enclosing functions' parameters join the view, the function's own do not — the stamp precedes the parameter scope. A parameter is not a declared name, so is-forms never target one; parameter members are observable only through the view as a value.
+- The view is per-function, not per-site: bare `this` inside a block outside any function reads the program view. A top-level function keeps the program view — its chain would list the same names, so shadowing nothing changes nothing.
+- A nested function's own body bindings are not in its view — they are declared deeper; the `this.x` desugar reaches them through JS closures, and the desugar and the view never meet.
 
 ### Moves
 
@@ -93,7 +101,7 @@
 
 - `X is F` is legal when F is a bare name some `let` or `fn` declares, at any scope — the one exception to type positions demanding a struct or alias; a parameter or field name legalizes no target. A block-local name is legal too, though false unless the operand happens to expose it.
 - A struct name keeps its brand check and an alias name resolves away before checking, so a declared name never displaces an existing type meaning: the form fires only where the bare target was previously an unknown-struct error.
-- The check is an own-property question on the operand: the view exposes every top-level `let` and `fn`, an out record exposes its bindings, a struct value exposes its fields. Numbers, strings, booleans, and function values expose nothing, and an engine own property counts like any other — an array's `length` is a member.
+- The check is an own-property question on the operand: the view exposes the declarations it lists — every top-level `let` and `fn` at top level, its scope chain's names when nested — an out record exposes its bindings, a struct value exposes its fields. Numbers, strings, booleans, and function values expose nothing, and an engine own property counts like any other — an array's `length` is a member.
 - The question is existence, not value: the view's lazy getters are never invoked, so an uninitialized name exposes without the TDZ error a member read raises, and the operand is bound once, side effects preserved.
 - The form adds no kind rule: the check stays untypeable, suits every kind, and its `is` body rides the existing untypeable-body allowance; the boolean result maps to the exit code like any other.
 
@@ -110,9 +118,9 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 - `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer and the recursive-descent parser producing the AST, desugaring the `this.` prefix as it parses; internal failures are `Result` values, converted to `Err` at the exported boundary.
 - `compiler/scopes.ts`, `compiler/annotations.ts` — the scope/binding model and the annotation checks.
 - `compiler/structs.ts` — the program-wide type tables: they collect every struct and alias, verify every type name resolves, resolve alias uses in place, and resolve the struct an expression is — one exhaustive shared traversal serves the three passes.
-- `compiler/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, and return type inference.
+- `compiler/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, scope-view stamping, and return type inference.
 - `compiler/check-expressions.ts` — the expression dispatcher and per-kind checks; it takes the statement checker and function registrar as parameters (the block-expression bridge), keeping the graph acyclic.
-- `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
+- `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), a function nested beyond the top level is prepended with its own scope-view declaration, compound expressions fully parenthesized; struct values are plain objects carrying a hidden name brand.
 - `runtime/` — `host.ts` (`process` stub, `args`) and `executor.ts` (runs emitted code with host bindings).
 - `index.ts` — the public `executeTuff` API only.
 
@@ -178,5 +186,5 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 ## Performance
 
 - `new Function` compiles per call; if the API grows to run many programs, cache compiled modules keyed by source text.
-- The scope view is emitted for every non-empty program whether it reads `this` or not; lazy construction at the first read is the direction if per-run view building ever matters beside the `new Function` compile.
+- Views are emitted whether the code reads `this` or not — the program's for every non-empty program, plus one per function nested beyond the top level; lazy construction at the first read is the direction if per-run view building ever matters beside the `new Function` compile.
 - Lexer, parser, checker, and emitter should be linear in source size; deep nesting risks stack overflow, so prefer an explicit work stack over deep recursion where depth is unbounded.
