@@ -40,6 +40,14 @@ test('executeTuff("let x = 0; x = 1; x") => Err', () => {
   }
 });
 
+test('executeTuff("let  y = { let x = 1; &x }; *y") => Err', () => {
+  const result = executeTuff("let  y = { let x = 1; &x }; *y");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) {
+    expect(result.error.kind).toBe("compile");
+  }
+});
+
 test('executeTuff("{ a: 1 }") is not mistaken for a block', () => {
   const result = executeTuff("{ a: 1 }");
   // An object literal is an expression, not a block: it must not be
