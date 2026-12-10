@@ -36,9 +36,9 @@ export function prepareTypes(
 ): CheckResult<PreparedTypes> {
   const structs: StructTable = new Map();
   const aliases: AliasTable = new Map();
-  const collected = collectDecls(statements, structs, aliases);
+  const collected = walkStatements(statements, collectPass(structs, aliases));
   if (!collected.isOk) return collected;
-  const validated = validateUses(statements, structs, aliases);
+  const validated = walkStatements(statements, validatePass(structs, aliases));
   if (!validated.isOk) return validated;
   return { isOk: true, value: { structs: structs, aliases: aliases } };
 }
@@ -145,299 +145,245 @@ function oneStructOf(
   return resolved;
 }
 
-// Collects every struct and type alias declaration in a statement list
-// into the tables, recursing through every position a declaration can
-// hide: nested statement lists and expression operands.
-function collectDecls(
+/** What one traversal pass does with each node it visits: the first
+ * callback failure stops the walk. Passes carry their tables by closure;
+ * the walker decides order and coverage alone. */
+interface TraversalPass {
+  onStatement: (statement: Statement) => CheckResult<undefined>;
+  onExpression: (expression: Expression) => CheckResult<undefined>;
+}
+
+// The shared traversal: every statement and expression of a program, in
+// source order — a node's callback runs before its children are walked.
+// Both switches are exhaustive with no default: a new Statement or
+// Expression kind fails the build here, instead of silently escaping
+// every pass. Match patterns are literals or the wildcard; they hold
+// nothing to visit.
+function walkStatements(
   statements: Statement[],
-  table: StructTable,
-  aliases: AliasTable
+  pass: TraversalPass
 ): CheckResult<undefined> {
   for (const statement of statements) {
-    const collected = collectFromStatement(statement, table, aliases);
-    if (!collected.isOk) return collected;
+    const visited = pass.onStatement(statement);
+    if (!visited.isOk) return visited;
+    const walked = walkStatement(statement, pass);
+    if (!walked.isOk) return walked;
   }
   return { isOk: true, value: undefined };
 }
 
-function collectFromStatement(
+function walkStatement(
   statement: Statement,
-  table: StructTable,
-  aliases: AliasTable
+  pass: TraversalPass
 ): CheckResult<undefined> {
-  if (statement.kind === "typeAlias") {
-    if (aliases.has(statement.name)) {
-      return fail(
-        `The Tuff program declares the type alias '${statement.name}' twice`,
-        "A type alias name is declared once per program; a second declaration would collide with the first",
-        "Use a different name, or remove the second declaration"
-      );
-    }
-    aliases.set(statement.name, statement.target);
-    return { isOk: true, value: undefined };
-  }
-  if (statement.kind === "struct") {
-    if (table.has(statement.name)) {
-      return fail(
-        `The Tuff program declares the struct '${statement.name}' twice`,
-        "A struct name is declared once per program; a second declaration would collide with the first",
-        "Use a different name, or remove the second declaration"
-      );
-    }
-    const seen = new Set<string>();
-    for (const field of statement.fields) {
-      if (seen.has(field.name)) {
-        return fail(
-          `The Tuff program declares the field '${field.name}' of struct '${statement.name}' twice`,
-          "A struct declares each field name once; a second declaration would collide with the first",
-          "Use a different field name, or remove the second declaration"
-        );
-      }
-      seen.add(field.name);
-    }
-    table.set(statement.name, statement);
-    return { isOk: true, value: undefined };
-  }
   if (statement.kind === "let") {
-    return collectFromExpr(statement.init, table, aliases);
+    return walkExpression(statement.init, pass);
   }
   if (statement.kind === "fn") {
-    return collectFromExpr(statement.body, table, aliases);
+    return walkExpression(statement.body, pass);
   }
   if (statement.kind === "expr") {
-    return collectFromExpr(statement.expression, table, aliases);
+    return walkExpression(statement.expression, pass);
   }
   if (statement.kind === "block") {
-    return collectDecls(statement.statements, table, aliases);
+    return walkStatements(statement.statements, pass);
   }
   if (statement.kind === "while") {
-    const condition = collectFromExpr(statement.condition, table, aliases);
+    const condition = walkExpression(statement.condition, pass);
     if (!condition.isOk) return condition;
-    return collectFromStatement(statement.body, table, aliases);
+    return walkStatement(statement.body, pass);
   }
-  return { isOk: true, value: undefined };
+  if (statement.kind === "struct" || statement.kind === "typeAlias") {
+    // A declaration holds types, not statements or expressions; the pass
+    // callback has already seen it.
+    return { isOk: true, value: undefined };
+  }
+  const unvisited: never = statement;
+  return unvisited;
 }
 
-function collectFromExpr(
+function walkExpression(
   expression: Expression,
-  table: StructTable,
-  aliases: AliasTable
+  pass: TraversalPass
 ): CheckResult<undefined> {
+  const visited = pass.onExpression(expression);
+  if (!visited.isOk) return visited;
   switch (expression.kind) {
+    case "number":
+    case "boolean":
+    case "character":
+    case "identifier":
+      return { isOk: true, value: undefined };
     case "blockExpr":
-      return collectDecls(expression.statements, table, aliases);
+      return walkStatements(expression.statements, pass);
     case "borrow":
     case "deref":
     case "unary":
     case "is":
-      return collectFromExpr(expression.operand, table, aliases);
+      return walkExpression(expression.operand, pass);
     case "binary": {
-      const left = collectFromExpr(expression.left, table, aliases);
+      const left = walkExpression(expression.left, pass);
       if (!left.isOk) return left;
-      return collectFromExpr(expression.right, table, aliases);
+      return walkExpression(expression.right, pass);
     }
     case "assign": {
-      const target = collectFromExpr(expression.target, table, aliases);
+      const target = walkExpression(expression.target, pass);
       if (!target.isOk) return target;
-      return collectFromExpr(expression.value, table, aliases);
+      return walkExpression(expression.value, pass);
     }
     case "call": {
-      const callee = collectFromExpr(expression.callee, table, aliases);
+      const callee = walkExpression(expression.callee, pass);
       if (!callee.isOk) return callee;
       for (const arg of expression.args) {
-        const checked = collectFromExpr(arg, table, aliases);
-        if (!checked.isOk) return checked;
+        const walked = walkExpression(arg, pass);
+        if (!walked.isOk) return walked;
       }
       return { isOk: true, value: undefined };
     }
     case "member":
-      return collectFromExpr(expression.object, table, aliases);
+      return walkExpression(expression.object, pass);
     case "index": {
-      const object = collectFromExpr(expression.object, table, aliases);
+      const object = walkExpression(expression.object, pass);
       if (!object.isOk) return object;
-      return collectFromExpr(expression.index, table, aliases);
+      return walkExpression(expression.index, pass);
     }
     case "array": {
       for (const element of expression.elements) {
-        const checked = collectFromExpr(element, table, aliases);
-        if (!checked.isOk) return checked;
-      }
-      return { isOk: true, value: undefined };
-    }
-    case "if": {
-      const condition = collectFromExpr(expression.condition, table, aliases);
-      if (!condition.isOk) return condition;
-      const then = collectFromExpr(expression.then, table, aliases);
-      if (!then.isOk) return then;
-      return collectFromExpr(expression.alternative, table, aliases);
-    }
-    case "match": {
-      const scrutinee = collectFromExpr(expression.scrutinee, table, aliases);
-      if (!scrutinee.isOk) return scrutinee;
-      for (const clause of expression.cases) {
-        const checked = collectFromExpr(clause.body, table, aliases);
-        if (!checked.isOk) return checked;
+        const walked = walkExpression(element, pass);
+        if (!walked.isOk) return walked;
       }
       return { isOk: true, value: undefined };
     }
     case "structLiteral": {
       for (const field of expression.fields) {
-        const checked = collectFromExpr(field.value, table, aliases);
-        if (!checked.isOk) return checked;
-      }
-      return { isOk: true, value: undefined };
-    }
-    default:
-      return { isOk: true, value: undefined };
-  }
-}
-
-// Checks every type name a program writes resolves: the field types of a
-// struct declaration and the target of a type alias, the annotations and
-// signatures that name a type, an is operand's type, and a struct
-// literal's name. A name resolves as a declared struct or alias.
-function validateUses(
-  statements: Statement[],
-  table: StructTable,
-  aliases: AliasTable
-): CheckResult<undefined> {
-  for (const statement of statements) {
-    const checked = validateFromStatement(statement, table, aliases);
-    if (!checked.isOk) return checked;
-  }
-  return { isOk: true, value: undefined };
-}
-
-function validateFromStatement(
-  statement: Statement,
-  table: StructTable,
-  aliases: AliasTable
-): CheckResult<undefined> {
-  if (statement.kind === "typeAlias") {
-    return validateType(statement.target, table, aliases);
-  }
-  if (statement.kind === "struct") {
-    for (const field of statement.fields) {
-      const checked = validateType(field.type, table, aliases);
-      if (!checked.isOk) return checked;
-    }
-    return { isOk: true, value: undefined };
-  }
-  if (statement.kind === "let") {
-    if (statement.type !== undefined) {
-      const annotation = validateType(statement.type, table, aliases);
-      if (!annotation.isOk) return annotation;
-    }
-    return validateFromExpr(statement.init, table, aliases);
-  }
-  if (statement.kind === "fn") {
-    for (const param of statement.params) {
-      const checked = validateType(param.type, table, aliases);
-      if (!checked.isOk) return checked;
-    }
-    if (statement.returnType !== undefined) {
-      const returnType = validateType(statement.returnType, table, aliases);
-      if (!returnType.isOk) return returnType;
-    }
-    return validateFromExpr(statement.body, table, aliases);
-  }
-  if (statement.kind === "expr") {
-    return validateFromExpr(statement.expression, table, aliases);
-  }
-  if (statement.kind === "block") {
-    return validateUses(statement.statements, table, aliases);
-  }
-  if (statement.kind === "while") {
-    const condition = validateFromExpr(statement.condition, table, aliases);
-    if (!condition.isOk) return condition;
-    return validateFromStatement(statement.body, table, aliases);
-  }
-  return { isOk: true, value: undefined };
-}
-
-function validateFromExpr(
-  expression: Expression,
-  table: StructTable,
-  aliases: AliasTable
-): CheckResult<undefined> {
-  switch (expression.kind) {
-    case "blockExpr":
-      return validateUses(expression.statements, table, aliases);
-    case "borrow":
-    case "deref":
-    case "unary":
-      return validateFromExpr(expression.operand, table, aliases);
-    case "is": {
-      const operand = validateFromExpr(expression.operand, table, aliases);
-      if (!operand.isOk) return operand;
-      return validateType(expression.type, table, aliases);
-    }
-    case "binary": {
-      const left = validateFromExpr(expression.left, table, aliases);
-      if (!left.isOk) return left;
-      return validateFromExpr(expression.right, table, aliases);
-    }
-    case "assign": {
-      const target = validateFromExpr(expression.target, table, aliases);
-      if (!target.isOk) return target;
-      return validateFromExpr(expression.value, table, aliases);
-    }
-    case "call": {
-      const callee = validateFromExpr(expression.callee, table, aliases);
-      if (!callee.isOk) return callee;
-      for (const arg of expression.args) {
-        const checked = validateFromExpr(arg, table, aliases);
-        if (!checked.isOk) return checked;
-      }
-      return { isOk: true, value: undefined };
-    }
-    case "member":
-      return validateFromExpr(expression.object, table, aliases);
-    case "index": {
-      const object = validateFromExpr(expression.object, table, aliases);
-      if (!object.isOk) return object;
-      return validateFromExpr(expression.index, table, aliases);
-    }
-    case "array": {
-      for (const element of expression.elements) {
-        const checked = validateFromExpr(element, table, aliases);
-        if (!checked.isOk) return checked;
+        const walked = walkExpression(field.value, pass);
+        if (!walked.isOk) return walked;
       }
       return { isOk: true, value: undefined };
     }
     case "if": {
-      const condition = validateFromExpr(expression.condition, table, aliases);
+      const condition = walkExpression(expression.condition, pass);
       if (!condition.isOk) return condition;
-      const then = validateFromExpr(expression.then, table, aliases);
+      const then = walkExpression(expression.then, pass);
       if (!then.isOk) return then;
-      return validateFromExpr(expression.alternative, table, aliases);
+      return walkExpression(expression.alternative, pass);
     }
     case "match": {
-      const scrutinee = validateFromExpr(expression.scrutinee, table, aliases);
+      const scrutinee = walkExpression(expression.scrutinee, pass);
       if (!scrutinee.isOk) return scrutinee;
       for (const clause of expression.cases) {
-        const checked = validateFromExpr(clause.body, table, aliases);
-        if (!checked.isOk) return checked;
+        const walked = walkExpression(clause.body, pass);
+        if (!walked.isOk) return walked;
       }
       return { isOk: true, value: undefined };
     }
-    case "structLiteral": {
-      if (!table.has(expression.name)) {
-        return fail(
-          `The Tuff program constructs the unknown struct '${expression.name}'`,
-          "A struct literal's name must name a struct declared in the program; this one names none",
-          "Declare the struct, or construct a value of a declared type"
-        );
-      }
-      for (const field of expression.fields) {
-        const checked = validateFromExpr(field.value, table, aliases);
-        if (!checked.isOk) return checked;
-      }
-      return { isOk: true, value: undefined };
-    }
-    default:
-      return { isOk: true, value: undefined };
   }
+  const unvisited: never = expression;
+  return unvisited;
+}
+
+// The collect pass: every struct and type alias declaration joins its
+// table, and a name declared twice is a defect.
+function collectPass(
+  table: StructTable,
+  aliases: AliasTable
+): TraversalPass {
+  return {
+    onStatement: (statement) => {
+      if (statement.kind === "struct") {
+        if (table.has(statement.name)) {
+          return fail(
+            `The Tuff program declares the struct '${statement.name}' twice`,
+            "A struct name is declared once per program; a second declaration would collide with the first",
+            "Use a different name, or remove the second declaration"
+          );
+        }
+        const seen = new Set<string>();
+        for (const field of statement.fields) {
+          if (seen.has(field.name)) {
+            return fail(
+              `The Tuff program declares the field '${field.name}' of struct '${statement.name}' twice`,
+              "A struct declares each field name once; a second declaration would collide with the first",
+              "Use a different field name, or remove the second declaration"
+            );
+          }
+          seen.add(field.name);
+        }
+        table.set(statement.name, statement);
+        return { isOk: true, value: undefined };
+      }
+      if (statement.kind === "typeAlias") {
+        if (aliases.has(statement.name)) {
+          return fail(
+            `The Tuff program declares the type alias '${statement.name}' twice`,
+            "A type alias name is declared once per program; a second declaration would collide with the first",
+            "Use a different name, or remove the second declaration"
+          );
+        }
+        aliases.set(statement.name, statement.target);
+        return { isOk: true, value: undefined };
+      }
+      return { isOk: true, value: undefined };
+    },
+    onExpression: () => ({ isOk: true, value: undefined }),
+  };
+}
+
+// The validate pass: every type name a program writes resolves — the
+// field types of a struct declaration and the target of a type alias,
+// the annotations and signatures that name a type, an is operand's type —
+// and a struct literal's name constructs a declared struct. A name
+// resolves as a declared struct or alias.
+function validatePass(
+  table: StructTable,
+  aliases: AliasTable
+): TraversalPass {
+  return {
+    onStatement: (statement) => {
+      if (statement.kind === "typeAlias") {
+        return validateType(statement.target, table, aliases);
+      }
+      if (statement.kind === "struct") {
+        for (const field of statement.fields) {
+          const checked = validateType(field.type, table, aliases);
+          if (!checked.isOk) return checked;
+        }
+        return { isOk: true, value: undefined };
+      }
+      if (statement.kind === "let") {
+        if (statement.type !== undefined) {
+          return validateType(statement.type, table, aliases);
+        }
+        return { isOk: true, value: undefined };
+      }
+      if (statement.kind === "fn") {
+        for (const param of statement.params) {
+          const checked = validateType(param.type, table, aliases);
+          if (!checked.isOk) return checked;
+        }
+        if (statement.returnType !== undefined) {
+          return validateType(statement.returnType, table, aliases);
+        }
+        return { isOk: true, value: undefined };
+      }
+      return { isOk: true, value: undefined };
+    },
+    onExpression: (expression) => {
+      if (expression.kind === "is") {
+        return validateType(expression.type, table, aliases);
+      }
+      if (expression.kind === "structLiteral") {
+        if (!table.has(expression.name)) {
+          return fail(
+            `The Tuff program constructs the unknown struct '${expression.name}'`,
+            "A struct literal's name must name a struct declared in the program; this one names none",
+            "Declare the struct, or construct a value of a declared type"
+          );
+        }
+      }
+      return { isOk: true, value: undefined };
+    },
+  };
 }
 
 // Checks that every name in a type position resolves: a struct type's
@@ -484,155 +430,64 @@ export function resolveTypeAliases(
   statements: Statement[],
   aliases: AliasTable
 ): CheckResult<undefined> {
-  return resolveStatements(statements, aliases);
+  return walkStatements(statements, resolvePass(aliases));
 }
 
-// Resolves one statement list, in order.
-function resolveStatements(
-  statements: Statement[],
-  aliases: AliasTable
-): CheckResult<undefined> {
-  for (const statement of statements) {
-    const resolved = resolveStatement(statement, aliases);
-    if (!resolved.isOk) return resolved;
-  }
-  return { isOk: true, value: undefined };
-}
-
-// Resolves one statement's type positions, then walks wherever statements
-// can hide: an expression's block expressions, a fn or let initializer, a
-// while body.
-function resolveStatement(
-  statement: Statement,
-  aliases: AliasTable
-): CheckResult<undefined> {
-  if (statement.kind === "typeAlias") {
-    const target = resolveType(statement.target, aliases, new Set());
-    if (!target.isOk) return target;
-    statement.target = target.value;
-    return { isOk: true, value: undefined };
-  }
-  if (statement.kind === "let") {
-    if (statement.type !== undefined) {
-      const annotation = resolveType(statement.type, aliases, new Set());
-      if (!annotation.isOk) return annotation;
-      statement.type = annotation.value;
-    }
-    return resolveExpression(statement.init, aliases);
-  }
-  if (statement.kind === "fn") {
-    for (const param of statement.params) {
-      const resolved = resolveType(param.type, aliases, new Set());
-      if (!resolved.isOk) return resolved;
-      param.type = resolved.value;
-    }
-    if (statement.returnType !== undefined) {
-      const returnType = resolveType(statement.returnType, aliases, new Set());
-      if (!returnType.isOk) return returnType;
-      statement.returnType = returnType.value;
-    }
-    return resolveExpression(statement.body, aliases);
-  }
-  if (statement.kind === "struct") {
-    for (const field of statement.fields) {
-      const resolved = resolveType(field.type, aliases, new Set());
-      if (!resolved.isOk) return resolved;
-      field.type = resolved.value;
-    }
-    return { isOk: true, value: undefined };
-  }
-  if (statement.kind === "expr") {
-    return resolveExpression(statement.expression, aliases);
-  }
-  if (statement.kind === "block") {
-    return resolveStatements(statement.statements, aliases);
-  }
-  if (statement.kind === "while") {
-    const condition = resolveExpression(statement.condition, aliases);
-    if (!condition.isOk) return condition;
-    return resolveStatement(statement.body, aliases);
-  }
-  return { isOk: true, value: undefined };
-}
-
-// Resolves an expression's type positions — an is operand's type — and
-// walks every child, reaching the block expressions statements hide in.
-function resolveExpression(
-  expression: Expression,
-  aliases: AliasTable
-): CheckResult<undefined> {
-  switch (expression.kind) {
-    case "blockExpr":
-      return resolveStatements(expression.statements, aliases);
-    case "is": {
-      const resolved = resolveType(expression.type, aliases, new Set());
-      if (!resolved.isOk) return resolved;
-      expression.type = resolved.value;
-      return resolveExpression(expression.operand, aliases);
-    }
-    case "borrow":
-    case "deref":
-    case "unary":
-      return resolveExpression(expression.operand, aliases);
-    case "binary": {
-      const left = resolveExpression(expression.left, aliases);
-      if (!left.isOk) return left;
-      return resolveExpression(expression.right, aliases);
-    }
-    case "assign": {
-      const target = resolveExpression(expression.target, aliases);
-      if (!target.isOk) return target;
-      return resolveExpression(expression.value, aliases);
-    }
-    case "call": {
-      const callee = resolveExpression(expression.callee, aliases);
-      if (!callee.isOk) return callee;
-      for (const arg of expression.args) {
-        const checked = resolveExpression(arg, aliases);
-        if (!checked.isOk) return checked;
+// The resolve pass: every type position that names an alias becomes the
+// type the alias stands for, mutated in place.
+function resolvePass(aliases: AliasTable): TraversalPass {
+  return {
+    onStatement: (statement) => {
+      if (statement.kind === "typeAlias") {
+        const target = resolveType(statement.target, aliases, new Set());
+        if (!target.isOk) return target;
+        statement.target = target.value;
+        return { isOk: true, value: undefined };
+      }
+      if (statement.kind === "let") {
+        if (statement.type !== undefined) {
+          const annotation = resolveType(statement.type, aliases, new Set());
+          if (!annotation.isOk) return annotation;
+          statement.type = annotation.value;
+        }
+        return { isOk: true, value: undefined };
+      }
+      if (statement.kind === "fn") {
+        for (const param of statement.params) {
+          const resolved = resolveType(param.type, aliases, new Set());
+          if (!resolved.isOk) return resolved;
+          param.type = resolved.value;
+        }
+        if (statement.returnType !== undefined) {
+          const returnType = resolveType(
+            statement.returnType,
+            aliases,
+            new Set()
+          );
+          if (!returnType.isOk) return returnType;
+          statement.returnType = returnType.value;
+        }
+        return { isOk: true, value: undefined };
+      }
+      if (statement.kind === "struct") {
+        for (const field of statement.fields) {
+          const resolved = resolveType(field.type, aliases, new Set());
+          if (!resolved.isOk) return resolved;
+          field.type = resolved.value;
+        }
+        return { isOk: true, value: undefined };
       }
       return { isOk: true, value: undefined };
-    }
-    case "member":
-      return resolveExpression(expression.object, aliases);
-    case "index": {
-      const object = resolveExpression(expression.object, aliases);
-      if (!object.isOk) return object;
-      return resolveExpression(expression.index, aliases);
-    }
-    case "array": {
-      for (const element of expression.elements) {
-        const checked = resolveExpression(element, aliases);
-        if (!checked.isOk) return checked;
+    },
+    onExpression: (expression) => {
+      if (expression.kind === "is") {
+        const resolved = resolveType(expression.type, aliases, new Set());
+        if (!resolved.isOk) return resolved;
+        expression.type = resolved.value;
       }
       return { isOk: true, value: undefined };
-    }
-    case "if": {
-      const condition = resolveExpression(expression.condition, aliases);
-      if (!condition.isOk) return condition;
-      const then = resolveExpression(expression.then, aliases);
-      if (!then.isOk) return then;
-      return resolveExpression(expression.alternative, aliases);
-    }
-    case "match": {
-      const scrutinee = resolveExpression(expression.scrutinee, aliases);
-      if (!scrutinee.isOk) return scrutinee;
-      for (const clause of expression.cases) {
-        const checked = resolveExpression(clause.body, aliases);
-        if (!checked.isOk) return checked;
-      }
-      return { isOk: true, value: undefined };
-    }
-    case "structLiteral": {
-      for (const field of expression.fields) {
-        const checked = resolveExpression(field.value, aliases);
-        if (!checked.isOk) return checked;
-      }
-      return { isOk: true, value: undefined };
-    }
-    default:
-      return { isOk: true, value: undefined };
-  }
+    },
+  };
 }
 
 // Resolves one type position: an alias name becomes the type it stands
