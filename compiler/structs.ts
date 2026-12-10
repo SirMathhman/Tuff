@@ -36,16 +36,20 @@ export function prepareStructs(
  * Resolves the struct an expression's value is: a literal names its
  * struct, a variable carries the struct its binding records, a call
  * carries its callee's return struct, a dereference reaches the struct
- * through the variable the reference borrows, and an if, a match, or an
+ * through the variable the reference borrows, an if, a match, or an
  * array-literal index resolves when every branch, arm, or element is the
- * same struct. Anything else — or a mismatch — resolves to no struct.
+ * same struct, and a field read resolves through the field's declared
+ * type when the struct table is supplied. Anything else — or a mismatch —
+ * resolves to no struct.
  * @param expression - the expression to resolve
  * @param scopes - the scope stack, innermost last
+ * @param structs - the struct table, needed to resolve a field read
  * @returns the struct's name, or undefined
  */
 export function structOf(
   expression: Expression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs?: StructTable
 ): string | undefined {
   switch (expression.kind) {
     case "structLiteral":
@@ -75,16 +79,38 @@ export function structOf(
       }
       return undefined;
     }
+    case "member": {
+      // A field read: the object's struct declares the field, and the
+      // field's declared type names the struct the read is. Resolving
+      // needs the table; without one the read resolves to no struct.
+      if (structs === undefined) return undefined;
+      const objectStruct = structOf(expression.object, scopes, structs);
+      if (objectStruct === undefined) return undefined;
+      const decl = structs.get(objectStruct);
+      if (decl === undefined) return undefined;
+      const field = decl.fields.find(
+        (declared) => declared.name === expression.property
+      );
+      if (field === undefined) return undefined;
+      return typeof field.type !== "string" &&
+        field.type.kind === "structType"
+        ? field.type.name
+        : undefined;
+    }
     case "if": {
-      const then = structOf(expression.then, scopes);
-      const alternative = structOf(expression.alternative, scopes);
+      const then = structOf(expression.then, scopes, structs);
+      const alternative = structOf(expression.alternative, scopes, structs);
       return then !== undefined && then === alternative ? then : undefined;
     }
     case "match":
-      return oneStructOf(expression.cases.map((clause) => clause.body), scopes);
+      return oneStructOf(
+        expression.cases.map((clause) => clause.body),
+        scopes,
+        structs
+      );
     case "index": {
       if (expression.object.kind !== "array") return undefined;
-      return oneStructOf(expression.object.elements, scopes);
+      return oneStructOf(expression.object.elements, scopes, structs);
     }
     default:
       return undefined;
@@ -95,11 +121,12 @@ export function structOf(
 // expression resolves to no struct or the structs differ.
 function oneStructOf(
   expressions: Expression[],
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs?: StructTable
 ): string | undefined {
   let resolved: string | undefined;
   for (const expression of expressions) {
-    const name = structOf(expression, scopes);
+    const name = structOf(expression, scopes, structs);
     if (name === undefined) return undefined;
     if (resolved === undefined) resolved = name;
     else if (resolved !== name) return undefined;

@@ -218,7 +218,7 @@ function checkStatement(
         tag: specific ?? collapseTag(tagOf(statement.init, (n) => lookup(n, scopes)?.tag, callableLookup(scopes))),
         annotation: statement.type,
         functionDecl: initDecl,
-        structName: structNameOf(statement.type, statement.init, scopes),
+        structName: structNameOf(statement.type, statement.init, scopes, structs),
       });
     }
     return { isOk: true, value: undefined };
@@ -257,12 +257,13 @@ function checkStatement(
 
 // The struct a let binding's value is: the annotation's struct when the
 // binding is annotated with one, otherwise the struct the initializer
-// resolves to — a literal, variable, call, dereference, branch, or index.
-// Anything else is not a struct.
+// resolves to — a literal, variable, call, dereference, branch, index, or
+// field read. Anything else is not a struct.
 function structNameOf(
   annotation: BaseType | FnType | undefined,
   init: Expression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  structs: StructTable
 ): string | undefined {
   if (
     annotation !== undefined &&
@@ -271,7 +272,7 @@ function structNameOf(
   ) {
     return annotation.name;
   }
-  return structOf(init, scopes);
+  return structOf(init, scopes, structs);
 }
 
 // A function declaration: the signature is already registered (hoisting);

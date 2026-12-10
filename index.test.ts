@@ -995,3 +995,53 @@ test('executeTuff("struct Wrapper { mut x : I32 } let foo = Wrapper { x : 3 } fo
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+
+test('executeTuff("struct A { mut x : I32 } fn make() : A => A { x : 1 }; let mut a = A { x : 0 }; a = make(); a.x = 5; a.x") => 5 (a whole-struct assignment carries its struct)', () => {
+  expect(
+    executeTuff(
+      "struct A { mut x : I32 } fn make() : A => A { x : 1 }; let mut a = A { x : 0 }; a = make(); a.x = 5; a.x"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});
+
+test('executeTuff("struct A { x : I32 } fn make() : A => A { x : 1 }; let mut p = A { x : 0 }; p = make(); let q : A = p; q.x") => 1 (a reassigned binding keeps its struct for annotations)', () => {
+  expect(
+    executeTuff(
+      "struct A { x : I32 } fn make() : A => A { x : 1 }; let mut p = A { x : 0 }; p = make(); let q : A = p; q.x"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});
+
+test('executeTuff("struct Inner { v : I32 } struct Outer { i : Inner } let o = Outer { i : Inner { v : 1 } }; o.i.z") => Err (a nested member access must name a declared field)', () => {
+  const result = executeTuff(
+    "struct Inner { v : I32 } struct Outer { i : Inner } let o = Outer { i : Inner { v : 1 } }; o.i.z"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("struct Inner { mut v : I32 } struct Outer { i : Inner } let o = Outer { i : Inner { v : 1 } }; let mut c = o.i; c.v = 2; c.v") => 2 (struct-ness resolves through a field read)', () => {
+  expect(
+    executeTuff(
+      "struct Inner { mut v : I32 } struct Outer { i : Inner } let o = Outer { i : Inner { v : 1 } }; let mut c = o.i; c.v = 2; c.v"
+    )
+  ).toEqual({ isOk: true, value: 2 });
+});
+
+test('executeTuff("struct A { mut x : I32 } let mut a = A { x : 1 }; a.x = true; 1") => Err (the assigned value must satisfy the field type)', () => {
+  const result = executeTuff("struct A { mut x : I32 } let mut a = A { x : 1 }; a.x = true; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("struct A { mut x : I32 } let mut a = A { x : 1 }; a.z = 4; 1") => Err (assigning to an unknown field)', () => {
+  const result = executeTuff("struct A { mut x : I32 } let mut a = A { x : 1 }; a.z = 4; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+
+test('executeTuff("struct A { mut x : I32 } let mut n = 5; n.x = 4; 1") => Err (assigning to a field of a non-struct value)', () => {
+  const result = executeTuff("struct A { mut x : I32 } let mut n = 5; n.x = 4; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

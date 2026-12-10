@@ -10,6 +10,7 @@ import type {
   Expression,
   FnType,
   FunctionDeclaration,
+  Identifier,
   IfExpression,
   IndexExpression,
   IsExpression,
@@ -65,6 +66,52 @@ type FunctionRegistrar = (
   statements: Statement[],
   scopes: Map<string, Binding>[]
 ) => CheckResult<undefined>;
+
+/**
+ * The resolved target of a member assignment: the declared field and the
+ * name of the struct that declares it. The field travels from the target
+ * check to the declared-type check that runs after the value is walked.
+ */
+interface MemberAssignTarget {
+  field: StructField;
+  struct: string;
+}
+
+// The assignment failures shared by every target kind: an undefined place
+// name, an immutable place (a variable, an array element, or a struct
+// field — the noun varies), and a target that is no place at all. Each
+// returns CheckResult<never>, so any target helper can return it.
+function undefinedPlaceName(name: string): CheckResult<never> {
+  return fail(
+    `The Tuff program assigns to an undefined name: '${name}'`,
+    "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
+    "Declare the name with let before using it, or replace it with a name that resolves"
+  );
+}
+
+function immutableVariable(name: string): CheckResult<never> {
+  return fail(
+    `The Tuff program assigns to the immutable variable '${name}'`,
+    "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
+    "Declare the variable with let mut, or remove the assignment"
+  );
+}
+
+function immutablePlace(name: string, noun: string): CheckResult<never> {
+  return fail(
+    `The Tuff program mutates a ${noun} of the immutable variable '${name}'`,
+    `Tuff bindings are immutable unless declared with let mut; mutating a ${noun} of an immutable binding would change its value`,
+    "Declare the variable with let mut, or remove the assignment"
+  );
+}
+
+function notAVariable(): CheckResult<never> {
+  return fail(
+    "The Tuff program assigns to something that is not a variable",
+    "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), elements of a let mut variable, and mut fields of a struct value held by a let mut variable",
+    "Assign to a let mut variable, through a mutable reference, to an element of a let mut variable, or to a mut field of a struct value"
+  );
+}
 
 /**
  * Creates the expression checkers, wired to checker.ts's statement checker
@@ -145,8 +192,10 @@ export function createExpressionChecker(
     return { isOk: true, value: undefined };
   }
 
-  // Assignment: the target is checked for name, mutability, and array kind,
-  // and the assigned value is walked.
+  // Assignment: each target kind checks its own place rules — name,
+  // mutability, array kind, field mutability — in a helper of its own;
+  // then the assigned value is walked and checked against the target's
+  // declared type, if any.
   function checkAssignExpression(
     expression: AssignExpression,
     scopes: Map<string, Binding>[],
@@ -156,142 +205,30 @@ export function createExpressionChecker(
     // A deref target's operand type is resolved once here and reused for the
     // annotation check, which reaches the borrowed variable through it.
     let derefOperand: ValueType | undefined;
-    // A member target's resolved field is kept for the declared-type check
+    // A member target's resolved field travels to the declared-type check
     // that runs after the assigned value is walked.
-    let assignedField: StructField | undefined;
-    let assignedStruct: string | undefined;
+    let memberTarget: MemberAssignTarget | undefined;
     if (target.kind === "deref") {
-      const operandType = checkExpression(target.operand, scopes, structs);
-      if (!operandType.isOk) return operandType;
-      if (operandType.value === undefined) {
-        return fail(
-          "The Tuff program assigns through a value that is not a reference",
-          "Assigning through *y requires y to hold a reference; this value is not a reference",
-          "Assign through a mutable reference, or to a variable declared with let mut"
-        );
-      }
-      if (!operandType.value.mutable) {
-        return fail(
-          "The Tuff program assigns through a shared reference",
-          "A shared reference (&) is read-only; only a mutable reference (&mut) can be assigned through",
-          "Create the reference with &mut, or assign to the variable directly"
-        );
-      }
-      derefOperand = operandType.value;
+      const deref = checkDerefTarget(target, scopes, structs);
+      if (!deref.isOk) return deref;
+      derefOperand = deref.value;
     } else if (target.kind === "identifier") {
-      const binding = lookup(target.name, scopes);
-      if (binding === undefined) {
-        return fail(
-          `The Tuff program assigns to an undefined name: '${target.name}'`,
-          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
-          "Declare the name with let before using it, or replace it with a name that resolves"
-        );
-      }
-      if (!binding.mutable) {
-        return fail(
-          `The Tuff program assigns to the immutable variable '${target.name}'`,
-          "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
-          "Declare the variable with let mut, or remove the assignment"
-        );
-      }
+      const checked = checkIdentifierTarget(target, scopes);
+      if (!checked.isOk) return checked;
     } else if (target.kind === "index") {
-      const object = target.object;
-      if (object.kind !== "identifier") {
-        return fail(
-          "The Tuff program assigns to something that is not a variable",
-          "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), elements of a let mut variable, and mut fields of a struct value held by a let mut variable",
-          "Assign to a let mut variable, through a mutable reference, to an element of a let mut variable, or to a mut field of a struct value"
-        );
-      }
-      const binding = lookup(object.name, scopes);
-      if (binding === undefined) {
-        return fail(
-          `The Tuff program assigns to an undefined name: '${object.name}'`,
-          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
-          "Declare the name with let before using it, or replace it with a name that resolves"
-        );
-      }
-      if (!binding.mutable) {
-        return fail(
-          `The Tuff program mutates an element of the immutable variable '${object.name}'`,
-          "Tuff bindings are immutable unless declared with let mut; mutating an element of an immutable binding would change its value",
-          "Declare the variable with let mut, or remove the assignment"
-        );
-      }
-      const index = checkExpression(target.index, scopes, structs);
-      if (!index.isOk) return index;
-      if (binding.arrayKind !== undefined) {
-        const valueKind = elementKind(expression.value);
-        if (valueKind !== undefined && valueKind !== binding.arrayKind) {
-          return fail(
-            `The Tuff program assigns a value of type ${valueKind} to the ${binding.arrayKind} array '${object.name}'`,
-            "Tuff arrays are homogeneous — every element of an array must have the same type",
-            "Assign a value of the array's type, or build a new array of the value's type"
-          );
-        }
-      }
+      const checked = checkIndexTarget(
+        target,
+        expression.value,
+        scopes,
+        structs
+      );
+      if (!checked.isOk) return checked;
     } else if (target.kind === "member") {
-      // A field of a struct value follows the same mutability rule as an
-      // array element: the place holding the value must be a let mut
-      // variable, and the field's own declaration must say mut. The place
-      // must be a plain variable, mirroring the index target's rule.
-      const object = target.object;
-      if (object.kind !== "identifier") {
-        return fail(
-          "The Tuff program assigns to something that is not a variable",
-          "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), elements of a let mut variable, and mut fields of a struct value held by a let mut variable",
-          "Assign to a let mut variable, through a mutable reference, to an element of a let mut variable, or to a mut field of a struct value"
-        );
-      }
-      const binding = lookup(object.name, scopes);
-      if (binding === undefined) {
-        return fail(
-          `The Tuff program assigns to an undefined name: '${object.name}'`,
-          "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
-          "Declare the name with let before using it, or replace it with a name that resolves"
-        );
-      }
-      if (!binding.mutable) {
-        return fail(
-          `The Tuff program mutates a field of the immutable variable '${object.name}'`,
-          "Tuff bindings are immutable unless declared with let mut; mutating a field of an immutable binding would change its value",
-          "Declare the variable with let mut, or remove the assignment"
-        );
-      }
-      const structName = structOf(object, scopes);
-      const decl = structName === undefined ? undefined : structs.get(structName);
-      if (decl === undefined) {
-        return fail(
-          `The Tuff program assigns to the field '${target.property}' of a value that is not a struct`,
-          "A field assignment targets a field of a struct value; this value resolves to no struct",
-          "Assign to a mut field of a struct value, or remove the assignment"
-        );
-      }
-      const field = decl.fields.find(
-        (declared) => declared.name === target.property
-      );
-      if (field === undefined) {
-        return fail(
-          `The Tuff program assigns to the unknown field '${target.property}' of struct '${decl.name}'`,
-          `A struct value only has the fields its declaration names; '${decl.name}' declares no field '${target.property}'`,
-          `Assign to a field '${decl.name}' declares, or declare the field in the struct`
-        );
-      }
-      if (!field.mutable) {
-        return fail(
-          `The Tuff program assigns to the immutable field '${field.name}' of struct '${decl.name}'`,
-          `A struct field is assignable only when its declaration marks it mut; '${decl.name}' declares '${field.name}' without mut`,
-          `Declare the field with mut, or remove the assignment`
-        );
-      }
-      assignedField = field;
-      assignedStruct = decl.name;
+      const checked = checkMemberTarget(target, scopes, structs);
+      if (!checked.isOk) return checked;
+      memberTarget = checked.value;
     } else {
-      return fail(
-        "The Tuff program assigns to something that is not a variable",
-        "Assignment targets are variables declared with let mut, mutable-reference dereferences (*y), elements of a let mut variable, and mut fields of a struct value held by a let mut variable",
-        "Assign to a let mut variable, through a mutable reference, to an element of a let mut variable, or to a mut field of a struct value"
-      );
+      return notAVariable();
     }
     const value = checkExpression(expression.value, scopes, structs);
     if (!value.isOk) return value;
@@ -308,10 +245,10 @@ export function createExpressionChecker(
     if (!annotation.isOk) return annotation;
     // A field's declared type applies to a field assignment just as an
     // annotation applies to a binding: the assigned value must satisfy it.
-    if (assignedField !== undefined && assignedStruct !== undefined) {
+    if (memberTarget !== undefined) {
       const fieldCheck = checkAnnotationWithHead(
-        `The Tuff program assigns to the field '${assignedField.name}' of struct '${assignedStruct}'`,
-        assignedField.type,
+        `The Tuff program assigns to the field '${memberTarget.field.name}' of struct '${memberTarget.struct}'`,
+        memberTarget.field.type,
         expression.value,
         value.value,
         scopes
@@ -319,9 +256,124 @@ export function createExpressionChecker(
       if (!fieldCheck.isOk) return fieldCheck;
     }
     if (target.kind === "identifier") {
-      updateBindingAfterAssign(lookup(target.name, scopes), value.value, expression.value, scopes);
+      updateBindingAfterAssign(
+        lookup(target.name, scopes),
+        value.value,
+        expression.value,
+        scopes,
+        structs
+      );
     }
     return { isOk: true, value: undefined };
+  }
+
+  // A deref target: *y = v walks the operand and requires a mutable
+  // reference; the reference's type is yielded for the annotation check.
+  function checkDerefTarget(
+    target: DerefExpression,
+    scopes: Map<string, Binding>[],
+    structs: StructTable
+  ): CheckResult<ValueType> {
+    const operandType = checkExpression(target.operand, scopes, structs);
+    if (!operandType.isOk) return operandType;
+    if (operandType.value === undefined) {
+      return fail(
+        "The Tuff program assigns through a value that is not a reference",
+        "Assigning through *y requires y to hold a reference; this value is not a reference",
+        "Assign through a mutable reference, or to a variable declared with let mut"
+      );
+    }
+    if (!operandType.value.mutable) {
+      return fail(
+        "The Tuff program assigns through a shared reference",
+        "A shared reference (&) is read-only; only a mutable reference (&mut) can be assigned through",
+        "Create the reference with &mut, or assign to the variable directly"
+      );
+    }
+    return { isOk: true, value: operandType.value };
+  }
+
+  // An identifier target: the variable must exist and be let mut.
+  function checkIdentifierTarget(
+    target: Identifier,
+    scopes: Map<string, Binding>[]
+  ): CheckResult<undefined> {
+    const binding = lookup(target.name, scopes);
+    if (binding === undefined) return undefinedPlaceName(target.name);
+    if (!binding.mutable) return immutableVariable(target.name);
+    return { isOk: true, value: undefined };
+  }
+
+  // An index target: the array must be a let mut variable, and the
+  // assigned value must suit the array's element kind.
+  function checkIndexTarget(
+    target: IndexExpression,
+    value: Expression,
+    scopes: Map<string, Binding>[],
+    structs: StructTable
+  ): CheckResult<undefined> {
+    const object = target.object;
+    if (object.kind !== "identifier") return notAVariable();
+    const binding = lookup(object.name, scopes);
+    if (binding === undefined) return undefinedPlaceName(object.name);
+    if (!binding.mutable) return immutablePlace(object.name, "element");
+    const index = checkExpression(target.index, scopes, structs);
+    if (!index.isOk) return index;
+    if (binding.arrayKind !== undefined) {
+      const valueKind = elementKind(value);
+      if (valueKind !== undefined && valueKind !== binding.arrayKind) {
+        return fail(
+          `The Tuff program assigns a value of type ${valueKind} to the ${binding.arrayKind} array '${object.name}'`,
+          "Tuff arrays are homogeneous — every element of an array must have the same type",
+          "Assign a value of the array's type, or build a new array of the value's type"
+        );
+      }
+    }
+    return { isOk: true, value: undefined };
+  }
+
+  // A member target: a field of a struct value follows the same
+  // mutability rule as an array element — the place holding the value must
+  // be a let mut variable, and the field's own declaration must say mut.
+  // The place must be a plain variable, mirroring the index target's rule.
+  function checkMemberTarget(
+    target: MemberExpression,
+    scopes: Map<string, Binding>[],
+    structs: StructTable
+  ): CheckResult<MemberAssignTarget> {
+    const object = target.object;
+    if (object.kind !== "identifier") return notAVariable();
+    const binding = lookup(object.name, scopes);
+    if (binding === undefined) return undefinedPlaceName(object.name);
+    if (!binding.mutable) return immutablePlace(object.name, "field");
+    const structName = structOf(object, scopes, structs);
+    const decl =
+      structName === undefined ? undefined : structs.get(structName);
+    if (decl === undefined) {
+      return fail(
+        `The Tuff program assigns to the field '${target.property}' of a value that is not a struct`,
+        "A field assignment targets a field of a struct value; this value resolves to no struct",
+        "Assign to a mut field of a struct value, or remove the assignment"
+      );
+    }
+    const field = decl.fields.find(
+      (declared) => declared.name === target.property
+    );
+    if (field === undefined) {
+      return fail(
+        `The Tuff program assigns to the unknown field '${target.property}' of struct '${decl.name}'`,
+        `A struct value only has the fields its declaration names; '${decl.name}' declares no field '${target.property}'`,
+        `Assign to a field '${decl.name}' declares, or declare the field in the struct`
+      );
+    }
+    if (!field.mutable) {
+      return fail(
+        `The Tuff program assigns to the immutable field '${field.name}' of struct '${decl.name}'`,
+        `A struct field is assignable only when its declaration marks it mut; '${decl.name}' declares '${field.name}' without mut`,
+        `Declare the field with mut, or remove the assignment`
+      );
+    }
+    return { isOk: true, value: { field: field, struct: decl.name } };
   }
 
   // Apply an assignment's effects to a variable binding: the type, array
@@ -334,7 +386,8 @@ export function createExpressionChecker(
     binding: Binding | undefined,
     valueType: ValueType,
     value: Expression,
-    scopes: Map<string, Binding>[]
+    scopes: Map<string, Binding>[],
+    structs: StructTable
   ): void {
     if (binding === undefined) return;
     const specific = specificTagOf(
@@ -352,12 +405,7 @@ export function createExpressionChecker(
       value.kind === "identifier"
         ? lookup(value.name, scopes)?.functionDecl
         : undefined;
-    binding.structName =
-      value.kind === "structLiteral"
-        ? value.name
-        : value.kind === "identifier"
-          ? lookup(value.name, scopes)?.structName
-          : undefined;
+    binding.structName = structOf(value, scopes, structs);
   }
 
   // A borrow: &mut requires a let mut variable target; & walks its operand
@@ -684,7 +732,7 @@ export function createExpressionChecker(
   ): CheckResult<ValueType> {
     const object = checkExpression(expression.object, scopes, structs);
     if (!object.isOk) return object;
-    const structName = structOf(expression.object, scopes);
+    const structName = structOf(expression.object, scopes, structs);
     if (structName !== undefined) {
       const decl = structs.get(structName);
       if (
