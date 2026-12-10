@@ -900,6 +900,20 @@ test('executeTuff("let a : [I32] = [1, 2, 3]; 0") => Err (the unsized form belon
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
 
+test('executeTuff("let array = [1, 2]; let ptr : *[I32; 3] = &array; ptr is *[I32; 3]") => 0 (a sized pointee still constrains its length)', () => {
+  expect(
+    executeTuff(
+      "let array = [1, 2]; let ptr : *[I32; 3] = &array; ptr is *[I32; 3]"
+    )
+  ).toEqual({ isOk: true, value: 0 });
+});
+
+test('executeTuff("let array = [1, 2]; array is [I32; 3]") => 0 (an array is check constrains its length)', () => {
+  expect(
+    executeTuff("let array = [1, 2]; array is [I32; 3]")
+  ).toEqual({ isOk: true, value: 0 });
+});
+
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(
     executeTuff(

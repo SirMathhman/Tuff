@@ -38,9 +38,9 @@
 
 ### References
 
-- A reference type's pointee is a type name, an array type, or another reference — `*I32`, `*mut [I32; 3]`, `**I32` — written with the one type grammar every annotation site shares.
+- A reference type's pointee is a type name, an array type, or another reference — `*I32`, `*mut [I32; 3]`, `*[I32]`, `**I32`. An array pointee may omit its length; the unsized form belongs to pointees alone, and every other type site — a bare annotation, a parameter, a field, an `is` operand, an alias target — requires the length.
 - Indexing through a reference auto-derefs its box: `ptr[0]` reads the pointee's element, the same read `(*ptr)[0]` makes. Reference-ness is recorded per binding — a borrow initializer or a reference-type annotation, on a `let` or a parameter — and follows a reference copied into another binding, so every visible reference auto-derefs.
-- A reference annotation's pointee chain is checked against what the initializer reveals: the pointee must be statically visible — a borrow of a variable, or a variable bound to a borrow — an array pointee's element kind must match the annotation's and its length too when the pointee is a literal, and a nested reference pointee must be a reference of matching mutability. A pointee the checker cannot see is a defect.
+- A reference annotation's pointee chain is checked against what the initializer reveals: the pointee must be statically visible — a borrow of a variable, or a variable bound to a borrow — an array pointee's element kind must match the annotation's and its length too when the pointee is a literal and the type carries one, an unsized pointee constraining no length anywhere, and a nested reference pointee must be a reference of matching mutability. A pointee the checker cannot see is a defect.
 - A shared reference is read-only: neither `*r = v` nor `r[i] = v` reaches through one; an element write through a mutable reference is checked against the pointee array's kind, as a write to a `let mut` array is.
 
 ## Structure
@@ -80,7 +80,7 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - Robustness boundaries are uneven: `emitProgram` can throw across a module boundary, and deep nesting can overflow the stack in any stage; every boundary must convert that into `Err`.
 - JavaScript semantics leak through unchecked positions: indexing past a value's end or reading a member no type declares yields undefined, and a program ending in it exits 0 as if valueless; `true`/`false` are expression-position literals but not keywords elsewhere.
 - Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it. The emitter's environment carries the same staleness: rebinding a reference name updates its tag but not the variable it records borrowing.
-- Indexing auto-derefs one box level only: a reference to a reference passes the checker's pointee chain, but `r[0]` indexes the inner box and yields undefined; and an index through a reference whose pointee is not an array (`p[0]` on `*I32`) reads undefined silently, though the binding's annotation says the pointee is no array.
+- Indexing auto-derefs one box level only: a reference to a reference passes the checker's pointee chain, but `r[0]` indexes the inner box and yields undefined; and an index through a reference whose pointee is not an array (`p[0]` on `*I32`) reads undefined silently, though the binding's annotation says the pointee is no array. Auto-deref tracks recorded names and borrow expressions only — a reference reaching an index through a member read or a call yields undefined too.
 
 ### Names and messages
 
