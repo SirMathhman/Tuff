@@ -240,7 +240,7 @@
 
 ## Structure
 
-Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. The checker prepares the type tables and resolves aliases in place before checking.
+Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. `executeTuff` runs one program; `executeTuffModules` extends the same orchestration to a `::`-keyed module set — every source parses and checks independently, a defect is attributed to its module, and the entry module runs. The checker prepares the type tables and resolves aliases in place before checking.
 
 The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, names, references, types), never by an accidental runtime throw.
 
@@ -349,7 +349,7 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.
 - Reject JavaScript reserved words as binding names in the checker — `let`, parameter, and `fn` names the engine will not bind — so the defect is a compile error with a fix rather than an execution failure; field names stay unrestricted, as JavaScript allows reserved-word property names.
-- Namespace paths as the seed of a module boundary: multi-file compilation in which a qualified path imports across files, and emission- or link-level privacy — private declarations emit into the artifact today under their `$`-mapped names, so a program linked across artifacts must enforce privacy at emission, not only at reference-check.
+- Namespace paths as the seed of a module boundary: `executeTuffModules` ships the set shape — `::`-keyed sources compile independently, the entry module runs, and defects are attributed to their module — while qualified paths importing across files and emission- or link-level privacy remain future work (private declarations emit today under their `$`-mapped names, so linked artifacts must enforce privacy at emission, not only at reference-check).
 - A check rejecting a private type in an exported declaration's signature, so the privacy boundary holds for signatures too (Potential Problems).
 
 ### Compiler and tooling

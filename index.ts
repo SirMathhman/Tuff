@@ -1,10 +1,12 @@
 import { checkProgram } from "./compiler/check/checker.ts";
 import { emitProgram } from "./compiler/emitter.ts";
+import { joinPath } from "./compiler/namespace.ts";
 import { parseTuff } from "./compiler/parser.ts";
 import { createHost } from "./runtime/host.ts";
 import { execute } from "./runtime/executor.ts";
 import { err, ok } from "./types.ts";
 import type { Error, Result } from "./types.ts";
+import type { Statement } from "./compiler/ast.ts";
 
 /**
  * Orchestrates the pipeline: compile (parse, check, emit), execute, then
@@ -43,6 +45,104 @@ export function executeTuff(
       "A Tuff program's value is its exit code, so it must be a finite integer",
     fix: "Make the Tuff program evaluate to a finite integer",
   });
+}
+
+/**
+ * Compiles a set of modules and runs the entry module's. Every module's
+ * source is parsed and checked — a defect in any module fails the call,
+ * its error's context naming the module — and each module compiles
+ * independently: qualified names do not cross module boundaries yet. The
+ * entry's path joins its segments through the namespace convention
+ * (["parent", "Main"] to "parent::Main"), names one of the modules'
+ * keys, and the entry's value maps to the Result the way executeTuff
+ * maps a program's.
+ * @param entry - the entry module's path segments
+ * @param modules - the module set, keyed by each module's path joined with "::"
+ * @param args - additional command-line arguments for the entry's run
+ * @returns the entry module's value, or an error
+ */
+export function executeTuffModules(
+  entry: string[],
+  modules: Record<string, string>,
+  ...args: string[]
+): Result<number, Error> {
+  // The lookup asks own-property status, not just presence: a prototype
+  // key like "constructor" would hand a function to the compiler as if
+  // it were source text.
+  const entryKey = joinPath(entry);
+  const entrySource = Object.hasOwn(modules, entryKey)
+    ? modules[entryKey]
+    : undefined;
+  if (entrySource === undefined) {
+    return err({
+      kind: "compile",
+      message: `The Tuff module set does not include the entry module '${entryKey}'`,
+      context: `executeTuffModules called with the entry ${JSON.stringify(entry)} and the modules ${JSON.stringify(Object.keys(modules))}`,
+      purpose:
+        "The entry module is the module the call compiles and runs, so its path must name one of the provided modules",
+      fix: "Pass the entry module's path among the modules' keys, or point the entry at a module the set provides",
+    });
+  }
+  // The entry compiles first — the module the call runs is the one
+  // defect worth seeing first — and every other module follows, each
+  // source parsed and checked on its own.
+  const entryCompiled = compileModule(entryKey, entrySource);
+  if (!entryCompiled.isOk) return entryCompiled;
+  for (const [key, source] of Object.entries(modules)) {
+    if (key === entryKey) continue;
+    const compiled = compileModule(key, source);
+    if (!compiled.isOk) return compiled;
+  }
+  const host = createHost(args);
+  const ran = execute(emitProgram(entryCompiled.value), host);
+  if (!ran.isOk) return err(withModule(entryKey, ran.error));
+
+  const programValue = ran.value;
+  // The mapping executeTuff gives a program's value: a module with no
+  // value exits with the code process.exit set, a boolean converts
+  // C-style, and a finite integer passes through.
+  const value = programValue === undefined ? host.getExitCode() : programValue;
+  if (typeof value === "boolean") return ok(value ? 1 : 0);
+  if (typeof value === "number" && Number.isInteger(value)) return ok(value);
+  const evaluated =
+    typeof value === "number"
+      ? String(value)
+      : `a value of type ${typeof value}`;
+  return err({
+    kind: "type",
+    message: `The Tuff program's value must be a finite integer, but it evaluated to ${evaluated}`,
+    context: `executeTuffModules running the module '${entryKey}': ${entrySource}`,
+    purpose:
+      "A Tuff program's value is its exit code, so it must be a finite integer",
+    fix: "Make the Tuff program evaluate to a finite integer",
+  });
+}
+
+// Parse and check one module's source, attributing a defect to the
+// module: the error's context opens with the module key, so a set of
+// several modules points at the source that failed.
+function compileModule(
+  key: string,
+  source: string
+): Result<Statement[], Error> {
+  const parsed = parseTuff(source);
+  if (!parsed.isOk) return err(withModule(key, parsed.error));
+  const checked = checkProgram(source, parsed.value);
+  if (!checked.isOk) return err(withModule(key, checked.error));
+  return ok(checked.value);
+}
+
+// The error a module's failure carries: the stage's message, purpose,
+// and fix pass through, and the context names the module the error came
+// from.
+function withModule(key: string, error: Error): Error {
+  return {
+    kind: error.kind,
+    message: error.message,
+    context: `The Tuff module '${key}': ${error.context}`,
+    purpose: error.purpose,
+    fix: error.fix,
+  };
 }
 
 // The self-running shape a compiled .ts file takes: the emitted body is
