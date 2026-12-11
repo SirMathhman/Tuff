@@ -1197,6 +1197,13 @@ function emitExpression(
       if (expression.name === "this") {
         return expression.global ? "$global" : "$this";
       }
+      // A binding the environment carries shadows the name: the
+      // emission routes object names by name and the checker resolves
+      // innermost-first, and every scope-introducing construct copies
+      // the environment while an object's name is never set in it — so
+      // the environment's keys mirror the checker's innermost
+      // resolution, and a shadowed object name emits as its binding.
+      if (env.has(expression.name)) return emittedName(expression.name);
       const objectGetter = objectGetters.get(expression.name);
       if (objectGetter !== undefined) return `${objectGetter}()`;
       return emittedName(expression.name);

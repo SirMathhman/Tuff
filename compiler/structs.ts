@@ -627,6 +627,17 @@ function validatePass(
         }
         return { isOk: true, value: undefined };
       }
+      if (expression.kind === "namedView") {
+        // The qualified X.this form names the value a declaration
+        // carries: an object's record reads only where the object is
+        // reachable, like every other qualified name; a qualified
+        // function name passes the gate to the checker's view-form
+        // error, and a bare name reaches no declaration's privacy.
+        if (isQualified(expression.name)) {
+          return checkVisible(expression.name, visibility);
+        }
+        return { isOk: true, value: undefined };
+      }
       if (expression.kind === "call") {
         // The callee's qualified path is checked where the identifier
         // stands; a type argument naming a private struct is checked

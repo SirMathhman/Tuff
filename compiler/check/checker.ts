@@ -443,12 +443,19 @@ function checkFunction(
   if (depth > 1) {
     const names = new Set<string>();
     for (const scope of scopes) {
-      for (const name of scope.keys()) {
+      for (const [name, binding] of scope) {
         // A qualified name — a namespaced fn registered under its path —
         // is no view member: the view lists declarations by the bare
         // names they are read with, and a getter named after a path is
-        // not a name the engine binds.
-        if (!HOST_NAMES.includes(name) && !isQualified(name)) {
+        // not a name the engine binds. An object's name joins no view
+        // either — its record is reached by the name and its X.this
+        // form, and a getter emitted for it would reference a binding
+        // the emission never writes.
+        if (
+          !HOST_NAMES.includes(name) &&
+          !isQualified(name) &&
+          binding.objectDecl === undefined
+        ) {
           names.add(name);
         }
       }

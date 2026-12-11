@@ -180,3 +180,16 @@ test('executeTuff("namespace Foo { out fn bar() => { out let x = 5; x } } let r 
     )
   ).toEqual({ isOk: true, value: 5 });
 });
+test('executeTuff("namespace A { object C { out fn f() => 1 } } fn g() => A::C.this.f(); g()") => Err (a private object\'s record is no reachable qualified name from outside)', () => {
+  const result = executeTuff("namespace A { object C { out fn f() => 1 } } fn g() => A::C.this.f(); g()");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("namespace A { object C { out fn f() => 1 } } namespace B { out fn g() => A::C.this.f() } B::g()") => Err (a private object\'s record is no reachable qualified name from a sibling namespace)', () => {
+  const result = executeTuff("namespace A { object C { out fn f() => 1 } } namespace B { out fn g() => A::C.this.f() } B::g()");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("namespace A { object C { out fn f() => 1 } out fn g() => A::C.this.f() } A::g()") => 1 (privacy is lexical: the record reads inside the namespace that declares it)', () => {
+  expect(executeTuff("namespace A { object C { out fn f() => 1 } out fn g() => A::C.this.f() } A::g()")).toEqual({ isOk: true, value: 1 });
+});
