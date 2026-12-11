@@ -272,7 +272,7 @@ The pipeline's stages and the entry that runs them:
 
 ### Entries
 
-- `index.ts` — the public API: `executeTuff` parses, checks, emits, and runs a program in-process, mapping its value to a `Result`; `compileTuff` stops at emission and wraps the body in the self-running template the CLI writes.
+- `index.ts` — the public API: `executeTuff` parses, checks, emits, and runs a program in-process, mapping its value to a `Result`; `executeTuffModules` compiles a `::`-keyed module set and runs its entry module — every source parsed and checked, defects attributed to their modules — mapping the entry's value the way `executeTuff` maps a program's; `compileTuff` stops at emission and wraps the body in the self-running template the CLI writes.
 - `cli.ts` — the compile entry: `bun cli.ts <file.tuff>` reads the source, calls `compileTuff`, and writes the artifact beside it — a `.tuff` name swaps its extension, anything else appends `.ts` — overwriting; a compile failure prints the error's four fields and exits 1.
 - The artifact is self-contained by construction: a recording process stub and argument vector mirroring `runtime/host.ts`, its value mapped to an exit code the way `executeTuff` maps it, and a header disabling the four rules the lint gate exempts — inside the tree that keeps `eslint .` error-free, the unused-disable warnings (severity 1) the accepted residue. Its type-cleanliness is best-effort: an emitted body can carry shapes the project's `tsc` rejects — an index read under `noUncheckedIndexedAccess`, an assignment through a getter-only view — while bun strips types and runs it regardless.
 
@@ -335,6 +335,7 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 - Trust boundary: Tuff source is untrusted input. It runs through `new Function` with full Bun/Node privileges — filesystem, network, and process access are all reachable, and member access or calls on host bindings (`args.constructor`, `process.exit.constructor`) reach arbitrary JS internals. The string member restriction is a type rule, not a control: the same reach exists on any value whose type the checker cannot see — a call result, a dereference, an index, a branch, a reference, or a string bound through a block-local name. This is arbitrary code execution by design of the current stub, not a finished security model.
 - Required controls (all missing): sandboxed execution (worker thread or `vm` with no ambient globals), a capability-based host API where only explicitly injected bindings (`process` stub, `args`) are reachable, and resource limits (time, memory, output size).
 - Untrusted source is also untrusted parser input: the lexer and parser must tolerate adversarial input (deep recursion, huge files) without crashing the host.
+- A module set is caller-supplied input like a program's: every source is untrusted exactly as a single program's is, and the entry lookup asks own-property status — a prototype key like `constructor` never reaches the compiler as source text.
 - No network or model-sourced input is accepted yet; if `executeTuff` ever receives model-generated source, treat it as adversarial at every stage, including prompt-injection-shaped comments or identifiers.
 
 ## Future Work
