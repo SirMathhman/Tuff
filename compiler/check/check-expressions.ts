@@ -243,6 +243,20 @@ function readBeforeAssigned(name: string): CheckResult<never> {
   );
 }
 
+// The write-before-initialization failure: a place write — an element or
+// a field — to a declaration written without an initializer stands
+// before any assignment initializes it. Only a whole reassignment
+// initializes a binding, and the binding holds no value for the place
+// to write into. The place rides as a full phrase — "an element",
+// "a field" — so the message reads with its article.
+function writeBeforeAssigned(name: string, place: string): CheckResult<never> {
+  return fail(
+    `The Tuff program assigns to ${place} of '${name}' before any assignment initializes it`,
+    `A let declaration written without an initializer holds no value until its first assignment — the assignment is what initializes it — and this write of ${place} of '${name}' stands before any assignment to it`,
+    `Assign '${name}' before writing through it, or give the declaration an initializer`
+  );
+}
+
 /**
  * Creates the expression checker, wired to checker.ts's statement checker
  * and function registrar. The block-expression bridge: a block expression's
@@ -426,16 +440,25 @@ function checkAssignExpression(
     if (!fieldCheck.isOk) return fieldCheck;
   }
   if (target.kind === "identifier") {
+    const binding = lookup(target.name, scopes);
+    if (binding !== undefined) {
+      // Every check has passed: apply what the assignment stands for.
+      // The target check decided the rule against the pre-assignment
+      // state and left it standing for the value walk — the first
+      // assignment initializes an uninitialized binding, and a
+      // reassignment revives a moved one.
+      if (!binding.initialized) binding.initialized = true;
+      if (binding.movedInto !== undefined) binding.movedInto = undefined;
+    }
     updateBindingAfterAssign(
-      lookup(target.name, scopes),
+      binding,
       value.value,
       expression.value,
       scopes,
       structs
     );
     // An assignment from a name transfers a movable value: the source
-    // moves into the target that received it. The target's own moved
-    // record was already cleared by its revival. A live borrow of the
+    // moves into the target that received it. A live borrow of the
     // source blocks the move.
     const marked = markMove(expression.value, target.name, scopes);
     if (!marked.isOk) return marked;
@@ -470,7 +493,14 @@ function checkDerefTarget(
   return { isOk: true, value: operandType.value };
 }
 
-// An identifier target: the variable must exist and be let mut.
+// An identifier target: the variable must exist and be let mut — an
+// uninitialized declaration's first assignment excepted. The check
+// decides the rule against the binding's pre-assignment state and
+// mutates nothing: the assigned value is walked against the state the
+// assignment stands against, where the binding is still moved or still
+// uninitialized, so a self-read is the read-side defect.
+// checkAssignExpression applies what the assignment stands for — the
+// initialization or the revival — once every check has passed.
 function checkIdentifierTarget(
   target: Identifier,
   scopes: Map<string, Binding>[]
@@ -485,14 +515,12 @@ function checkIdentifierTarget(
     if (!binding.mutable) {
       return useOfMoved(target.name, binding.movedInto, "assigns to");
     }
-    binding.movedInto = undefined;
+    return { isOk: true, value: undefined };
   }
   // A declaration written without an initializer accepts one assignment
-  // as its initialization — no let mut required. The assignment
-  // initializes the binding, and every assignment after it follows the
-  // mut rule.
+  // as its initialization — no let mut required. Every assignment after
+  // the initializing one follows the mut rule.
   if (!binding.initialized) {
-    binding.initialized = true;
     return { isOk: true, value: undefined };
   }
   if (!binding.mutable) return immutableVariable(target.name);
@@ -525,6 +553,13 @@ function checkIndexTarget(
       binding.movedInto,
       "assigns to an element of"
     );
+  }
+  // An element write to a declaration written without an initializer
+  // stands before any assignment initializes it: only a whole
+  // reassignment initializes a binding, and no array stands here to
+  // hold an element.
+  if (!binding.initialized) {
+    return writeBeforeAssigned(object.name, "an element");
   }
   if (binding.type !== undefined) {
     if (!binding.type.mutable) {
@@ -596,6 +631,13 @@ function checkMemberTarget(
       binding.movedInto,
       "assigns to a field of"
     );
+  }
+  // A field write to a declaration written without an initializer
+  // stands before any assignment initializes it: only a whole
+  // reassignment initializes a binding, and no struct value stands here
+  // to hold the field.
+  if (!binding.initialized) {
+    return writeBeforeAssigned(object.name, "a field");
   }
   if (!binding.mutable) return immutablePlace(object.name, "field");
   const structName = structOf(object, scopes, structs);

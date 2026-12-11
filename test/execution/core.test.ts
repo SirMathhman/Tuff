@@ -401,3 +401,28 @@ test('executeTuff("let p : [I32; 2]; p = [1, 2]; p[0]") => 1 (array annotation d
     value: 1,
   });
 });
+test('executeTuff("let x : I32; x = x + 1; 1") => Err (a self-read inside the initializing assignment stands before the assignment)', () => {
+  const result = executeTuff("let x : I32; x = x + 1; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("let x : I32; x = x; 1") => Err (a pure self-read is the checker defect, not the lint gate no-self-assign)', () => {
+  const result = executeTuff("let x : I32; x = x; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("let mut y = [1, 2]; let z = y; y = y[0]; 1") => Err (the moved gate decides the value before the revival clears it)', () => {
+  const result = executeTuff("let mut y = [1, 2]; let z = y; y = y[0]; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("let mut p : [I32; 2]; p[0] = 1; 1") => Err (an element write to an uninitialized binding is the compile defect, not the runtime TypeError)', () => {
+  const result = executeTuff("let mut p : [I32; 2]; p[0] = 1; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct P { mut v : I32 } let mut s : P; s.v = 1; 1") => Err (a field write to an uninitialized binding is the compile defect)', () => {
+  const result = executeTuff("struct P { mut v : I32 } let mut s : P; s.v = 1; 1");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

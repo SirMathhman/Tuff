@@ -3,7 +3,7 @@
 ## Definitions
 
 - **Tuff program**: a statement sequence ending in an expression; a single-block program takes its statements: `let`/`let mut` bindings, `fn`, `struct`, `type`, and `namespace` declarations, blocks (value discarded), expression statements, and while loops; `;` is optional before `}`, end of program, or after a fn or struct declaration's `}`.
-- **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, array elements of a `let mut` array or of a mutable reference's pointee, and `mut` fields.
+- **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, to an uninitialized declaration's first assignment — its initialization (Uninitialized declarations) — mutable-reference dereferences, array elements of a `let mut` array or of a mutable reference's pointee, and `mut` fields.
 - **Block and if expressions**: `{ ... }` takes its final expression's value; `if (c) a else b` selects a branch, else required (no unit value).
 - **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Kind rules: arithmetic/ordering on numbers, logical on booleans, equality and if branches on matching kinds, conditions on boolean; untypeable operands suit every kind.
 - **References**: `&E` borrows (a snapshot), `&mut E` aliases a mutable variable, `*E` dereferences. Block-local references cannot outlive their blocks; references are never valid program values.
@@ -116,6 +116,14 @@
 - A call names its callee as the destination; a non-identifier callee names none.
 - Only transfers the checker can name move: a source through a dereference or a field target, a call-initialized binding whose kind it cannot see, or a member read through the scope view leaves the source alive — the kinds-through-names family.
 
+### Uninitialized declarations
+
+- A let declaration may omit its initializer — `let x : I32;` — and the annotation is then required: a declaration written without both is a parse error carrying the name, its offset, and the rule, for its type cannot be inferred from a value that does not exist.
+- The binding starts uninitialized. Its **first assignment initializes it** and needs no `let mut` — that assignment is its initialization; every assignment after it follows the mut rule. The flag is tracked textually like the moved machinery: an assignment inside a branch counts even if the branch may not run at runtime.
+- Every use standing before the initializing assignment is the read-before-assignment defect — a read, a borrow, a place, or a transfer, as the moved machinery makes it — and the value of the initializing assignment stands before the assignment, so a self-read (`x = x + 1`) is the defect too.
+- The declaration's metadata comes from the annotation: a specific integer pins the tag, an array annotation decides the element kind, a struct annotation the struct name. String-ness, the function declaration, and the instantiation metadata follow the initializing assignment like any assignment.
+- Emission writes the declaration as `let x = undefined;` under a targeted prefer-const disable — the disable carries a never-assigned declaration past the rule, and an assigned one sees the unused disable as warning residue. A never-assigned declaration reads undefined through a view or record getter: the engine's TDZ error belongs to a binding not yet declared, not one declared without a value.
+
 ### Out bindings
 
 - `out` is a contextual keyword with two admitted positions: in a function body's statement list it marks `let` or `fn` declarations, and such a body returns a record of exactly its out bindings as members — not the extended scope view; inside a namespace body it marks a struct, type alias, or fn declaration exported from the namespace (Namespace visibility). Every other position keeps `out` a plain identifier: top level, nested blocks, while and if bodies, and before anything the position does not admit.
@@ -227,7 +235,7 @@ The pipeline's stages and the entry that runs them:
 
 - Generated code is held to the project's own rules: `executor.ts` lints the emitted body before running it — the project's flat config, the single source the command-line lint reads, under a TypeScript filename, wrapped in the function shape it runs in. A severity-2 failure becomes a four-field runtime error naming the rule and message with a count of the rest: the source checked cleanly, so the defect is in what emission produced.
 - The transpile target is pinned to ESNext — the gate lints the TypeScript as emitted, and the run executes it as written rather than downleveled.
-- The emitter aligns what alignment reaches: non-mut bindings emit as `const` (the checker rejects every reassignment), mut-let lines and discarded non-call statements carry targeted disable pragmas, a bare `this` in a discarded position emits nothing, and fn signatures carry the mapped annotations and collected interfaces Emitted types describes.
+- The emitter aligns what alignment reaches: non-mut bindings emit as `const` (the checker rejects every reassignment), mut-let lines, discarded non-call statements, and uninitialized-let lines carry targeted disable pragmas (Uninitialized declarations), a bare `this` in a discarded position emits nothing, and fn signatures carry the mapped annotations and collected interfaces Emitted types describes.
 - Four rules are exempt: `@typescript-eslint/no-unused-vars`, `no-useless-assignment`, `no-constant-binary-expression`, and `no-constant-condition` — valid Tuff shapes the emitter mirrors faithfully trip them (write-only and shadowed bindings, overwritten initializers, literal conditions and operands); the first two judge data flow no pragma reaches, and replicating the constant rules in the emitter would be a sync liability.
 - The gate enforces what the config enables: a rule the config does not enable, or typescript-eslint disables for TypeScript files — base `no-undef`, for one — gates nothing, and the suite is the net for emission defects such rules would have caught. Running any program therefore carries the lint tooling as a runtime dependency.
 
@@ -254,7 +262,8 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 ### Leaks
 
 - JavaScript semantics leak through unchecked positions: indexing past a value's end or reading a member no type declares yields undefined, and a program ending in it exits 0 as if valueless; `true`/`false` are expression-position literals but not keywords elsewhere.
-- Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it. The emitter's environment carries the same staleness: rebinding a reference name updates its tag but not the variable it records borrowing.
+- Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it. The emitter's environment carries the same staleness: rebinding a reference name updates its tag but not the variable it records borrowing. The initialization flag joins the family in the stricter direction: a deref write does not flip it, so a direct read after `*r = v` is rejected although the write initialized the binding.
+- A view or record getter reads a never-assigned declaration as undefined, a valueless program exiting 0.
 - Indexing auto-derefs one box level only: a reference to a reference passes the checker's pointee chain, but `r[0]` indexes the inner box and yields undefined; and an index through a reference whose pointee is not an array (`p[0]` on `*I32`) reads undefined silently, though the binding's annotation says the pointee is no array. Auto-deref tracks recorded names and borrow expressions only — a reference reaching an index through a member read or a call yields undefined too.
 
 ### Names and messages
@@ -299,6 +308,7 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.
 - Sandboxed execution with capability injection, per the Security Concerns section.
 - A `test` script running `bun test`.
+- A checker stamp for an uninitialized declaration's emitted line — the viewNames stamp is the precedent — so the prefer-const disable rides only the never-assigned declaration that needs it.
 
 ## Performance
 
