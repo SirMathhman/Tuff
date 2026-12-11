@@ -101,11 +101,11 @@ export default tseslint.config(
       // errors, so the limits inform decisions without forcing splits.
       "max-lines": [
         "error",
-        { max: 1250, skipBlankLines: true, skipComments: true },
+        { max: 1000, skipBlankLines: true, skipComments: true },
       ],
       "max-lines-per-function": [
         "error",
-        { max: 1250, skipBlankLines: true, skipComments: true },
+        { max: 1000, skipBlankLines: true, skipComments: true },
       ],
       // Failures are returned as Result values and converted at each
       // module's exported boundary; nothing may throw. Classes are banned:

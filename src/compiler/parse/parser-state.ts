@@ -1,3 +1,5 @@
+import type { IntTypeName, NumberLiteral } from "../ast.ts";
+import { intRange } from "../kinds.ts";
 import type { ParseResult, Token } from "../lexer.ts";
 import { fail } from "../lexer.ts";
 
@@ -91,4 +93,58 @@ export function createParserState(tokens: Token[]): ParserState {
     },
   };
   return state;
+}
+
+/**
+ * A numeric literal token: an attached type suffix is validated against
+ * its type's range and stripped — at runtime every number is plain, so
+ * the suffix carries compile-time information only. Expression position
+ * and pattern position share this reader, so a suffixed literal in a
+ * case is the plain number it names.
+ * @param state - the parser state, for the token read
+ * @returns the parsed numeric literal, its suffix validated and stripped
+ */
+export function parseNumber(
+  state: ParserState
+): ParseResult<NumberLiteral> {
+  const token = state.next();
+  const literal = /^(\d+(?:\.\d+)?)([A-Za-z_][A-Za-z0-9_]*)?$/.exec(
+    token.text
+  );
+  if (literal === null) {
+    return fail(
+      `Expected a numeric literal but found '${token.text}' at offset ${token.offset}`
+    );
+  }
+  const text = literal[1] as string;
+  const suffix = literal[2];
+  if (suffix !== undefined) {
+    const range = intRange(suffix);
+    if (range === undefined) {
+      return fail(
+        `The numeric literal '${token.text}' has an unknown type suffix '${suffix}' at offset ${token.offset}`
+      );
+    }
+    const value = Number(text);
+    const [min, max] = range;
+    if (!Number.isInteger(value) || value < min || value > max) {
+      return fail(
+        `The numeric literal '${token.text}' does not fit type ${suffix}: ${suffix} values are integers from ${min} to ${max} at offset ${token.offset}`
+      );
+    }
+    return {
+      isOk: true,
+      value: { kind: "number", text: text, tag: suffix as IntTypeName },
+    };
+  }
+  // A plain integer literal carries the generic Int tag; a float is
+  // untagged until a float type exists.
+  return {
+    isOk: true,
+    value: {
+      kind: "number",
+      text: text,
+      tag: text.includes(".") ? undefined : "Int",
+    },
+  };
 }

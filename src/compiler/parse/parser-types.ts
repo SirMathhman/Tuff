@@ -5,7 +5,6 @@ import type {
   GlobalRefType,
   LiteralType,
   MutRefType,
-  NumberLiteral,
   PinnedStringType,
   RefPointee,
   SharedRefType,
@@ -17,11 +16,7 @@ import type { ParseResult } from "../lexer.ts";
 import { fail } from "../lexer.ts";
 import { joinPath } from "../namespace.ts";
 import type { ParserState } from "./parser-state.ts";
-
-// The numeric-literal parser, injected from the expression family: the
-// type family reads a literal type's number through the one scanner, so
-// its suffix validates and strips as it does in expression position.
-type NumericLiteralParser = () => ParseResult<NumberLiteral>;
+import { parseNumber } from "./parser-state.ts";
 
 /**
  * The type family's productions, reached by the expression and statement
@@ -43,18 +38,13 @@ export interface TypeParser {
  * dispatcher, the type atom with its speculative type-argument list, the
  * base type name, the struct pattern, and the rest of the family's
  * productions. The family reads the position and the token plumbing
- * through the state and the numeric literal through the injected parser
+ * through the state and the numeric literal through the shared reader
  * — the expression family's productions reach the type productions
  * through the returned object, and the type family never reaches back.
  * @param state - the parser state: the position and the token plumbing
- * @param parseNumber - the numeric-literal parser, injected from the
- * expression family
  * @returns the type productions the other families reach
  */
-export function createTypeParser(
-  state: ParserState,
-  parseNumber: NumericLiteralParser
-): TypeParser {
+export function createTypeParser(state: ParserState): TypeParser {
   const { peek, next, atPunct, describe, expectPunct, expectIdent } = state;
 
   // The speculative type-argument list: '<' type (',' type)* '>' with
@@ -340,7 +330,7 @@ export function createTypeParser(
       };
     }
     const source = token.text;
-    const parsed = parseNumber();
+    const parsed = parseNumber(state);
     if (!parsed.isOk) return parsed;
     return {
       isOk: true,
