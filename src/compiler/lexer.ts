@@ -154,6 +154,25 @@ export function tokenize(source: string): ParseResult<Token[]> {
       tokens.push({ kind: "eof", text: "", offset: pos });
       return { isOk: true, value: tokens };
     }
+    // Comments are trivia and produce no token: a line comment runs to
+    // the end of its line, and a block comment runs to its closing */,
+    // the first */ closing — block comments do not nest.
+    if (source.startsWith("//", pos)) {
+      while (pos < source.length && source[pos] !== "\n") {
+        pos++;
+      }
+      continue;
+    }
+    if (source.startsWith("/*", pos)) {
+      const close = source.indexOf("*/", pos + 2);
+      if (close === -1) {
+        return fail(
+          `The block comment starting at offset ${pos} is not closed: every block comment ends with a closing */ before the end of the program; add the closing */`
+        );
+      }
+      pos = close + 2;
+      continue;
+    }
     const offset = pos;
     const char = source[pos] as string;
     if (/[A-Za-z_]/.test(char)) {
