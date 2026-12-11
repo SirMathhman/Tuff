@@ -5,8 +5,8 @@ import { executeTuff } from "../../index.ts";
 test("executeTuff('\"test\" is *Str') => 1", () => {
   expect(executeTuff('"test" is *Str')).toEqual({ isOk: true, value: 1 });
 });
-test("executeTuff('\"test\" is Str[4]') => 0", () => {
-  expect(executeTuff('"test" is Str[4]')).toEqual({ isOk: true, value: 0 });
+test("executeTuff('\"test\" is [Str; 4]') => 0 (a string is not an array of Strs)", () => {
+  expect(executeTuff('"test" is [Str; 4]')).toEqual({ isOk: true, value: 0 });
 });
 test("executeTuff('5 is *Str') => 0 (a non-string fails *Str)", () => {
   expect(executeTuff("5 is *Str")).toEqual({ isOk: true, value: 0 });
@@ -17,15 +17,15 @@ test("executeTuff('let s = \"test\"; &s is *Str') => 0 (a reference box is not s
     value: 0,
   });
 });
-test("executeTuff('[\"a\", \"b\", \"c\", \"d\"] is Str[4]') => 1 (the postfix array checks its elements)", () => {
-  expect(executeTuff('["a", "b", "c", "d"] is Str[4]')).toEqual({
+test("executeTuff('[\"a\", \"b\", \"c\", \"d\"] is [Str; 4]') => 1 (the bracket array checks its elements)", () => {
+  expect(executeTuff('["a", "b", "c", "d"] is [Str; 4]')).toEqual({
     isOk: true,
     value: 1,
   });
 });
-test("executeTuff('let a = [\"x\", \"y\", \"z\"]; &a is *Str[3]') => 1 (the pointee carries the Str postfix)", () => {
+test("executeTuff('let a = [\"x\", \"y\", \"z\"]; &a is *[Str; 3]') => 1 (the pointee carries the bracket array)", () => {
   expect(
-    executeTuff('let a = ["x", "y", "z"]; &a is *Str[3]')
+    executeTuff('let a = ["x", "y", "z"]; &a is *[Str; 3]')
   ).toEqual({ isOk: true, value: 1 });
 });
 test("executeTuff('let s : Str = \"ok\"; s.length') => 2 (a Str annotation accepts strings)", () => {
@@ -39,10 +39,10 @@ test("executeTuff('let s : Str = 1; 0') => Err (a Str annotation rejects non-str
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
-test("executeTuff('let a = [\"x\", \"y\", \"z\"]; let ptr : *Str[3] = &a; ptr[0].length') => 1 (*Str[3] points at an array of Strs)", () => {
+test("executeTuff('let a = [\"x\", \"y\", \"z\"]; let ptr : *[Str; 3] = &a; ptr[0].length') => 1 (*[Str; 3] points at an array of Strs)", () => {
   expect(
     executeTuff(
-      'let a = ["x", "y", "z"]; let ptr : *Str[3] = &a; ptr[0].length'
+      'let a = ["x", "y", "z"]; let ptr : *[Str; 3] = &a; ptr[0].length'
     )
   ).toEqual({ isOk: true, value: 1 });
 });
