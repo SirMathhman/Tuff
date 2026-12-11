@@ -3,7 +3,7 @@ import { err } from "../types.ts";
 import type { Host } from "./host.ts";
 import * as ts from "typescript";
 import { Linter } from "eslint";
-import config from "../eslint.config.mjs";
+import config from "../../eslint.config.mjs";
 
 // The project's lint rules apply to the generated code too: the Linter
 // runs the project's own flat config — synchronously, because execute is

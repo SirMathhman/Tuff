@@ -8,7 +8,7 @@ import { compileTuff } from "./index.ts";
 // both exit 1.
 const target = process.argv[2];
 if (target === undefined) {
-  console.error("Usage: bun cli.ts <file.tuff>");
+  console.error("Usage: bun src/cli.ts <file.tuff>");
   process.exit(1);
 }
 
