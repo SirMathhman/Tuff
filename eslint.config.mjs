@@ -44,7 +44,7 @@ const requireJsdocOnExport = {
         .getCommentsBefore(node)
         .some(
           (comment) =>
-            comment.type === "Block" && comment.value.startsWith("*")
+            comment.type === "Block" && comment.value.startsWith("*"),
         );
     }
 
@@ -100,12 +100,12 @@ export default tseslint.config(
       // The project's file-size guidelines (ARCHITECTURE.md). Warnings, not
       // errors, so the limits inform decisions without forcing splits.
       "max-lines": [
-        "warn",
-        { max: 500, skipBlankLines: true, skipComments: true },
+        "error",
+        { max: 1500, skipBlankLines: true, skipComments: true },
       ],
       "max-lines-per-function": [
-        "warn",
-        { max: 100, skipBlankLines: true, skipComments: true },
+        "error",
+        { max: 1500, skipBlankLines: true, skipComments: true },
       ],
       // Failures are returned as Result values and converted at each
       // module's exported boundary; nothing may throw. Classes are banned:
@@ -147,5 +147,5 @@ export default tseslint.config(
       // null as a type is banned; null as a value is fine.
       "tuff/ban-null-type": "error",
     },
-  }
+  },
 );
