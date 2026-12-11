@@ -404,9 +404,11 @@ function createParser(tokens: Token[]) {
     };
   }
 
-  // A type alias declaration: type Name = Type. The keyword is an
+  // A type alias declaration: type Name<T> = Type. The keyword is an
   // identifier token; the target takes the same type grammar annotations
-  // use. Alias names are program-wide and hoisted, like struct names: a
+  // use. A type parameter list stands between the name and the equals —
+  // the names are types inside the target, and every use instantiates
+  // them. Alias names are program-wide and hoisted, like struct names: a
   // resolution pass substitutes every use with the target type before
   // checking, so the declaration contributes no value and registers
   // nothing at runtime.
@@ -414,6 +416,23 @@ function createParser(tokens: Token[]) {
     next(); // "type"
     const name = expectIdent();
     if (!name.isOk) return name;
+    // A type parameter list between the name and the equals: type
+    // Option<T> = Some<T>. The names are types inside the target, and
+    // every use supplies one type argument per name when the resolution
+    // pass resolves the target.
+    const typeParams: string[] = [];
+    if (atPunct("<")) {
+      next(); // "<"
+      for (;;) {
+        const typeParam = expectIdent();
+        if (!typeParam.isOk) return typeParam;
+        typeParams.push(typeParam.value.text);
+        if (!atPunct(",")) break;
+        next();
+      }
+      const closeTypeParams = expectPunct(">");
+      if (!closeTypeParams.isOk) return closeTypeParams;
+    }
     const equals = expectPunct("=");
     if (!equals.isOk) return equals;
     const target = parseType();
@@ -426,6 +445,7 @@ function createParser(tokens: Token[]) {
         kind: "typeAlias",
         name: name.value.text,
         namespacePath: [],
+        typeParams: typeParams,
         target: target.value,
         out: false,
       },

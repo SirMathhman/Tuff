@@ -23,8 +23,9 @@
 
 ### Type aliases
 
-- A declaration `type Name = Type` contributes no value: the name stands for its target wherever a type is written. Alias names share the structs' program-wide, hoisted type namespace; a name declared twice is a defect.
+- A declaration `type Name = Type` contributes no value: the name stands for its target wherever a type is written, and an optional type-parameter list — `type Option<T> = Some<T>` — stands between the name and the equals. Alias names share the structs' program-wide, hoisted type namespace; a name declared twice is a defect.
 - A resolution pass substitutes every alias use — a let annotation, an fn signature, a struct field, an `is` operand, or another alias's target — with its target, following chains, before checking begins. The checker and emitter never see an alias name; this pass is the one allowed to mutate the parsed AST.
+- A generic alias's use supplies one type argument per declared parameter — a bare use, which would leave the parameter unresolved and naming no struct, or a count mismatch is a defect — and the pass substitutes each argument for its name in the target, recursively through instantiated type arguments, producing fresh nodes: one declaration serves every instantiation.
 - A chain that cycles, mutual or self, is a defect, and an alias's target is validated even when the alias is unused. An alias expanding to a function type inside a function type is a defect: function types do not nest.
 - An alias name is not a struct constructor: a literal `Name { ... }` whose name is only an alias is an unknown-struct error.
 - An alias declared inside a namespace carries a qualified name and resolves by it alone — see Namespaces.
@@ -203,8 +204,8 @@
 
 ### Generics
 
-- A type parameter list stands between the fn name and the parameter list — `fn pass<T>(value : T)` — and between a struct's name and its field list — `struct Box<T> { value : T }` — comma-separated bare names, with no bounds and no defaults.
-- A type parameter is a type only inside its own declaration's annotations — a fn's parameter and return annotations, a struct's field list: the prepass exempts those names from the struct demand, and a T-annotated parameter records no struct, so member reads through it stay unchecked like any other untypeable annotation. Every other annotation position still demands a resolvable type — a body `let` or a function type carrying T is an unknown-struct error, and an array element or reference pointee rejects the name at parse time.
+- A type parameter list stands between the fn name and the parameter list — `fn pass<T>(value : T)` — between a struct's name and its field list — `struct Box<T> { value : T }` — and between a type alias's name and its equals — `type Option<T> = Some<T>` — comma-separated bare names, with no bounds and no defaults.
+- A type parameter is a type only inside its own declaration's annotations — a fn's parameter and return annotations, a struct's field list, a type alias's target: the prepass exempts those names from the struct demand, and a T-annotated parameter records no struct, so member reads through it stay unchecked like any other untypeable annotation. Every other annotation position still demands a resolvable type — a body `let` or a function type carrying T is an unknown-struct error, and an array element or reference pointee rejects the name at parse time.
 - The `: T` return annotation is the generic promise, the third of the annotation family beside Void and the record promise: the body value is neither checked nor typed at the declaration — each call site's instantiation types it instead.
 - Type parameters ride any fn, an out fn member of a record included: the record machinery knows nothing of them, and the member instantiates like any other generic call.
 

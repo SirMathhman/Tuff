@@ -63,3 +63,49 @@ test('executeTuff("type A = I32; A { x : 1 }") => Err (an alias name is not a st
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+test('executeTuff("struct Some<T> { value : T } type Opt<T> = Some<T>; let x : Opt<I32> = Some<I32> { value : 5 }; x.value") => 5 (a generic alias resolves to its target with the use\'s type arguments substituted)', () => {
+  expect(
+    executeTuff(
+      "struct Some<T> { value : T } type Opt<T> = Some<T>; let x : Opt<I32> = Some<I32> { value : 5 }; x.value"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});
+test('executeTuff("type Id<T> = T; let x : Id<I32> = 5; x") => 5 (a generic alias whose target is its own type parameter resolves to the argument)', () => {
+  expect(executeTuff("type Id<T> = T; let x : Id<I32> = 5; x")).toEqual({
+    isOk: true,
+    value: 5,
+  });
+});
+test('executeTuff("struct Box<T> { value : T } type A<T> = Box<T>; type B<T> = A<T>; let x : B<I32> = Box<I32> { value : 3 }; x.value") => 3 (a chain of generic aliases resolves per hop, each substituting the arguments)', () => {
+  expect(
+    executeTuff(
+      "struct Box<T> { value : T } type A<T> = Box<T>; type B<T> = A<T>; let x : B<I32> = Box<I32> { value : 3 }; x.value"
+    )
+  ).toEqual({ isOk: true, value: 3 });
+});
+test('executeTuff("struct Some<T> { value : T } type Opt<T> = Some<T>; let x : Opt = Some<I32> { value : 1 }; x.value") => Err (a generic alias used without type arguments cannot resolve its parameter)', () => {
+  const result = executeTuff(
+    "struct Some<T> { value : T } type Opt<T> = Some<T>; let x : Opt = Some<I32> { value : 1 }; x.value"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct Some<T> { value : T } type Opt<T> = Some<T>; let x : Opt<I32, I32> = Some<I32> { value : 1 }; x.value") => Err (a generic alias use supplies one type argument per declared parameter)', () => {
+  const result = executeTuff(
+    "struct Some<T> { value : T } type Opt<T> = Some<T>; let x : Opt<I32, I32> = Some<I32> { value : 1 }; x.value"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("type A = I32; let x : A<I32> = 5; x") => Err (an alias that declares no type parameters takes no type arguments)', () => {
+  const result = executeTuff("type A = I32; let x : A<I32> = 5; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct Some<T> { value : T } type Opt<T> = Some<T>; let x : Opt<I32> = Some<I32> { value : 1 }; x is Opt<I32>") => 1 (an is-check target resolves through a generic alias to the instantiated struct)', () => {
+  expect(
+    executeTuff(
+      "struct Some<T> { value : T } type Opt<T> = Some<T>; let x : Opt<I32> = Some<I32> { value : 1 }; x is Opt<I32>"
+    )
+  ).toEqual({ isOk: true, value: 1 });
+});

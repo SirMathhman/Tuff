@@ -139,6 +139,13 @@ export interface TypeAliasDeclaration {
    * qualifiedness reads from the field, never from the name's shape.
    */
   namespacePath: string[];
+  /**
+   * The type parameter names the declaration lists — `Option<T>` carries
+   * one — and empty when it lists none. The parser reads the list between
+   * the name and the equals; the resolution pass substitutes a use's type
+   * arguments for the names when it resolves the target.
+   */
+  typeParams: string[];
   target: BaseType | FnType;
   /**
    * Whether the declaration was marked `out` inside a namespace body: an

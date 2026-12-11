@@ -17,8 +17,18 @@ import { isQualified, qualifierOf } from "./namespace.ts";
 /** The program's struct table: every struct declaration, keyed by name. */
 export type StructTable = Map<string, StructDeclaration>;
 
+/**
+ * A type alias's table entry: the target type it stands for and the type
+ * parameter names its declaration lists — empty when it lists none. The
+ * resolution pass reads both when it resolves a use.
+ */
+export interface AliasEntry {
+  target: BaseType | FnType;
+  typeParams: string[];
+}
+
 /** The program's alias table: every type alias declaration, keyed by name. */
-export type AliasTable = Map<string, BaseType | FnType>;
+export type AliasTable = Map<string, AliasEntry>;
 
 /** What preparing a program's type declarations yields: both tables. */
 export interface PreparedTypes {
@@ -445,7 +455,10 @@ function collectPass(
             "Use a different name, or remove the second declaration"
           );
         }
-        aliases.set(statement.name, statement.target);
+        aliases.set(statement.name, {
+          target: statement.target,
+          typeParams: statement.typeParams,
+        });
         collectPrivate(statement, privateNames);
         return { isOk: true, value: undefined };
       }
@@ -526,7 +539,18 @@ function validatePass(
   return {
     onStatement: (statement) => {
       if (statement.kind === "typeAlias") {
-        return validateType(statement.target, table, aliases, visibility);
+        // A type parameter's name is a type inside the alias's own target
+        // — the substitution happens at every use — so the struct and
+        // alias demand does not reach it, as in a struct's field list.
+        const target = statement.target;
+        if (
+          typeof target !== "string" &&
+          target.kind === "structType" &&
+          statement.typeParams.includes(target.name)
+        ) {
+          return { isOk: true, value: undefined };
+        }
+        return validateType(target, table, aliases, visibility);
       }
       if (statement.kind === "struct") {
         // A type parameter's name is a type inside its own declaration's
@@ -798,8 +822,8 @@ function resolveType(
 ): CheckResult<BaseType | FnType> {
   if (typeof type === "string") return { isOk: true, value: type };
   if (type.kind === "structType") {
-    const target = aliases.get(type.name);
-    if (target === undefined) return { isOk: true, value: type };
+    const entry = aliases.get(type.name);
+    if (entry === undefined) return { isOk: true, value: type };
     if (visited.has(type.name)) {
       return fail(
         `The Tuff program's type aliases form a cycle at '${type.name}'`,
@@ -808,7 +832,36 @@ function resolveType(
       );
     }
     visited.add(type.name);
-    return resolveType(target, aliases, visited);
+    const given = type.typeArgs ?? [];
+    if (entry.typeParams.length === 0) {
+      if (given.length > 0) {
+        const givenWord = given.length === 1 ? "" : "s";
+        return fail(
+          `The Tuff program uses the type alias '${type.name}' with ${given.length} type argument${givenWord}, which declares no type parameters`,
+          `'${type.name}' stands for a concrete type — it declares no type parameters — so a use supplies no type arguments`,
+          `Use the bare '${type.name}' form, which names the concrete type the alias stands for`
+        );
+      }
+      return resolveType(entry.target, aliases, visited);
+    }
+    if (given.length !== entry.typeParams.length) {
+      const givenWord = given.length === 1 ? "" : "s";
+      const expectedWord = entry.typeParams.length === 1 ? "" : "s";
+      const supplied =
+        given.length === 0
+          ? "without type arguments"
+          : `with ${given.length} type argument${givenWord}`;
+      return fail(
+        `The Tuff program uses the type alias '${type.name}' ${supplied}, which declares ${entry.typeParams.length} type parameter${expectedWord}`,
+        `'${type.name}' declares ${entry.typeParams.length} type parameter${expectedWord} — ${entry.typeParams.join(", ")} — and a use of a generic alias supplies one type argument per declared parameter; with no argument the parameter would stand unresolved, and an unresolved parameter names no struct`,
+        `Pass ${entry.typeParams.length} type argument${expectedWord}, one for each declared parameter`
+      );
+    }
+    const substituted =
+      typeof entry.target !== "string" && entry.target.kind === "structType"
+        ? substituteAliasParams(entry.target, entry.typeParams, given)
+        : entry.target;
+    return resolveType(substituted, aliases, visited);
   }
   if (type.kind === "fnType") {
     const params: BaseType[] = [];
@@ -843,6 +896,41 @@ function resolveType(
     };
   }
   return { isOk: true, value: type };
+}
+
+// The type-argument substitution for a generic alias's use: every
+// type-parameter name the alias declares becomes its argument,
+// recursively — a parameter standing as the target itself, or inside an
+// instantiated struct's type arguments — so one alias declaration serves
+// every instantiation. The substitution produces fresh nodes: the
+// table's target is never mutated. Only struct type positions can carry a
+// type-parameter name — an array element or a reference pointee rejects
+// one at parse time — so every other shape passes through, and a
+// function-type target can only declare parameters it never uses, since
+// the validate pass walks a function type's parameters and return.
+// generics.ts carries the same substitution for generic calls, which
+// structs.ts cannot import — generics.ts imports structs.ts — so the two
+// live side by side.
+function substituteAliasParams(
+  type: BaseType,
+  params: string[],
+  given: BaseType[]
+): BaseType {
+  if (typeof type === "string") return type;
+  if (type.kind === "structType") {
+    const index = params.indexOf(type.name);
+    if (index !== -1) return given[index] ?? type;
+    if (type.typeArgs !== undefined) {
+      return {
+        kind: "structType",
+        name: type.name,
+        typeArgs: type.typeArgs.map((arg) =>
+          substituteAliasParams(arg, params, given)
+        ),
+      };
+    }
+  }
+  return type;
 }
 
 // The defect of an alias standing for a function type where function
