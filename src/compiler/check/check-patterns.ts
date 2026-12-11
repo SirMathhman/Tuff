@@ -13,7 +13,7 @@ import type {
 } from "../ast.ts";
 import type { CheckResult } from "../kinds.ts";
 import type { Binding, ValueType } from "../scopes.ts";
-import type { StructTable } from "../structs.ts";
+import type { StructTable } from "../tables/structs.ts";
 import {
   annotationText,
   arrayElementKind,

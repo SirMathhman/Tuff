@@ -9,8 +9,8 @@ import type {
 } from "../ast.ts";
 import type { CheckError, CheckResult } from "../kinds.ts";
 import type { Binding, ValueType } from "../scopes.ts";
-import type { StructTable } from "../structs.ts";
-import { prepareTypes, resolveTypeAliases, structOf } from "../structs.ts";
+import type { StructTable } from "../tables/structs.ts";
+import { prepareTypes, resolveTypeAliases, structOf } from "../tables/structs.ts";
 import { isQualified } from "../namespace.ts";
 import { err, ok } from "../../types.ts";
 import { arrayElementKind, checkAnnotation } from "../annotations.ts";

@@ -26,8 +26,8 @@ import {
   markMove,
   structTypeArgsOf,
 } from "../scopes.ts";
-import type { StructTable } from "../structs.ts";
-import { structOf } from "../structs.ts";
+import type { StructTable } from "../tables/structs.ts";
+import { structOf } from "../tables/structs.ts";
 import {
   arrayElementKind,
   checkAnnotationWithHead,

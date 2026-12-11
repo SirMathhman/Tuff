@@ -1,18 +1,20 @@
-import type { CheckResult } from "./kinds.ts";
+import type { CheckResult } from "../kinds.ts";
 import type {
   BaseType,
   Expression,
   FnType,
-  FunctionDeclaration,
-  ObjectDeclaration,
   Statement,
   StructDeclaration,
-  TypeAliasDeclaration,
-} from "./ast.ts";
-import type { Binding } from "./scopes.ts";
-import { callableLookup, lookup } from "./scopes.ts";
-import { fail } from "./kinds.ts";
-import { isQualified, qualifierOf } from "./namespace.ts";
+} from "../ast.ts";
+import type { Binding } from "../scopes.ts";
+import { callableLookup, lookup } from "../scopes.ts";
+import { fail } from "../kinds.ts";
+import type { Visibility } from "./visibility.ts";
+import {
+  collectPrivate,
+  validateExpression,
+  validateStatement,
+} from "./visibility.ts";
 
 /** The program's struct table: every struct declaration, keyed by name. */
 export type StructTable = Map<string, StructDeclaration>;
@@ -34,59 +36,6 @@ export type AliasTable = Map<string, AliasEntry>;
 export interface PreparedTypes {
   structs: StructTable;
   aliases: AliasTable;
-}
-
-// The stack of enclosing namespaces the walk maintains — the path of the
-// namespace surrounding the node being visited, with the innermost last.
-// The namespace case pushes and pops it as the walk descends into and
-// leaves a namespace body; validatePass reads it to decide whether a
-// qualified name's declaring namespace encloses the reference. Checking
-// is a single synchronous pass, so the stack is written and read between
-// programs without overlap; the pop rides a finally block, so even a
-// throw escaping a descent — a deeply nested program overflowing the
-// stack — leaves the stack empty, and no stale entry survives for a
-// later program's walk to read.
-const namespaceStack: string[] = [];
-
-/**
- * The namespace visibility the validate pass reads: the qualified names
- * of the namespace declarations marked without `out` — private to their
- * namespace's body — mapped to the kind word each defect names. The
- * enclosing-namespace stack the walk maintains decides reachability; see
- * namespaceStack.
- */
-interface Visibility {
-  private: Map<string, string>;
-}
-
-/**
- * Checks that a qualified name the program writes is reachable from where
- * it stands. A bare name is never private; a name no declaration marks
- * private is reachable; a private name resolves only inside the namespace
- * that declares it — the namespace module's qualifier reads the declaring
- * namespace from the name's path, and the reference passes when the walk's
- * stack carries it.
- * @param name - the qualified name the program writes
- * @param visibility - the private namespace declaration names
- * @returns a failure when the name is private and the reference stands
- *          outside its namespace, otherwise success
- */
-function checkVisible(
-  name: string,
-  visibility: Visibility
-): CheckResult<undefined> {
-  const namespace = qualifierOf(name);
-  if (namespace === undefined) return { isOk: true, value: undefined };
-  const kind = visibility.private.get(name);
-  if (kind === undefined) return { isOk: true, value: undefined };
-  if (namespaceStack.includes(namespace)) {
-    return { isOk: true, value: undefined };
-  }
-  return fail(
-    `The Tuff program refers to the private ${kind} '${name}' from outside the namespace '${namespace}' that declares it`,
-    `A declaration inside a namespace is private unless it is marked out: only the body of the namespace that declares it may refer to it, and this reference to '${name}' stands outside namespace '${namespace}'`,
-    `Mark the declaration out where it stands to expose it outside the namespace, or refer to it from inside namespace '${namespace}'`
-  );
 }
 
 /**
@@ -114,15 +63,47 @@ export function prepareTypes(
   // out — private to their namespace's body — mapped to the kind word
   // each defect names.
   const privateNames = new Map<string, string>();
+  // The enclosing-namespace stack, threaded through the walks as a
+  // parameter rather than held as module state: the collect walk
+  // maintains it unread, the validate walk maintains and reads it, and
+  // the stack both walks leave is this call's own — no later program's
+  // walk reads what an earlier one left.
+  const stack: string[] = [];
   const collected = walkStatements(
     statements,
-    collectPass(structs, aliases, declared, namespaces, privateNames)
+    collectPass(structs, aliases, declared, namespaces, privateNames),
+    stack
   );
   if (!collected.isOk) return collected;
   const visibility: Visibility = { private: privateNames };
+  // The tables' membership, injected as predicates: the visibility
+  // module reaches no table type — structs.ts imports it, so a type
+  // edge back would close a cycle — and asks membership alone.
+  const structHas = (name: string): boolean => structs.has(name);
+  const aliasHas = (name: string): boolean => aliases.has(name);
   const validated = walkStatements(
     statements,
-    validatePass(structs, aliases, declared, visibility)
+    {
+      onStatement: (statement) =>
+        validateStatement(
+          statement,
+          structHas,
+          aliasHas,
+          declared,
+          visibility,
+          stack
+        ),
+      onExpression: (expression) =>
+        validateExpression(
+          expression,
+          structHas,
+          aliasHas,
+          declared,
+          visibility,
+          stack
+        ),
+    },
+    stack
   );
   if (!validated.isOk) return validated;
   return { isOk: true, value: { structs: structs, aliases: aliases } };
@@ -246,12 +227,13 @@ interface TraversalPass {
 // nothing to visit.
 function walkStatements(
   statements: Statement[],
-  pass: TraversalPass
+  pass: TraversalPass,
+  stack: string[]
 ): CheckResult<undefined> {
   for (const statement of statements) {
     const visited = pass.onStatement(statement);
     if (!visited.isOk) return visited;
-    const walked = walkStatement(statement, pass);
+    const walked = walkStatement(statement, pass, stack);
     if (!walked.isOk) return walked;
   }
   return { isOk: true, value: undefined };
@@ -259,7 +241,8 @@ function walkStatements(
 
 function walkStatement(
   statement: Statement,
-  pass: TraversalPass
+  pass: TraversalPass,
+  stack: string[]
 ): CheckResult<undefined> {
   if (statement.kind === "namespace") {
     // A namespace's declarations stand where the namespace stands: the
@@ -270,40 +253,40 @@ function walkStatement(
     // descent, so a validate-pass reference inside the body resolves
     // against it; the pop rides the finally block, leaving the stack as
     // the walk found it whether the descent fails, returns, or throws.
-    namespaceStack.push(statement.name);
+    stack.push(statement.name);
     try {
-      return walkStatements(statement.declarations, pass);
+      return walkStatements(statement.declarations, pass, stack);
     } finally {
-      namespaceStack.pop();
+      stack.pop();
     }
   }
   if (statement.kind === "let") {
     // A declaration written without an initializer holds no expression
     // to walk: the pass has already seen the statement itself.
     return statement.init !== undefined
-      ? walkExpression(statement.init, pass)
+      ? walkExpression(statement.init, pass, stack)
       : { isOk: true, value: undefined };
   }
   if (statement.kind === "fn") {
-    return walkExpression(statement.body, pass);
+    return walkExpression(statement.body, pass, stack);
   }
   if (statement.kind === "object") {
     // An object's declarations stand where the object stands, like the
     // statements of a fn body's list: the walk reaches each in turn, and
     // the enclosing-namespace stack — when a namespace encloses the
     // object — rides the descent for the visibility gate.
-    return walkStatements(statement.declarations, pass);
+    return walkStatements(statement.declarations, pass, stack);
   }
   if (statement.kind === "expr") {
-    return walkExpression(statement.expression, pass);
+    return walkExpression(statement.expression, pass, stack);
   }
   if (statement.kind === "block") {
-    return walkStatements(statement.statements, pass);
+    return walkStatements(statement.statements, pass, stack);
   }
   if (statement.kind === "while") {
-    const condition = walkExpression(statement.condition, pass);
+    const condition = walkExpression(statement.condition, pass, stack);
     if (!condition.isOk) return condition;
-    return walkStatement(statement.body, pass);
+    return walkStatement(statement.body, pass, stack);
   }
   if (statement.kind === "struct" || statement.kind === "typeAlias") {
     // A declaration holds types, not statements or expressions; the pass
@@ -316,7 +299,8 @@ function walkStatement(
 
 function walkExpression(
   expression: Expression,
-  pass: TraversalPass
+  pass: TraversalPass,
+  stack: string[]
 ): CheckResult<undefined> {
   const visited = pass.onExpression(expression);
   if (!visited.isOk) return visited;
@@ -332,64 +316,64 @@ function walkExpression(
       // visited where the declaration stands; no source remains to walk.
       return { isOk: true, value: undefined };
     case "blockExpr":
-      return walkStatements(expression.statements, pass);
+      return walkStatements(expression.statements, pass, stack);
     case "borrow":
     case "deref":
     case "unary":
     case "is":
-      return walkExpression(expression.operand, pass);
+      return walkExpression(expression.operand, pass, stack);
     case "binary": {
-      const left = walkExpression(expression.left, pass);
+      const left = walkExpression(expression.left, pass, stack);
       if (!left.isOk) return left;
-      return walkExpression(expression.right, pass);
+      return walkExpression(expression.right, pass, stack);
     }
     case "assign": {
-      const target = walkExpression(expression.target, pass);
+      const target = walkExpression(expression.target, pass, stack);
       if (!target.isOk) return target;
-      return walkExpression(expression.value, pass);
+      return walkExpression(expression.value, pass, stack);
     }
     case "call": {
-      const callee = walkExpression(expression.callee, pass);
+      const callee = walkExpression(expression.callee, pass, stack);
       if (!callee.isOk) return callee;
       for (const arg of expression.args) {
-        const walked = walkExpression(arg, pass);
+        const walked = walkExpression(arg, pass, stack);
         if (!walked.isOk) return walked;
       }
       return { isOk: true, value: undefined };
     }
     case "member":
-      return walkExpression(expression.object, pass);
+      return walkExpression(expression.object, pass, stack);
     case "index": {
-      const object = walkExpression(expression.object, pass);
+      const object = walkExpression(expression.object, pass, stack);
       if (!object.isOk) return object;
-      return walkExpression(expression.index, pass);
+      return walkExpression(expression.index, pass, stack);
     }
     case "array": {
       for (const element of expression.elements) {
-        const walked = walkExpression(element, pass);
+        const walked = walkExpression(element, pass, stack);
         if (!walked.isOk) return walked;
       }
       return { isOk: true, value: undefined };
     }
     case "structLiteral": {
       for (const field of expression.fields) {
-        const walked = walkExpression(field.value, pass);
+        const walked = walkExpression(field.value, pass, stack);
         if (!walked.isOk) return walked;
       }
       return { isOk: true, value: undefined };
     }
     case "if": {
-      const condition = walkExpression(expression.condition, pass);
+      const condition = walkExpression(expression.condition, pass, stack);
       if (!condition.isOk) return condition;
-      const then = walkExpression(expression.then, pass);
+      const then = walkExpression(expression.then, pass, stack);
       if (!then.isOk) return then;
-      return walkExpression(expression.alternative, pass);
+      return walkExpression(expression.alternative, pass, stack);
     }
     case "match": {
-      const scrutinee = walkExpression(expression.scrutinee, pass);
+      const scrutinee = walkExpression(expression.scrutinee, pass, stack);
       if (!scrutinee.isOk) return scrutinee;
       for (const clause of expression.cases) {
-        const walked = walkExpression(clause.body, pass);
+        const walked = walkExpression(clause.body, pass, stack);
         if (!walked.isOk) return walked;
       }
       return { isOk: true, value: undefined };
@@ -495,279 +479,6 @@ function collectPass(
   };
 }
 
-// A namespace declaration marked without out is private to its namespace's
-// body: only a reference inside the namespace resolves it. The qualified
-// name — which carries the namespace's path — is the key, and the kind word
-// names the declaration in the defect. A declaration no namespace encloses
-// — its stamped namespace path empty — is never private.
-function collectPrivate(
-  statement:
-    | StructDeclaration
-    | TypeAliasDeclaration
-    | FunctionDeclaration
-    | ObjectDeclaration,
-  privateNames: Map<string, string>
-): void {
-  if (statement.namespacePath.length === 0) return;
-  if (statement.out) return;
-  const kind =
-    statement.kind === "struct"
-      ? "struct"
-      : statement.kind === "typeAlias"
-        ? "type alias"
-        : statement.kind === "object"
-          ? "object"
-          : "fn";
-  privateNames.set(statement.name, kind);
-}
-
-// The validate pass: every type name a program writes resolves — the
-// field types of a struct declaration and the target of a type alias,
-// the annotations and signatures that name a type, an is operand's type —
-// and a struct literal's name constructs a declared struct. A name
-// resolves as a declared struct or alias; the sole exception is the is
-// operator's member-exposure form, whose bare target a let or fn may
-// declare instead. Every qualified name a program writes — a type, a
-// literal's name, a fn's path — is checked reachable where it stands: a
-// private namespace declaration resolves only inside its namespace.
-function validatePass(
-  table: StructTable,
-  aliases: AliasTable,
-  declared: Set<string>,
-  visibility: Visibility
-): TraversalPass {
-  return {
-    onStatement: (statement) => {
-      if (statement.kind === "typeAlias") {
-        // A type parameter's name is a type inside the alias's own target
-        // — the substitution happens at every use — so the struct and
-        // alias demand does not reach it, as in a struct's field list.
-        const target = statement.target;
-        if (
-          typeof target !== "string" &&
-          target.kind === "structType" &&
-          statement.typeParams.includes(target.name)
-        ) {
-          return { isOk: true, value: undefined };
-        }
-        return validateType(target, table, aliases, visibility);
-      }
-      if (statement.kind === "struct") {
-        // A type parameter's name is a type inside its own declaration's
-        // field annotations — the substitution happens at every literal —
-        // so the struct and alias demand does not reach it, as in a
-        // function's parameter and return annotations.
-        const isTypeParam = (type: BaseType | FnType): boolean =>
-          typeof type !== "string" &&
-          type.kind === "structType" &&
-          statement.typeParams.includes(type.name);
-        for (const field of statement.fields) {
-          if (isTypeParam(field.type)) continue;
-          const checked = validateType(
-            field.type,
-            table,
-            aliases,
-            visibility
-          );
-          if (!checked.isOk) return checked;
-        }
-        return { isOk: true, value: undefined };
-      }
-      if (statement.kind === "let") {
-        if (statement.type !== undefined) {
-          return validateType(statement.type, table, aliases, visibility);
-        }
-        return { isOk: true, value: undefined };
-      }
-      if (statement.kind === "fn") {
-        // A type parameter's name is a type inside its own declaration's
-        // annotations — the substitution happens at every call — so the
-        // struct and alias demand does not reach it.
-        const isTypeParam = (type: BaseType | FnType): boolean =>
-          typeof type !== "string" &&
-          type.kind === "structType" &&
-          statement.typeParams.includes(type.name);
-        for (const param of statement.params) {
-          if (isTypeParam(param.type)) continue;
-          const checked = validateType(param.type, table, aliases, visibility);
-          if (!checked.isOk) return checked;
-        }
-        if (
-          statement.returnType !== undefined &&
-          !isTypeParam(statement.returnType)
-        ) {
-          // The record-return promise: a return annotation may name a
-          // declared fn — the record its body declares out bindings
-          // for is the value a member returns, and the checker owns
-          // the name's validity. Every other type position still
-          // demands a struct or an alias.
-          const returnType = statement.returnType;
-          const isRecordPromise =
-            typeof returnType !== "string" &&
-            returnType.kind === "structType" &&
-            !table.has(returnType.name) &&
-            !aliases.has(returnType.name) &&
-            declared.has(returnType.name);
-          if (!isRecordPromise) {
-            const checked = validateType(
-              returnType,
-              table,
-              aliases,
-              visibility
-            );
-            if (!checked.isOk) return checked;
-          }
-        }
-        return { isOk: true, value: undefined };
-      }
-      return { isOk: true, value: undefined };
-    },
-    onExpression: (expression) => {
-      if (expression.kind === "is") {
-        // The member-exposure exception: a bare structType target the
-        // struct table and the aliases do not name is admitted when a let
-        // or fn declares it — the checker stamps the node, and the emitter
-        // asks whether the operand exposes the name as a member. Every
-        // other position — an annotation, an array element, a pointee, a
-        // nested is target — still demands a struct or alias.
-        const target = expression.type;
-        if (
-          typeof target !== "string" &&
-          target.kind === "structType" &&
-          !table.has(target.name) &&
-          !aliases.has(target.name) &&
-          declared.has(target.name)
-        ) {
-          return { isOk: true, value: undefined };
-        }
-        return validateType(expression.type, table, aliases, visibility);
-      }
-      if (expression.kind === "match") {
-        // A struct case's target is a type position like any other: it
-        // demands a struct or alias reachable where it stands — the
-        // exposure exception is the is-check's alone, a case deciding
-        // by a declared struct's brand — and its type arguments gate
-        // on visibility as a literal's do. The entries bind names,
-        // which gate nothing.
-        for (const clause of expression.cases) {
-          const pattern = clause.pattern;
-          if (pattern.kind !== "structCase") continue;
-          const checked = validateType(pattern.type, table, aliases, visibility);
-          if (!checked.isOk) return checked;
-          const typeArgs =
-            typeof pattern.type !== "string" &&
-            pattern.type.kind === "structType"
-              ? pattern.type.typeArgs
-              : undefined;
-          const visible = checkTypeArgsVisible(typeArgs, visibility);
-          if (!visible.isOk) return visible;
-        }
-        return { isOk: true, value: undefined };
-      }
-      if (expression.kind === "identifier") {
-        // A qualified name in expression position — a namespaced fn's
-        // path, read as a value or as a call's callee — resolves only
-        // where the declaration is reachable.
-        if (isQualified(expression.name)) {
-          return checkVisible(expression.name, visibility);
-        }
-        return { isOk: true, value: undefined };
-      }
-      if (expression.kind === "namedView") {
-        // The qualified X.this form names the value a declaration
-        // carries: an object's record reads only where the object is
-        // reachable, like every other qualified name; a qualified
-        // function name passes the gate to the checker's view-form
-        // error, and a bare name reaches no declaration's privacy.
-        if (isQualified(expression.name)) {
-          return checkVisible(expression.name, visibility);
-        }
-        return { isOk: true, value: undefined };
-      }
-      if (expression.kind === "call") {
-        // The callee's qualified path is checked where the identifier
-        // stands; a type argument naming a private struct is checked
-        // here, as in a struct literal's.
-        return checkTypeArgsVisible(expression.typeArgs, visibility);
-      }
-      if (expression.kind === "structLiteral") {
-        if (!table.has(expression.name)) {
-          return fail(
-            `The Tuff program constructs the unknown struct '${expression.name}'`,
-            "A struct literal's name must name a struct declared in the program; this one names none",
-            "Declare the struct, or construct a value of a declared type"
-          );
-        }
-        const visible = checkVisible(expression.name, visibility);
-        if (!visible.isOk) return visible;
-        return checkTypeArgsVisible(expression.typeArgs, visibility);
-      }
-      return { isOk: true, value: undefined };
-    },
-  };
-}
-
-// Checks that no type argument names a private namespace declaration
-// outside its namespace: a type argument instantiates a type parameter,
-// and a concrete struct name the program may write is checked reachable
-// like every other qualified name.
-function checkTypeArgsVisible(
-  typeArgs: BaseType[] | undefined,
-  visibility: Visibility
-): CheckResult<undefined> {
-  if (typeArgs === undefined) return { isOk: true, value: undefined };
-  for (const typeArg of typeArgs) {
-    if (typeof typeArg !== "string" && typeArg.kind === "structType") {
-      const checked = checkVisible(typeArg.name, visibility);
-      if (!checked.isOk) return checked;
-    }
-  }
-  return { isOk: true, value: undefined };
-}
-
-// Checks that every name in a type position resolves: a struct type's
-// name — which may stand for a declared alias — and, inside a function
-// type, its parameters' and return's types. Plain type names, array
-// types, and reference types name nothing the tables decide. A struct
-// type's name is checked reachable where it stands: a private namespace
-// declaration resolves only inside its namespace.
-function validateType(
-  type: BaseType | FnType,
-  table: StructTable,
-  aliases: AliasTable,
-  visibility: Visibility
-): CheckResult<undefined> {
-  if (typeof type === "string") return { isOk: true, value: undefined };
-  if (type.kind === "structType") {
-    if (!table.has(type.name) && !aliases.has(type.name)) {
-      return fail(
-        `The Tuff program refers to the unknown struct '${type.name}'`,
-        "A struct name in a type must name a struct declared in the program; this one names none",
-        "Declare the struct, or use a type that resolves"
-      );
-    }
-    return checkVisible(type.name, visibility);
-  }
-  if (type.kind === "fnType") {
-    for (const param of type.params) {
-      const checked = validateType(param, table, aliases, visibility);
-      if (!checked.isOk) return checked;
-    }
-    return validateType(type.returnType, table, aliases, visibility);
-  }
-  if (type.kind === "unionType") {
-    // A union's members are type positions like any other: each is
-    // validated, so a member naming an unknown struct is a defect the
-    // union does not hide.
-    for (const member of type.members) {
-      const checked = validateType(member, table, aliases, visibility);
-      if (!checked.isOk) return checked;
-    }
-    return { isOk: true, value: undefined };
-  }
-  return { isOk: true, value: undefined };
-}
-
 /**
  * Resolves every type alias use in a program's statements, in place: each
  * alias name written in a type position — an annotation, a signature, a
@@ -782,7 +493,9 @@ export function resolveTypeAliases(
   statements: Statement[],
   aliases: AliasTable
 ): CheckResult<undefined> {
-  return walkStatements(statements, resolvePass(aliases));
+  // The resolve pass reads no namespace: the stack rides the descent
+  // unread, and an empty one serves.
+  return walkStatements(statements, resolvePass(aliases), []);
 }
 
 // The resolve pass: every type position that names an alias becomes the

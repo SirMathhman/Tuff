@@ -23,7 +23,7 @@ import {
   tagOf,
 } from "./kinds.ts";
 import { callableLookup, lookup } from "./scopes.ts";
-import { structOf } from "./structs.ts";
+import { structOf } from "./tables/structs.ts";
 
 /**
  * Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32,
