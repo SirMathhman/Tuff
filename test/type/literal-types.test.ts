@@ -132,3 +132,25 @@ test('executeTuff(\'fn g(x : "foo") => x.length; let h : ("foo") => I32 = g; h("
     )
   ).toEqual({ isOk: true, value: 3 });
 });
+test("executeTuff(\"let x : 'c' = 99; x\") => 99 (the numeric family admits a number literal for a character pin)", () => {
+  expect(executeTuff("let x : 'c' = 99; x")).toEqual({ isOk: true, value: 99 });
+});
+test("executeTuff(\"let x : 99 = 'c'; x\") => 99 (and a character literal for a number pin — a character's value is its code point)", () => {
+  expect(executeTuff("let x : 99 = 'c'; x")).toEqual({ isOk: true, value: 99 });
+});
+test('executeTuff(\'let x : true = 1; 0\') => Err (the families stay apart: a boolean pin admits the boolean alone)', () => {
+  const result = executeTuff('let x : true = 1; 0');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff(\'let x : "5" = 5; 0\') => Err (a string pin admits strings alone, not the look-alike number)', () => {
+  const result = executeTuff('let x : "5" = 5; 0');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test("executeTuff(\"let x : 3U8 = 3; x is U8\") => 1 (a suffixed pin tags the binding like the integer name it mirrors)", () => {
+  expect(executeTuff("let x : 3U8 = 3; x is U8")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
