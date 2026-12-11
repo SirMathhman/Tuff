@@ -480,8 +480,9 @@ function checkFunction(
         : undefined,
       mutable: false,
       arrayKind: arrayElementKind(param.type),
-      // A bare Str parameter — or one annotated with a string literal
-      // type, whose only value is that string — is a string; a *Str
+      // A bare Str parameter — or one annotated with a length-pinned
+      // string, a string literal type, or a *global reference to a
+      // string, whose value binds directly — is a string; a *Str
       // parameter holds a box and a [Str; N] parameter holds an array,
       // so neither is one.
       isString: isStringAnnotation(param.type),

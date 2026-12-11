@@ -227,3 +227,8 @@ test('executeTuff(\'fn f(x : *global Str[4]) => x.length; f("test")\') => 4 (a p
     executeTuff('fn f(x : *global Str[4]) => x.length; f("test")')
   ).toEqual({ isOk: true, value: 4 });
 });
+test('executeTuff(\'struct S { g : Str[4] } let s = S { g : "test" }; s.g + 1; 0\') => Err (the kind rules see a pinned field\'s stamp as the string kind)', () => {
+  const result = executeTuff('struct S { g : Str[4] } let s = S { g : "test" }; s.g + 1; 0');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});

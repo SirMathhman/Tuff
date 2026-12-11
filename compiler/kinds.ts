@@ -202,10 +202,12 @@ export function isRefAnnotation(
 }
 
 /**
- * Whether an annotation makes the value a string: a bare Str, or a
- * string literal type — a value of it is that string, and a string like
- * any other. A *Str parameter holds a box and a [Str; N] parameter holds
- * an array, and neither is one, as under Str.
+ * Whether an annotation makes the value a string: a bare Str, a
+ * length-pinned string, a string literal type, or a global reference to
+ * one — a value of it is that string, and a string like any other. A
+ * global reference never boxes, so the qualifier erases and the
+ * pointee decides. A *Str parameter holds a box and a [Str; N]
+ * parameter holds an array, and neither is one, as under Str.
  * @param annotation - the annotation to inspect, if any
  * @returns whether the annotation makes the value a string
  */
@@ -213,11 +215,15 @@ export function isStringAnnotation(
   annotation: BaseType | FnType | undefined
 ): boolean {
   if (annotation === "Str") return true;
+  if (annotation === undefined || typeof annotation === "string") {
+    return false;
+  }
+  if (annotation.kind === "pinnedStringType") return true;
+  if (annotation.kind === "globalRefType") {
+    return isStringAnnotation(annotation.pointee);
+  }
   return (
-    annotation !== undefined &&
-    typeof annotation !== "string" &&
-    annotation.kind === "literalType" &&
-    typeof annotation.value === "string"
+    annotation.kind === "literalType" && typeof annotation.value === "string"
   );
 }
 
@@ -418,19 +424,11 @@ export function elementKind(
     }
     case "call": {
       // A generic call's kind comes from the checker's stamp — the
-      // substituted, resolved return type — under the same Void rule;
-      // every other call's kind is its callee's return kind: the
-      // return type's kind for a name annotation, the element kind of
-      // an array or reference annotation, or the kind a literal type's
-      // pinned value carries.
+      // substituted, resolved return type — and every other call's kind
+      // is its callee's return kind; the stamp table decides both.
       const stamp = expression.instantiatedReturn;
       if (stamp !== undefined) {
-        if (typeof stamp === "string") {
-          return stamp === "Void" ? undefined : kindOfName(stamp);
-        }
-        if (stamp.kind === "arrayType") return kindOfName(stamp.element);
-        if (stamp.kind === "literalType") return literalKind(stamp.value);
-        return undefined;
+        return stampKind(stamp);
       }
       if (expression.callee.kind !== "identifier" || functionLookup === undefined) {
         return undefined;
@@ -439,41 +437,48 @@ export function elementKind(
       if (decl === undefined || decl.returnType === undefined) {
         return undefined;
       }
-      if (typeof decl.returnType === "string") {
-        // Void promises no value: the name maps to no kind, and a call to
-        // it is untypeable like its tag says — the kind machinery must not
-        // see through the body value the flow semantics leave untyped.
-        if (decl.returnType === "Void") return undefined;
-        return kindOfName(decl.returnType);
-      }
-      if (decl.returnType.kind === "arrayType") {
-        return kindOfName(decl.returnType.element);
-      }
-      if (decl.returnType.kind === "literalType") {
-        return literalKind(decl.returnType.value);
-      }
-      // A reference return's kind is the pointee's kind, but references
-      // are never kinds the element table decides; treat them as
-      // untypeable.
-      return undefined;
+      // A reference return's kind is its pointee's, but a
+      // mutability-carrying reference decides no kind — references are
+      // never kinds the element table decides — while a global return
+      // erases to its pointee's. The stamp table decides.
+      return stampKind(decl.returnType);
     }
     case "member": {
       // A struct field read's kind comes from the checker's stamp — the
       // field's instantiated type — under the same rules a call's return
-      // kind follows: a name maps through the kind table, an array type
-      // through its element, a literal type through its pinned value's
-      // kind, and anything else (a struct, a reference, a function type,
-      // or no stamp at all) is untypeable.
+      // kind follows, the stamp table deciding it; a field stamped no
+      // type at all is untypeable.
       const stamp = expression.fieldType;
       if (stamp === undefined) return undefined;
-      if (typeof stamp === "string") return kindOfName(stamp);
-      if (stamp.kind === "arrayType") return kindOfName(stamp.element);
-      if (stamp.kind === "literalType") return literalKind(stamp.value);
-      return undefined;
+      return stampKind(stamp);
     }
     default:
       return undefined;
   }
+}
+
+// The kind one annotation stamp decides, shared by the call stamp, the
+// callee's return annotation, and the field stamp: a name maps through
+// the kind table, except Void, which promises no value and maps to no
+// kind — a call to it is untypeable like its tag says, the kind
+// machinery must not see through the body value the flow semantics
+// leave untyped; an array maps through its element; a pinned string
+// maps through the string kind, as the kind rules read Str's; a literal
+// type maps through its pinned value's kind; and a global reference
+// maps through its pointee, the qualifier erasing so the pointee's form
+// decides exactly as a bare one. A mutability-carrying reference maps to
+// nothing — a reference's kind is its pointee's, but references are
+// never kinds the element table decides — and struct and function types
+// map to none either.
+function stampKind(stamp: BaseType | FnType): ElementKind | undefined {
+  if (typeof stamp === "string") {
+    return stamp === "Void" ? undefined : kindOfName(stamp);
+  }
+  if (stamp.kind === "arrayType") return kindOfName(stamp.element);
+  if (stamp.kind === "pinnedStringType") return "string";
+  if (stamp.kind === "literalType") return literalKind(stamp.value);
+  if (stamp.kind === "globalRefType") return stampKind(stamp.pointee);
+  return undefined;
 }
 
 // The kind a literal type's pinned value carries: a string pin is the
