@@ -57,6 +57,7 @@ function globalScope(): Map<string, Binding> {
       tag: undefined,
       annotation: undefined,
       functionDecl: undefined,
+      objectDecl: undefined,
       structName: undefined,
       movedInto: undefined,
       initialized: true,
@@ -289,6 +290,7 @@ function checkStatement(
             : undefined),
         annotation: statement.type,
         functionDecl: initDecl,
+        objectDecl: undefined,
         structName: structNameOf(statement.type, statement.init, scopes, structs),
         // A generic struct literal's instantiation rides the binding:
         // its member reads substitute the field types through it, and a
@@ -356,6 +358,49 @@ function checkStatement(
     // A function declaration contributes no value; the signature is
     // already registered (hoisting), so here only the body is checked.
     return checkFunction(statement, scopes, structs);
+  }
+  if (statement.kind === "object") {
+    // An object declaration contributes no value. Its name registers
+    // where the object stands — a binding like a let's, order-sensitive,
+    // not hoisted like a fn's — carrying the declaration, and the body's
+    // declarations are checked in the object's own scope, so a member
+    // closure-reads the body's declarations like an out fn member
+    // closure-reads a fn body's lets. The name registers before the body
+    // is checked, so a member reaches the object's record.
+    const scope = scopes[scopes.length - 1];
+    if (scope !== undefined) {
+      if (scope.has(statement.name)) {
+        return fail(
+          `The Tuff program declares '${statement.name}' twice in the same scope`,
+          "A name declared with let, fn, or object cannot be declared again in the same scope; the second declaration would collide with the first",
+          "Use a different name, or declare the second binding in a nested block"
+        );
+      }
+      scope.set(statement.name, {
+        depth: scopes.length - 1,
+        type: undefined,
+        mutable: false,
+        arrayKind: undefined,
+        isString: false,
+        tag: undefined,
+        annotation: undefined,
+        functionDecl: undefined,
+        objectDecl: statement,
+        structName: undefined,
+        movedInto: undefined,
+        initialized: true,
+      });
+    }
+    scopes.push(new Map());
+    const inner = checkStatements(
+      statement.declarations,
+      scopes,
+      false,
+      structs
+    );
+    scopes.pop();
+    if (!inner.isOk) return inner;
+    return { isOk: true, value: undefined };
   }
   return expressionChecker.checkExpression(statement.expression, scopes, structs);
 }
@@ -437,6 +482,7 @@ function checkFunction(
       tag: specific,
       annotation: param.type,
       functionDecl: undefined,
+      objectDecl: undefined,
       // A type parameter's name is no struct: the parameter's member
       // reads stay unchecked, like any other untypeable position.
       structName:
@@ -729,6 +775,7 @@ function registerFunction(
     tag: undefined,
     annotation: undefined,
     functionDecl: decl,
+    objectDecl: undefined,
     structName: undefined,
     movedInto: undefined,
     initialized: true,

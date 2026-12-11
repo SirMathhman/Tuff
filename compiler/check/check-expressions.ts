@@ -176,19 +176,33 @@ function thisIsNotAVariable(): CheckResult<never> {
   );
 }
 
-// X.this: the view bare this reads inside the body of the function
-// named X — the program's view for a top-level function, its stamped
-// chain view for one nested beyond the top level. The name must
+// X.this: an object's record — wherever the name resolves, bare or
+// qualified, inside a member or outside it — or, for a function name,
+// the view bare this reads inside the body of the function named X:
+// the program's view for a top-level function, its stamped chain view
+// for one nested beyond the top level. The view form's name must
 // resolve to a function declaration: a let is no declaration even when
 // it holds a function value, so the binding's declaration must carry
-// the written name itself. The resolved declaration rides the node —
-// the emitter reads its view list after every stamp is written, so a
-// reference checked before its declaration's body still emits the
-// declaration's view.
+// the written name itself. The object form's binding carries the
+// object declaration. The resolved declaration rides the node — the
+// emitter reads its view list, the record's out bindings, or the
+// object's getter call after every stamp is written, so a reference
+// checked before its declaration's body still emits the declaration's
+// view or record.
 function checkNamedView(
   expression: NamedViewExpression,
   scopes: Map<string, Binding>[]
 ): CheckResult<undefined> {
+  const binding = lookup(expression.name, scopes);
+  // An object's name reads its record: the record form is the one rule
+  // wherever the name resolves — the one cached instance, inside a
+  // member or outside it — and a qualified name joins, the object's
+  // qualified name being a name that resolves like any other.
+  const objectDecl = binding?.objectDecl;
+  if (objectDecl !== undefined) {
+    expression.viewOf = objectDecl;
+    return { isOk: true, value: undefined };
+  }
   if (isQualified(expression.name)) {
     return fail(
       `The Tuff program asks for the view of '${expression.name}' through ${expression.name}.this, which is not a view form`,
@@ -196,7 +210,6 @@ function checkNamedView(
       `Read the view through bare this or Global.this inside the function, or name a function declared by a bare name in the X.this form`
     );
   }
-  const binding = lookup(expression.name, scopes);
   if (binding === undefined) {
     return fail(
       `The Tuff program refers to an undefined name: '${expression.name}'`,
@@ -974,6 +987,16 @@ function checkCalleeAndArgs(
           scopes,
           structs,
           ctx
+        );
+      }
+      // An object's name is its one instance, never a callable: the
+      // singleton has exactly one instance, and the name binds to its
+      // record — there is nothing to instantiate.
+      if (binding.objectDecl !== undefined) {
+        return fail(
+          `The Tuff program calls '${expression.callee.name}', which is an object`,
+          `An object's name binds to the object's record — the singleton always has exactly one instance, so there is nothing to instantiate, and the name is no function to call`,
+          `Read the object's members through the name, or call a declared function`
         );
       }
       // A binding that resolves but is no callable: the call names a

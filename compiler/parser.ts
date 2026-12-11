@@ -167,6 +167,23 @@ function createParser(tokens: Token[]) {
         return parseNamespace([]);
       }
     }
+    if (token.kind === "ident" && token.text === "object") {
+      // The keyword is consumed only in the declaration's shape — a name
+      // followed by '{' — and stays a plain identifier everywhere else,
+      // like every contextual keyword. Every statement position admits
+      // the declaration; no position flag opens it.
+      const nameToken = tokens[pos + 1];
+      const brace = tokens[pos + 2];
+      if (
+        nameToken !== undefined &&
+        nameToken.kind === "ident" &&
+        brace !== undefined &&
+        brace.kind === "punct" &&
+        brace.text === "{"
+      ) {
+        return parseObject();
+      }
+    }
     if (atPunct("{")) {
       return parseBlockStatement();
     }
@@ -176,14 +193,15 @@ function createParser(tokens: Token[]) {
   // A namespace declaration: namespace Name { declarations }. The keyword
   // is an identifier token; the statement dispatch consumes it only in the
   // declaration's shape — a name followed by '{'. The body holds struct,
-  // type alias, fn, and nested namespace declarations, and nothing else:
-  // no let, no expression statement. parentPath is the path segments the
-  // namespace stands under — empty at the program's top level, a parent's
-  // own path when nested — and the namespace's own path is those segments
-  // joined to its name; every declaration the body holds is stamped with
-  // the path and a qualified name joined to it, so a body's struct,
-  // alias, and fn carry qualified names. The declaration contributes no
-  // value and registers nothing at runtime.
+  // type alias, fn, nested namespace, and object declarations, and
+  // nothing else: no let, no expression statement. parentPath is the
+  // path segments the namespace stands under — empty at the program's
+  // top level, a parent's own path when nested — and the namespace's own
+  // path is those segments joined to its name; every declaration the
+  // body holds is stamped with the path and a qualified name joined to
+  // it, so a body's struct, alias, fn, and object carry qualified names.
+  // The declaration contributes no value and registers nothing at
+  // runtime.
   function parseNamespace(parentPath: string[]): ParseResult<Statement> {
     next(); // "namespace"
     const name = expectIdent();
@@ -207,15 +225,46 @@ function createParser(tokens: Token[]) {
     };
   }
 
+  // An object declaration: object Name { declarations } — the
+  // singleton. The keyword is an identifier token; the statement
+  // dispatch consumes it only in the declaration's shape — a name
+  // followed by '{' — and every statement position admits it. The body
+  // holds the declarations a function body's statement list holds, out
+  // included: an out let or out fn is a record member, and the rest are
+  // the object's private declarations its members closure-read. The
+  // body's declarations stand in the object's own scope, and the
+  // object's name binds to the record of its out members.
+  function parseObject(): ParseResult<Statement> {
+    next(); // "object"
+    const name = expectIdent();
+    if (!name.isOk) return name;
+    const open = expectPunct("{");
+    if (!open.isOk) return open;
+    const declarations = parseBlockStatements(true);
+    if (!declarations.isOk) return declarations;
+    const end = expectStatementEnd();
+    if (!end.isOk) return end;
+    return {
+      isOk: true,
+      value: {
+        kind: "object",
+        name: name.value.text,
+        namespacePath: [],
+        out: false,
+        declarations: declarations.value,
+      },
+    };
+  }
+
   // A namespace body's declaration list, up to and including the closing
-  // brace: struct, type alias, fn, and nested namespace declarations,
+  // brace: struct, type alias, fn, namespace, and object declarations,
   // each ending with ';' — omittable before the closing brace or after
   // another declaration's closing brace, as every declaration's end is.
   // Every declaration the body holds is stamped with the namespace's path
   // segments and its own name joined to that path. `out` marks a
   // declaration exported from the namespace; it is consumed only when it
-  // directly precedes struct, type, or fn, and a declaration written
-  // without it stays private to the namespace's body.
+  // directly precedes struct, type, fn, or object, and a declaration
+  // written without it stays private to the namespace's body.
   function parseNamespaceBody(
     namespacePath: string[]
   ): ParseResult<Statement[]> {
@@ -236,7 +285,8 @@ function createParser(tokens: Token[]) {
           following.kind === "ident" &&
           (following.text === "struct" ||
             following.text === "type" ||
-            following.text === "fn")
+            following.text === "fn" ||
+            following.text === "object")
         ) {
           exported = true;
           next(); // "out"
@@ -252,9 +302,11 @@ function createParser(tokens: Token[]) {
         declaration = parseFunction(false);
       } else if (token.kind === "ident" && token.text === "namespace") {
         declaration = parseNamespace(namespacePath);
+      } else if (token.kind === "ident" && token.text === "object") {
+        declaration = parseObject();
       } else {
         return fail(
-          `Expected a struct, type alias, fn, or namespace declaration but found ${describe(token)} at offset ${token.offset}`
+          `Expected a struct, type alias, fn, namespace, or object declaration but found ${describe(token)} at offset ${token.offset}`
         );
       }
       if (!declaration.isOk) return declaration;
@@ -262,7 +314,8 @@ function createParser(tokens: Token[]) {
       if (
         value.kind === "struct" ||
         value.kind === "typeAlias" ||
-        value.kind === "fn"
+        value.kind === "fn" ||
+        value.kind === "object"
       ) {
         value.namespacePath = [...namespacePath];
         value.name = joinPath([...namespacePath, value.name]);

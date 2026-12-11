@@ -368,6 +368,17 @@ interface ViewRefs {
 // pass, so the set is written and read between programs without overlap.
 let viewConsumers = new Set<FunctionDeclaration>();
 
+// The object declarations an emission has passed, mapped from the
+// object's name to the getter function its record machinery emits. The
+// identifier and record-form emissions route an object's name through
+// the getter call — the one cached instance. The map is filled where
+// the object declaration emits, and the checker's registration order —
+// the name registers where the object stands — keeps every use after
+// its declaration, so the map holds the name by the time any use
+// emits. Emission is a single synchronous pass, so the map is written
+// and read between programs without overlap.
+let objectGetters = new Map<string, string>();
+
 // The scan: a walker mirroring the emission's own view routing. A bare
 // this read reaches the innermost function view that declares one — a
 // top-level function declares none, so its reads fall through to the
@@ -500,6 +511,15 @@ function scanViewStatement(
     }
     return;
   }
+  if (statement.kind === "object") {
+    // An object's body: its declarations are scanned where the object
+    // stands, like a fn body's list. The object is no view owner and
+    // carries no view of its own — a member's bare this reads route
+    // through the member fn like any fn's, a body expression's through
+    // the enclosing owner — so the owner passes through unchanged.
+    scanViewStatements(statement.declarations, false, owner, refs, fnStack);
+    return;
+  }
   // The tripwire the traversal philosophy sets: a new Statement kind
   // fails the build here instead of silently escaping the scan.
   const unvisited: never = statement;
@@ -526,6 +546,14 @@ function scanViewExpression(
       }
       return;
     case "namedView": {
+      // An object's record reads the getter call — not a view read:
+      // the record form consumes nothing.
+      if (
+        expression.viewOf !== undefined &&
+        expression.viewOf.kind === "object"
+      ) {
+        return;
+      }
       // The emission's frame routing, mirrored: the innermost fn
       // declaration's memberRecord — the enclosing declaration when the
       // innermost is an out fn — is the record X.this reads inline.
@@ -628,6 +656,7 @@ export function emitProgram(statements: Statement[]): string {
   if (statements.length === 0) return "return 0";
   const refs = scanViewReferences(statements);
   viewConsumers = refs.consumedFns;
+  objectGetters = new Map();
   declaredStructs = new Map(
     refs.structs.map((decl): [string, StructDeclaration] => [decl.name, decl])
   );
@@ -895,6 +924,39 @@ function emitStatement(
       .map((declaration) => emitStatement(declaration, false, env, fns))
       .join("\n");
   }
+  if (statement.kind === "object") {
+    // An object declaration emits its one-instance machinery: the
+    // record cell and the getter function that runs the body once, on
+    // the name's first use, and caches the record. The body's
+    // declarations emit like a fn body's list — the members are the
+    // function declarations they are, closure-reading the body's lets
+    // — and the record carries one lazy getter per out binding, the
+    // fn-world record shape. Every use of the name emits the getter
+    // call: the identifier case routes the name, and the object's
+    // record form reads it too.
+    const getter = `${emittedName(statement.name)}$get`;
+    const record = `${emittedName(statement.name)}$record`;
+    objectGetters.set(statement.name, getter);
+    const inner: TagEnv = new Map(env);
+    const bodyFns: FnDecls = new Map(fns);
+    const bodyStatements = emitStatements(
+      statement.declarations,
+      false,
+      inner,
+      bodyFns
+    );
+    const members = outDeclarationNames(statement.declarations)
+      .map((name) => `get ${name}() { return ${name} }`)
+      .join(", ");
+    return `let ${record} = undefined;
+function ${getter}() {
+  if (${record} === undefined) {
+    ${bodyStatements}
+    ${record} = { ${members} };
+  }
+  return ${record};
+}`;
+  }
   // A bare view statement emits nothing: the read stands in a discarded
   // position, the view has no side effects, and a bare expression
   // statement fails the generated code's lint rules — the emission drops
@@ -1014,6 +1076,22 @@ function outBindingNames(body: Expression): string[] {
   return names;
 }
 
+// The out bindings an object body declares: the names the object's
+// record exposes — an `out let` or an `out fn` each — in declaration
+// order, the same shape the fn body's list produces.
+function outDeclarationNames(declarations: Statement[]): string[] {
+  const names: string[] = [];
+  for (const statement of declarations) {
+    if (
+      (statement.kind === "let" || statement.kind === "fn") &&
+      statement.out
+    ) {
+      names.push(statement.name);
+    }
+  }
+  return names;
+}
+
 // The precedence tiers the emission respects, loosest first, mirroring
 // the parser's TIERS table: sequence, conditional and assignment, then
 // the binary operators ||, &&, equality, relational, additive, and
@@ -1106,18 +1184,23 @@ function emitExpression(
       // for the emitted JavaScript — quotes, backslashes, and control
       // characters all come out valid.
       return JSON.stringify(expression.text);
-    case "identifier":
+    case "identifier": {
       // The bare this reads the scope view the emission built; the
       // parser's desugars mean the only name-"this" identifiers reaching
       // emission are the bare form and Global.this — the flag sends the
       // explicit form to $global, the program view reference no
       // function-local view shadows. A qualified name — a namespaced
       // fn's path — emits as the identifier the path maps to, the name
-      // its declaration emits under.
+      // its declaration emits under. An object's name emits its getter
+      // call: the record is the one cached instance the getter builds
+      // on first use.
       if (expression.name === "this") {
         return expression.global ? "$global" : "$this";
       }
+      const objectGetter = objectGetters.get(expression.name);
+      if (objectGetter !== undefined) return `${objectGetter}()`;
       return emittedName(expression.name);
+    }
     case "namedView": {
       // X.this inside an out fn member of X reads X's record: the
       // record the member belongs to — the same lazy getters the
@@ -1130,6 +1213,14 @@ function emitExpression(
       // same lazy-getter object its own view uses, resolved where
       // the reference stands. The getter object's parens stand only
       // at a statement start, where a bare brace reads as a block.
+      // An object's record: the getter call — the one cached instance,
+      // wherever the form stands, inside a member or outside it.
+      if (
+        expression.viewOf !== undefined &&
+        expression.viewOf.kind === "object"
+      ) {
+        return `${objectGetters.get(expression.viewOf.name)}()`;
+      }
       const memberRecord = fnFrames[fnFrames.length - 1]?.memberRecord;
       if (
         expression.viewOf !== undefined &&

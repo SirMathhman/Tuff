@@ -5,6 +5,7 @@ import type {
   Expression,
   FnType,
   FunctionDeclaration,
+  ObjectDeclaration,
   Tag,
 } from "./ast.ts";
 
@@ -53,6 +54,15 @@ export interface Binding {
    * to a function value; undefined otherwise.
    */
   functionDecl: FunctionDeclaration | undefined;
+  /**
+   * The object declaration when this name is an object's name — the
+   * binding its record stands behind — or undefined for every other
+   * binding kind. X.this resolving through the binding stamps the
+   * object's record, the reads of the name yield the record value, and
+   * the call check rejects the name: an object's name is its one
+   * instance, never a callable.
+   */
+  objectDecl: ObjectDeclaration | undefined;
   /**
    * The name of the struct this name's value is — the struct its
    * annotation or initializer names — or undefined when the value is not

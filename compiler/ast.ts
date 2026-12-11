@@ -1,10 +1,11 @@
-/** A Tuff statement: a let binding, a function or struct declaration, a type alias, a namespace, an expression statement, a block, or a while loop. */
+/** A Tuff statement: a let binding, a function or struct declaration, a type alias, a namespace, an object declaration, an expression statement, a block, or a while loop. */
 export type Statement =
   | LetStatement
   | FunctionDeclaration
   | StructDeclaration
   | TypeAliasDeclaration
   | NamespaceDeclaration
+  | ObjectDeclaration
   | ExpressionStatement
   | BlockStatement
   | WhileStatement;
@@ -184,6 +185,44 @@ export interface LetStatement {
   out: boolean;
 }
 
+/**
+ * An object declaration: `object Name { declarations }` — the singleton,
+ * a Kotlin-style companion object. The name binds to the object's
+ * record: one lazy getter per out binding in the body, in declaration
+ * order, under the raw names — the record shape a fn body's out
+ * bindings produce. The body runs once, on the name's first use, and
+ * the record it produces is cached; every later use reuses the one
+ * instance, and the name is not callable — there is always one. The
+ * body holds the declarations a function body's statement list holds,
+ * out included: an out let or out fn is a record member, and the rest
+ * are the object's private declarations its members closure-read, like
+ * an out fn member closure-reads a fn body's lets. Inside a namespace
+ * body the declaration joins the qualified names like every other
+ * declaration, and `out` marks it exported.
+ */
+export interface ObjectDeclaration {
+  kind: "object";
+  name: string;
+  /**
+   * The segments of the namespace enclosing the declaration — the path
+   * its qualified name carries before its own — and empty for a
+   * declaration no namespace encloses. The parser stamps the enclosing
+   * namespace's path where a body's declarations join their names, so
+   * qualifiedness reads from the field, never from the name's shape.
+   */
+  namespacePath: string[];
+  /**
+   * Whether the declaration was marked `out` inside a namespace body: an
+   * out object is exported from the namespace, reachable as its qualified
+   * name from anywhere; an object declared without it stays private to
+   * the namespace's body. A top-level object carries false — no namespace
+   * encloses it, so nothing hides it.
+   */
+  out: boolean;
+  /** The declarations the body holds, checked in the object's own scope. */
+  declarations: Statement[];
+}
+
 /** An expression statement; its value is discarded unless it is the final statement of a program or block. */
 export interface ExpressionStatement {
   kind: "expr";
@@ -273,26 +312,32 @@ export interface Identifier {
  * else, the view bare `this` reads inside the body of the function
  * named X — the program's view for a top-level function, the
  * function's stamped chain view for one nested beyond the top level.
- * The parser stamps the name and leaves viewOf undefined; the checker
- * resolves the name to its function declaration and stamps it, so the
- * emitter reads the view list or the record's out bindings after every
- * stamp is written — whichever order the reference and the declaration
- * were checked in.
+ * Where X names an object, the form is the object's record: the one
+ * cached instance, wherever the name resolves — bare or qualified,
+ * inside a member or outside it. The parser stamps the name and leaves
+ * viewOf undefined; the checker resolves the name to the declaration
+ * the form names — the function declaration or the object declaration —
+ * and stamps it, so the emitter reads the view list, the record's out
+ * bindings, or the object's getter call after every stamp is written —
+ * whichever order the reference and the declaration were checked in.
  */
 export interface NamedViewExpression {
   kind: "namedView";
   /** The name the form was written with. */
   name: string;
   /**
-   * The declaration the checker resolved the name to. The emitter
-   * reads it where the reference stands: inside an out fn member of
-   * the declaration itself, the declaration body's out bindings emit
-   * the record the member belongs to; otherwise its viewNames decide —
+   * The declaration the checker resolved the name to — the function
+   * declaration for the view form, the object declaration for the
+   * record form. The emitter reads it where the reference stands:
+   * inside an out fn member of the function declaration itself, the
+   * declaration body's out bindings emit the record the member belongs
+   * to; an object declaration emits the object's getter call — the one
+   * cached instance; otherwise the function's viewNames decide —
    * undefined, a top-level function carries no list, reads the
    * program's view; a stamped list emits the same lazy-getter object
    * the function's own view uses.
    */
-  viewOf: FunctionDeclaration | undefined;
+  viewOf: FunctionDeclaration | ObjectDeclaration | undefined;
 }
 
 /** A block in expression position; its value is its final expression's value. */

@@ -4,6 +4,7 @@ import type {
   Expression,
   FnType,
   FunctionDeclaration,
+  ObjectDeclaration,
   Statement,
   StructDeclaration,
   TypeAliasDeclaration,
@@ -276,6 +277,13 @@ function walkStatement(
   if (statement.kind === "fn") {
     return walkExpression(statement.body, pass);
   }
+  if (statement.kind === "object") {
+    // An object's declarations stand where the object stands, like the
+    // statements of a fn body's list: the walk reaches each in turn, and
+    // the enclosing-namespace stack — when a namespace encloses the
+    // object — rides the descent for the visibility gate.
+    return walkStatements(statement.declarations, pass);
+  }
   if (statement.kind === "expr") {
     return walkExpression(statement.expression, pass);
   }
@@ -460,6 +468,14 @@ function collectPass(
           collectPrivate(statement, privateNames);
         }
       }
+      if (statement.kind === "object") {
+        // An object name joins the value space, not the declared set:
+        // the member-exposure is form and the record promise name fns,
+        // and an object is neither. A namespaced object marked without
+        // out joins the private names like every other namespaced
+        // declaration — collectPrivate gates on the stamped path.
+        collectPrivate(statement, privateNames);
+      }
       return { isOk: true, value: undefined };
     },
     onExpression: () => ({ isOk: true, value: undefined }),
@@ -472,7 +488,11 @@ function collectPass(
 // names the declaration in the defect. A declaration no namespace encloses
 // — its stamped namespace path empty — is never private.
 function collectPrivate(
-  statement: StructDeclaration | TypeAliasDeclaration | FunctionDeclaration,
+  statement:
+    | StructDeclaration
+    | TypeAliasDeclaration
+    | FunctionDeclaration
+    | ObjectDeclaration,
   privateNames: Map<string, string>
 ): void {
   if (statement.namespacePath.length === 0) return;
@@ -482,7 +502,9 @@ function collectPrivate(
       ? "struct"
       : statement.kind === "typeAlias"
         ? "type alias"
-        : "fn";
+        : statement.kind === "object"
+          ? "object"
+          : "fn";
   privateNames.set(statement.name, kind);
 }
 
