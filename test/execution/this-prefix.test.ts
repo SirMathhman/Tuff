@@ -108,26 +108,26 @@ test("executeTuff('fn Outer() => { fn Inner() => this is Inner; Inner() } Outer(
     executeTuff("fn Outer() => { fn Inner() => this is Inner; Inner() } Outer()")
   ).toEqual({ isOk: true, value: 1 });
 });
-test("executeTuff('let x = 1; Global.this.x') => 1 (Global.this is the explicit global scope reference)", () => {
-  expect(executeTuff("let x = 1; Global.this.x")).toEqual({
+test("executeTuff('let x = 1; global.this.x') => 1 (global.this is the explicit global scope reference)", () => {
+  expect(executeTuff("let x = 1; global.this.x")).toEqual({
     isOk: true,
     value: 1,
   });
 });
-test("executeTuff('let x = 1; Global.x') => Err (Global means nothing outside the Global.this form)", () => {
-  const result = executeTuff("let x = 1; Global.x");
+test("executeTuff('let x = 1; global.x') => Err (global means nothing outside the global.this form)", () => {
+  const result = executeTuff("let x = 1; global.x");
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
-test("executeTuff('let x = 1; Global.this.x = 2; x') => Err (a member write through the view joins the member-write family)", () => {
-  const result = executeTuff("let x = 1; Global.this.x = 2; x");
+test("executeTuff('let x = 1; global.this.x = 2; x') => Err (a member write through the view joins the member-write family)", () => {
+  const result = executeTuff("let x = 1; global.this.x = 2; x");
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
-test("executeTuff('let x = 1; fn Outer() => { let x = 99; fn Inner() => Global.this.x; Inner() } Outer()') => 1 (Global.this reaches the program view from any depth)", () => {
+test("executeTuff('let x = 1; fn Outer() => { let x = 99; fn Inner() => global.this.x; Inner() } Outer()') => 1 (global.this reaches the program view from any depth)", () => {
   expect(
     executeTuff(
-      "let x = 1; fn Outer() => { let x = 99; fn Inner() => Global.this.x; Inner() } Outer()"
+      "let x = 1; fn Outer() => { let x = 99; fn Inner() => global.this.x; Inner() } Outer()"
     )
   ).toEqual({ isOk: true, value: 1 });
 });

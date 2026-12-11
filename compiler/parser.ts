@@ -782,18 +782,18 @@ function createParser(tokens: Token[]) {
         next();
         const property = expectIdent();
         if (!property.isOk) return property;
-        // Global.this is the explicit global scope reference: a member
-        // whose object is the name Global and whose property is this
+        // global.this is the explicit global scope reference: a member
+        // whose object is the name global and whose property is this
         // desugars to the global view identifier — a name-"this"
         // identifier flagged global. Every check that special-cases the
         // view sees the view it names, and the flag keeps the
         // transparent prefix below from desugaring later members away:
-        // Global.this.x reads the view's x live, never a closure's.
-        // Global is contextual like out — an ordinary identifier
+        // global.this.x reads the view's x live, never a closure's.
+        // global is contextual like out — an ordinary identifier
         // everywhere the form does not apply.
         if (
           expression.value.kind === "identifier" &&
-          expression.value.name === "Global" &&
+          expression.value.name === "global" &&
           property.value.text === "this"
         ) {
           expression = {

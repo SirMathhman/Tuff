@@ -301,7 +301,7 @@ export interface Identifier {
   kind: "identifier";
   name: string;
   /**
-   * Whether this identifier is the parser's desugar of `Global.this`:
+   * Whether this identifier is the parser's desugar of `global.this`:
    * the explicit reference to the program's global scope view. It rides
    * a name-"this" identifier so every check that special-cases the view
    * sees it, and the flag distinguishes it from bare `this` at

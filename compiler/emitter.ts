@@ -373,7 +373,7 @@ function parameterList(decl: FunctionDeclaration): string {
 
 // The view references a program's emission makes, collected by the scan
 // below: whether a surviving bare this read reaches the program's own
-// view, whether a Global.this read or an unresolved named view reaches
+// view, whether a global.this read or an unresolved named view reaches
 // $global, and which nested function declarations' own views a surviving
 // bare this read reaches. The same walk collects the type declarations
 // the emission's annotations name. The project's lint rules apply to
@@ -673,7 +673,7 @@ function scanViewExpression(
  * type interfaces the generated annotations name — one per struct
  * declaration, plus the shared box interface when a reference annotation
  * appears — the view scaffolding the program's own reads consume, a bare
- * `this` reading the scope view and `Global.this` the program view
+ * `this` reading the scope view and `global.this` the program view
  * through $global — then the statements. A view scaffolding piece no read
  * reaches is not emitted: the generated code is held to the project's
  * lint rules like the project's own source. The body returns the
@@ -728,7 +728,7 @@ export function emitProgram(statements: Statement[]): string {
       }
     }
     scaffolding.push(`const $this = { ${members.join(", ")} };`);
-    // Global.this reads the program's view through this reference: a
+    // global.this reads the program's view through this reference: a
     // function nested beyond the top level shadows $this with its own
     // view, and $global is the name that shadowing cannot reach. Its
     // initializer reads $this, so $global's presence carries $this.
@@ -1214,7 +1214,7 @@ function emitExpression(
     case "identifier": {
       // The bare this reads the scope view the emission built; the
       // parser's desugars mean the only name-"this" identifiers reaching
-      // emission are the bare form and Global.this — the flag sends the
+      // emission are the bare form and global.this — the flag sends the
       // explicit form to $global, the program view reference no
       // function-local view shadows. A qualified name — a namespaced
       // fn's path — emits as the identifier the path maps to, the name

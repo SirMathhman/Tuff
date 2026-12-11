@@ -206,8 +206,8 @@ function checkNamedView(
   if (isQualified(expression.name)) {
     return fail(
       `The Tuff program asks for the view of '${expression.name}' through ${expression.name}.this, which is not a view form`,
-      `The ${expression.name}.this form names the view bare this reads inside the body of the function X declares, and X is a function declared by its bare name; '${expression.name}' is a qualified name — a namespaced function's body reads the program's view, which bare this and Global.this reach`,
-      `Read the view through bare this or Global.this inside the function, or name a function declared by a bare name in the X.this form`
+      `The ${expression.name}.this form names the view bare this reads inside the body of the function X declares, and X is a function declared by its bare name; '${expression.name}' is a qualified name — a namespaced function's body reads the program's view, which bare this and global.this reach`,
+      `Read the view through bare this or global.this inside the function, or name a function declared by a bare name in the X.this form`
     );
   }
   if (binding === undefined) {
@@ -222,7 +222,7 @@ function checkNamedView(
     return fail(
       `The Tuff program asks for the view of '${expression.name}' through ${expression.name}.this, which is not a function`,
       `The ${expression.name}.this form names the view bare this reads inside the body of the function named ${expression.name}; '${expression.name}' resolves to no function declaration — a let, even one holding a function value, is no declaration — and only a function's scope has a view`,
-      `Name a declared function in the ${expression.name}.this form, or read a view another way: bare this for the enclosing function's, Global.this for the program's`
+      `Name a declared function in the ${expression.name}.this form, or read a view another way: bare this for the enclosing function's, global.this for the program's`
     );
   }
   expression.viewOf = decl;
