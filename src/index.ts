@@ -3,8 +3,8 @@ import {
   emitModule,
   emitProgram,
   outDeclarationNames,
-} from "./compiler/emitter.ts";
-import { parseModule, parseTuff } from "./compiler/parser.ts";
+} from "./compiler/emit/emitter.ts";
+import { parseModule, parseTuff } from "./compiler/parse/parser.ts";
 import { createHost } from "./runtime/host.ts";
 import { execute } from "./runtime/executor.ts";
 import { err, ok } from "./types.ts";
