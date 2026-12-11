@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 test("executeTuff('\"test\" is *Str') => 1", () => {
   expect(executeTuff('"test" is *Str')).toEqual({ isOk: true, value: 1 });

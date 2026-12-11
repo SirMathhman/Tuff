@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 test("executeTuff('let x = 1; this.x') => 1 (this is a transparent scope prefix)", () => {
   expect(executeTuff("let x = 1; this.x")).toEqual({ isOk: true, value: 1 });

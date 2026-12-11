@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 test('executeTuff("fn add(first : I32, second : I32) : I32 => first + second; add(3, 4)") => 7 (the spec case)', () => {
   expect(

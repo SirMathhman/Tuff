@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, expect } from "bun:test";
 
-import { compileTuff } from "../index.ts";
+import { compileTuff } from "../../index.ts";
 
 test('compileTuff("let x = 1; x") wraps the emitted body in the self-running shape', () => {
   expect(compileTuff("let x = 1; x")).toEqual({

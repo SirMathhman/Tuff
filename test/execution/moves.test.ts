@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 test("executeTuff('let a = [1]; let b = a; a[0]') => Err (a moved binding is dead: the read is the use-after-move defect)", () => {
   const result = executeTuff("let a = [1]; let b = a; a[0]");

@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { compileTuff, executeTuff } from "../index.ts";
+import { compileTuff, executeTuff } from "../../index.ts";
 
 test('executeTuff("struct P { x : I32 } fn f(p : P) : I32 => p.x; f(P { x : 5 })") => 5 (a struct-typed parameter\'s annotation passes the lint gate and the field read passes through)', () => {
   expect(

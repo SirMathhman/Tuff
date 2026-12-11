@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 test('executeTuff("100 is Int") => 1', () => {
   expect(executeTuff("100 is Int")).toEqual({ isOk: true, value: 1 });

@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 test('executeTuff("namespace Foo { out struct Point { x : I32, y : I32 } } let temp : Foo::Point = Foo::Point { x : 3, y : 4 }; temp.x + temp.y") => 7 (the spec case: an out struct, constructed and read through its qualified name)', () => {
   expect(

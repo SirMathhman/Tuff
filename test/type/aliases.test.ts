@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 test('executeTuff("type MyAlias = I32; let temp = 100; temp is I32 && temp is MyAlias") => 1 (the spec case: an alias in an is check)', () => {
   expect(

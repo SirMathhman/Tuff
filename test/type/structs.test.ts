@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { executeTuff } from "../index.ts";
+import { executeTuff } from "../../index.ts";
 
 test('executeTuff("struct Point { x : I32, y : I32 } let pt : Point = Point { x : 3, y : 4 };  pt.x + pt.y") => 7 (the spec case)', () => {
   expect(
