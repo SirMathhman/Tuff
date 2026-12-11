@@ -360,7 +360,11 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.
 - Reject JavaScript reserved words as binding names in the checker — `let`, parameter, and `fn` names the engine will not bind — so the defect is a compile error with a fix rather than an execution failure; field names stay unrestricted, as JavaScript allows reserved-word property names.
+
+### Module boundary
+
 - Namespace paths as the seed of a module boundary: the module set ships — `::`-keyed sources, modules compiling into records of their out declarations, qualified paths reading them through a gated member, and defects attributed to their module (Module sets) — while cross-module type positions and emission- or link-level privacy for single-file namespaces remain future work: private declarations emit under their `$`-mapped names today, so linked artifacts must enforce privacy at emission, not only at reference-check.
+- A stdlib of .tuff modules under `tuff/` — the module set is already its compilation shape: qualified paths key the modules, and out declarations form their surface, so the library grows module by module.
 - A check rejecting a private type in an exported declaration's signature, so the privacy boundary holds for signatures too (Potential Problems).
 
 ### Compiler and tooling
