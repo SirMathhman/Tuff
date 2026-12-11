@@ -142,8 +142,8 @@ export function inferTypeFrom(
  * The type-argument validity: a concrete type name — an integer name,
  * Bool, or Str, which the parser reads as a type-name literal, or a
  * struct the program declares. A type parameter of another declaration
- * cannot be forwarded as an argument, and an array or reference type
- * names no instantiation.
+ * cannot be forwarded as an argument, and an array, reference, or
+ * literal type names no instantiation.
  * @param typeArg - the type argument the call or literal was written with
  * @param targetName - the called function's or constructed struct's name, for the error
  * @param structs - the program's struct table
@@ -165,7 +165,9 @@ export function validateTypeArg(
       ? `the name '${typeArg.name}'`
       : typeArg.kind === "arrayType"
         ? "an array type"
-        : "a reference type";
+        : typeArg.kind === "literalType"
+          ? "a literal type"
+          : "a reference type";
   return fail(
     `The Tuff program passes ${described} as a type argument to '${targetName}', which is not a concrete type name`,
     `A type argument instantiates a type parameter and must be a name — an integer name, Bool, Str, or a struct the program declares — and ${described} names none`,

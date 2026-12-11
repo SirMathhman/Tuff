@@ -165,6 +165,25 @@ export function specificTagOf(
 }
 
 /**
+ * The tag an annotation pins a binding or parameter to: a specific
+ * integer name pins it, and a literal type pins the integer name its
+ * numeric slot carries — `3U8` pins U8 as `U8` does, while a plain
+ * `3`, a float, a character, a string, and a boolean pin nothing,
+ * mirroring Int's and the non-numeric names.
+ * @param annotation - the annotation to inspect, if any
+ * @returns the specific integer name the annotation pins, or undefined
+ */
+export function annotationPinnedTag(
+  annotation: BaseType | FnType | undefined
+): IntTypeName | undefined {
+  if (annotation === undefined) return undefined;
+  if (typeof annotation === "string") return specificTagOf(annotation);
+  return annotation.kind === "literalType"
+    ? specificTagOf(annotation.tag)
+    : undefined;
+}
+
+/**
  * Whether an annotation is a reference type: a *T or *mut T annotation.
  * The checker records reference-ness for a reference-annotated binding
  * or parameter; the emitter boxes such a name so an index through it
@@ -182,13 +201,41 @@ export function isRefAnnotation(
   );
 }
 
+/**
+ * Whether an annotation makes the value a string: a bare Str, or a
+ * string literal type — a value of it is that string, and a string like
+ * any other. A *Str parameter holds a box and a [Str; N] parameter holds
+ * an array, and neither is one, as under Str.
+ * @param annotation - the annotation to inspect, if any
+ * @returns whether the annotation makes the value a string
+ */
+export function isStringAnnotation(
+  annotation: BaseType | FnType | undefined
+): boolean {
+  if (annotation === "Str") return true;
+  return (
+    annotation !== undefined &&
+    typeof annotation !== "string" &&
+    annotation.kind === "literalType" &&
+    typeof annotation.value === "string"
+  );
+}
+
 // The tag an annotation type carries: a specific integer name pins its
 // own tag, the generic Int pins Int, and every other name or type
 // structure — Bool, Str, a struct, an array, a reference, a function —
-// is untagged.
+// is untagged. A literal type pins the tag its numeric slot carries: a
+// suffixed number pins that integer name, a plain integer pins Int, and
+// a float, a character, a string, and a boolean are untagged.
 function tagOfAnnotation(type: BaseType | FnType | undefined): Tag | undefined {
-  if (typeof type !== "string") return undefined;
-  return specificTagOf(type) ?? (type === "Int" ? "Int" : undefined);
+  if (type === undefined) return undefined;
+  if (typeof type === "string") {
+    return specificTagOf(type) ?? (type === "Int" ? "Int" : undefined);
+  }
+  if (type.kind === "literalType") {
+    return specificTagOf(type.tag) ?? (type.tag === "Int" ? "Int" : undefined);
+  }
+  return undefined;
 }
 
 /**
@@ -373,14 +420,16 @@ export function elementKind(
       // A generic call's kind comes from the checker's stamp — the
       // substituted, resolved return type — under the same Void rule;
       // every other call's kind is its callee's return kind: the
-      // return type's kind for a name annotation, or the element kind
-      // of an array or reference annotation.
+      // return type's kind for a name annotation, the element kind of
+      // an array or reference annotation, or the kind a literal type's
+      // pinned value carries.
       const stamp = expression.instantiatedReturn;
       if (stamp !== undefined) {
         if (typeof stamp === "string") {
           return stamp === "Void" ? undefined : kindOfName(stamp);
         }
         if (stamp.kind === "arrayType") return kindOfName(stamp.element);
+        if (stamp.kind === "literalType") return literalKind(stamp.value);
         return undefined;
       }
       if (expression.callee.kind !== "identifier" || functionLookup === undefined) {
@@ -400,6 +449,9 @@ export function elementKind(
       if (decl.returnType.kind === "arrayType") {
         return kindOfName(decl.returnType.element);
       }
+      if (decl.returnType.kind === "literalType") {
+        return literalKind(decl.returnType.value);
+      }
       // A reference return's kind is the pointee's kind, but references
       // are never kinds the element table decides; treat them as
       // untypeable.
@@ -409,17 +461,29 @@ export function elementKind(
       // A struct field read's kind comes from the checker's stamp — the
       // field's instantiated type — under the same rules a call's return
       // kind follows: a name maps through the kind table, an array type
-      // through its element, and anything else (a struct, a reference,
-      // a function type, or no stamp at all) is untypeable.
+      // through its element, a literal type through its pinned value's
+      // kind, and anything else (a struct, a reference, a function type,
+      // or no stamp at all) is untypeable.
       const stamp = expression.fieldType;
       if (stamp === undefined) return undefined;
       if (typeof stamp === "string") return kindOfName(stamp);
       if (stamp.kind === "arrayType") return kindOfName(stamp.element);
+      if (stamp.kind === "literalType") return literalKind(stamp.value);
       return undefined;
     }
     default:
       return undefined;
   }
+}
+
+// The kind a literal type's pinned value carries: a string pin is the
+// string kind, a boolean pin the boolean, and a numeric pin — a number
+// or a character's code point — the number, the kind the literal itself
+// carries.
+function literalKind(value: string | number | boolean): ElementKind {
+  if (typeof value === "string") return "string";
+  if (typeof value === "boolean") return "boolean";
+  return "number";
 }
 
 // The defect for an operator applied to a known operand of the wrong kind.

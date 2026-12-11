@@ -14,10 +14,10 @@ import type {
 } from "./ast.ts";
 import type { Callable } from "./kinds.ts";
 import {
+  annotationPinnedTag,
   collapseTag,
   INTEGER_RANGES,
   isRefAnnotation,
-  specificTagOf,
   tagOf,
 } from "./kinds.ts";
 import { emittedName } from "./namespace.ts";
@@ -269,6 +269,15 @@ function mapPointee(
   return unvisited;
 }
 
+// The JavaScript form of a literal type's pinned value: the string
+// quoted with its escapes, the number or boolean plain — a character
+// pin's value is its code point, the number a character literal
+// evaluates to — and the Tuff-only integer suffix carrying no
+// JavaScript counterpart, as under every integer name.
+function literalValueText(value: string | number | boolean): string {
+  return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
+
 // The TypeScript annotation for one Tuff annotation type: the emitted
 // fn signatures and struct interfaces carry them, and the project's
 // lint rules require an explicit type annotation on every parameter.
@@ -277,7 +286,7 @@ function mapPointee(
 // counterpart, an array to a plain array type, a reference to the box
 // interface, a struct to its interface name (a generic struct annotated
 // bare to its unknown-parameter instantiation), a function type to its
-// TypeScript form.
+// TypeScript form, and a literal type to its TypeScript literal.
 function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
   if (typeof type === "string") return mapTypeName(type);
   if (type.kind === "arrayType") return `${mapTypeName(type.element)}[]`;
@@ -303,6 +312,9 @@ function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
       .join(", ");
     return `(${params}) => ${mapAnnotation(type.returnType, typeParams)}`;
   }
+  if (type.kind === "literalType") {
+    return literalValueText(type.value);
+  }
   const unvisited: never = type;
   return unvisited;
 }
@@ -315,6 +327,7 @@ function annotationHasRef(type: BaseType | FnType): boolean {
   if (typeof type === "string") return false;
   if (type.kind === "mutRefType" || type.kind === "sharedRefType") return true;
   if (type.kind === "arrayType" || type.kind === "structType") return false;
+  if (type.kind === "literalType") return false;
   return (
     type.params.some(annotationHasRef) || annotationHasRef(type.returnType)
   );
@@ -755,18 +768,17 @@ function emitStatement(
   fns: FnDecls
 ): string {
   if (statement.kind === "let") {
-    // A specific integer annotation pins the binding's tag to the
-    // annotation; every other annotation leaves the normal rule: the tag
-    // collapses the initializer's — the generic Int becomes I32, and a
-    // borrow leaves the binding untagged. A borrow of a variable also
-    // records what it borrows, so a later reference check can decide its
-    // pointee's tag at compile time. A declaration written without an
-    // initializer has no initializer's tag to collapse: it carries the
-    // pinned tag alone, if its annotation pins one, and the assignment
-    // that initializes it updates the record like any reassignment.
-    const pinned = specificTagOf(
-      typeof statement.type === "string" ? statement.type : undefined
-    );
+    // A specific integer annotation — or a suffixed numeric literal
+    // type — pins the binding's tag to the annotation; every other
+    // annotation leaves the normal rule: the tag collapses the
+    // initializer's — the generic Int becomes I32, and a borrow leaves
+    // the binding untagged. A borrow of a variable also records what it
+    // borrows, so a later reference check can decide its pointee's tag
+    // at compile time. A declaration written without an initializer has
+    // no initializer's tag to collapse: it carries the pinned tag alone,
+    // if its annotation pins one, and the assignment that initializes it
+    // updates the record like any reassignment.
+    const pinned = annotationPinnedTag(statement.type);
     const tag =
       pinned ??
       (statement.init !== undefined
@@ -878,9 +890,7 @@ function emitStatement(
     const inner: TagEnv = new Map(env);
     const bodyFns: FnDecls = new Map(fns);
     for (const param of statement.params) {
-      const pinned = specificTagOf(
-        typeof param.type === "string" ? param.type : undefined
-      );
+      const pinned = annotationPinnedTag(param.type);
       inner.set(param.name, {
         tag: pinned,
         borrowedFrom: undefined,
@@ -1589,6 +1599,25 @@ function emitIsCheck(
     // operand can carry side effects, so it is bound once; $is and
     // $struct cannot collide with a Tuff name.
     return `(function () { const $is = ${slotOperand()}; return typeof $is === "object" && $is !== null && !Array.isArray($is) && $is.$struct === "${type.name}" }())`;
+  }
+  if (type.kind === "literalType") {
+    // The literal type is a value-equality check: the operand equals
+    // the pinned literal — the string's characters, the number's value
+    // (a character pin's is its code point), or the boolean. Equality
+    // reads the operand once, so no IIFE binds it; the operand emits at
+    // the equality tier, where looser operators take the parens they
+    // need.
+    const operand = emitExpression(
+      expression.operand,
+      env,
+      fns,
+      TIERS.equality
+    );
+    return wrapIfLooser(
+      `${operand} === ${literalValueText(type.value)}`,
+      TIERS.equality,
+      minTier
+    );
   }
   // A string is its own *Str: the literal is a pointer to its static
   // data, so the shared-reference-to-Str check asks whether the operand

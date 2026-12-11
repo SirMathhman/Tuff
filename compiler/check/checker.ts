@@ -22,13 +22,14 @@ import {
   structTypeArgsOf,
 } from "../scopes.ts";
 import {
+  annotationPinnedTag,
   arrayKindOf,
   checkIfCondition,
   collapseTag,
   elementKind,
   fail,
   isRefAnnotation,
-  specificTagOf,
+  isStringAnnotation,
   tagOf,
 } from "../kinds.ts";
 import { createExpressionChecker } from "./check-expressions.ts";
@@ -240,9 +241,7 @@ function checkStatement(
         );
         if (!annotation.isOk) return annotation;
       }
-      const specific = specificTagOf(
-        typeof statement.type === "string" ? statement.type : undefined
-      );
+      const specific = annotationPinnedTag(statement.type);
       // A function value carries its declaration: `let f = add;` binds f
       // to add's signature, so a call through f is checked like a call
       // to add. A declaration without an initializer binds no declaration.
@@ -270,8 +269,9 @@ function checkStatement(
         isString:
           statement.init !== undefined &&
           isStringExpression(statement.init, scopes),
-        // A specific integer annotation pins the tag; every other
-        // annotation collapses the initializer's like an unannotated let:
+        // A specific integer annotation — or a suffixed numeric literal
+        // type — pins the tag; every other annotation collapses the
+        // initializer's like an unannotated let:
         // Int is the supertype and never makes the binding an Int itself,
         // so a specific initializer keeps its tag and a generic one
         // collapses to I32. A declaration without an initializer carries
@@ -464,9 +464,7 @@ function checkFunction(
   }
   const paramScope = new Map<string, Binding>();
   for (const param of statement.params) {
-    const specific = specificTagOf(
-      typeof param.type === "string" ? param.type : undefined
-    );
+    const specific = annotationPinnedTag(param.type);
     // A reference-type annotation binds the parameter to a reference:
     // dereferences and assignments through it are checked like a
     // let-bound reference's. The reference records no borrowed variable
@@ -482,10 +480,11 @@ function checkFunction(
         : undefined,
       mutable: false,
       arrayKind: arrayElementKind(param.type),
-      // A bare Str parameter is a string; a *Str parameter holds a
-      // box and a [Str; N] parameter holds an array, so neither is
-      // one.
-      isString: param.type === "Str",
+      // A bare Str parameter — or one annotated with a string literal
+      // type, whose only value is that string — is a string; a *Str
+      // parameter holds a box and a [Str; N] parameter holds an array,
+      // so neither is one.
+      isString: isStringAnnotation(param.type),
       tag: specific,
       annotation: param.type,
       functionDecl: undefined,

@@ -10,8 +10,14 @@ export type Statement =
   | BlockStatement
   | WhileStatement;
 
-/** A plain type: a name, an array type, a reference type, or a struct type. */
-export type BaseType = TypeName | ArrayType | MutRefType | SharedRefType | StructType;
+/** A plain type: a name, an array type, a reference type, a struct type, or a literal type. */
+export type BaseType =
+  | TypeName
+  | ArrayType
+  | MutRefType
+  | SharedRefType
+  | StructType
+  | LiteralType;
 
 /** A function type: zero or more parameter types and a return type. Function types do not nest: a function type's parameters and its return are plain types. */
 export interface FnType {
@@ -555,4 +561,32 @@ export interface MutRefType {
 export interface SharedRefType {
   kind: "sharedRefType";
   pointee: TypeName | ArrayType | MutRefType | SharedRefType;
+}
+
+/**
+ * A literal type: the type whose only value is that exact literal. A
+ * string literal type pins the string's characters, a boolean literal type
+ * pins the boolean, and a numeric literal type — a number literal, or a
+ * character literal taken as its code point — pins the number. The
+ * annotation check accepts the literal itself and nothing else; everywhere
+ * else the value behaves as its family's kind: string-ness, tags, and the
+ * kind rules all see the base type.
+ */
+export interface LiteralType {
+  kind: "literalType";
+  /**
+   * The pinned value the comparisons read: the string's characters
+   * unescaped, the number's value — a character literal's is its code
+   * point — or the boolean.
+   */
+  value: string | number | boolean;
+  /**
+   * The numeric family's tag slot, mirroring NumberLiteral's: the
+   * validated suffix for a suffixed literal, the generic Int for a plain
+   * integer, or undefined for a float, a character, a string, or a
+   * boolean.
+   */
+  tag: Tag | undefined;
+  /** The literal's source spelling — quotes, escapes, and suffix included — for diagnostics. */
+  source: string;
 }

@@ -7,6 +7,7 @@ import type {
   Expression,
   FnType,
   IntTypeName,
+  LiteralType,
   MatchPattern,
   MutRefType,
   NumberLiteral,
@@ -1300,6 +1301,17 @@ function createParser(tokens: Token[]) {
     if (token.kind === "punct" && token.text === "*") {
       return parseRefType();
     }
+    // A literal token in type position is the literal type itself: the
+    // type whose only value is that exact literal. The dispatch precedes
+    // the type-name lookup, so a quoted "Str" is the string's literal
+    // type, never the Str name.
+    if (
+      token.kind === "string" ||
+      token.kind === "char" ||
+      token.kind === "number"
+    ) {
+      return parseLiteralType();
+    }
     const typeName = TYPE_NAMES.find((name) => name === token.text);
     if (typeName !== undefined) {
       next();
@@ -1316,6 +1328,22 @@ function createParser(tokens: Token[]) {
     // path's segments join through the namespace module into the one name
     // the tables key.
     if (token.kind === "ident") {
+      // true and false are identifier tokens that expression position
+      // reads as boolean literals, and the type position reads them the
+      // same way: they are the boolean literal types, so a struct named
+      // after one stands by its qualified name alone.
+      if (token.text === "true" || token.text === "false") {
+        next();
+        return {
+          isOk: true,
+          value: {
+            kind: "literalType",
+            value: token.text === "true",
+            tag: undefined,
+            source: token.text,
+          },
+        };
+      }
       next();
       const segments = [token.text];
       while (atPunct("::")) {
@@ -1332,6 +1360,60 @@ function createParser(tokens: Token[]) {
     return fail(
       `Expected a type name but found ${describe(token)} at offset ${token.offset}`
     );
+  }
+
+  // The literal type: the literal token in type position stands as the
+  // type whose only value is that exact literal. The string token's text
+  // is the characters unescaped — the lexer decoded them — and the
+  // source spelling re-escapes them; the number token goes through
+  // parseNumber, so its suffix validates and strips as it does in
+  // expression position, and the source keeps the written spelling; the
+  // character token takes expression position's single-character rule,
+  // and its value is the character's code point, the value a character
+  // literal evaluates to.
+  function parseLiteralType(): ParseResult<LiteralType> {
+    const token = peek();
+    if (token.kind === "string") {
+      next();
+      return {
+        isOk: true,
+        value: {
+          kind: "literalType",
+          value: token.text,
+          tag: undefined,
+          source: JSON.stringify(token.text),
+        },
+      };
+    }
+    if (token.kind === "char") {
+      next();
+      if (token.text.length !== 1) {
+        return fail(
+          `Expected a single character inside the character literal at offset ${token.offset}, but found '${token.text}'`
+        );
+      }
+      return {
+        isOk: true,
+        value: {
+          kind: "literalType",
+          value: token.text.codePointAt(0) as number,
+          tag: undefined,
+          source: `'${token.text}'`,
+        },
+      };
+    }
+    const source = token.text;
+    const parsed = parseNumber();
+    if (!parsed.isOk) return parsed;
+    return {
+      isOk: true,
+      value: {
+        kind: "literalType",
+        value: Number(parsed.value.text),
+        tag: parsed.value.tag,
+        source,
+      },
+    };
   }
 
   // An array type: [Element; Length], or — only where a reference

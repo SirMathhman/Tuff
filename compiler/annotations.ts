@@ -4,6 +4,7 @@ import type {
   BaseType,
   Expression,
   FnType,
+  LiteralType,
   MutRefType,
   SharedRefType,
   Tag,
@@ -23,7 +24,7 @@ import { callableLookup, lookup } from "./scopes.ts";
 import { structOf } from "./structs.ts";
 
 // Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32,
-// (I32, U8) => Bool, Point.
+// (I32, U8) => Bool, Point, "foo", 3U8, 'c', true.
 function annotationText(annotation: BaseType | FnType): string {
   if (typeof annotation === "string") return annotation;
   if (annotation.kind === "arrayType") {
@@ -37,6 +38,9 @@ function annotationText(annotation: BaseType | FnType): string {
     return `(${params}) => ${annotationText(annotation.returnType)}`;
   }
   if (annotation.kind === "structType") return annotation.name;
+  // A literal type renders its source spelling — quotes, escapes, and
+  // suffix included — so the defect names what the program wrote.
+  if (annotation.kind === "literalType") return annotation.source;
   const inner = annotationText(annotation.pointee);
   return annotation.kind === "mutRefType" ? `*mut ${inner}` : `*${inner}`;
 }
@@ -64,7 +68,8 @@ export function arrayElementKind(
  * name is checked against the value, an array type against the
  * initializer's array kind, element count, and element tags, a reference
  * type against the initializer's reference-ness, mutability, and pointee
- * chain, and a function type against a function value's signature.
+ * chain, a function type against a function value's signature, and a
+ * literal type against the literal itself.
  * @param name - the binding's name, for the defect
  * @param annotation - the type annotation to satisfy
  * @param init - the initializer expression
@@ -112,6 +117,9 @@ export function checkAnnotationWithHead(
   }
   if (annotation.kind === "structType") {
     return checkStructAnnotation(head, annotation.name, init, scopes);
+  }
+  if (annotation.kind === "literalType") {
+    return checkLiteralAnnotation(head, annotation, init);
   }
   return checkRefAnnotation(head, annotation, init, initType, scopes);
 }
@@ -435,15 +443,81 @@ function checkStructAnnotation(
   );
 }
 
+// Check a value against a literal type: the annotation pins one value,
+// and only the literal itself satisfies it. The checker cannot see a
+// value through a variable, a call, or an expression, so those positions
+// fail like an integer name rejects an untagged initializer; a literal
+// of another value — of the pinned family or another — names its own
+// defect. The families stay apart: a string pin admits strings alone,
+// and the numeric family — a number pin or a character pin, whose value
+// is its code point — admits number and character literals alike.
+function checkLiteralAnnotation(
+  head: string,
+  annotation: LiteralType,
+  init: Expression
+): CheckResult<undefined> {
+  const text = annotationText(annotation);
+  const reading = literalReading(init);
+  if (reading !== undefined && reading.value === annotation.value) {
+    return { isOk: true, value: undefined };
+  }
+  const detail =
+    reading !== undefined
+      ? reading.text
+      : `a value that is not ${text}`;
+  const reason =
+    reading !== undefined
+      ? "this initializer is a different value"
+      : "the checker cannot see a value through a variable, a call, or an expression";
+  return fail(
+    `${head} but initializes it with ${detail}`,
+    `A literal type is the type of its one literal; ${text} admits ${text} alone, and ${reason}`,
+    `Initialize with ${text}, or annotate with the value's actual type`
+  );
+}
+
+// The initializer's literal reading: the value it pins and its rendering
+// for a defect — a string's characters, a number's value, a boolean, or
+// a character literal's code point. Undefined for any non-literal
+// expression, whose value the checker cannot see through.
+interface LiteralReading {
+  value: string | number | boolean;
+  text: string;
+}
+
+function literalReading(
+  init: Expression
+): LiteralReading | undefined {
+  switch (init.kind) {
+    case "string":
+      return {
+        value: init.text,
+        text: `the string ${JSON.stringify(init.text)}`,
+      };
+    case "boolean":
+      return { value: init.text === "true", text: `the boolean ${init.text}` };
+    case "number":
+      return { value: Number(init.text), text: `the number ${init.text}` };
+    case "character":
+      return {
+        value: init.char.codePointAt(0) as number,
+        text: `the character '${init.char}'`,
+      };
+    default:
+      return undefined;
+  }
+}
+
 // Whether a declared type matches an annotation's, Int-aware: an Int in
 // the annotation accepts any integer name in a parameter or return
 // position, mirroring the let-annotation supertype rule — Bool and Str
 // are not integer names, so neither ever matches Int; specific names
 // match exactly; arrays match element-wise at equal length; references
-// match mutability and pointee; struct types match by name. The
-// comparison is flat: an Int in the declaration does not adapt to a
-// specific annotation, and a function type in the declaration matches no
-// plain type.
+// match mutability and pointee; struct types match by name; literal
+// types match on the pinned value, the Int tag slot accepting any
+// numeric tag as the supertype rule does. The comparison is flat: an Int
+// in the declaration does not adapt to a specific annotation, and a
+// function type in the declaration matches no plain type.
 function typeMatches(
   declared: BaseType | FnType,
   annotated: BaseType
@@ -469,6 +543,11 @@ function typeMatches(
   }
   if (annotated.kind === "structType") {
     return declared.kind === "structType" && declared.name === annotated.name;
+  }
+  if (annotated.kind === "literalType") {
+    if (declared.kind !== "literalType") return false;
+    if (declared.value !== annotated.value) return false;
+    return annotated.tag === "Int" || declared.tag === annotated.tag;
   }
   return (
     declared.kind === "sharedRefType" &&
