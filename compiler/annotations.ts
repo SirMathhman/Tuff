@@ -6,6 +6,8 @@ import type {
   FnType,
   LiteralType,
   MutRefType,
+  PinnedStringType,
+  RefPointee,
   SharedRefType,
   Tag,
   TypeName,
@@ -41,6 +43,12 @@ function annotationText(annotation: BaseType | FnType): string {
   // A literal type renders its source spelling — quotes, escapes, and
   // suffix included — so the defect names what the program wrote.
   if (annotation.kind === "literalType") return annotation.source;
+  if (annotation.kind === "pinnedStringType") {
+    return `Str[${annotation.length}]`;
+  }
+  if (annotation.kind === "globalRefType") {
+    return `*global ${annotationText(annotation.pointee)}`;
+  }
   const inner = annotationText(annotation.pointee);
   return annotation.kind === "mutRefType" ? `*mut ${inner}` : `*${inner}`;
 }
@@ -68,8 +76,10 @@ export function arrayElementKind(
  * name is checked against the value, an array type against the
  * initializer's array kind, element count, and element tags, a reference
  * type against the initializer's reference-ness, mutability, and pointee
- * chain, a function type against a function value's signature, and a
- * literal type against the literal itself.
+ * chain, a function type against a function value's signature, a literal
+ * type against the literal itself, a pinned string against a string of
+ * exactly its length, and a global reference transparently through its
+ * pointee.
  * @param name - the binding's name, for the defect
  * @param annotation - the type annotation to satisfy
  * @param init - the initializer expression
@@ -120,6 +130,21 @@ export function checkAnnotationWithHead(
   }
   if (annotation.kind === "literalType") {
     return checkLiteralAnnotation(head, annotation, init);
+  }
+  if (annotation.kind === "pinnedStringType") {
+    return checkPinnedStringAnnotation(head, annotation, init, scopes);
+  }
+  if (annotation.kind === "globalRefType") {
+    // The global qualifier is transparent to the check: a value suits
+    // *global T exactly when it suits T. Boxing comes from the & and &mut
+    // expressions, never from the annotation, so no un-boxing happens here.
+    return checkAnnotationWithHead(
+      head,
+      annotation.pointee,
+      init,
+      initType,
+      scopes
+    );
   }
   return checkRefAnnotation(head, annotation, init, initType, scopes);
 }
@@ -508,6 +533,43 @@ function literalReading(
   }
 }
 
+// Check a value against a pinned string annotation: Str[Length] is the
+// type of a string of exactly Length characters, and a string literal is
+// the annotation's natural value — it carries the type of its own
+// character count, so a literal of another length names the defect. The
+// checker cannot see a length through a variable or a call, so a
+// non-literal string passes as a Str annotation passes it, its length
+// unchecked; a value the checker cannot type passes too, following Str's
+// rule.
+function checkPinnedStringAnnotation(
+  head: string,
+  annotation: PinnedStringType,
+  init: Expression,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const text = annotationText(annotation);
+  const kind = elementKind(init, callableLookup(scopes));
+  if (kind !== undefined && kind !== "string") {
+    return fail(
+      `${head} but initializes it with a value of type ${kind}`,
+      `${text} is the type of a string of exactly ${annotation.length} character${annotation.length === 1 ? "" : "s"}; the checker can see this initializer is not a string`,
+      "Initialize with a string value, or annotate with the value's actual type"
+    );
+  }
+  const reading = literalReading(init);
+  if (reading !== undefined && typeof reading.value === "string") {
+    const length = reading.value.length;
+    if (length !== annotation.length) {
+      return fail(
+        `${head} but initializes it with ${reading.text}, a string of ${length} character${length === 1 ? "" : "s"}`,
+        `${text} is the type of a string of exactly ${annotation.length} character${annotation.length === 1 ? "" : "s"}; this initializer is a string of ${length}`,
+        `Initialize with a string of ${annotation.length} characters, or annotate with the string's actual type`
+      );
+    }
+  }
+  return { isOk: true, value: undefined };
+}
+
 // Whether a declared type matches an annotation's, Int-aware: an Int in
 // the annotation accepts any integer name in a parameter or return
 // position, mirroring the let-annotation supertype rule — Bool and Str
@@ -515,9 +577,12 @@ function literalReading(
 // match exactly; arrays match element-wise at equal length; references
 // match mutability and pointee; struct types match by name; literal
 // types match on the pinned value, the Int tag slot accepting any
-// numeric tag as the supertype rule does. The comparison is flat: an Int
-// in the declaration does not adapt to a specific annotation, and a
-// function type in the declaration matches no plain type.
+// numeric tag as the supertype rule does; pinned strings match at equal
+// length; global references match their pointee's global reference. The
+// comparison is flat: an Int in the declaration does not adapt to a
+// specific annotation, a function type in the declaration matches no
+// plain type, and the global qualifier is structural here, as mutability
+// is — it erases in value checking, not in signature matching.
 function typeMatches(
   declared: BaseType | FnType,
   annotated: BaseType
@@ -549,6 +614,18 @@ function typeMatches(
     if (declared.value !== annotated.value) return false;
     return annotated.tag === "Int" || declared.tag === annotated.tag;
   }
+  if (annotated.kind === "pinnedStringType") {
+    return (
+      declared.kind === "pinnedStringType" &&
+      declared.length === annotated.length
+    );
+  }
+  if (annotated.kind === "globalRefType") {
+    return (
+      declared.kind === "globalRefType" &&
+      typeMatches(declared.pointee, annotated.pointee)
+    );
+  }
   return (
     declared.kind === "sharedRefType" &&
     typeMatches(declared.pointee, annotated.pointee)
@@ -575,11 +652,14 @@ function pointeeTagOf(
 
 // Check the annotation's pointee chain against what the initializer
 // reveals. A type-name pointee is checked against the pointee's tag; an
-// array pointee against the pointee site's array kind; a nested reference
-// pointee resolves the pointee site and recurses.
+// array pointee against the pointee site's array kind; a pinned-string
+// pointee against the pointee site's string kind and, when the site is a
+// borrow of a string literal, its length; a nested reference pointee
+// resolves the pointee site and recurses; a global pointee erases, and
+// the chain continues at its pointee.
 function checkPointeeChain(
   head: string,
-  pointee: TypeName | ArrayType | MutRefType | SharedRefType,
+  pointee: RefPointee,
   expr: Expression,
   type: ValueType,
   scopes: Map<string, Binding>[]
@@ -664,6 +744,41 @@ function checkPointeeChain(
   }
   if (pointee.kind === "arrayType") {
     return checkArrayPointee(head, pointee, expr, type, scopes);
+  }
+  if (pointee.kind === "pinnedStringType") {
+    // A pinned-string pointee follows the Str pointee rule — the site
+    // must be a string, and a site the checker cannot type suits it —
+    // and when the site is a borrow of a string literal, whose length is
+    // statically visible, the literal must carry the pin's length.
+    const kind =
+      expr.kind === "borrow" ? elementKind(expr.operand) : undefined;
+    if (kind !== undefined && kind !== "string") {
+      return fail(
+        `${head} but its pointee is a value of type ${kind}`,
+        `${text} requires a string pointee; the pointee is a value of type ${kind}`,
+        "Point at a string value, or annotate with the pointee's actual type"
+      );
+    }
+    if (expr.kind === "borrow") {
+      const reading = literalReading(expr.operand);
+      if (reading !== undefined && typeof reading.value === "string") {
+        const length = reading.value.length;
+        if (length !== pointee.length) {
+          return fail(
+            `${head} but its pointee is ${reading.text}, a string of ${length} character${length === 1 ? "" : "s"}`,
+            `${text} requires a pointee string of exactly ${pointee.length} character${pointee.length === 1 ? "" : "s"}; the pointee is a string of ${length}`,
+            `Point at a string of ${pointee.length} characters, or annotate with the pointee's actual type`
+          );
+        }
+      }
+    }
+    return { isOk: true, value: undefined };
+  }
+  if (pointee.kind === "globalRefType") {
+    // A global pointee erases like a global annotation: the chain
+    // continues at its pointee, without consuming a reference layer —
+    // *global T describes the value T, not a box holding it.
+    return checkPointeeChain(head, pointee.pointee, expr, type, scopes);
   }
   // A nested reference pointee: the pointee must itself be a reference of
   // matching mutability, and its pointee continues the chain. The pointee

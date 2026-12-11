@@ -86,8 +86,9 @@
 
 ### Str
 
-- The type name `Str` spells the string kind and plays for strings the role `I32` plays for integers: `[I32; 3]` corresponds to `Str[3]`, `*[I32; 3]` to `*Str[3]`, and `*[I32]` to `*Str`.
-- The postfix `Str[N]` belongs to `Str` alone and spells the array type `[Str; N]`, in bare position and as a pointee alike; every other type name keeps the single prefix spelling, and `I32[2]` is a parse error.
+- The type name `Str` spells the string kind and plays for strings the role `I32` plays for integers: `[Str; 3]` is an array of three strings as `[I32; 3]` is an array of three integers.
+- The postfix `Str[N]` belongs to `Str` alone and spells the length-pinned string type — a string of exactly N characters, the string counterpart of the bracket array — in bare position and as a pointee alike; every other type name keeps the single prefix spelling, and `I32[2]` is a parse error.
+- The pin's length is checked wherever the checker can see a literal: a string literal carries the type of its own character count, so a literal of another length — in the annotation or at a pinned-string pointee — is a compile error, while a non-literal string passes unchecked, its length not being statically visible, mirroring the array annotation's rule for a variable. A value the checker cannot type passes too, following `Str`'s rule. Emission maps the pin to `string`: the length is a Tuff-level guarantee.
 - A `Str` annotation accepts a string the checker can see or cannot type, mirroring `Bool`, and `is Str` is a string shape check, so a `Str` binding passes it.
 - A string literal is a pointer to its static data: `is *Str` asks whether the operand is a string itself, and a Tuff reference box fails the check; `is *mut Str` keeps the box semantics — a mutable reference wrapping a string. The pointer mechanics are future work.
 
@@ -98,10 +99,16 @@
 
 ### References
 
-- A reference type's pointee is a type name, an array type, or another reference — `*I32`, `*mut [I32; 3]`, `*[I32]`, `**I32`. An array pointee may omit its length; the unsized form belongs to pointees alone, and every other type site — a bare annotation, a parameter, a field, an `is` operand, an alias target — requires the length.
+- A reference type's pointee is a type name, an array type, a length-pinned string, or another reference — `*I32`, `*mut [I32; 3]`, `*[I32]`, `*Str[3]`, `**I32`. An array pointee may omit its length; the unsized form belongs to pointees alone, and every other type site — a bare annotation, a parameter, a field, an `is` operand, an alias target — requires the length.
 - Indexing through a reference auto-derefs its box: `ptr[0]` reads the pointee's element, the same read `(*ptr)[0]` makes. Reference-ness is recorded per binding — a borrow initializer or a reference-type annotation, on a `let` or a parameter — and follows a reference copied into another binding, so every visible reference auto-derefs.
 - A reference annotation's pointee chain is checked against what the initializer reveals: the pointee must be statically visible — a borrow of a variable, or a variable bound to a borrow — an array pointee's element kind must match the annotation's and its length too when the pointee is a literal and the type carries one, an unsized pointee constraining no length anywhere, and a nested reference pointee must be a reference of matching mutability. A pointee the checker cannot see is a defect.
 - A shared reference is read-only: neither `*r = v` nor `r[i] = v` reaches through one; an element write through a mutable reference is checked against the pointee array's kind, as a write to a `let mut` array is.
+
+### Global references
+
+- `*global T` is the storage-qualified form beside `*mut T` and the shared `*T`: the value exists for the entire lifetime of the program — the `.data` section idea, Tuff's counterpart to Rust's `'static` lifetime. The qualifier sits directly after the `*`, and the two qualifiers never combine: `*mut global T` and `*global mut T` are parse errors.
+- A global reference never boxes: the value binds directly, and the qualifier erases in checking and `is` checks — `*global T` decides exactly as `T` does — while emission maps the form to its pointee's. Fn-signature matching keeps it structural, as mutability is.
+- A string literal is a global reference's natural value: it carries the pinned string type of its own character count, like a Rust `&'static str`, so `let str : *global Str[4] = "test"` binds the literal directly.
 
 ### Reference equality
 
@@ -226,6 +233,7 @@
 
 - `is` decides by type form. Bool, Str, and function types are always runtime shape checks — booleans and strings carry no tag, and a function value is a JavaScript function and nothing else is. The member-exposure form (`X is F`) adds its own question beside these: existence, not value (Member exposure).
 - A literal type decides by value equality — the operand equals the pinned literal, strict equality, so the families never cross — and a failed equality is a false verdict, not a defect (Literal types).
+- A pinned string decides by the operand's string kind and its exact character count; a global reference erases in the check, deciding as its pointee does (Global references).
 - An integer check is tag-decided when the operand carries a tag — any integer tag satisfies Int — and falls back to the runtime shape, Number.isInteger, when it does not. A suffixed name is tag-decided alone: the operand's tag, collapsed to its concrete type, must equal the name, and an untagged operand satisfies no suffixed type — the check is the constant false.
 - A tag is known when the checker can type the operand: literals, stamped bindings, arithmetic over tagged operands, field reads carrying their field's stamp, and calls whose callee is a declared fn or a let-bound fn value, its return annotation or inference deciding. A call through a record member resolves no tag — a suffixed check on one is the constant false while an Int check rides the shape fallback.
 - A pure operand may be dropped in favor of its constant verdict; an impure one keeps its evaluation in comma form — the verdict decides without losing side effects.
@@ -336,7 +344,7 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 - Track reference types through every expression position so escape errors are caught wherever a reference flows, not only at `let` initialization.
 - Static types for program values, so non-integer values are rejected at compile time rather than as runtime type errors, and operator checks see each binding's kind through its name or a struct field's declared type.
 - Decide indexing through a reference at compile time: the binding's annotation says whether the pointee is an array, so an index through a reference whose pointee is not one is rejected rather than silently reading undefined.
-- The pointer mechanics behind a string being its own `*Str`: literals become real pointers to their data, enabling a `*global Str` form; today's check is the type-level stand-in.
+- The pointer mechanics behind a string being its own `*Str`: literals become real pointers to their data. The `*global Str` form ships as a transparent, non-boxing stand-in — checking and emission erase the qualifier — so the real static-data pointers remain future work.
 - Count `length` in code points, matching character literals, so a character outside the basic multilingual plane counts once.
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.

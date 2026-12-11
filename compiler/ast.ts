@@ -10,14 +10,16 @@ export type Statement =
   | BlockStatement
   | WhileStatement;
 
-/** A plain type: a name, an array type, a reference type, a struct type, or a literal type. */
+/** A plain type: a name, an array type, a reference type, a struct type, a literal type, a length-pinned string, or a global reference. */
 export type BaseType =
   | TypeName
   | ArrayType
   | MutRefType
   | SharedRefType
   | StructType
-  | LiteralType;
+  | LiteralType
+  | PinnedStringType
+  | GlobalRefType;
 
 /** A function type: zero or more parameter types and a return type. Function types do not nest: a function type's parameters and its return are plain types. */
 export interface FnType {
@@ -551,16 +553,61 @@ export interface ArrayType {
   length: number | undefined;
 }
 
-/** A mutable reference type: a reference whose pointee is the given type name, an array type, or another reference type. */
+/**
+ * The type a reference pointee may carry: a type name, an array type, a
+ * length-pinned string, or another reference type (mutable, shared, or
+ * global). The pointee grammar is independent of the base grammar — it
+ * admits no struct or literal type — so `*Point` and `*"foo"` are parse
+ * errors.
+ */
+export type RefPointee =
+  | TypeName
+  | ArrayType
+  | PinnedStringType
+  | MutRefType
+  | SharedRefType
+  | GlobalRefType;
+
+/** A mutable reference type: a reference whose pointee is a ref pointee. */
 export interface MutRefType {
   kind: "mutRefType";
-  pointee: TypeName | ArrayType | MutRefType | SharedRefType;
+  pointee: RefPointee;
 }
 
-/** A shared reference type: a snapshot reference whose pointee is the given type name, an array type, or another reference type. */
+/** A shared reference type: a snapshot reference whose pointee is a ref pointee. */
 export interface SharedRefType {
   kind: "sharedRefType";
-  pointee: TypeName | ArrayType | MutRefType | SharedRefType;
+  pointee: RefPointee;
+}
+
+/**
+ * A length-pinned string type: `Str[n]` is the type of a string of exactly
+ * `n` characters — the string counterpart of the array `[Str; n]`, which the
+ * bracket notation keeps. A string literal is the type's natural value: it
+ * carries the length-pinned string type of its own character count, so an
+ * annotation `Str[n]` admits a literal only when the literal's length is n.
+ * Everywhere else the type behaves as a string: string-ness, the `.length`
+ * member, and the kind rules all see a string.
+ */
+export interface PinnedStringType {
+  kind: "pinnedStringType";
+  /** The exact character count the type pins. */
+  length: number;
+}
+
+/**
+ * A global reference type: `*global T` is a reference to T stored for the
+ * whole program's lifetime — the .data-section idea, Tuff's counterpart to
+ * Rust's `&'static T`. The `global` qualifier sits right after the `*`,
+ * parallel to `*mut`, but it does not box: unlike `*T` and `*mut T`, a
+ * global reference's value binds directly, and a string literal is one —
+ * `"test"` naturally carries the type `*global Str[4]`. The qualifier marks
+ * storage; for matching it is transparent, so `*global Str[n]` and `Str[n]`
+ * admit the same values by length.
+ */
+export interface GlobalRefType {
+  kind: "globalRefType";
+  pointee: RefPointee;
 }
 
 /**

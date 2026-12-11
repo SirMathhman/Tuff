@@ -1,11 +1,11 @@
 import type {
-  ArrayType,
   BaseType,
   Expression,
   FnType,
   FunctionDeclaration,
   IsExpression,
   MutRefType,
+  RefPointee,
   SharedRefType,
   Statement,
   StructDeclaration,
@@ -167,14 +167,17 @@ const TYPE_CHECKS: Record<TypeName, (operand: string) => string> = {
 
 // The check for one reference level's pointee, at the property path that
 // reaches it: a type name uses the type table, or a tag known at compile
-// time decides it; a nested reference type recurses with the deeper path.
-// Paths below the outermost binding are pure property chains of a box,
-// so nested levels inline their box check without a binding of their own.
-// minTier is the slot the check lands in: a typeof comparison wraps at
-// equality, an && chain at logical-and, a constant never, and a nested
-// check into a parent && chain lands one tier tighter than the chain.
+// time decides it; a pinned string checks the string kind and the exact
+// character count; a nested reference type recurses with the deeper path;
+// a global pointee erases, and the check continues at its pointee on the
+// same path. Paths below the outermost binding are pure property chains
+// of a box, so nested levels inline their box check without a binding of
+// their own. minTier is the slot the check lands in: a typeof comparison
+// wraps at equality, an && chain at logical-and, a constant never, and a
+// nested check into a parent && chain lands one tier tighter than the
+// chain.
 function pointeeCheckAt(
-  pointee: TypeName | ArrayType | MutRefType | SharedRefType,
+  pointee: RefPointee,
   path: string,
   pointeeTag: Tag | undefined,
   minTier: number
@@ -200,6 +203,20 @@ function pointeeCheckAt(
       TIERS.and,
       minTier
     );
+  }
+  if (pointee.kind === "pinnedStringType") {
+    // A pinned-string pointee checks the string kind and the exact
+    // character count at the path.
+    return wrapIfLooser(
+      `typeof ${path} === "string" && ${path}.length === ${pointee.length}`,
+      TIERS.and,
+      minTier
+    );
+  }
+  if (pointee.kind === "globalRefType") {
+    // A global pointee erases: the check continues at its pointee on the
+    // same path, without reading through another box layer.
+    return pointeeCheckAt(pointee.pointee, path, pointeeTag, minTier);
   }
   const comparison = pointee.kind === "mutRefType" ? "===" : "!==";
   return wrapIfLooser(
@@ -272,13 +289,17 @@ function mapTypeName(name: TypeName): string {
 
 // The TypeScript form of a reference's pointee: a type name maps
 // directly, an array to its plain form — the length is a Tuff-level
-// guarantee the annotation does not need — and a nested reference to
-// the box interface again.
-function mapPointee(
-  pointee: TypeName | ArrayType | MutRefType | SharedRefType
-): string {
+// guarantee the annotation does not need — a pinned string to the string
+// form for the same reason, a nested reference to the box interface
+// again, and a global pointee to its pointee's form, since the
+// qualifier describes storage, not a TypeScript shape.
+function mapPointee(pointee: RefPointee): string {
   if (typeof pointee === "string") return mapTypeName(pointee);
   if (pointee.kind === "arrayType") return `${mapTypeName(pointee.element)}[]`;
+  if (pointee.kind === "pinnedStringType") return "string";
+  if (pointee.kind === "globalRefType") {
+    return mapPointee(pointee.pointee);
+  }
   if (pointee.kind === "mutRefType" || pointee.kind === "sharedRefType") {
     return `$TuffRef<${mapPointee(pointee.pointee)}>`;
   }
@@ -300,10 +321,12 @@ function literalValueText(value: string | number | boolean): string {
 // lint rules require an explicit type annotation on every parameter.
 // The enclosing declaration's type parameters pass through by name;
 // every other shape maps by form — a type name to its TypeScript
-// counterpart, an array to a plain array type, a reference to the box
-// interface, a struct to its interface name (a generic struct annotated
-// bare to its unknown-parameter instantiation), a function type to its
-// TypeScript form, and a literal type to its TypeScript literal.
+// counterpart, an array to a plain array type, a pinned string to the
+// string form, a reference to the box interface, a global reference to
+// its pointee's form (the qualifier describes storage, not a shape), a
+// struct to its interface name (a generic struct annotated bare to its
+// unknown-parameter instantiation), a function type to its TypeScript
+// form, and a literal type to its TypeScript literal.
 function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
   if (typeof type === "string") return mapTypeName(type);
   if (type.kind === "arrayType") return `${mapTypeName(type.element)}[]`;
@@ -332,19 +355,32 @@ function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
   if (type.kind === "literalType") {
     return literalValueText(type.value);
   }
+  if (type.kind === "pinnedStringType") return "string";
+  if (type.kind === "globalRefType") {
+    return mapAnnotation(type.pointee, typeParams);
+  }
   const unvisited: never = type;
   return unvisited;
 }
 
 // Whether an annotation tree carries a reference anywhere: a fn
 // parameter or a struct field the emission maps needs the box
-// interface. A function type's parameters and return recurse; every
-// other shape bottoms out.
+// interface. A function type's parameters and return recurse, and a
+// global reference recurses through its pointee — the qualifier itself
+// maps to no box, but its pointee's form may need one. Every other
+// shape bottoms out.
 function annotationHasRef(type: BaseType | FnType): boolean {
   if (typeof type === "string") return false;
   if (type.kind === "mutRefType" || type.kind === "sharedRefType") return true;
-  if (type.kind === "arrayType" || type.kind === "structType") return false;
+  if (
+    type.kind === "arrayType" ||
+    type.kind === "structType" ||
+    type.kind === "pinnedStringType"
+  ) {
+    return false;
+  }
   if (type.kind === "literalType") return false;
+  if (type.kind === "globalRefType") return annotationHasRef(type.pointee);
   return (
     type.params.some(annotationHasRef) || annotationHasRef(type.returnType)
   );
@@ -1653,6 +1689,28 @@ function emitIsCheck(
     return wrapIfLooser(
       `${operand} === ${literalValueText(type.value)}`,
       TIERS.equality,
+      minTier
+    );
+  }
+  if (type.kind === "pinnedStringType") {
+    // A pinned string checks the operand's string kind and its exact
+    // character count. The check reads the operand twice, so the IIFE
+    // binds it once; $is cannot collide with a Tuff name. The IIFE wraps
+    // itself.
+    return `(function () { const $is = ${slotOperand()}; return typeof $is === "string" && $is.length === ${type.length} }())`;
+  }
+  if (type.kind === "globalRefType") {
+    // The global qualifier erases in the is check, as everywhere else:
+    // the operand is checked exactly as its pointee decides.
+    return emitIsCheck(
+      {
+        kind: "is",
+        operand: expression.operand,
+        type: type.pointee,
+        exposure: expression.exposure,
+      },
+      env,
+      fns,
       minTier
     );
   }

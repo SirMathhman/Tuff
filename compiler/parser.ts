@@ -6,17 +6,19 @@ import type {
   CaseClause,
   Expression,
   FnType,
+  GlobalRefType,
   IntTypeName,
   LiteralType,
   MatchPattern,
   MutRefType,
   NumberLiteral,
   Parameter,
+  PinnedStringType,
+  RefPointee,
   SharedRefType,
   Statement,
   StructField,
   StructLiteralField,
-  TypeName,
 } from "./ast.ts";
 import { intRange, TYPE_NAMES } from "./kinds.ts";
 import type { ParseResult, Token } from "./lexer.ts";
@@ -1472,10 +1474,12 @@ function createParser(tokens: Token[]) {
   }
 
   // The Str postfix notation: after the Str name is consumed, a
-  // following [Length] turns it into the array type [Str; Length].
-  // The notation belongs to Str alone; every other type name keeps the
+  // following [Length] turns it into the length-pinned string type —
+  // Str[Length] is the type of a string of exactly Length characters,
+  // the string counterpart of the bracket array [Str; Length]. The
+  // notation belongs to Str alone; every other type name keeps the
   // single prefix spelling.
-  function parseStrPostfix(): ParseResult<ArrayType> {
+  function parseStrPostfix(): ParseResult<PinnedStringType> {
     const open = expectPunct("[");
     if (!open.isOk) return open;
     const length = parseArrayLength();
@@ -1485,29 +1489,36 @@ function createParser(tokens: Token[]) {
     return {
       isOk: true,
       value: {
-        kind: "arrayType",
-        element: "Str",
+        kind: "pinnedStringType",
         length: length.value,
       },
     };
   }
 
-  // A reference type: *mut Name or *Name. The pointee is a type name, an
-  // array type — sized or, alone among type sites, unsized — or another
-  // reference type, so **I32, *mut *I32, *[I32; 3], and *[I32] parse at
-  // any depth.
-  function parseRefType(): ParseResult<MutRefType | SharedRefType> {
+  // A reference type: *mut Name, *global Name, or *Name. The pointee is a
+  // type name, an array type — sized or, alone among type sites, unsized —
+  // a length-pinned string, or another reference type, so **I32,
+  // *mut *I32, *[I32; 3], *[I32], and *global Str[4] parse at any depth.
+  function parseRefType(): ParseResult<
+    MutRefType | SharedRefType | GlobalRefType
+  > {
     next(); // "*"
-    // The mut keyword is optional: *mut Name is a mutable reference
-    // type; *Name is a shared one.
-    let mutable = false;
-    const mutToken = peek();
-    if (mutToken.kind === "ident" && mutToken.text === "mut") {
-      next();
-      mutable = true;
+    // The keywords after the * are optional: *mut Name is a mutable
+    // reference type, *global Name a program-lifetime (global) reference,
+    // and *Name a shared one.
+    let kind: "mut" | "global" | "shared" = "shared";
+    const modToken = peek();
+    if (modToken.kind === "ident") {
+      if (modToken.text === "mut") {
+        next();
+        kind = "mut";
+      } else if (modToken.text === "global") {
+        next();
+        kind = "global";
+      }
     }
     const pointeeToken = peek();
-    let pointee: TypeName | ArrayType | MutRefType | SharedRefType;
+    let pointee: RefPointee;
     if (pointeeToken.kind === "punct" && pointeeToken.text === "*") {
       const nested = parseRefType();
       if (!nested.isOk) return nested;
@@ -1529,7 +1540,7 @@ function createParser(tokens: Token[]) {
       }
       next();
       // The pointee may carry the Str postfix notation: *Str[3] points
-      // at the array type [Str; 3].
+      // at the length-3 string type Str[3].
       if (name === "Str" && atPunct("[")) {
         const postfix = parseStrPostfix();
         if (!postfix.isOk) return postfix;
@@ -1538,11 +1549,18 @@ function createParser(tokens: Token[]) {
         pointee = name;
       }
     }
+    if (kind === "global") {
+      return {
+        isOk: true,
+        value: { kind: "globalRefType", pointee: pointee },
+      };
+    }
     return {
       isOk: true,
-      value: mutable
-        ? { kind: "mutRefType", pointee: pointee }
-        : { kind: "sharedRefType", pointee: pointee },
+      value:
+        kind === "mut"
+          ? { kind: "mutRefType", pointee: pointee }
+          : { kind: "sharedRefType", pointee: pointee },
     };
   }
 

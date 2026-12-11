@@ -185,3 +185,45 @@ test('executeTuff(\'let s = "a"; match (s) { case "a" => 1; case _ => 2; }\') =>
     value: 1,
   });
 });
+test('executeTuff(\'let str : *global Str[4] = "test"; str.length\') => 4 (the spec case: *global binds the literal directly)', () => {
+  expect(
+    executeTuff('let str : *global Str[4] = "test"; str.length')
+  ).toEqual({ isOk: true, value: 4 });
+});
+test('executeTuff(\'let s : Str[2] = "hi"; s.length\') => 2 (a pinned string accepts its own length)', () => {
+  expect(executeTuff('let s : Str[2] = "hi"; s.length')).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+test('executeTuff(\'let s : Str[4] = "hi"; 0\') => Err (a pinned string rejects a literal of another length)', () => {
+  const result = executeTuff('let s : Str[4] = "hi"; 0');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff(\'let s : Str[4] = 1; 0\') => Err (a pinned string rejects non-strings)', () => {
+  const result = executeTuff("let s : Str[4] = 1; 0");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff(\'let p : *Str[3] = &"test"; 0\') => Err (a pinned-string pointee rejects a literal of another length)', () => {
+  const result = executeTuff('let p : *Str[3] = &"test"; 0');
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff(\'"test" is Str[4]\') => 1 (a pinned string checks the exact character count)', () => {
+  expect(executeTuff('"test" is Str[4]')).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff(\'"hi" is Str[4]\') => 0 (a string of another length fails the pinned is check)', () => {
+  expect(executeTuff('"hi" is Str[4]')).toEqual({ isOk: true, value: 0 });
+});
+test('executeTuff(\'let str : *global Str[4] = "test"; str is *global Str[4]\') => 1 (the global qualifier erases in the is check)', () => {
+  expect(
+    executeTuff('let str : *global Str[4] = "test"; str is *global Str[4]')
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff(\'fn f(x : *global Str[4]) => x.length; f("test")\') => 4 (a pinned string in a fn signature emits its string form)', () => {
+  expect(
+    executeTuff('fn f(x : *global Str[4]) => x.length; f("test")')
+  ).toEqual({ isOk: true, value: 4 });
+});
