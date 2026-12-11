@@ -77,6 +77,14 @@ export interface Binding {
    * dead: every use is a compile error until reassignment revives it.
    */
   movedInto: string | undefined;
+  /**
+   * Whether the binding holds a value: a let written with an initializer
+   * starts initialized, one written without starts uninitialized until
+   * its first assignment initializes it — the checker rejects every read
+   * of it before that. Every other binding kind — parameters, function
+   * declarations, host names — is initialized, for none starts empty.
+   */
+  initialized: boolean;
 }
 
 /**

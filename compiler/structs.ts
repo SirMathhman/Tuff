@@ -267,7 +267,11 @@ function walkStatement(
     }
   }
   if (statement.kind === "let") {
-    return walkExpression(statement.init, pass);
+    // A declaration written without an initializer holds no expression
+    // to walk: the pass has already seen the statement itself.
+    return statement.init !== undefined
+      ? walkExpression(statement.init, pass)
+      : { isOk: true, value: undefined };
   }
   if (statement.kind === "fn") {
     return walkExpression(statement.body, pass);

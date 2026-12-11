@@ -419,7 +419,11 @@ function scanViewStatement(
   fnStack: FunctionDeclaration[]
 ): void {
   if (statement.kind === "let") {
-    scanViewExpression(statement.init, owner, refs, fnStack);
+    // A declaration written without an initializer holds no value:
+    // no initializer expression stands to scan for view references.
+    if (statement.init !== undefined) {
+      scanViewExpression(statement.init, owner, refs, fnStack);
+    }
     return;
   }
   if (statement.kind === "fn") {
@@ -727,13 +731,20 @@ function emitStatement(
     // collapses the initializer's — the generic Int becomes I32, and a
     // borrow leaves the binding untagged. A borrow of a variable also
     // records what it borrows, so a later reference check can decide its
-    // pointee's tag at compile time.
+    // pointee's tag at compile time. A declaration written without an
+    // initializer has no initializer's tag to collapse: it carries the
+    // pinned tag alone, if its annotation pins one, and the assignment
+    // that initializes it updates the record like any reassignment.
     const pinned = specificTagOf(
       typeof statement.type === "string" ? statement.type : undefined
     );
     const tag =
-      pinned ?? collapseTag(tagOf(statement.init, tagLookup(env), fnLookup(fns)));
+      pinned ??
+      (statement.init !== undefined
+        ? collapseTag(tagOf(statement.init, tagLookup(env), fnLookup(fns)))
+        : undefined);
     const borrowedFrom =
+      statement.init !== undefined &&
       statement.init.kind === "borrow" &&
       statement.init.operand.kind === "identifier"
         ? statement.init.operand.name
@@ -746,23 +757,41 @@ function emitStatement(
       // annotation does too, even when the initializer is a name bound
       // to a reference; and a name bound to a reference carries its
       // reference-ness into a binding it is copied into, mirroring the
-      // function-value tracking below.
+      // function-value tracking below. A declaration written without an
+      // initializer carries only what its annotation decides.
       isRef:
-        statement.init.kind === "borrow" ||
         isRefAnnotation(statement.type) ||
-        statement.init.kind === "identifier" &&
-          env.get(statement.init.name)?.isRef === true,
+        statement.init !== undefined &&
+          (statement.init.kind === "borrow" ||
+            statement.init.kind === "identifier" &&
+              env.get(statement.init.name)?.isRef === true),
     });
     // A let bound to a function value inherits the function's return
     // type, so a call through the new name resolves to the tag a direct
-    // call would; any other value leaves the name without callable
-    // tracking, shadowing a function of the same name if one existed.
-    if (statement.init.kind === "identifier" && fns.has(statement.init.name)) {
+    // call would; any other value — and a declaration written without
+    // an initializer, which binds no value — leaves the name without
+    // callable tracking, shadowing a function of the same name if one
+    // existed.
+    if (
+      statement.init !== undefined &&
+      statement.init.kind === "identifier" &&
+      fns.has(statement.init.name)
+    ) {
       fns.set(statement.name, {
         returnType: fns.get(statement.init.name)?.returnType,
       });
     } else {
       fns.delete(statement.name);
+    }
+    // A declaration written without an initializer emits as an
+    // uninitialized let: `let x = undefined;` with the prefer-const
+    // disable covering the line. A declaration the program assigns to
+    // sees no unused disable — the assignment reassigns the name — and
+    // one never assigned keeps the disable carrying the never-reassigned
+    // let past prefer-const; every read before that assignment is a
+    // compile error anyway.
+    if (statement.init === undefined) {
+      return `// eslint-disable-next-line prefer-const\nlet ${statement.name} = undefined;`;
     }
     // A non-mut binding is never reassigned — the checker rejects every
     // assignment to it — so it emits as const. A mut binding emits as

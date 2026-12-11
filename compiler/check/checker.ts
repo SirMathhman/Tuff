@@ -59,6 +59,7 @@ function globalScope(): Map<string, Binding> {
       functionDecl: undefined,
       structName: undefined,
       movedInto: undefined,
+      initialized: true,
     });
   }
   return scope;
@@ -193,17 +194,26 @@ function checkStatement(
     return { isOk: true, value: undefined };
   }
   if (statement.kind === "let") {
-    const init = expressionChecker.checkExpression(statement.init, scopes, structs);
-    if (!init.isOk) return init;
+    // The initializer is optional: a declaration written without one
+    // states its type — the parser rejects the unannotated form — and
+    // starts uninitialized: the binding holds no value until its first
+    // assignment initializes it, and the read gate rejects every read
+    // standing before that.
     const depth = scopes.length - 1;
-    // A reference to a variable declared at a deeper scope dies with that
-    // scope, so it cannot be bound outside it.
-    if (init.value !== undefined && depth < init.value.depth) {
-      return fail(
-        "A reference to a block-local variable escapes its block",
-        "A variable declared inside a block does not exist after the block ends, so a reference to it must not outlive the block; here it is bound outside the block that declares it",
-        "Declare the referenced variable outside the block, or keep the reference inside the block"
-      );
+    let initValue: ValueType | undefined;
+    if (statement.init !== undefined) {
+      const init = expressionChecker.checkExpression(statement.init, scopes, structs);
+      if (!init.isOk) return init;
+      initValue = init.value;
+      // A reference to a variable declared at a deeper scope dies with that
+      // scope, so it cannot be bound outside it.
+      if (initValue !== undefined && depth < initValue.depth) {
+        return fail(
+          "A reference to a block-local variable escapes its block",
+          "A variable declared inside a block does not exist after the block ends, so a reference to it must not outlive the block; here it is bound outside the block that declares it",
+          "Declare the referenced variable outside the block, or keep the reference inside the block"
+        );
+      }
     }
     const scope = scopes[scopes.length - 1];
     if (scope !== undefined) {
@@ -216,13 +226,15 @@ function checkStatement(
       }
       // The annotation is a declaration the checker verifies: a mismatch
       // is a compile error, and the binding's tag and array kind follow
-      // the annotation when it decides them.
-      if (statement.type !== undefined) {
+      // the annotation when it decides them. A declaration without an
+      // initializer has no value to verify yet — the first assignment's
+      // annotation check carries the rule.
+      if (statement.type !== undefined && statement.init !== undefined) {
         const annotation = checkAnnotation(
           statement.name,
           statement.type,
           statement.init,
-          init.value,
+          initValue,
           scopes
         );
         if (!annotation.isOk) return annotation;
@@ -232,53 +244,84 @@ function checkStatement(
       );
       // A function value carries its declaration: `let f = add;` binds f
       // to add's signature, so a call through f is checked like a call
-      // to add.
+      // to add. A declaration without an initializer binds no declaration.
       const initDecl =
-        statement.init.kind === "identifier"
+        statement.init !== undefined && statement.init.kind === "identifier"
           ? lookup(statement.init.name, scopes)?.functionDecl
           : undefined;
       scope.set(statement.name, {
         depth,
-        type: init.value,
+        type: initValue,
         mutable: statement.mutable,
         // An array annotation decides the binding's array kind from its
-        // element type; otherwise the initializer's kind decides.
+        // element type; otherwise the initializer's kind decides — and a
+        // declaration without an initializer takes what the annotation
+        // decides alone.
         arrayKind:
-          arrayElementKind(statement.type) ?? arrayKindOf(statement.init),
+          arrayElementKind(statement.type) ??
+          (statement.init !== undefined
+            ? arrayKindOf(statement.init)
+            : undefined),
         // A string initializer — a literal, or a name bound to one —
         // records string-ness, so a member of the value is checked
-        // against the one member a string has.
-        isString: isStringExpression(statement.init, scopes),
+        // against the one member a string has. A declaration without an
+        // initializer holds no value, so no string-ness records.
+        isString:
+          statement.init !== undefined &&
+          isStringExpression(statement.init, scopes),
         // A specific integer annotation pins the tag; every other
         // annotation collapses the initializer's like an unannotated let:
         // Int is the supertype and never makes the binding an Int itself,
         // so a specific initializer keeps its tag and a generic one
-        // collapses to I32.
-        tag: specific ?? collapseTag(tagOf(statement.init, (n) => lookup(n, scopes)?.tag, callableLookup(scopes))),
+        // collapses to I32. A declaration without an initializer carries
+        // the pinned tag alone, if its annotation pins one; the first
+        // assignment's update re-derives the rest.
+        tag:
+          specific ??
+          (statement.init !== undefined
+            ? collapseTag(
+                tagOf(
+                  statement.init,
+                  (n) => lookup(n, scopes)?.tag,
+                  callableLookup(scopes)
+                )
+              )
+            : undefined),
         annotation: statement.type,
         functionDecl: initDecl,
         structName: structNameOf(statement.type, statement.init, scopes, structs),
         // A generic struct literal's instantiation rides the binding:
         // its member reads substitute the field types through it, and a
-        // move or an assignment carries it like the struct name.
-        structTypeArgs: structTypeArgsOf(statement.init, scopes),
+        // move or an assignment carries it like the struct name. A
+        // declaration without an initializer carries none.
+        structTypeArgs:
+          statement.init !== undefined
+            ? structTypeArgsOf(statement.init, scopes)
+            : undefined,
         movedInto: undefined,
+        // An initializer's declaration starts initialized; one written
+        // without an initializer starts uninitialized until its first
+        // assignment.
+        initialized: statement.init !== undefined,
       });
       // An initializer that names a binding holding a movable value — an
       // array or a struct — transfers it: the source moves into the new
       // name, and the new name carries the moved value's kind metadata,
       // so the next hop sees a movable source too. A live borrow of the
-      // source blocks the move.
-      const moved = markMove(statement.init, statement.name, scopes);
-      if (!moved.isOk) return moved;
-      if (moved.value !== undefined) {
-        const created = scope.get(statement.name);
-        if (created !== undefined) {
-          if (created.arrayKind === undefined) {
-            created.arrayKind = moved.value.arrayKind;
-          }
-          if (created.structName === undefined) {
-            created.structName = moved.value.structName;
+      // source blocks the move. A declaration without an initializer
+      // moves nothing.
+      if (statement.init !== undefined) {
+        const moved = markMove(statement.init, statement.name, scopes);
+        if (!moved.isOk) return moved;
+        if (moved.value !== undefined) {
+          const created = scope.get(statement.name);
+          if (created !== undefined) {
+            if (created.arrayKind === undefined) {
+              created.arrayKind = moved.value.arrayKind;
+            }
+            if (created.structName === undefined) {
+              created.structName = moved.value.structName;
+            }
           }
         }
       }
@@ -320,10 +363,12 @@ function checkStatement(
 // The struct a let binding's value is: the annotation's struct when the
 // binding is annotated with one, otherwise the struct the initializer
 // resolves to — a literal, variable, call, dereference, branch, index, or
-// field read. Anything else is not a struct.
+// field read. Anything else is not a struct. A declaration written
+// without an initializer has no initializer to resolve: it carries the
+// annotation's struct, if it declares one, and no struct otherwise.
 function structNameOf(
   annotation: BaseType | FnType | undefined,
-  init: Expression,
+  init: Expression | undefined,
   scopes: Map<string, Binding>[],
   structs: StructTable
 ): string | undefined {
@@ -334,7 +379,7 @@ function structNameOf(
   ) {
     return annotation.name;
   }
-  return structOf(init, scopes, structs);
+  return init !== undefined ? structOf(init, scopes, structs) : undefined;
 }
 
 // A function declaration: the signature is already registered (hoisting);
@@ -401,6 +446,7 @@ function checkFunction(
           ? param.type.name
           : undefined,
       movedInto: undefined,
+      initialized: true,
     });
   }
   scopes.push(paramScope);
@@ -685,6 +731,7 @@ function registerFunction(
     functionDecl: decl,
     structName: undefined,
     movedInto: undefined,
+    initialized: true,
   });
   return { isOk: true, value: undefined };
 }

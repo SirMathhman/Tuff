@@ -124,7 +124,7 @@ function undefinedPlaceName(name: string): CheckResult<never> {
 function immutableVariable(name: string): CheckResult<never> {
   return fail(
     `The Tuff program assigns to the immutable variable '${name}'`,
-    "Tuff bindings are immutable unless declared with let mut; only a let mut binding can be assigned to",
+    "Tuff bindings are immutable unless declared with let mut: a declaration without an initializer accepts one assignment as its initialization, and only a let mut binding can be assigned to again",
     "Declare the variable with let mut, or remove the assignment"
   );
 }
@@ -231,6 +231,18 @@ function useOfMoved(
   );
 }
 
+// The read-before-assignment failure: a let declaration written without
+// an initializer holds no value until its first assignment initializes
+// it, so every read of it standing before any assignment is this
+// defect.
+function readBeforeAssigned(name: string): CheckResult<never> {
+  return fail(
+    `The Tuff program reads '${name}' before any assignment initializes it`,
+    `A let declaration written without an initializer holds no value until its first assignment — the assignment is what initializes it — and this read of '${name}' stands before any assignment to it`,
+    `Assign '${name}' before reading it, or give the declaration an initializer`
+  );
+}
+
 /**
  * Creates the expression checker, wired to checker.ts's statement checker
  * and function registrar. The block-expression bridge: a block expression's
@@ -300,6 +312,12 @@ function checkExpression(
     // nothing: every read of it is the use-after-move defect.
     if (binding.movedInto !== undefined) {
       return useOfMoved(expression.name, binding.movedInto, "uses");
+    }
+    // A declaration written without an initializer holds no value until
+    // its first assignment initializes it: every read standing before
+    // any assignment is the read-before-assignment defect.
+    if (!binding.initialized) {
+      return readBeforeAssigned(expression.name);
     }
     // A function name reads as a plain value: a function value carries
     // no tag and is not a reference, so its value type is undefined.
@@ -468,6 +486,14 @@ function checkIdentifierTarget(
       return useOfMoved(target.name, binding.movedInto, "assigns to");
     }
     binding.movedInto = undefined;
+  }
+  // A declaration written without an initializer accepts one assignment
+  // as its initialization — no let mut required. The assignment
+  // initializes the binding, and every assignment after it follows the
+  // mut rule.
+  if (!binding.initialized) {
+    binding.initialized = true;
+    return { isOk: true, value: undefined };
   }
   if (!binding.mutable) return immutableVariable(target.name);
   return { isOk: true, value: undefined };

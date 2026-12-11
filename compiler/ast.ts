@@ -160,11 +160,18 @@ export interface NamespaceDeclaration {
   declarations: Statement[];
 }
 
-/** A let binding: a name, an initializer, an optional type annotation, whether the binding is mutable, and whether it is an output binding. */
+/** A let binding: a name, an optional initializer, an optional type annotation, whether the binding is mutable, and whether it is an output binding. */
 export interface LetStatement {
   kind: "let";
   name: string;
-  init: Expression;
+  /**
+   * The initializer expression, or undefined for a declaration written
+   * without one: a let without an initializer must state its type — the
+   * parser rejects the unannotated form — and starts without a value;
+   * its first assignment initializes it, the checker rejects every read
+   * before that, and further assignments follow the mut rule.
+   */
+  init: Expression | undefined;
   mutable: boolean;
   /** The annotation from `let x : T = ...`, or undefined when the binding is unannotated. */
   type: BaseType | FnType | undefined;

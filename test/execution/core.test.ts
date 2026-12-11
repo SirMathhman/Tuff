@@ -362,3 +362,42 @@ test('executeTuff("{ let x = 1; process.exit(&x) }") => Err (reference is not an
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("type");
 });
+test('executeTuff("let x : I32; x = 1; x") => 1 (declaration without initializer, assigned)', () => {
+  expect(executeTuff("let x : I32; x = 1; x")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+test('executeTuff("let x : I32; x") => Err (read before any assignment)', () => {
+  const result = executeTuff("let x : I32; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("let x; x = 1; x") => Err (declaration without initializer or type)', () => {
+  const result = executeTuff("let x; x = 1; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("let x : I32; x = 1; x = 2; x") => Err (second assignment requires let mut)', () => {
+  const result = executeTuff("let x : I32; x = 1; x = 2; x");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("let mut x : I32; x = 1; x = 2; x") => 2', () => {
+  expect(executeTuff("let mut x : I32; x = 1; x = 2; x")).toEqual({
+    isOk: true,
+    value: 2,
+  });
+});
+test('executeTuff("fn f() => { let x : I32; x = 5; x }; f()") => 5 (declaration without initializer in a function body)', () => {
+  expect(executeTuff("fn f() => { let x : I32; x = 5; x }; f()")).toEqual({
+    isOk: true,
+    value: 5,
+  });
+});
+test('executeTuff("let p : [I32; 2]; p = [1, 2]; p[0]") => 1 (array annotation decides the binding\'s kind)', () => {
+  expect(executeTuff("let p : [I32; 2]; p = [1, 2]; p[0]")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});

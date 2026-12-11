@@ -482,10 +482,12 @@ function createParser(tokens: Token[]) {
     };
   }
 
-  // A let binding: `let [mut] name [: Type] = init`. The out flag comes
+  // A let binding: `let [mut] name [: Type] [= init]`. The out flag comes
   // from the statement dispatch — parseStatement consumes the `out`
   // keyword only where the flag is open and `let` follows, then calls
-  // here with it set; the parser consumes the two keywords itself.
+  // here with it set; the parser consumes the two keywords itself. The
+  // initializer is optional: a declaration written without one must
+  // state its type, and the unannotated form is rejected here.
   function parseLet(out: boolean): ParseResult<Statement> {
     if (out) next(); // "out"
     next(); // "let"
@@ -505,10 +507,20 @@ function createParser(tokens: Token[]) {
       if (!parsed.isOk) return parsed;
       annotation = parsed.value;
     }
-    const equals = expectPunct("=");
-    if (!equals.isOk) return equals;
-    const init = parseExpression();
-    if (!init.isOk) return init;
+    let init: Expression | undefined;
+    if (atPunct("=")) {
+      next();
+      const parsedInit = parseExpression();
+      if (!parsedInit.isOk) return parsedInit;
+      init = parsedInit.value;
+    } else if (annotation === undefined) {
+      // A declaration written without an initializer holds no value:
+      // its type cannot be inferred from an initializer that does not
+      // exist, so the form without both is rejected.
+      return fail(
+        `The 'let' declaration '${name.value.text}' at offset ${name.value.offset} states neither a type nor an initializer: a declaration written without an initializer holds no value, so its type cannot be inferred — state the type with ': Type', or write an initializer`
+      );
+    }
     const end = expectStatementEnd();
     if (!end.isOk) return end;
     return {
@@ -516,7 +528,7 @@ function createParser(tokens: Token[]) {
       value: {
         kind: "let",
         name: name.value.text,
-        init: init.value,
+        init: init,
         mutable: mutable,
         type: annotation,
         out: out,
