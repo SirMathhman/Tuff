@@ -20,6 +20,7 @@ import {
   specificTagOf,
   tagOf,
 } from "./kinds.ts";
+import { emittedName } from "./namespace.ts";
 
 // The tag environment: each binding contributes its own tag, the variable
 // it borrows when its initializer was a borrow of a variable, the tag
@@ -228,15 +229,6 @@ function refTypeCheck(
 // overlap.
 let declaredStructs = new Map<string, StructDeclaration>();
 
-// The JavaScript identifier a Tuff name maps to: a qualified name's
-// '::' becomes '$', which no Tuff identifier carries, so a namespaced
-// declaration's emitted name — an interface, a fn — cannot collide with
-// a bare one, and a call's qualified path reads the fn its declaration
-// emits. A bare name maps to itself.
-function jsName(name: string): string {
-  return name.replaceAll("::", "$");
-}
-
 // The TypeScript counterpart of one Tuff type name: every integer name
 // and the generic Int are numbers; Bool, Str, and Void map to their
 // TypeScript counterparts.
@@ -293,9 +285,9 @@ function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
     if (typeParams.includes(type.name)) return type.name;
     const declared = declaredStructs.get(type.name);
     if (declared !== undefined && declared.typeParams.length > 0) {
-      return `${jsName(type.name)}<unknown>`;
+      return `${emittedName(type.name)}<unknown>`;
     }
-    return jsName(type.name);
+    return emittedName(type.name);
   }
   if (type.kind === "mutRefType" || type.kind === "sharedRefType") {
     return `$TuffRef<${mapPointee(type.pointee)}>`;
@@ -652,7 +644,7 @@ export function emitProgram(statements: Statement[]): string {
           `${field.name}: ${mapAnnotation(field.type, decl.typeParams)}`
       ),
     ];
-    return `interface ${jsName(decl.name)}${generics} { ${members.join(", ")} }`;
+    return `interface ${emittedName(decl.name)}${generics} { ${members.join(", ")} }`;
   });
   if (refs.needsRef) {
     typeInterfaces.push("interface $TuffRef<T> { value: T }");
@@ -858,7 +850,7 @@ function emitStatement(
       // The body stands in a return slot, which takes any expression
       // bare — a comma sequence included.
       const body = emitExpression(statement.body, inner, bodyFns, TIERS.sequence);
-      return `function ${jsName(statement.name)}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}return ${body}; }`;
+      return `function ${emittedName(statement.name)}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}return ${body}; }`;
     } finally {
       fnFrames.pop();
     }
@@ -973,7 +965,7 @@ function emitOutRecordFunction(
   const members = outNames
     .map((name) => `get ${name}() { return ${name} }`)
     .join(", ");
-  return `function ${jsName(statement.name)}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}${bodyStatements}\nreturn { ${members} }; }`;
+  return `function ${emittedName(statement.name)}${typeParameterList(statement)}(${parameterList(statement)}) { ${scopeViewDecl(statement)}${bodyStatements}\nreturn { ${members} }; }`;
 }
 
 // The out bindings a fn body declares at its top level: the names the
@@ -1096,7 +1088,7 @@ function emitExpression(
       if (expression.name === "this") {
         return expression.global ? "$global" : "$this";
       }
-      return jsName(expression.name);
+      return emittedName(expression.name);
     case "namedView": {
       // X.this inside an out fn member of X reads X's record: the
       // record the member belongs to — the same lazy getters the

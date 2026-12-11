@@ -20,6 +20,7 @@ import type {
 import { intRange, TYPE_NAMES } from "./kinds.ts";
 import type { ParseResult, Token } from "./lexer.ts";
 import { fail, tokenize } from "./lexer.ts";
+import { joinPath } from "./namespace.ts";
 
 // Precedence tiers, loosest first.
 const TIERS: string[][] = [
@@ -163,7 +164,7 @@ function createParser(tokens: Token[]) {
             `The 'namespace' keyword at offset ${token.offset} declares a namespace at the program's top level or inside another namespace; move the declaration there`
           );
         }
-        return parseNamespace("");
+        return parseNamespace([]);
       }
     }
     if (atPunct("{")) {
@@ -176,20 +177,21 @@ function createParser(tokens: Token[]) {
   // is an identifier token; the statement dispatch consumes it only in the
   // declaration's shape — a name followed by '{'. The body holds struct,
   // type alias, fn, and nested namespace declarations, and nothing else:
-  // no let, no expression statement. prefix is the path the namespace
-  // stands at — the empty string at the program's top level, a parent's
-  // full path joined to "::" when nested — and every declaration the body
-  // holds joins it to its own name, so a body's struct, alias, and fn
-  // carry qualified names. The declaration contributes no value and
-  // registers nothing at runtime.
-  function parseNamespace(prefix: string): ParseResult<Statement> {
+  // no let, no expression statement. parentPath is the path segments the
+  // namespace stands under — empty at the program's top level, a parent's
+  // own path when nested — and the namespace's own path is those segments
+  // joined to its name; every declaration the body holds is stamped with
+  // the path and a qualified name joined to it, so a body's struct,
+  // alias, and fn carry qualified names. The declaration contributes no
+  // value and registers nothing at runtime.
+  function parseNamespace(parentPath: string[]): ParseResult<Statement> {
     next(); // "namespace"
     const name = expectIdent();
     if (!name.isOk) return name;
-    const fullName = prefix + name.value.text;
+    const ownPath = [...parentPath, name.value.text];
     const open = expectPunct("{");
     if (!open.isOk) return open;
-    const declarations = parseNamespaceBody(fullName + "::");
+    const declarations = parseNamespaceBody(ownPath);
     if (!declarations.isOk) return declarations;
     const close = expectPunct("}");
     if (!close.isOk) return close;
@@ -199,7 +201,7 @@ function createParser(tokens: Token[]) {
       isOk: true,
       value: {
         kind: "namespace",
-        name: fullName,
+        name: joinPath(ownPath),
         declarations: declarations.value,
       },
     };
@@ -209,11 +211,14 @@ function createParser(tokens: Token[]) {
   // brace: struct, type alias, fn, and nested namespace declarations,
   // each ending with ';' — omittable before the closing brace or after
   // another declaration's closing brace, as every declaration's end is.
-  // Every declaration the body holds joins prefix to its own name. `out`
-  // marks a declaration exported from the namespace; it is consumed only
-  // when it directly precedes struct, type, or fn, and a declaration
-  // written without it stays private to the namespace's body.
-  function parseNamespaceBody(prefix: string): ParseResult<Statement[]> {
+  // Every declaration the body holds is stamped with the namespace's path
+  // segments and its own name joined to that path. `out` marks a
+  // declaration exported from the namespace; it is consumed only when it
+  // directly precedes struct, type, or fn, and a declaration written
+  // without it stays private to the namespace's body.
+  function parseNamespaceBody(
+    namespacePath: string[]
+  ): ParseResult<Statement[]> {
     const declarations: Statement[] = [];
     while (!atPunct("}")) {
       if (peek().kind === "eof") {
@@ -246,7 +251,7 @@ function createParser(tokens: Token[]) {
       } else if (token.kind === "ident" && token.text === "fn") {
         declaration = parseFunction(false);
       } else if (token.kind === "ident" && token.text === "namespace") {
-        declaration = parseNamespace(prefix);
+        declaration = parseNamespace(namespacePath);
       } else {
         return fail(
           `Expected a struct, type alias, fn, or namespace declaration but found ${describe(token)} at offset ${token.offset}`
@@ -259,7 +264,8 @@ function createParser(tokens: Token[]) {
         value.kind === "typeAlias" ||
         value.kind === "fn"
       ) {
-        value.name = prefix + value.name;
+        value.namespacePath = [...namespacePath];
+        value.name = joinPath([...namespacePath, value.name]);
         if (exported) value.out = true;
       }
       declarations.push(value);
@@ -334,6 +340,7 @@ function createParser(tokens: Token[]) {
       value: {
         kind: "struct",
         name: name.value.text,
+        namespacePath: [],
         typeParams: typeParams,
         fields: fields,
         out: false,
@@ -362,6 +369,7 @@ function createParser(tokens: Token[]) {
       value: {
         kind: "typeAlias",
         name: name.value.text,
+        namespacePath: [],
         target: target.value,
         out: false,
       },
@@ -463,6 +471,7 @@ function createParser(tokens: Token[]) {
       value: {
         kind: "fn",
         name: name.value.text,
+        namespacePath: [],
         typeParams: typeParams,
         params: params,
         returnType: returnType,
@@ -930,20 +939,21 @@ function createParser(tokens: Token[]) {
         return { isOk: true, value: { kind: "boolean", text: token.text } };
       }
       // A qualified name — ident :: ident — names a struct inside a
-      // namespace: the path's segments join into the one name the tables
-      // key, and the braces that follow make it a struct literal, the
-      // angle list a generic struct literal's. A path no brace or angle
-      // list follows stands as an identifier — a namespaced fn's path —
-      // and the postfix tier still parses the call's '(' or the
-      // comparison '<' that follows it.
+      // namespace: the path's segments join through the namespace module
+      // into the one name the tables key, and the braces that follow make
+      // it a struct literal, the angle list a generic struct literal's. A
+      // path no brace or angle list follows stands as an identifier — a
+      // namespaced fn's path — and the postfix tier still parses the
+      // call's '(' or the comparison '<' that follows it.
       if (atPunct("::")) {
-        let path = token.text;
+        const segments = [token.text];
         while (atPunct("::")) {
           next(); // "::"
           const segment = expectIdent();
           if (!segment.isOk) return segment;
-          path += "::" + segment.value.text;
+          segments.push(segment.value.text);
         }
+        const path = joinPath(segments);
         if (atPunct("{")) {
           return parseStructLiteral(path);
         }
@@ -1238,17 +1248,21 @@ function createParser(tokens: Token[]) {
     // An identifier that is not a type name is a struct name: the checker
     // resolves it against the program's struct declarations. A qualified
     // name — ident :: ident — names a struct inside a namespace, and the
-    // path's segments join into the one name the tables key.
+    // path's segments join through the namespace module into the one name
+    // the tables key.
     if (token.kind === "ident") {
       next();
-      let name = token.text;
+      const segments = [token.text];
       while (atPunct("::")) {
         next(); // "::"
         const segment = expectIdent();
         if (!segment.isOk) return segment;
-        name += "::" + segment.value.text;
+        segments.push(segment.value.text);
       }
-      return { isOk: true, value: { kind: "structType", name: name } };
+      return {
+        isOk: true,
+        value: { kind: "structType", name: joinPath(segments) },
+      };
     }
     return fail(
       `Expected a type name but found ${describe(token)} at offset ${token.offset}`

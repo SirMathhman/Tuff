@@ -30,6 +30,14 @@ export interface FunctionDeclaration {
   kind: "fn";
   name: string;
   /**
+   * The segments of the namespace enclosing the declaration — the path
+   * its qualified name carries before its own — and empty for a
+   * declaration no namespace encloses. The parser stamps the enclosing
+   * namespace's path where a body's declarations join their names, so
+   * qualifiedness reads from the field, never from the name's shape.
+   */
+  namespacePath: string[];
+  /**
    * The type parameters written between the name and the parameter
    * list — `fn pass<T>` declares one, T. A type parameter's name is a
    * type inside the declaration's parameter and return annotations,
@@ -74,6 +82,14 @@ export interface StructDeclaration {
   kind: "struct";
   name: string;
   /**
+   * The segments of the namespace enclosing the declaration — the path
+   * its qualified name carries before its own — and empty for a
+   * declaration no namespace encloses. The parser stamps the enclosing
+   * namespace's path where a body's declarations join their names, so
+   * qualifiedness reads from the field, never from the name's shape.
+   */
+  namespacePath: string[];
+  /**
    * The type parameters written between the name and the field list —
    * `struct Box<T>` declares one, T. A type parameter's name is a type
    * inside the declaration's field annotations, and every literal
@@ -106,6 +122,14 @@ export interface StructField {
 export interface TypeAliasDeclaration {
   kind: "typeAlias";
   name: string;
+  /**
+   * The segments of the namespace enclosing the declaration — the path
+   * its qualified name carries before its own — and empty for a
+   * declaration no namespace encloses. The parser stamps the enclosing
+   * namespace's path where a body's declarations join their names, so
+   * qualifiedness reads from the field, never from the name's shape.
+   */
+  namespacePath: string[];
   target: BaseType | FnType;
   /**
    * Whether the declaration was marked `out` inside a namespace body: an

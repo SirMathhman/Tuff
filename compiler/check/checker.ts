@@ -11,6 +11,7 @@ import type { CheckError, CheckResult } from "../kinds.ts";
 import type { Binding, ValueType } from "../scopes.ts";
 import type { StructTable } from "../structs.ts";
 import { prepareTypes, resolveTypeAliases, structOf } from "../structs.ts";
+import { isQualified } from "../namespace.ts";
 import { err, ok } from "../../types.ts";
 import { arrayElementKind, checkAnnotation } from "../annotations.ts";
 import {
@@ -357,7 +358,7 @@ function checkFunction(
         // is no view member: the view lists declarations by the bare
         // names they are read with, and a getter named after a path is
         // not a name the engine binds.
-        if (!HOST_NAMES.includes(name) && !name.includes("::")) {
+        if (!HOST_NAMES.includes(name) && !isQualified(name)) {
           names.add(name);
         }
       }

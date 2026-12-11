@@ -11,6 +11,7 @@ import type {
 import type { Binding } from "./scopes.ts";
 import { callableLookup, lookup } from "./scopes.ts";
 import { fail } from "./kinds.ts";
+import { isQualified, qualifierOf } from "./namespace.ts";
 
 /** The program's struct table: every struct declaration, keyed by name. */
 export type StructTable = Map<string, StructDeclaration>;
@@ -51,8 +52,9 @@ interface Visibility {
  * Checks that a qualified name the program writes is reachable from where
  * it stands. A bare name is never private; a name no declaration marks
  * private is reachable; a private name resolves only inside the namespace
- * that declares it — the declaring namespace is the name less its last
- * segment, and the reference passes when the walk's stack carries it.
+ * that declares it — the namespace module's qualifier reads the declaring
+ * namespace from the name's path, and the reference passes when the walk's
+ * stack carries it.
  * @param name - the qualified name the program writes
  * @param visibility - the private namespace declaration names
  * @returns a failure when the name is private and the reference stands
@@ -62,10 +64,10 @@ function checkVisible(
   name: string,
   visibility: Visibility
 ): CheckResult<undefined> {
-  if (!name.includes("::")) return { isOk: true, value: undefined };
+  const namespace = qualifierOf(name);
+  if (namespace === undefined) return { isOk: true, value: undefined };
   const kind = visibility.private.get(name);
   if (kind === undefined) return { isOk: true, value: undefined };
-  const namespace = name.slice(0, name.lastIndexOf("::"));
   if (namespaceStack.includes(namespace)) {
     return { isOk: true, value: undefined };
   }
@@ -439,12 +441,15 @@ function collectPass(
         // A declaration name at any scope joins the set: the
         // member-exposure form is legal for any target the struct table
         // and the aliases do not name. A duplicate within one scope stays
-        // the checker's twice-declared defect, not this pass's. A
-        // qualified fn name — a namespaced function — joins no set: the
-        // form names a declaration by the bare name a let or fn is
-        // declared with. A namespaced fn marked without out joins the
-        // private names; a let is never namespaced, so none is private.
-        if (!statement.name.includes("::")) {
+        // the checker's twice-declared defect, not this pass's. A fn a
+        // namespace encloses — its stamped namespace path non-empty —
+        // joins no set: the form names a declaration by the bare name a
+        // let or fn is declared with. A namespaced fn marked without out
+        // joins the private names; a let is never namespaced, so none is
+        // private.
+        const namespaced =
+          statement.kind === "fn" && statement.namespacePath.length > 0;
+        if (!namespaced) {
           declared.add(statement.name);
         }
         if (statement.kind === "fn") {
@@ -460,13 +465,13 @@ function collectPass(
 // A namespace declaration marked without out is private to its namespace's
 // body: only a reference inside the namespace resolves it. The qualified
 // name — which carries the namespace's path — is the key, and the kind word
-// names the declaration in the defect. A top-level declaration — a name
-// carrying no path — is never private.
+// names the declaration in the defect. A declaration no namespace encloses
+// — its stamped namespace path empty — is never private.
 function collectPrivate(
   statement: StructDeclaration | TypeAliasDeclaration | FunctionDeclaration,
   privateNames: Map<string, string>
 ): void {
-  if (!statement.name.includes("::")) return;
+  if (statement.namespacePath.length === 0) return;
   if (statement.out) return;
   const kind =
     statement.kind === "struct"
@@ -591,7 +596,7 @@ function validatePass(
         // A qualified name in expression position — a namespaced fn's
         // path, read as a value or as a call's callee — resolves only
         // where the declaration is reachable.
-        if (expression.name.includes("::")) {
+        if (isQualified(expression.name)) {
           return checkVisible(expression.name, visibility);
         }
         return { isOk: true, value: undefined };
