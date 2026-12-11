@@ -3,12 +3,14 @@ import type {
   Expression,
   FnType,
   FunctionDeclaration,
+  IfExpression,
   IsExpression,
   MutRefType,
   RefPointee,
   SharedRefType,
   Statement,
   StructDeclaration,
+  StructPattern,
   Tag,
   TypeName,
 } from "./ast.ts";
@@ -1546,14 +1548,25 @@ function emitExpression(
           .join(", ")} }`,
         statementStart
       );
-    case "if":
-      // The condition sits one tier above the conditional — a nested
+    case "if": {
+      // A pattern is-check's condition takes the desugaring below; a
+      // plain condition sits one tier above the conditional — a nested
       // conditional there needs its parens; the branches take the
       // conditional bare, its right-associativity making the nesting
       // parse the same.
+      const condition = expression.condition;
+      if (condition.kind === "is" && condition.pattern !== undefined) {
+        return emitPatternIsIf(
+          expression,
+          condition,
+          condition.pattern,
+          env,
+          fns
+        );
+      }
       return wrapIfLooser(
         `${emitExpression(
-          expression.condition,
+          condition,
           env,
           fns,
           TIERS.or
@@ -1571,6 +1584,7 @@ function emitExpression(
         TIERS.conditional,
         minTier
       );
+    }
     case "match": {
       // The scrutinee is evaluated once and bound to $match — a name no
       // Tuff identifier can collide with; the first matching case wins.
@@ -1609,6 +1623,56 @@ function emitExpression(
       return `(function () { ${emitStatements(expression.statements, true, inner, fns)} }())`;
     }
   }
+}
+
+// The pattern is-check's desugaring: the operand is evaluated once and
+// bound to $is — a name no Tuff identifier can collide with — and the
+// brand decides as the struct is-check's does, exact to the struct's
+// name. The success path declares each binding from the operand's
+// field, then the then branch stands in a return, bare to the sequence
+// tier; the failure path returns the alternative in the same shape.
+// Each binding's environment entry mirrors a reference-annotated
+// parameter's: the stamped field type pins the tag and boxes a
+// reference-typed field. The IIFE wraps itself — the rule spares IIFE
+// parens in every position.
+function emitPatternIsIf(
+  expression: IfExpression,
+  cond: IsExpression,
+  pattern: StructPattern,
+  env: TagEnv,
+  fns: FnDecls
+): string {
+  const target = cond.type;
+  if (typeof target === "string" || target.kind !== "structType") {
+    // The checker admits a pattern only on a struct target the program
+    // declares; this branch is unreachable.
+    return "false";
+  }
+  const operand = emitExpression(cond.operand, env, fns, TIERS.assignment);
+  const inner: TagEnv = new Map(env);
+  const success: string[] = [];
+  for (const field of pattern.fields) {
+    const pinned = annotationPinnedTag(field.fieldType);
+    inner.set(field.binding, {
+      tag: pinned,
+      borrowedFrom: undefined,
+      pinnedTag: pinned,
+      // A reference-typed field binds the name to a box, so an index
+      // through the name auto-derefs it.
+      isRef: isRefAnnotation(field.fieldType),
+    });
+    success.push(`const ${field.binding} = $is.${field.name};`);
+  }
+  success.push(
+    `return ${emitExpression(expression.then, inner, fns, TIERS.sequence)};`
+  );
+  const alternative = emitExpression(
+    expression.alternative,
+    env,
+    fns,
+    TIERS.sequence
+  );
+  return `(function () { const $is = ${operand}; if (typeof $is === "object" && $is !== null && !Array.isArray($is) && $is.$struct === "${target.name}") { ${success.join(" ")} } return ${alternative}; }())`;
 }
 
 // Emits the runtime shape check for an is expression: each type form

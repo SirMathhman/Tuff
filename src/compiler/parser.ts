@@ -19,6 +19,8 @@ import type {
   Statement,
   StructField,
   StructLiteralField,
+  StructPattern,
+  StructPatternField,
 } from "./ast.ts";
 import { intRange, TYPE_NAMES } from "./kinds.ts";
 import type { ParseResult, Token } from "./lexer.ts";
@@ -743,6 +745,17 @@ function createParser(tokens: Token[]) {
             "The is-check's type is a single type form, not a union — is decides by one type, so 'x is A | B' leaves the verdict undefined; check one member at a time, or name the struct a union alias stands for"
           );
         }
+        // A struct pattern may stand after the target: `temp is
+        // Some<I32> { value : foo }` binds foo to the field. The grammar
+        // admits a pattern wherever an is-check is written — the checker
+        // rejects one everywhere but an if condition's entire is-check —
+        // so the brace's grammar needs no position sense here.
+        let pattern: StructPattern | undefined;
+        if (atPunct("{")) {
+          const parsedPattern = parseStructPattern();
+          if (!parsedPattern.isOk) return parsedPattern;
+          pattern = parsedPattern.value;
+        }
         left = {
           isOk: true,
           value: {
@@ -750,6 +763,7 @@ function createParser(tokens: Token[]) {
             operand: left.value,
             type: typeExpr.value,
             exposure: false,
+            pattern: pattern,
           },
         };
         continue;
@@ -1348,6 +1362,58 @@ function createParser(tokens: Token[]) {
       pos = save;
     }
     return base;
+  }
+
+  // A struct pattern: the field list an is-pattern binds —
+  // `Name { field : name, ... }`. The braces hold one entry per bound
+  // field — a field name, ':', and the name the entry binds — separated
+  // by commas, with the same optional trailing semicolon struct
+  // literals have. Binding names only: a literal value or a nested
+  // pattern is no entry, and the name a binding stands is the
+  // grammar's proof.
+  function parseStructPattern(): ParseResult<StructPattern> {
+    next(); // "{"
+    const fields: StructPatternField[] = [];
+    if (!atPunct("}")) {
+      for (;;) {
+        const fieldName = expectIdent();
+        if (!fieldName.isOk) return fieldName;
+        const colon = expectPunct(":");
+        if (!colon.isOk) return colon;
+        const binding = expectIdent();
+        if (!binding.isOk) return binding;
+        // A brace after the bound name would open a nested pattern:
+        // the entry binds one name, so the grammar rejects the shape
+        // here rather than letting the closing-brace check report a
+        // brace the entry never closed.
+        if (atPunct("{")) {
+          return fail(
+            `The Tuff program's is-pattern binds names, not patterns: the entry for '${fieldName.value.text}' is followed by a '{' that would open a nested pattern — an entry is a declared field's name, a colon, and the one name the entry binds in the then branch, so the grammar reads the name and stops; bind the field to a name — 'P { x : foo }' — and decide the nested struct with its own is-check`
+          );
+        }
+        fields.push({
+          name: fieldName.value.text,
+          binding: binding.value.text,
+        });
+        // A semicolon before the closing brace is optional — the same
+        // freedom struct literals have — trailing alone: the entry
+        // separator stays the comma, and a semicolon the brace does not
+        // follow is put back for the closing-brace check to report.
+        if (atPunct(";")) {
+          const save = pos;
+          next();
+          if (!atPunct("}")) pos = save;
+        }
+        if (!atPunct(",")) break;
+        next();
+      }
+    }
+    const close = expectPunct("}");
+    if (!close.isOk) return close;
+    return {
+      isOk: true,
+      value: { kind: "structPattern", fields: fields },
+    };
   }
 
   // A function type: (T, T, ...) => T with zero or more parameters. The

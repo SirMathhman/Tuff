@@ -252,6 +252,13 @@
 - A pinned string decides by the operand's string kind and its exact character count; a global reference erases in the check, deciding as its pointee does (Global references).
 - An integer check is tag-decided when the operand carries a tag — any integer tag satisfies Int — and falls back to the runtime shape, Number.isInteger, when it does not. A suffixed name is tag-decided alone: the operand's tag, collapsed to its concrete type, must equal the name, and an untagged operand satisfies no suffixed type — the check is the constant false.
 
+### Pattern is-checks
+
+- An is-check can carry a struct pattern — `temp is Some<I32> { value : foo }` — valid only as the entire condition of an if: the entry's names bind in the then branch's scope alone, and the is-check rejects a pattern anywhere else. The grammar is permissive — a pattern parses wherever an is-check is written — and the placement is the checker's ruling.
+- Each entry is a declared field's name, a colon, and the one name it binds — binding names only: a literal value or a nested pattern at the binding position is a parse defect guiding to the name form. The entries comma-separate, and the trailing semicolon is optional — the freedom struct literals have.
+- The checker validates the target as a declared struct, each entry as a declared field, and the bindings as distinct names; each binding's record mirrors a parameter's — the instantiated field type pins the tag, boxes a reference-typed field, and erases where the operand carries no instantiation. The then branch is checked inside a scope of the bindings, pushed and popped unconditionally like a block's; the else branch walks outside, where a binding is the unknown name it always was.
+- The emitter desugars to the match arm's shape: the operand binds once to `$is`, the brand decides as the struct is-check's, the success path declares each binding from `$is`'s field and returns the then branch, and the failure path returns the alternative — an IIFE that wraps itself.
+
 ### The compile-time layer
 
 - A struct target carries optional type arguments, and the checker gates them at compile time: the count against the declaration — one per parameter or none at all — then each argument against the operand's known instantiation, read with the Int rule the annotations use, so an I32 instantiation satisfies an Int argument. An operand carrying no instantiation — a call, a member read, a plain literal, an unknown name — or one leaving a parameter unresolved falls back to erasure: the check compiles and the brand decides, as the bare target's does.

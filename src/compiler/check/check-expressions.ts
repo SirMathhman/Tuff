@@ -23,6 +23,7 @@ import type {
   StructField,
   StructLiteral,
   StructLiteralField,
+  StructPattern,
   StructType,
   UnaryExpression,
 } from "../ast.ts";
@@ -47,6 +48,7 @@ import {
   structTypeArgsOf,
 } from "../scopes.ts";
 import {
+  annotationPinnedTag,
   arrayKindOf,
   checkEqualityOperands,
   checkIfBranches,
@@ -60,6 +62,8 @@ import {
   fail,
   foldableValue,
   INTEGER_RANGES,
+  isRefAnnotation,
+  isStringAnnotation,
   specificTagOf,
   tagOf,
 } from "../kinds.ts";
@@ -1448,20 +1452,163 @@ function checkStructLiteralExpression(
 
 // An if expression: the three parts are walked first (first-defect
 // policy), then the kind rules in kinds.ts check the condition and the
-// branches.
+// branches. A pattern is-check's condition takes checkPatternIs's
+// orchestrated path instead — the pattern's names bind in the then
+// branch's scope, which the plain walk does not push.
 function checkIfExpression(
   expression: IfExpression,
   scopes: Map<string, Binding>[],
   structs: StructTable,
   ctx: CheckerContext
 ): CheckResult<ValueType> {
-  const condition = checkExpression(expression.condition, scopes, structs, ctx);
+  const conditionExpr = expression.condition;
+  if (conditionExpr.kind === "is" && conditionExpr.pattern !== undefined) {
+    return checkPatternIs(
+      expression,
+      conditionExpr,
+      conditionExpr.pattern,
+      scopes,
+      structs,
+      ctx
+    );
+  }
+  const condition = checkExpression(conditionExpr, scopes, structs, ctx);
   if (!condition.isOk) return condition;
   const then = checkExpression(expression.then, scopes, structs, ctx);
   if (!then.isOk) return then;
   const alternative = checkExpression(expression.alternative, scopes, structs, ctx);
   if (!alternative.isOk) return alternative;
   const conditionChecked = checkIfCondition(expression.condition);
+  if (!conditionChecked.isOk) return conditionChecked;
+  const branchesChecked = checkIfBranches(
+    expression.then,
+    expression.alternative
+  );
+  if (!branchesChecked.isOk) return branchesChecked;
+  return { isOk: true, value: undefined };
+}
+
+// An if whose condition is a pattern is-check: the operand is walked
+// and gated like the is-check's, the target must be a struct the table
+// declares, and every entry names a declared field. The entries'
+// bindings then stand in a scope of their own — pushed for the then
+// branch and popped unconditionally, mirroring the block statement —
+// so the alternative walks outside it, where each binding is the
+// unknown name it always was. The kind rules in kinds.ts close the
+// expression.
+function checkPatternIs(
+  expression: IfExpression,
+  cond: IsExpression,
+  pattern: StructPattern,
+  scopes: Map<string, Binding>[],
+  structs: StructTable,
+  ctx: CheckerContext
+): CheckResult<ValueType> {
+  const operand = checkExpression(cond.operand, scopes, structs, ctx);
+  if (!operand.isOk) return operand;
+  const gate = checkIsGate(cond.type, cond.operand, scopes, structs);
+  if (!gate.isOk) return gate;
+  // A pattern binds by a struct's declared fields: the target must be
+  // a structType, and the struct table must name it.
+  if (typeof cond.type === "string" || cond.type.kind !== "structType") {
+    return fail(
+      `The Tuff program's is-pattern's target '${annotationText(cond.type)}' is not a struct declaration`,
+      `An is-pattern binds each entry's name to a field the target struct declares; '${annotationText(cond.type)}' names no struct declaration, so no field list stands for the pattern to bind`,
+      `Pattern against a struct the program declares — 'P { x : foo }' — or check the bare form without a pattern`
+    );
+  }
+  const decl = structs.get(cond.type.name);
+  if (decl === undefined) {
+    return fail(
+      `The Tuff program's is-pattern reads the fields of '${cond.type.name}', which the program does not declare`,
+      `An is-pattern binds each entry's name to a field the target struct declares; '${cond.type.name}' names no declaration, so no field list stands for the pattern to bind — the name reaches an is-check only through the exposure form, which carries no fields`,
+      `Pattern against a struct the program declares, or drop the pattern and check the exposure form bare`
+    );
+  }
+  // Each entry binds its own name: two entries standing on one name
+  // would leave the then branch reading either field's value.
+  const seen = new Set<string>();
+  for (const field of pattern.fields) {
+    if (seen.has(field.binding)) {
+      return fail(
+        `The Tuff program's is-pattern binds '${field.binding}' twice in the same pattern`,
+        `An is-pattern's entries each bind one name in the then branch's scope; '${field.binding}' stands twice, so the branch could read either field's value`,
+        `Give each field entry its own binding name`
+      );
+    }
+    seen.add(field.binding);
+  }
+  // Every entry names a field the struct declares: the pattern binds
+  // by reading it, and the read's instantiation stamps the entry for
+  // the emitter.
+  for (const field of pattern.fields) {
+    const declared = decl.fields.find(
+      (candidate) => candidate.name === field.name
+    );
+    if (declared === undefined) {
+      return fail(
+        `The Tuff program's is-pattern reads the unknown field '${field.name}' of struct '${decl.name}'`,
+        `An is-pattern binds a name to each field it reads, and a struct value only has the fields its declaration names; '${decl.name}' declares no field '${field.name}'`,
+        `Bind a field '${decl.name}' declares, or declare the field in the struct`
+      );
+    }
+    field.fieldType = instantiatedFieldType(
+      cond.operand,
+      declared,
+      decl,
+      scopes
+    );
+  }
+  scopes.push(new Map<string, Binding>());
+  const scope = scopes[scopes.length - 1];
+  if (scope !== undefined) {
+    const depth = scopes.length - 1;
+    for (const field of pattern.fields) {
+      const fieldType = field.fieldType;
+      // A reference-typed field binds the name to a box, mirroring a
+      // reference-annotated parameter's record. The instantiated field
+      // type carries no type parameter — one left unresolved erases the
+      // stamp — so a struct-typed field's name is no parameter's.
+      const isMutRef =
+        fieldType !== undefined &&
+        typeof fieldType !== "string" &&
+        fieldType.kind === "mutRefType";
+      scope.set(field.binding, {
+        depth,
+        type: isRefAnnotation(fieldType)
+          ? { depth: depth, mutable: isMutRef, borrowedFrom: undefined }
+          : undefined,
+        mutable: false,
+        arrayKind: arrayElementKind(fieldType),
+        isString: isStringAnnotation(fieldType),
+        tag: annotationPinnedTag(fieldType),
+        annotation: fieldType,
+        functionDecl: undefined,
+        objectDecl: undefined,
+        structName:
+          fieldType !== undefined &&
+          typeof fieldType !== "string" &&
+          fieldType.kind === "structType"
+            ? fieldType.name
+            : undefined,
+        movedInto: undefined,
+        initialized: true,
+      });
+    }
+  }
+  const then = checkExpression(expression.then, scopes, structs, ctx);
+  scopes.pop();
+  if (!then.isOk) return then;
+  // The alternative walks outside the pushed scope: a binding read
+  // there is the unknown name it always was.
+  const alternative = checkExpression(
+    expression.alternative,
+    scopes,
+    structs,
+    ctx
+  );
+  if (!alternative.isOk) return alternative;
+  const conditionChecked = checkIfCondition(cond);
   if (!conditionChecked.isOk) return conditionChecked;
   const branchesChecked = checkIfBranches(
     expression.then,
@@ -1515,27 +1662,25 @@ function checkIsExpression(
 ): CheckResult<ValueType> {
   const operand = checkExpression(expression.operand, scopes, structs, ctx);
   if (!operand.isOk) return operand;
-  // The type-argument gate: the target's arguments count against the
-  // declaration, then each against the operand's instantiation. The
-  // gate reads a target the struct table names; a target the table does
-  // not name keeps the exposure form below.
-  if (
-    typeof expression.type !== "string" &&
-    expression.type.kind === "structType" &&
-    expression.type.typeArgs !== undefined &&
-    structs.has(expression.type.name)
-  ) {
-    const decl = structs.get(expression.type.name);
-    if (decl !== undefined) {
-      const gate = gateIsTypeArgs(
-        expression.type,
-        decl,
-        expression.operand,
-        scopes
-      );
-      if (!gate.isOk) return gate;
-    }
+  // A pattern binds in an if's then branch: the orchestrated path in
+  // checkIfExpression is the only position a pattern reaches, so the
+  // is-check rejects one anywhere else.
+  if (expression.pattern !== undefined) {
+    return fail(
+      `The Tuff program's is-pattern stands where no binding can reach: an is-pattern is valid only as the entire condition of an if`,
+      `An is-pattern binds each entry's name in the then branch's scope, and the then branch is the if condition's — outside it no scope stands for the names, so the pattern binds nothing any read could reach`,
+      `Make the pattern is-check the entire condition of an if — 'if (operand is Struct { field : name }) then else alternative' — or drop the pattern and check the bare form`
+    );
   }
+  // The type-argument gate: the target's arguments count against the
+  // declaration, then each against the operand's instantiation.
+  const gate = checkIsGate(
+    expression.type,
+    expression.operand,
+    scopes,
+    structs
+  );
+  if (!gate.isOk) return gate;
   // The member-exposure form: a bare structType target the struct table
   // does not name reached the checker only because a let or fn declares
   // it — the pre-check admits no other such name — so the check asks
@@ -1550,6 +1695,32 @@ function checkIsExpression(
     expression.exposure = true;
   }
   return { isOk: true, value: undefined };
+}
+
+// The is-check's type-argument gate, read from either position — the
+// is-check itself, or the if whose condition is a pattern is-check.
+// The gate reads a target the struct table names; a target the table
+// does not name keeps the is-check's exposure form — or, on the
+// pattern path, fails the declared-struct check there.
+function checkIsGate(
+  target: BaseType | FnType,
+  operand: Expression,
+  scopes: Map<string, Binding>[],
+  structs: StructTable
+): CheckResult<undefined> {
+  if (
+    typeof target === "string" ||
+    target.kind !== "structType" ||
+    target.typeArgs === undefined ||
+    !structs.has(target.name)
+  ) {
+    return { isOk: true, value: undefined };
+  }
+  const decl = structs.get(target.name);
+  if (decl === undefined) {
+    return { isOk: true, value: undefined };
+  }
+  return gateIsTypeArgs(target, decl, operand, scopes);
 }
 
 // The is-check's type-argument gate: the count against the struct

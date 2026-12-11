@@ -515,6 +515,35 @@ export type MatchPattern =
   | StringLiteral
   | WildcardPattern;
 
+/**
+ * A struct pattern: the field list an is-check's pattern binds —
+ * `Name { field : name, ... }`. Each entry names a field the struct
+ * declares and the name the entry binds in the then branch's scope;
+ * the parser admits binding names only — a literal value or a nested
+ * pattern is no entry — and the checker admits the form only as an
+ * if condition's entire is-check.
+ */
+export interface StructPattern {
+  kind: "structPattern";
+  fields: StructPatternField[];
+}
+
+/** A struct pattern's field entry: the field it reads and the name it binds. */
+export interface StructPatternField {
+  name: string;
+  binding: string;
+  /**
+   * The field's instantiated type after the operand's instantiation
+   * resolved it, stamped by the checker on every entry a pattern
+   * validates: a substitution's result, or undefined where the operand
+   * carries no instantiation and the read erases. The emitter's
+   * environment entry for the binding reads the stamp — a
+   * reference-typed field boxes the name, and a specific integer's
+   * field pins its tag.
+   */
+  fieldType?: BaseType | FnType;
+}
+
 /** A type-check expression: the operand's runtime type against a type name, array type, or reference type. */
 export interface IsExpression {
   kind: "is";
@@ -528,6 +557,14 @@ export interface IsExpression {
    * whether the operand exposes the name as a member.
    */
   exposure: boolean;
+  /**
+   * The struct pattern the is-check was written with — `temp is
+   * Some<I32> { value : foo }` carries one — or undefined when no
+   * pattern stands. The parser attaches a pattern wherever an is-check
+   * is written; the checker admits it only as an if condition's entire
+   * is-check, where the entries' names bind in the then branch.
+   */
+  pattern?: StructPattern;
 }
 
 /** A struct type: a reference to a struct declaration; the checker resolves the name against the program's struct table. */
