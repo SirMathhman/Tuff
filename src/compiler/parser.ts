@@ -752,7 +752,7 @@ function createParser(tokens: Token[]) {
         // so the brace's grammar needs no position sense here.
         let pattern: StructPattern | undefined;
         if (atPunct("{")) {
-          const parsedPattern = parseStructPattern();
+          const parsedPattern = parseStructPattern("is-pattern");
           if (!parsedPattern.isOk) return parsedPattern;
           pattern = parsedPattern.value;
         }
@@ -1299,8 +1299,35 @@ function createParser(tokens: Token[]) {
       next();
       return { isOk: true, value: { kind: "boolean", text: token.text } };
     }
+    if (token.kind === "ident") {
+      // The remaining identifiers stand a struct case: the struct name
+      // — a qualified path and an optional type-argument list exactly
+      // as an is-check's target carries them — and the optional field
+      // bindings the case stands. A type name is no struct: a case's
+      // brand decides by a declared struct, and Int or Str names none.
+      const atom = parseTypeAtom();
+      if (!atom.isOk) return atom;
+      const target = atom.value;
+      if (typeof target === "string" || target.kind !== "structType") {
+        const named =
+          typeof target === "string" ? `'${target}'` : describe(token);
+        return fail(
+          `The Tuff program's match case pattern names ${named}, which is no struct — a case's struct pattern decides by a declared struct's brand, so a type name stands no case; give the case a literal pattern, a _ case, or a struct the program declares`
+        );
+      }
+      let fields: StructPatternField[] = [];
+      if (atPunct("{")) {
+        const parsedPattern = parseStructPattern("match case");
+        if (!parsedPattern.isOk) return parsedPattern;
+        fields = parsedPattern.value.fields;
+      }
+      return {
+        isOk: true,
+        value: { kind: "structCase", type: target, fields: fields },
+      };
+    }
     return fail(
-      `Expected a literal pattern or '_' but found ${describe(token)} at offset ${token.offset}`
+      `Expected a literal pattern, '_', or a struct name but found ${describe(token)} at offset ${token.offset}`
     );
   }
 
@@ -1364,14 +1391,15 @@ function createParser(tokens: Token[]) {
     return base;
   }
 
-  // A struct pattern: the field list an is-pattern binds —
-  // `Name { field : name, ... }`. The braces hold one entry per bound
-  // field — a field name, ':', and the name the entry binds — separated
-  // by commas, with the same optional trailing semicolon struct
-  // literals have. Binding names only: a literal value or a nested
-  // pattern is no entry, and the name a binding stands is the
-  // grammar's proof.
-  function parseStructPattern(): ParseResult<StructPattern> {
+  // A struct pattern: the field list an is-pattern or a match case
+  // binds — `Name { field : name, ... }`. The braces hold one entry per
+  // bound field — a field name, ':', and the name the entry binds —
+  // separated by commas, with the same optional trailing semicolon
+  // struct literals have. Binding names only: a literal value or a
+  // nested pattern is no entry, and the name a binding stands is the
+  // grammar's proof. The position names the defect's family: an
+  // is-pattern binds in a then branch, a match case in its body.
+  function parseStructPattern(where: string): ParseResult<StructPattern> {
     next(); // "{"
     const fields: StructPatternField[] = [];
     if (!atPunct("}")) {
@@ -1388,7 +1416,7 @@ function createParser(tokens: Token[]) {
         // brace the entry never closed.
         if (atPunct("{")) {
           return fail(
-            `The Tuff program's is-pattern binds names, not patterns: the entry for '${fieldName.value.text}' is followed by a '{' that would open a nested pattern — an entry is a declared field's name, a colon, and the one name the entry binds in the then branch, so the grammar reads the name and stops; bind the field to a name — 'P { x : foo }' — and decide the nested struct with its own is-check`
+            `The Tuff program's ${where} binds names, not patterns: the entry for '${fieldName.value.text}' is followed by a '{' that would open a nested pattern — an entry is a declared field's name, a colon, and the one name the entry binds, so the grammar reads the name and stops; bind the field to a name — 'P { x : foo }' — and decide the nested struct with a check of its own`
           );
         }
         fields.push({

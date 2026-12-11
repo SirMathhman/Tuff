@@ -507,13 +507,33 @@ export interface WildcardPattern {
   kind: "wildcard";
 }
 
-/** A match pattern: a literal value or the _ wildcard. */
+/** A match pattern: a literal value, the _ wildcard, or a struct case. */
 export type MatchPattern =
   | NumberLiteral
   | BooleanLiteral
   | CharacterLiteral
   | StringLiteral
-  | WildcardPattern;
+  | WildcardPattern
+  | StructCase;
+
+/**
+ * A match case's struct pattern: the struct the case decides by and
+ * the field entries it binds. The entries are the is-pattern's rule
+ * for rule — a declared field's name, a colon, and the one name the
+ * entry binds — empty when the case stands bare (`case None<I32>`),
+ * and their names bind in the case body's scope.
+ */
+export interface StructCase {
+  kind: "structCase";
+  /**
+   * The struct the case decides by: the name and optional type
+   * arguments the case pattern wrote, or the form an alias target
+   * resolved to in the resolve pass. The checker admits the case only
+   * on a struct.
+   */
+  type: BaseType | FnType;
+  fields: StructPatternField[];
+}
 
 /**
  * A struct pattern: the field list an is-check's pattern binds —

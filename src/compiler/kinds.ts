@@ -613,7 +613,9 @@ export function checkIfBranches(
 
 /**
  * Check each case pattern against the scrutinee: when both are known
- * literals their kinds must match; the _ wildcard suits every kind.
+ * literals their kinds must match; the _ wildcard suits every kind,
+ * and a struct case decides by the struct's brand, carrying no kind
+ * the rule compares.
  * @param scrutinee - the matched expression
  * @param cases - the match's case clauses
  * @returns a failure on the first known mismatch, otherwise success
@@ -624,7 +626,12 @@ export function checkMatchPatterns(
 ): CheckResult<undefined> {
   const scrutineeKind = elementKind(scrutinee);
   for (const clause of cases) {
-    if (clause.pattern.kind === "wildcard") continue;
+    if (
+      clause.pattern.kind === "wildcard" ||
+      clause.pattern.kind === "structCase"
+    ) {
+      continue;
+    }
     const patternKind = elementKind(clause.pattern);
     if (
       scrutineeKind !== undefined &&
@@ -667,16 +674,22 @@ export function checkMatchArms(cases: CaseClause[]): CheckResult<undefined> {
 
 /**
  * Check the wildcard requirement: a match must include a _ case unless
- * its patterns cover every value of the scrutinee's kind. Only boolean
- * scrutinees can be covered without a wildcard, because booleans are
- * the only kind with finitely many values.
+ * its patterns cover every value of the scrutinee's kind. A boolean
+ * scrutinee can be covered by its literals alone, booleans being the
+ * only kind with finitely many values; struct cases cover the match
+ * when every member of the scrutinee's annotation names a struct some
+ * case decides — the checker computes that coverage from the scopes,
+ * and the flag carries its verdict.
  * @param scrutinee - the matched expression
  * @param cases - the match's case clauses
+ * @param structCovered - whether the match's struct cases name every
+ * member of the scrutinee's annotation, the checker's coverage verdict
  * @returns a failure when no _ case exists and coverage is incomplete, otherwise success
  */
 export function checkMatchExhaustive(
   scrutinee: Expression,
-  cases: CaseClause[]
+  cases: CaseClause[],
+  structCovered: boolean
 ): CheckResult<undefined> {
   for (const clause of cases) {
     if (clause.pattern.kind === "wildcard") return { isOk: true, value: undefined };
@@ -691,6 +704,7 @@ export function checkMatchExhaustive(
     }
     if (hasTrue && hasFalse) return { isOk: true, value: undefined };
   }
+  if (structCovered) return { isOk: true, value: undefined };
   return fail(
     "The Tuff program's match is not exhaustive and has no _ case",
     "A match with no matching case has no value; unless the patterns cover every value of the scrutinee's kind, a _ case guarantees one",

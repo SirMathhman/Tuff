@@ -642,6 +642,28 @@ function validatePass(
         }
         return validateType(expression.type, table, aliases, visibility);
       }
+      if (expression.kind === "match") {
+        // A struct case's target is a type position like any other: it
+        // demands a struct or alias reachable where it stands — the
+        // exposure exception is the is-check's alone, a case deciding
+        // by a declared struct's brand — and its type arguments gate
+        // on visibility as a literal's do. The entries bind names,
+        // which gate nothing.
+        for (const clause of expression.cases) {
+          const pattern = clause.pattern;
+          if (pattern.kind !== "structCase") continue;
+          const checked = validateType(pattern.type, table, aliases, visibility);
+          if (!checked.isOk) return checked;
+          const typeArgs =
+            typeof pattern.type !== "string" &&
+            pattern.type.kind === "structType"
+              ? pattern.type.typeArgs
+              : undefined;
+          const visible = checkTypeArgsVisible(typeArgs, visibility);
+          if (!visible.isOk) return visible;
+        }
+        return { isOk: true, value: undefined };
+      }
       if (expression.kind === "identifier") {
         // A qualified name in expression position — a namespaced fn's
         // path, read as a value or as a call's callee — resolves only
@@ -814,6 +836,20 @@ function resolvePass(aliases: AliasTable): TraversalPass {
         const resolved = resolveType(expression.type, aliases, new Set());
         if (!resolved.isOk) return resolved;
         expression.type = resolved.value;
+      }
+      if (expression.kind === "match") {
+        // A struct case's target is a type position like any other:
+        // an alias name resolves to the struct it stands for — or to
+        // the form the alias stands for, which the checker then
+        // guards — before the checker sees the case. The entries bind
+        // names, which resolve no type.
+        for (const clause of expression.cases) {
+          const pattern = clause.pattern;
+          if (pattern.kind !== "structCase") continue;
+          const resolved = resolveType(pattern.type, aliases, new Set());
+          if (!resolved.isOk) return resolved;
+          pattern.type = resolved.value;
+        }
       }
       return { isOk: true, value: undefined };
     },

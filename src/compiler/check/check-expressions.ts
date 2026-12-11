@@ -5,6 +5,7 @@ import type {
   BinaryExpression,
   BlockExpression,
   BorrowExpression,
+  CaseClause,
   CallExpression,
   DerefExpression,
   Expression,
@@ -19,6 +20,7 @@ import type {
   NamedViewExpression,
   Parameter,
   Statement,
+  StructCase,
   StructDeclaration,
   StructField,
   StructLiteral,
@@ -1506,7 +1508,13 @@ function checkPatternIs(
 ): CheckResult<ValueType> {
   const operand = checkExpression(cond.operand, scopes, structs, ctx);
   if (!operand.isOk) return operand;
-  const gate = checkIsGate(cond.type, cond.operand, scopes, structs);
+  const gate = checkIsGate(
+    cond.type,
+    cond.operand,
+    scopes,
+    structs,
+    "is-check"
+  );
   if (!gate.isOk) return gate;
   // A pattern binds by a struct's declared fields: the target must be
   // a structType, and the struct table must name it.
@@ -1630,8 +1638,11 @@ function patternBindingRecord(
 // A match expression: the scrutinee and every case body are walked first
 // (first-defect policy), then the kind rules in kinds.ts check the
 // patterns against the scrutinee, the arms' shared kind, and the
-// wildcard requirement. Patterns are closed nodes with no names to
-// resolve.
+// wildcard requirement. A struct case's body walks in a scope of its
+// entries' bindings — pushed and popped unconditionally, like an
+// is-pattern's — and the coverage its struct cases decide for the
+// wildcard requirement is computed here, the scopes deciding the
+// scrutinee's annotation.
 function checkMatchExpression(
   expression: MatchExpression,
   scopes: Map<string, Binding>[],
@@ -1641,6 +1652,18 @@ function checkMatchExpression(
   const scrutinee = checkExpression(expression.scrutinee, scopes, structs, ctx);
   if (!scrutinee.isOk) return scrutinee;
   for (const clause of expression.cases) {
+    if (clause.pattern.kind === "structCase") {
+      const caseChecked = checkStructCase(
+        clause.pattern,
+        clause.body,
+        expression.scrutinee,
+        scopes,
+        structs,
+        ctx
+      );
+      if (!caseChecked.isOk) return caseChecked;
+      continue;
+    }
     const body = checkExpression(clause.body, scopes, structs, ctx);
     if (!body.isOk) return body;
   }
@@ -1648,12 +1671,147 @@ function checkMatchExpression(
   if (!patterns.isOk) return patterns;
   const arms = checkMatchArms(expression.cases);
   if (!arms.isOk) return arms;
+  const covered = structCasesCover(
+    expression.scrutinee,
+    expression.cases,
+    scopes
+  );
   const exhaustive = checkMatchExhaustive(
     expression.scrutinee,
-    expression.cases
+    expression.cases,
+    covered
   );
   if (!exhaustive.isOk) return exhaustive;
   return { isOk: true, value: undefined };
+}
+
+// A match case whose pattern is a struct case: the scrutinee is walked
+// by the caller, and the case's gate, declared-struct demand, entries,
+// and bindings mirror the is-pattern's — the entries' names bind in a
+// scope of their own, pushed for the case body and popped
+// unconditionally, so a sibling case never sees them.
+function checkStructCase(
+  pattern: StructCase,
+  body: Expression,
+  scrutinee: Expression,
+  scopes: Map<string, Binding>[],
+  structs: StructTable,
+  ctx: CheckerContext
+): CheckResult<ValueType> {
+  const gate = checkIsGate(
+    pattern.type,
+    scrutinee,
+    scopes,
+    structs,
+    "match case"
+  );
+  if (!gate.isOk) return gate;
+  // A case decides by a struct's brand: the target must be a structType,
+  // and the struct table must name it. An alias target resolved in the
+  // resolve pass — to the struct it stands for, or to the form it
+  // stands for, a union or a type name — and the resolved form is what
+  // stands here.
+  if (typeof pattern.type === "string" || pattern.type.kind !== "structType") {
+    return fail(
+      `The Tuff program's match case decides by '${annotationText(pattern.type)}', which is no struct declaration`,
+      `A match case's struct pattern binds each entry's name to a field the target struct declares; '${annotationText(pattern.type)}' names no struct declaration, so no field list stands for the pattern to bind`,
+      `Decide the case against a struct the program declares — 'P { x : foo }' — or give the case a literal pattern or _`
+    );
+  }
+  const decl = structs.get(pattern.type.name);
+  if (decl === undefined) {
+    return fail(
+      `The Tuff program's match case reads the fields of '${pattern.type.name}', which the program does not declare`,
+      `A match case's struct pattern binds each entry's name to a field the target struct declares; '${pattern.type.name}' names no declaration`,
+      `Decide the case against a struct the program declares, or give the case a literal pattern or _`
+    );
+  }
+  // Each entry binds its own name: two entries standing on one name
+  // would leave the case body reading either field's value.
+  const seen = new Set<string>();
+  for (const field of pattern.fields) {
+    if (seen.has(field.binding)) {
+      return fail(
+        `The Tuff program's match case binds '${field.binding}' twice in the same pattern`,
+        `A match case's entries each bind one name in the body's scope; '${field.binding}' stands twice, so the body could read either field's value`,
+        `Give each field entry its own binding name`
+      );
+    }
+    seen.add(field.binding);
+  }
+  // Every entry names a field the struct declares: the pattern binds
+  // by reading it, and the read's instantiation stamps the entry for
+  // the emitter.
+  for (const field of pattern.fields) {
+    const declared = decl.fields.find(
+      (candidate) => candidate.name === field.name
+    );
+    if (declared === undefined) {
+      return fail(
+        `The Tuff program's match case reads the unknown field '${field.name}' of struct '${decl.name}'`,
+        `A match case's pattern binds a name to each field it reads, and a struct value only has the fields its declaration names; '${decl.name}' declares no field '${field.name}'`,
+        `Bind a field '${decl.name}' declares, or declare the field in the struct`
+      );
+    }
+    field.fieldType = instantiatedFieldType(
+      scrutinee,
+      declared,
+      decl,
+      scopes
+    );
+  }
+  scopes.push(new Map<string, Binding>());
+  const scope = scopes[scopes.length - 1];
+  if (scope !== undefined) {
+    const depth = scopes.length - 1;
+    for (const field of pattern.fields) {
+      scope.set(field.binding, patternBindingRecord(field.fieldType, depth));
+    }
+  }
+  const bodyChecked = checkExpression(body, scopes, structs, ctx);
+  scopes.pop();
+  if (!bodyChecked.isOk) return bodyChecked;
+  return { isOk: true, value: undefined };
+}
+
+// Whether the match's struct cases cover every member of the
+// scrutinee's annotation: the annotation names struct members — a
+// single struct type or a union of them — and every member's struct
+// name is named by some case. Names decide and type arguments erase,
+// mirroring the brand; an annotation whose members a struct case can
+// name none of — a type name, an array, a union carrying a
+// non-struct member — or a scrutinee whose annotation the checker
+// cannot see decides nothing, and the wildcard requirement stands.
+function structCasesCover(
+  scrutinee: Expression,
+  cases: CaseClause[],
+  scopes: Map<string, Binding>[]
+): boolean {
+  if (scrutinee.kind !== "identifier") return false;
+  const annotation = lookup(scrutinee.name, scopes)?.annotation;
+  if (annotation === undefined) return false;
+  const named = new Set<string>();
+  for (const clause of cases) {
+    const pattern = clause.pattern;
+    if (
+      pattern.kind === "structCase" &&
+      typeof pattern.type !== "string" &&
+      pattern.type.kind === "structType"
+    ) {
+      named.add(pattern.type.name);
+    }
+  }
+  if (typeof annotation === "string") return false;
+  if (annotation.kind === "unionType") {
+    return annotation.members.every(
+      (member) =>
+        typeof member !== "string" &&
+        member.kind === "structType" &&
+        named.has(member.name)
+    );
+  }
+  if (annotation.kind === "structType") return named.has(annotation.name);
+  return false;
 }
 
 // An is type-check: the operand is walked. The check itself is a runtime
@@ -1687,7 +1845,8 @@ function checkIsExpression(
     expression.type,
     expression.operand,
     scopes,
-    structs
+    structs,
+    "is-check"
   );
   if (!gate.isOk) return gate;
   // The member-exposure form: a bare structType target the struct table
@@ -1706,16 +1865,18 @@ function checkIsExpression(
   return { isOk: true, value: undefined };
 }
 
-// The is-check's type-argument gate, read from either position — the
-// is-check itself, or the if whose condition is a pattern is-check.
-// The gate reads a target the struct table names; a target the table
-// does not name keeps the is-check's exposure form — or, on the
-// pattern path, fails the declared-struct check there.
+// The type-argument gate, read from every position a struct target can
+// stand: the is-check itself, the if whose condition is a pattern
+// is-check, and a match's struct case. The gate reads a target the
+// struct table names; a target the table does not name keeps the
+// is-check's exposure form — or, on the other paths, fails the
+// declared-struct check there. The position names the defect's family.
 function checkIsGate(
   target: BaseType | FnType,
   operand: Expression,
   scopes: Map<string, Binding>[],
-  structs: StructTable
+  structs: StructTable,
+  where: string
 ): CheckResult<undefined> {
   if (
     typeof target === "string" ||
@@ -1729,7 +1890,7 @@ function checkIsGate(
   if (decl === undefined) {
     return { isOk: true, value: undefined };
   }
-  return gateIsTypeArgs(target, decl, operand, scopes);
+  return gateIsTypeArgs(target, decl, operand, scopes, where);
 }
 
 // The is-check's type-argument gate: the count against the struct
@@ -1748,14 +1909,15 @@ function gateIsTypeArgs(
   target: StructType,
   decl: StructDeclaration,
   operand: Expression,
-  scopes: Map<string, Binding>[]
+  scopes: Map<string, Binding>[],
+  where: string
 ): CheckResult<undefined> {
   const given = target.typeArgs ?? [];
   if (decl.typeParams.length === 0) {
     const givenWord = given.length === 1 ? "" : "s";
     return fail(
-      `The Tuff program's is-check passes ${given.length} type argument${givenWord} to '${decl.name}', which declares no type parameters`,
-      `'${decl.name}' declares a concrete field list — no type parameters — so an is-check on it erases to the struct's name alone; the arguments the target writes decide nothing the check can verify`,
+      `The Tuff program's ${where} passes ${given.length} type argument${givenWord} to '${decl.name}', which declares no type parameters`,
+      `'${decl.name}' declares a concrete field list — no type parameters — so the ${where} on it erases to the struct's name alone; the arguments the target writes decide nothing the check can verify`,
       `Check the bare '${decl.name}' form, or declare type parameters on '${decl.name}'`
     );
   }
@@ -1763,8 +1925,8 @@ function gateIsTypeArgs(
     const givenWord = given.length === 1 ? "" : "s";
     const expectedWord = decl.typeParams.length === 1 ? "" : "s";
     return fail(
-      `The Tuff program's is-check passes ${given.length} type argument${givenWord} to '${decl.name}', which declares ${decl.typeParams.length} type parameter${expectedWord}`,
-      `'${decl.name}' declares ${decl.typeParams.length} type parameter${expectedWord} — ${decl.typeParams.join(", ")} — and an is-check's target supplies one type argument per parameter or none at all`,
+      `The Tuff program's ${where} passes ${given.length} type argument${givenWord} to '${decl.name}', which declares ${decl.typeParams.length} type parameter${expectedWord}`,
+      `'${decl.name}' declares ${decl.typeParams.length} type parameter${expectedWord} — ${decl.typeParams.join(", ")} — and the ${where}'s target supplies one type argument per parameter or none at all`,
       `Pass ${decl.typeParams.length} type argument${expectedWord}, or check the bare '${decl.name}' form`
     );
   }
@@ -1787,8 +1949,8 @@ function gateIsTypeArgs(
         .map((arg) => annotationText(arg as BaseType))
         .join(", ");
       return fail(
-        `The Tuff program's is-check names '${decl.name}<${targetList}>' for the operand, whose instantiation carries '${operandList}'`,
-        `The runtime erases a generic's type arguments — the brand decides by the struct's name alone — so the arguments an is-check's target writes are decided here, where the operand's instantiation is visible; a target argument the instantiation does not carry can never hold`,
+        `The Tuff program's ${where} names '${decl.name}<${targetList}>' for the operand, whose instantiation carries '${operandList}'`,
+        `The runtime erases a generic's type arguments — the brand decides by the struct's name alone — so the arguments the ${where}'s target writes are decided here, where the operand's instantiation is visible; a target argument the instantiation does not carry can never hold`,
         `Check the operand against the instantiation it carries, or the bare '${decl.name}' form, whose arguments erase`
       );
     }

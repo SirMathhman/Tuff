@@ -1589,11 +1589,42 @@ function emitExpression(
       // The scrutinee is evaluated once and bound to $match — a name no
       // Tuff identifier can collide with; the first matching case wins.
       // The checker guarantees a matching case exists: a _ case, or
-      // patterns covering every value of a boolean scrutinee. The
-      // emitted IIFE wraps itself — the rule spares IIFE parens in
-      // every position — each arm's body stands in a return, bare to
-      // the sequence tier, and the pattern a right operand of ===.
+      // patterns covering every value — a boolean scrutinee's true and
+      // false, or struct cases covering every member of the scrutinee's
+      // annotation. The emitted IIFE wraps itself — the rule spares IIFE
+      // parens in every position — each arm's body stands in a return,
+      // bare to the sequence tier, and a literal pattern a right
+      // operand of ===.
       const arms = expression.cases.map((clause) => {
+        if (clause.pattern.kind === "structCase") {
+          // A struct case's arm decides by the struct's brand as the
+          // is-check's does, and the success path declares each binding
+          // from $match's field before the body stands.
+          const target = clause.pattern.type;
+          if (typeof target === "string" || target.kind !== "structType") {
+            // The checker admits a struct case only on a struct target;
+            // this arm is unreachable.
+            const body = emitExpression(clause.body, env, fns, TIERS.sequence);
+            return `if (false) { return ${body}; }`;
+          }
+          const inner: TagEnv = new Map(env);
+          const declarations: string[] = [];
+          for (const field of clause.pattern.fields) {
+            const pinned = annotationPinnedTag(field.fieldType);
+            inner.set(field.binding, {
+              tag: pinned,
+              borrowedFrom: undefined,
+              pinnedTag: pinned,
+              isRef: isRefAnnotation(field.fieldType),
+            });
+            declarations.push(
+              `const ${field.binding} = $match.${field.name};`
+            );
+          }
+          const body = emitExpression(clause.body, inner, fns, TIERS.sequence);
+          declarations.push(`return ${body};`);
+          return `if (typeof $match === "object" && $match !== null && !Array.isArray($match) && $match.$struct === "${target.name}") { ${declarations.join(" ")} }`;
+        }
         const body = emitExpression(clause.body, env, fns, TIERS.sequence);
         if (clause.pattern.kind === "wildcard") return `return ${body};`;
         return `if ($match === ${emitExpression(
