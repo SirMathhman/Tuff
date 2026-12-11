@@ -726,13 +726,30 @@ export function emitProgram(statements: Statement[]): string {
   declaredStructs = new Map(
     refs.structs.map((decl): [string, StructDeclaration] => [decl.name, decl])
   );
-  // The interfaces the generated annotations name: one per struct
-  // declaration — the brand member its literals carry, the fields
-  // mapped through the declaration's own type parameters — and, when a
-  // fn parameter or a struct field carries a reference annotation, the
-  // box interface that annotation maps to. An interface no annotation
-  // consumes draws the unused-vars rule, which the lint gate exempts;
-  // at runtime every interface erases.
+  const scaffolding = emitScaffolding(statements, refs);
+  const prefix = scaffolding.length > 0 ? `${scaffolding.join("\n")}\n` : "";
+  return `${prefix}${emitStatements(statements, true, new Map(), new Map())}`;
+}
+
+// The scaffolding the scan decides, mirrored by the program's emission
+// and by each module's record emission for its own body. The interfaces
+// the generated annotations name: one per struct declaration — the
+// brand member its literals carry, the fields mapped through the
+// declaration's own type parameters — and, when a fn parameter or a
+// struct field carries a reference annotation, the box interface that
+// annotation maps to. An interface no annotation consumes draws the
+// unused-vars rule, which the lint gate exempts; at runtime every
+// interface erases. The scope view: a live getter per top-level let and
+// fn declaration, closing over the emitted body's bindings — the getters
+// are lazy, so the const may precede the declarations it reads; reading
+// one before its binding initializes is the engine's TDZ error. The view
+// has no setters, so a write through it never reaches a binding — it
+// reads only. $this cannot collide with a Tuff name: Tuff identifiers
+// carry no $. global.this reads the view through this reference: a
+// function nested beyond the top level shadows $this with its own view,
+// and $global is the name that shadowing cannot reach — its initializer
+// reads $this, so $global's presence carries $this.
+function emitScaffolding(statements: Statement[], refs: ViewRefs): string[] {
   const typeInterfaces: string[] = refs.structs.map((decl) => {
     const generics =
       decl.typeParams.length > 0 ? `<${decl.typeParams.join(", ")}>` : "";
@@ -748,13 +765,6 @@ export function emitProgram(statements: Statement[]): string {
   if (refs.needsRef) {
     typeInterfaces.push("interface $TuffRef<T> { value: T }");
   }
-  // The scope view: a live getter per top-level let and fn declaration,
-  // closing over the emitted body's bindings. The getters are lazy, so
-  // the const may precede the declarations it reads; reading one before
-  // its binding initializes is the engine's TDZ error. The view has no
-  // setters, so a write through it never reaches a binding — it reads
-  // only. $this cannot collide with a Tuff name: Tuff identifiers carry
-  // no $.
   const scaffolding: string[] = [...typeInterfaces];
   if (refs.needsThis || refs.needsGlobal) {
     const members: string[] = [];
@@ -764,14 +774,45 @@ export function emitProgram(statements: Statement[]): string {
       }
     }
     scaffolding.push(`const $this = { ${members.join(", ")} };`);
-    // global.this reads the program's view through this reference: a
-    // function nested beyond the top level shadows $this with its own
-    // view, and $global is the name that shadowing cannot reach. Its
-    // initializer reads $this, so $global's presence carries $this.
     if (refs.needsGlobal) scaffolding.push("const $global = $this;");
   }
+  return scaffolding;
+}
+
+/**
+ * Emits one module's record construction: the module's body inside an
+ * IIFE — the scan's scaffolding and interfaces for the module's own
+ * reads, the statements emitted with their final value discarded as an
+ * out fn body discards it — returning one lazy getter per out
+ * declaration, the record shape an out fn body emits. The IIFE's const
+ * carries the module's emitted name, so a qualified path reads the
+ * record its module built, and the module's privacy falls out of the
+ * record's shape: only the out declarations stand in it.
+ * @param moduleName - the module's qualified path
+ * @param statements - the checked module body
+ * @returns the module's record-construction source
+ */
+export function emitModule(
+  moduleName: string,
+  statements: Statement[]
+): string {
+  const refs = scanViewReferences(statements);
+  viewConsumers = refs.consumedFns;
+  objectGetters = new Map();
+  declaredStructs = new Map(
+    refs.structs.map((decl): [string, StructDeclaration] => [decl.name, decl])
+  );
+  const scaffolding = emitScaffolding(statements, refs);
   const prefix = scaffolding.length > 0 ? `${scaffolding.join("\n")}\n` : "";
-  return `${prefix}${emitStatements(statements, true, new Map(), new Map())}`;
+  const outNames = outDeclarationNames(statements);
+  const record =
+    outNames.length > 0
+      ? `return { ${outNames
+          .map((name) => `get ${name}() { return ${name} }`)
+          .join(", ")} };`
+      : "return {};";
+  const body = emitStatements(statements, false, new Map(), new Map());
+  return `const ${emittedName(moduleName)} = (function () {\n${prefix}${body}\n${record}\n})();`;
 }
 
 function emitStatements(
@@ -1139,10 +1180,16 @@ function outBindingNames(body: Expression): string[] {
   return names;
 }
 
-// The out bindings an object body declares: the names the object's
-// record exposes — an `out let` or an `out fn` each — in declaration
-// order, the same shape the fn body's list produces.
-function outDeclarationNames(declarations: Statement[]): string[] {
+/**
+ * The out bindings an object or module body declares: the names the
+ * record exposes — an `out let` or an `out fn` each — in declaration
+ * order, the same shape the fn body's list produces. The module set's
+ * table keys its export lists on this, so the record emission and the
+ * checker's member gate name the same declarations.
+ * @param declarations - the body's statement list
+ * @returns the out binding names, in declaration order
+ */
+export function outDeclarationNames(declarations: Statement[]): string[] {
   const names: string[] = [];
   for (const statement of declarations) {
     if (

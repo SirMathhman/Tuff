@@ -1,7 +1,10 @@
-import { checkProgram } from "./compiler/check/checker.ts";
-import { emitProgram } from "./compiler/emitter.ts";
-import { joinPath } from "./compiler/namespace.ts";
-import { parseTuff } from "./compiler/parser.ts";
+import { checkModule, checkProgram } from "./compiler/check/checker.ts";
+import {
+  emitModule,
+  emitProgram,
+  outDeclarationNames,
+} from "./compiler/emitter.ts";
+import { parseModule, parseTuff } from "./compiler/parser.ts";
 import { createHost } from "./runtime/host.ts";
 import { execute } from "./runtime/executor.ts";
 import { err, ok } from "./types.ts";
@@ -48,54 +51,91 @@ export function executeTuff(
 }
 
 /**
- * Compiles a set of modules and runs the entry module's. Every module's
- * source is parsed and checked — a defect in any module fails the call,
- * its error's context naming the module — and each module compiles
- * independently: qualified names do not cross module boundaries yet. The
- * entry's path joins its segments through the namespace convention
- * (["parent", "Main"] to "parent::Main"), names one of the modules'
- * keys, and the entry's value maps to the Result the way executeTuff
- * maps a program's.
- * @param entry - the entry module's path segments
+ * Compiles a set of modules and runs the entry module's. The entry's
+ * path names one of the modules' keys, and its source parses as a
+ * program — its value is its final expression. Every other module's
+ * source parses as a module body: a fn-body statement list with `out`
+ * open, its out declarations marking the module's record. A defect in
+ * any module fails the call, its error's context naming the module.
+ * Modules compile independently, and a qualified module path reads
+ * another module's record — a member read gates against the module's
+ * export list — while types stay single-file: a qualified name in a
+ * type position resolves against the checking program's own tables.
+ * The artifact runs the modules' record constructions in map order,
+ * then the entry's body; a module reading another's record needs the
+ * read module's construction standing first.
+ * @param entry - the entry module's path, spelled as the modules' keys are
  * @param modules - the module set, keyed by each module's path joined with "::"
  * @param args - additional command-line arguments for the entry's run
  * @returns the entry module's value, or an error
  */
 export function executeTuffModules(
-  entry: string[],
+  entry: string,
   modules: Record<string, string>,
   ...args: string[]
 ): Result<number, Error> {
   // The lookup asks own-property status, not just presence: a prototype
   // key like "constructor" would hand a function to the compiler as if
   // it were source text.
-  const entryKey = joinPath(entry);
-  const entrySource = Object.hasOwn(modules, entryKey)
-    ? modules[entryKey]
+  const entrySource = Object.hasOwn(modules, entry)
+    ? modules[entry]
     : undefined;
   if (entrySource === undefined) {
     return err({
       kind: "compile",
-      message: `The Tuff module set does not include the entry module '${entryKey}'`,
+      message: `The Tuff module set does not include the entry module '${entry}'`,
       context: `executeTuffModules called with the entry ${JSON.stringify(entry)} and the modules ${JSON.stringify(Object.keys(modules))}`,
       purpose:
         "The entry module is the module the call compiles and runs, so its path must name one of the provided modules",
       fix: "Pass the entry module's path among the modules' keys, or point the entry at a module the set provides",
     });
   }
-  // The entry compiles first — the module the call runs is the one
-  // defect worth seeing first — and every other module follows, each
-  // source parsed and checked on its own.
-  const entryCompiled = compileModule(entryKey, entrySource);
-  if (!entryCompiled.isOk) return entryCompiled;
+  // The entry parses as a program and every other module as a module
+  // body; each defect is attributed to its module.
+  const entryParsed = parseTuff(entrySource);
+  if (!entryParsed.isOk) return err(withModule(entry, entryParsed.error));
+  const bodies = new Map<string, Statement[]>();
   for (const [key, source] of Object.entries(modules)) {
-    if (key === entryKey) continue;
-    const compiled = compileModule(key, source);
-    if (!compiled.isOk) return compiled;
+    if (key === entry) continue;
+    const parsed = parseModule(source);
+    if (!parsed.isOk) return err(withModule(key, parsed.error));
+    bodies.set(key, parsed.value);
   }
+  // The module table: each module's path and the names its body marks
+  // out — the record's members, and the export list a member read of
+  // the module gates against.
+  const moduleTable = new Map<string, string[]>();
+  for (const [key, statements] of bodies) {
+    moduleTable.set(key, outDeclarationNames(statements));
+  }
+  // The entry checks first — the program the call runs is the one defect
+  // worth seeing first — and every module body follows, each against
+  // the same table.
+  const entryChecked = checkProgram(
+    entrySource,
+    entryParsed.value,
+    moduleTable
+  );
+  if (!entryChecked.isOk) return err(withModule(entry, entryChecked.error));
+  const checkedModules = new Map<string, Statement[]>();
+  for (const [key, source] of Object.entries(modules)) {
+    if (key === entry) continue;
+    const statements = bodies.get(key);
+    if (statements === undefined) continue;
+    const checked = checkModule(source, statements, moduleTable);
+    if (!checked.isOk) return err(withModule(key, checked.error));
+    checkedModules.set(key, checked.value);
+  }
+  // The artifact: each module's record construction in map order, then
+  // the entry's body.
+  const parts: string[] = [];
+  for (const [key, statements] of checkedModules) {
+    parts.push(emitModule(key, statements));
+  }
+  parts.push(emitProgram(entryChecked.value));
   const host = createHost(args);
-  const ran = execute(emitProgram(entryCompiled.value), host);
-  if (!ran.isOk) return err(withModule(entryKey, ran.error));
+  const ran = execute(parts.join("\n"), host);
+  if (!ran.isOk) return err(withModule(entry, ran.error));
 
   const programValue = ran.value;
   // The mapping executeTuff gives a program's value: a module with no
@@ -111,25 +151,11 @@ export function executeTuffModules(
   return err({
     kind: "type",
     message: `The Tuff program's value must be a finite integer, but it evaluated to ${evaluated}`,
-    context: `executeTuffModules running the module '${entryKey}': ${entrySource}`,
+    context: `executeTuffModules running the module '${entry}': ${entrySource}`,
     purpose:
       "A Tuff program's value is its exit code, so it must be a finite integer",
     fix: "Make the Tuff program evaluate to a finite integer",
   });
-}
-
-// Parse and check one module's source, attributing a defect to the
-// module: the error's context opens with the module key, so a set of
-// several modules points at the source that failed.
-function compileModule(
-  key: string,
-  source: string
-): Result<Statement[], Error> {
-  const parsed = parseTuff(source);
-  if (!parsed.isOk) return err(withModule(key, parsed.error));
-  const checked = checkProgram(source, parsed.value);
-  if (!checked.isOk) return err(withModule(key, checked.error));
-  return ok(checked.value);
 }
 
 // The error a module's failure carries: the stage's message, purpose,

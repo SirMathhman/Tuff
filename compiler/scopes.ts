@@ -95,6 +95,15 @@ export interface Binding {
    * declarations, host names — is initialized, for none starts empty.
    */
   initialized: boolean;
+  /**
+   * The export list when this name is a module's record in the module
+   * set: the names the module's body marks out, in declaration order. A
+   * member read of the name gates against the list — a member outside
+   * it is a defect the checker can see — and the record's value is no
+   * Tuff type, untypeable like any other record. Undefined for every
+   * other binding kind.
+   */
+  moduleExports?: string[];
 }
 
 /**

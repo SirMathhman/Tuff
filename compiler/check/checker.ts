@@ -46,7 +46,9 @@ const expressionChecker = createExpressionChecker(checkStatement, registerFuncti
 // host bindings, the same rule at both levels.
 const HOST_NAMES = ["process", "args", "NaN", "Infinity"];
 
-function globalScope(): Map<string, Binding> {
+function globalScope(
+  modules?: Map<string, string[]>
+): Map<string, Binding> {
   const scope = new Map<string, Binding>();
   for (const name of HOST_NAMES) {
     scope.set(name, {
@@ -64,6 +66,29 @@ function globalScope(): Map<string, Binding> {
       initialized: true,
     });
   }
+  // Every module the set provides stands as a record under its qualified
+  // path: a binding the runtime supplies like a host name — never dead,
+  // and joining no view — whose value is the module's record of out
+  // declarations and whose member reads gate against the export list.
+  if (modules !== undefined) {
+    for (const [path, exports] of modules) {
+      scope.set(path, {
+        depth: -1,
+        type: undefined,
+        mutable: false,
+        arrayKind: undefined,
+        isString: false,
+        tag: undefined,
+        annotation: undefined,
+        functionDecl: undefined,
+        objectDecl: undefined,
+        structName: undefined,
+        movedInto: undefined,
+        initialized: true,
+        moduleExports: exports,
+      });
+    }
+  }
   return scope;
 }
 
@@ -71,11 +96,61 @@ function globalScope(): Map<string, Binding> {
  * Checks a parsed program: names, mutability, references, and shape.
  * @param tuffSource - the program text, for error context
  * @param statements - the parsed statements
+ * @param moduleTable - the module set's records — each module's path and
+ * its exported names — injected into the scope as the program's other
+ * runtime-supplied names, or undefined when the program stands alone
  * @returns the resolved statements to emit, or a check error
  */
 export function checkProgram(
   tuffSource: string,
-  statements: Statement[]
+  statements: Statement[],
+  moduleTable?: Map<string, string[]>
+): Result<Statement[], Error> {
+  return checkSource(
+    tuffSource,
+    statements,
+    moduleTable,
+    true,
+    "checkProgram checking the Tuff program"
+  );
+}
+
+/**
+ * Checks a module's body statements: the program flow minus the program
+ * rules — no trailing-expression requirement, the module's value being
+ * its record, and no single-block unwrap — with the module set's records
+ * injected into the scope, so a qualified module path resolves and a
+ * member read of it gates against the export list.
+ * @param moduleSource - the module text, for error context
+ * @param statements - the parsed module body
+ * @param moduleTable - each module's path and its exported names
+ * @returns the checked statements to emit, or a check error
+ */
+export function checkModule(
+  moduleSource: string,
+  statements: Statement[],
+  moduleTable: Map<string, string[]>
+): Result<Statement[], Error> {
+  return checkSource(
+    moduleSource,
+    statements,
+    moduleTable,
+    false,
+    "checkModule checking the Tuff module"
+  );
+}
+
+// The check flow the program and module entries share: type preparation
+// and alias resolution, the scope seeded with the module set's records,
+// and the statement walk under the entry's rules — a program's own, the
+// single-block unwrap and the value rules included, or a module body's,
+// which carries none of them.
+function checkSource(
+  source: string,
+  statements: Statement[],
+  moduleTable: Map<string, string[]> | undefined,
+  isProgram: boolean,
+  stage: string
 ): Result<Statement[], Error> {
   try {
     // The type declarations are prepared first: every struct and type
@@ -83,26 +158,28 @@ export function checkProgram(
     // is checked to resolve, and every alias use is resolved to its
     // target — all before a single statement is checked.
     const prepared = prepareTypes(statements);
-    if (!prepared.isOk) return checkError(prepared.error, tuffSource);
+    if (!prepared.isOk) return checkError(prepared.error, source, stage);
     const resolved = resolveTypeAliases(statements, prepared.value.aliases);
-    if (!resolved.isOk) return checkError(resolved.error, tuffSource);
+    if (!resolved.isOk) return checkError(resolved.error, source, stage);
     const structs = prepared.value.structs;
     // A program that is a single block takes its value from the block.
     let program = statements;
-    const sole = program[0];
-    if (program.length === 1 && sole !== undefined && sole.kind === "block") {
-      program = sole.statements;
+    if (isProgram) {
+      const sole = program[0];
+      if (program.length === 1 && sole !== undefined && sole.kind === "block") {
+        program = sole.statements;
+      }
     }
-    const scopes: Map<string, Binding>[] = [globalScope()];
-    const checked = checkStatements(program, scopes, true, structs);
-    if (!checked.isOk) return checkError(checked.error, tuffSource);
+    const scopes: Map<string, Binding>[] = [globalScope(moduleTable)];
+    const checked = checkStatements(program, scopes, isProgram, structs);
+    if (!checked.isOk) return checkError(checked.error, source, stage);
     return ok(program);
   } catch (e) {
     // Nothing in this module throws; an exception here is an internal bug.
     return err({
       kind: "compile",
       message: `The Tuff program failed to check: ${String(e)}`,
-      context: `checkProgram checking the Tuff program: ${tuffSource}`,
+      context: `${stage}: ${source}`,
       purpose:
         "The Tuff program passed parsing but broke an internal invariant",
       fix: "Report this as a bug in the Tuff compiler",
@@ -112,12 +189,13 @@ export function checkProgram(
 
 function checkError(
   error: CheckError,
-  tuffSource: string
+  source: string,
+  stage: string
 ): Result<never, Error> {
   return err({
     kind: "compile",
     message: error.message,
-    context: `checkProgram checking the Tuff program: ${tuffSource}`,
+    context: `${stage}: ${source}`,
     purpose: error.purpose,
     fix: error.fix,
   });

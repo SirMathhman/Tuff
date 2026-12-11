@@ -1254,6 +1254,29 @@ function checkMemberExpression(
     }
     return { isOk: true, value: undefined };
   }
+  // A module record's member: the export list is the gate. The record
+  // carries exactly the declarations the module's body marks out, so a
+  // member outside the list is a defect the checker can see, named
+  // against the list. A member read through a copy of the record stays
+  // unchecked — the checker sees through no name — and the record's own
+  // shape keeps the unexported declaration out of it at emission.
+  if (expression.object.kind === "identifier") {
+    const exports = lookup(expression.object.name, scopes)?.moduleExports;
+    if (exports !== undefined) {
+      if (!exports.includes(expression.property)) {
+        const list =
+          exports.length > 0
+            ? exports.map((name) => `'${name}'`).join(", ")
+            : "none";
+        return fail(
+          `The Tuff program reads the member '${expression.property}' of the module '${expression.object.name}', which does not export it`,
+          `A module's record carries exactly the declarations its body marks out — the exports are the module's privacy surface — and '${expression.object.name}' exports ${list}; '${expression.property}' is not among them`,
+          `Declare '${expression.property}' with out in the module, or read one of the module's exports`
+        );
+      }
+      return { isOk: true, value: undefined };
+    }
+  }
   const structName = structOf(expression.object, scopes, structs);
   if (structName !== undefined) {
     const decl = structs.get(structName);

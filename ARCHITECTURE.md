@@ -60,6 +60,13 @@
 - The enclosing-namespace stack belongs to one walk: it is filled and drained per walk and never carries between programs — a stale entry would let a later program resolve a private name it may not.
 - The gate is enumeration-based: the validate pass names every position a qualified name can stand in, and a new name-carrying position must join it — the walk's exhaustive tripwire catches a new expression kind, not a new field on an existing one (Potential Problems).
 
+### Module sets
+
+- `executeTuffModules` compiles a set of sources keyed by their `::`-joined paths and runs the entry module's: the entry's path names one of the keys, and its source parses as a program — its value is its final expression. Every other module's source parses as a module body — the fn-body statement list with `namespace` closed and no final-expression requirement — and its value is its record of out declarations (Out bindings).
+- A module's record is the fn record's shape: one lazy getter per out declaration, in declaration order. A bare declaration stays private to the module, out of the record — the record's shape is the module's privacy at emission. A qualified module path stands in expression position as the record: `std::lib.x` reads the member, and a member outside the module's export list is a compile error naming it, while a read through a copy of the record stays unchecked, as through any name the checker cannot see.
+- Modules compile independently: each checks against its own tables, and a qualified name in a type position resolves against the checking program's own declarations alone — types do not cross modules. The artifact runs the record constructions in map order, then the entry's body, so a module reading another's record needs the read module constructed first.
+- A defect in any module fails the call, its error's context naming the module; the entry parses, checks, and fails first, the program the call runs being the defect worth seeing first.
+
 ### Objects
 
 - The declaration `object Name { declarations }` binds its name to a singleton record and contributes no value. `object` is a contextual keyword — consumed only in the declaration's shape, a name followed by `{`, and a plain identifier everywhere else — and every statement position admits it: top level, blocks, fn bodies, loop bodies, and namespace bodies.
@@ -169,7 +176,7 @@
 
 ### Out bindings
 
-- `out` is a contextual keyword with two admitted positions: in a function or object body's statement list it marks `let` or `fn` declarations — a function body returns a record of exactly its out bindings as members, not the extended scope view, and an object's out declarations are its record's members (Object record); inside a namespace body it marks a struct, type alias, fn, or object declaration exported from the namespace (Namespace visibility). Every other position keeps `out` a plain identifier: top level, nested blocks, while and if bodies, and before anything the position does not admit.
+- `out` is a contextual keyword with three admitted positions: in a function, module, or object body's statement list it marks `let` or `fn` declarations — a function body returns a record of exactly its out bindings as members, not the extended scope view, an object's out declarations are its record's members (Object record), and a module body's out declarations are its record's members, the record being the module's export surface (Module sets); inside a namespace body it marks a struct, type alias, fn, or object declaration exported from the namespace (Namespace visibility). Every other position keeps `out` a plain identifier: top level, nested blocks, while and if bodies, and before anything the position does not admit.
 - A parenthesized block body (`=> ({ ... })`) goes through the expression grammar and is not a function body for this purpose: `out` stays an identifier there.
 - The two meanings compose on one declaration: a namespaced `out fn` whose body declares out bindings at its top level returns its record like any other fn — the export marker says nothing of the body.
 - `out` never shadows the identifier: a binding, parameter, fn, or field named `out` works unchanged beside the keyword.
@@ -240,7 +247,7 @@
 
 ## Structure
 
-Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. `executeTuff` runs one program; `executeTuffModules` extends the same orchestration to a `::`-keyed module set — every source parses and checks independently, a defect is attributed to its module, and the entry module runs. The checker prepares the type tables and resolves aliases in place before checking.
+Dependency direction: `index.ts` → `compiler/` and `runtime/`; everything → `types.ts`. `index.ts` only orchestrates: parse → check → emit → execute → map the value to `Result`. `executeTuff` runs one program; `executeTuffModules` extends the same orchestration to a `::`-keyed module set — the entry's source runs as a program, the other modules compile into records of their out declarations that qualified paths read through a gated member, and defects are attributed to their module (Module sets). The checker prepares the type tables and resolves aliases in place before checking.
 
 The compiler stage boundary is semantic: a program is rejected at the earliest stage that can see the defect (parse, names, references, types), never by an accidental runtime throw.
 
@@ -272,7 +279,7 @@ The pipeline's stages and the entry that runs them:
 
 ### Entries
 
-- `index.ts` — the public API: `executeTuff` parses, checks, emits, and runs a program in-process, mapping its value to a `Result`; `executeTuffModules` compiles a `::`-keyed module set and runs its entry module — every source parsed and checked, defects attributed to their modules — mapping the entry's value the way `executeTuff` maps a program's; `compileTuff` stops at emission and wraps the body in the self-running template the CLI writes.
+- `index.ts` — the public API: `executeTuff` parses, checks, emits, and runs a program in-process, mapping its value to a `Result`; `executeTuffModules` compiles a `::`-keyed module set and runs its entry module — the entry's source parses as a program, the other modules compile into records of out declarations that qualified paths read through a gated member, and defects are attributed to their modules (Module sets) — mapping the entry's value the way `executeTuff` maps a program's; `compileTuff` stops at emission and wraps the body in the self-running template the CLI writes.
 - `cli.ts` — the compile entry: `bun cli.ts <file.tuff>` reads the source, calls `compileTuff`, and writes the artifact beside it — a `.tuff` name swaps its extension, anything else appends `.ts` — overwriting; a compile failure prints the error's four fields and exits 1.
 - The artifact is self-contained by construction: a recording process stub and argument vector mirroring `runtime/host.ts`, its value mapped to an exit code the way `executeTuff` maps it, and a header disabling the four rules the lint gate exempts — inside the tree that keeps `eslint .` error-free, the unused-disable warnings (severity 1) the accepted residue. Its type-cleanliness is best-effort: an emitted body can carry shapes the project's `tsc` rejects — an index read under `noUncheckedIndexedAccess`, an assignment through a getter-only view — while bun strips types and runs it regardless.
 
@@ -350,7 +357,7 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.
 - Reject JavaScript reserved words as binding names in the checker — `let`, parameter, and `fn` names the engine will not bind — so the defect is a compile error with a fix rather than an execution failure; field names stay unrestricted, as JavaScript allows reserved-word property names.
-- Namespace paths as the seed of a module boundary: `executeTuffModules` ships the set shape — `::`-keyed sources compile independently, the entry module runs, and defects are attributed to their module — while qualified paths importing across files and emission- or link-level privacy remain future work (private declarations emit today under their `$`-mapped names, so linked artifacts must enforce privacy at emission, not only at reference-check).
+- Namespace paths as the seed of a module boundary: the module set ships — `::`-keyed sources, modules compiling into records of their out declarations, qualified paths reading them through a gated member, and defects attributed to their module (Module sets) — while cross-module type positions and emission- or link-level privacy for single-file namespaces remain future work: private declarations emit under their `$`-mapped names today, so linked artifacts must enforce privacy at emission, not only at reference-check.
 - A check rejecting a private type in an exported declaration's signature, so the privacy boundary holds for signatures too (Potential Problems).
 
 ### Compiler and tooling

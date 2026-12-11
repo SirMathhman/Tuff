@@ -1574,7 +1574,22 @@ function createParser(tokens: Token[]) {
     return { isOk: true, value: statements };
   }
 
-  return { parseProgram };
+  // The module body's statement list: a fn-body list with `out` open —
+  // an out let or out fn marks the module's record — and `namespace`
+  // closed, a module body holding no namespace declarations. The list
+  // runs to end of input with no final-expression requirement: the
+  // module's value is its record, not an expression.
+  function parseModuleBody(): ParseResult<Statement[]> {
+    const statements: Statement[] = [];
+    while (peek().kind !== "eof") {
+      const statement = parseStatement(true, false);
+      if (!statement.isOk) return statement;
+      statements.push(statement.value);
+    }
+    return { isOk: true, value: statements };
+  }
+
+  return { parseProgram, parseModuleBody };
 }
 
 /**
@@ -1596,15 +1611,43 @@ export function parseTuff(tuffSource: string): Result<Statement[], Error> {
   }
 }
 
+/**
+ * Parses a module's source text into its body statements: the fn-body
+ * statement list with `out` open, the module's record marked by its out
+ * declarations, and no final-expression requirement — the module's value
+ * is its record.
+ * @param moduleSource - the module text to parse
+ * @returns the parsed statements, or a parse error
+ */
+export function parseModule(moduleSource: string): Result<Statement[], Error> {
+  try {
+    const lexed = tokenize(moduleSource);
+    if (!lexed.isOk) {
+      return parseError(lexed.error.message, moduleSource, "module", "parseModule");
+    }
+    const parsed = createParser(lexed.value).parseModuleBody();
+    if (!parsed.isOk) {
+      return parseError(parsed.error.message, moduleSource, "module", "parseModule");
+    }
+    return { isOk: true, value: parsed.value };
+  } catch (e) {
+    // Nothing in this module throws; a runtime exception (e.g. stack
+    // overflow on deeply nested input) is converted here.
+    return parseError(String(e), moduleSource, "module", "parseModule");
+  }
+}
+
 function parseError(
   message: string,
-  tuffSource: string
+  tuffSource: string,
+  noun = "program",
+  stage = "parseTuff"
 ): Result<never, Error> {
   return err({
     kind: "compile",
-    message: `The Tuff program failed to parse: ${message}`,
-    context: `parseTuff parsing the Tuff program: ${tuffSource}`,
-    purpose: "A Tuff program must be written in valid Tuff syntax",
-    fix: "Fix the Tuff program's syntax at the reported location",
+    message: `The Tuff ${noun} failed to parse: ${message}`,
+    context: `${stage} parsing the Tuff ${noun}: ${tuffSource}`,
+    purpose: `A Tuff ${noun} must be written in valid Tuff syntax`,
+    fix: `Fix the Tuff ${noun}'s syntax at the reported location`,
   });
 }
