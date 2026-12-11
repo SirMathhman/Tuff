@@ -426,3 +426,33 @@ test('executeTuff("struct P { mut v : I32 } let mut s : P; s.v = 1; 1") => Err (
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+test('executeTuff("let a = 1; &a == &a") => 1 (an equality of two borrows reads their pointees)', () => {
+  expect(executeTuff("let a = 1; &a == &a")).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("let a = 1; let b = 1; &a == &b") => 1 (equal pointees compare equal, as the values themselves would)', () => {
+  expect(executeTuff("let a = 1; let b = 1; &a == &b")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+test('executeTuff("let a = 1; let b = 2; &a == &b") => 0 (unequal pointees are unequal, as the values are)', () => {
+  expect(executeTuff("let a = 1; let b = 2; &a == &b")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+test('executeTuff("let mut a = 1; &mut a == &mut a") => 1 (a mutable alias reads through like a snapshot)', () => {
+  expect(executeTuff("let mut a = 1; &mut a == &mut a")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+test('executeTuff("let a = 1; &a == 1") => 0 (a mixed comparison keeps the box reading)', () => {
+  expect(executeTuff("let a = 1; &a == 1")).toEqual({ isOk: true, value: 0 });
+});
+test('executeTuff("let a = 1; let r = &a; r == r") => 1 (the same binding compared with itself stays equal)', () => {
+  expect(executeTuff("let a = 1; let r = &a; r == r")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});

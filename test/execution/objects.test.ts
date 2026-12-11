@@ -89,3 +89,32 @@ test('executeTuff("object C { out let x = 3 } fn h() => { fn g() => { let v = th
 test('executeTuff("object C { out let x = 3; out fn f() => { let v = this; v.C } } C.f()") => 0 (an object name joins no member view)', () => {
   expect(executeTuff("object C { out let x = 3; out fn f() => { let v = this; v.C } } C.f()")).toEqual({ isOk: true, value: 0 });
 });
+test('executeTuff("object Foo {} &Foo == &Foo") => 1 (the spec: an equality of two borrows of one record reads the record identity)', () => {
+  expect(executeTuff("object Foo {} &Foo == &Foo")).toEqual({
+    isOk: true,
+    value: 1,
+  });
+});
+test('executeTuff("object Foo {} object Bar {} &Foo == &Bar") => 0 (two records are two identities)', () => {
+  expect(executeTuff("object Foo {} object Bar {} &Foo == &Bar")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+test('executeTuff("object C { out let x = 1 } let r = &C; let s = &C; r == s") => 1 (two borrows of one record compare equal through their pointees)', () => {
+  expect(
+    executeTuff("object C { out let x = 1 } let r = &C; let s = &C; r == s")
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("object C { out let x = 1 } &C == C") => 0 (a mixed comparison keeps the box reading)', () => {
+  expect(executeTuff("object C { out let x = 1 } &C == C")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});
+test('executeTuff("object Foo {} &Foo != &Foo") => 0 (the inequality is symmetric with the equality)', () => {
+  expect(executeTuff("object Foo {} &Foo != &Foo")).toEqual({
+    isOk: true,
+    value: 0,
+  });
+});

@@ -52,6 +52,23 @@ function isReferenceObject(expression: Expression, env: TagEnv): boolean {
   return false;
 }
 
+// The pointee text of a reference operand under an equality that reads
+// through: a borrow's pointee is the expression it borrows, emitted
+// bare — the box the emission would build reads no more than its
+// operand — and a reference-recorded name's pointee is the box's value
+// member, read at the postfix tier a member sits at.
+function pointeeText(
+  expression: Expression,
+  env: TagEnv,
+  fns: FnDecls,
+  minTier: number
+): string {
+  if (expression.kind === "borrow") {
+    return emitExpression(expression.operand, env, fns, minTier);
+  }
+  return `${emitExpression(expression, env, fns, TIERS.postfix)}.value`;
+}
+
 type TagEnv = Map<string, TaggedBinding>;
 
 // The function map: the names of the callables in the statement list
@@ -1298,6 +1315,26 @@ function emitExpression(
       // right one one tier tighter — a same-tier right operand needs
       // the parens for associativity, and the rule never flags them.
       const tier = binaryTier(expression.op);
+      // An equality whose operands are both references reads their
+      // pointees: a reference's value is its box, and two boxes are
+      // never the same object, so a box comparison would answer false
+      // for every borrow pair — one record compared with itself
+      // included. The pointee comparison is the identity the reference
+      // asks: one value, one record. A mixed comparison — one side
+      // not a reference — keeps the box reading.
+      if (
+        (expression.op === "==" || expression.op === "!=") &&
+        isReferenceObject(expression.left, env) &&
+        isReferenceObject(expression.right, env)
+      ) {
+        const leftPointee = pointeeText(expression.left, env, fns, tier);
+        const rightPointee = pointeeText(expression.right, env, fns, tier + 1);
+        return wrapIfLooser(
+          `${leftPointee} ${expression.op} ${rightPointee}`,
+          tier,
+          minTier
+        );
+      }
       const left = emitExpression(expression.left, env, fns, tier);
       const right = emitExpression(expression.right, env, fns, tier + 1);
       return wrapIfLooser(`${left} ${expression.op} ${right}`, tier, minTier);
