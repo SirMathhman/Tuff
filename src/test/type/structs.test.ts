@@ -179,3 +179,8 @@ test('executeTuff("struct P { x : I32 } P { x : 2 }.x; 2") => 2 (a discarded mem
     executeTuff("struct P { x : I32 } P { x : 2 }.x; 2")
   ).toEqual({ isOk: true, value: 2 });
 });
+test('executeTuff("struct P { x : I32 } let p = P { x : 7; }; p.x") => 7 (a struct literal takes the optional trailing semicolon before its closing brace, the freedom statements already have)', () => {
+  expect(
+    executeTuff("struct P { x : I32 } let p = P { x : 7; }; p.x")
+  ).toEqual({ isOk: true, value: 7 });
+});

@@ -1114,6 +1114,15 @@ function createParser(tokens: Token[]) {
         const value = parseExpression();
         if (!value.isOk) return value;
         fields.push({ name: fieldName.value.text, value: value.value });
+        // A semicolon before the closing brace is optional — the freedom
+        // statements already have — trailing alone: the field separator
+        // stays the comma, and a semicolon the brace does not follow is
+        // put back for the closing-brace check to report.
+        if (atPunct(";")) {
+          const save = pos;
+          next();
+          if (!atPunct("}")) pos = save;
+        }
         if (!atPunct(",")) break;
         next();
       }
