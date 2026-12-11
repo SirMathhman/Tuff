@@ -1564,36 +1564,7 @@ function checkPatternIs(
   if (scope !== undefined) {
     const depth = scopes.length - 1;
     for (const field of pattern.fields) {
-      const fieldType = field.fieldType;
-      // A reference-typed field binds the name to a box, mirroring a
-      // reference-annotated parameter's record. The instantiated field
-      // type carries no type parameter — one left unresolved erases the
-      // stamp — so a struct-typed field's name is no parameter's.
-      const isMutRef =
-        fieldType !== undefined &&
-        typeof fieldType !== "string" &&
-        fieldType.kind === "mutRefType";
-      scope.set(field.binding, {
-        depth,
-        type: isRefAnnotation(fieldType)
-          ? { depth: depth, mutable: isMutRef, borrowedFrom: undefined }
-          : undefined,
-        mutable: false,
-        arrayKind: arrayElementKind(fieldType),
-        isString: isStringAnnotation(fieldType),
-        tag: annotationPinnedTag(fieldType),
-        annotation: fieldType,
-        functionDecl: undefined,
-        objectDecl: undefined,
-        structName:
-          fieldType !== undefined &&
-          typeof fieldType !== "string" &&
-          fieldType.kind === "structType"
-            ? fieldType.name
-            : undefined,
-        movedInto: undefined,
-        initialized: true,
-      });
+      scope.set(field.binding, patternBindingRecord(field.fieldType, depth));
     }
   }
   const then = checkExpression(expression.then, scopes, structs, ctx);
@@ -1616,6 +1587,44 @@ function checkPatternIs(
   );
   if (!branchesChecked.isOk) return branchesChecked;
   return { isOk: true, value: undefined };
+}
+
+// A pattern binding's record: it mirrors a function parameter's — the
+// entry binds a name to the operand's field, with no initializer — over
+// the stamped instantiated field type. A reference-typed field binds
+// the name to a box; the instantiated field type carries no type
+// parameter — one left unresolved erases the stamp — so a struct-typed
+// field's name is no parameter's; an erased stamp leaves the record
+// untagged, unannotated, and untyped.
+function patternBindingRecord(
+  fieldType: BaseType | FnType | undefined,
+  depth: number
+): Binding {
+  const isMutRef =
+    fieldType !== undefined &&
+    typeof fieldType !== "string" &&
+    fieldType.kind === "mutRefType";
+  return {
+    depth,
+    type: isRefAnnotation(fieldType)
+      ? { depth: depth, mutable: isMutRef, borrowedFrom: undefined }
+      : undefined,
+    mutable: false,
+    arrayKind: arrayElementKind(fieldType),
+    isString: isStringAnnotation(fieldType),
+    tag: annotationPinnedTag(fieldType),
+    annotation: fieldType,
+    functionDecl: undefined,
+    objectDecl: undefined,
+    structName:
+      fieldType !== undefined &&
+      typeof fieldType !== "string" &&
+      fieldType.kind === "structType"
+        ? fieldType.name
+        : undefined,
+    movedInto: undefined,
+    initialized: true,
+  };
 }
 
 // A match expression: the scrutinee and every case body are walked first
