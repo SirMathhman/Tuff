@@ -332,6 +332,12 @@ function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
   if (type.kind === "arrayType") return `${mapTypeName(type.element)}[]`;
   if (type.kind === "structType") {
     if (typeParams.includes(type.name)) return type.name;
+    if (type.typeArgs !== undefined) {
+      const args = type.typeArgs
+        .map((arg) => mapAnnotation(arg, typeParams))
+        .join(", ");
+      return `${emittedName(type.name)}<${args}>`;
+    }
     const declared = declaredStructs.get(type.name);
     if (declared !== undefined && declared.typeParams.length > 0) {
       return `${emittedName(type.name)}<unknown>`;

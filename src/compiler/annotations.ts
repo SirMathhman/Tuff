@@ -25,9 +25,14 @@ import {
 import { callableLookup, lookup } from "./scopes.ts";
 import { structOf } from "./structs.ts";
 
-// Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32,
-// (I32, U8) => Bool, Point, "foo", 3U8, 'c', true.
-function annotationText(annotation: BaseType | FnType): string {
+/**
+ * Render an annotation in a defect: U8, [U8; 2], *mut U8, **I32,
+ * (I32, U8) => Bool, Point, Box<I32>, "foo", 3U8, 'c', true. The
+ * is-check's type-argument gate reads it across files.
+ * @param annotation - the annotation to render
+ * @returns the text the defect quotes
+ */
+export function annotationText(annotation: BaseType | FnType): string {
   if (typeof annotation === "string") return annotation;
   if (annotation.kind === "arrayType") {
     // An unsized pointee's array carries no length: it renders [I32].
@@ -39,7 +44,11 @@ function annotationText(annotation: BaseType | FnType): string {
     const params = annotation.params.map(annotationText).join(", ");
     return `(${params}) => ${annotationText(annotation.returnType)}`;
   }
-  if (annotation.kind === "structType") return annotation.name;
+  if (annotation.kind === "structType") {
+    return annotation.typeArgs !== undefined
+      ? `${annotation.name}<${annotation.typeArgs.map(annotationText).join(", ")}>`
+      : annotation.name;
+  }
   // A literal type renders its source spelling — quotes, escapes, and
   // suffix included — so the defect names what the program wrote.
   if (annotation.kind === "literalType") return annotation.source;
@@ -570,20 +579,27 @@ function checkPinnedStringAnnotation(
   return { isOk: true, value: undefined };
 }
 
-// Whether a declared type matches an annotation's, Int-aware: an Int in
-// the annotation accepts any integer name in a parameter or return
-// position, mirroring the let-annotation supertype rule — Bool and Str
-// are not integer names, so neither ever matches Int; specific names
-// match exactly; arrays match element-wise at equal length; references
-// match mutability and pointee; struct types match by name; literal
-// types match on the pinned value, the Int tag slot accepting any
-// numeric tag as the supertype rule does; pinned strings match at equal
-// length; global references match their pointee's global reference. The
-// comparison is flat: an Int in the declaration does not adapt to a
-// specific annotation, a function type in the declaration matches no
-// plain type, and the global qualifier is structural here, as mutability
-// is — it erases in value checking, not in signature matching.
-function typeMatches(
+/**
+ * Whether a declared type matches an annotation's, Int-aware: an Int in
+ * the annotation accepts any integer name in a parameter or return
+ * position, mirroring the let-annotation supertype rule — Bool and Str
+ * are not integer names, so neither ever matches Int; specific names
+ * match exactly; arrays match element-wise at equal length; references
+ * match mutability and pointee; struct types match by name — a written
+ * type-argument list is no part of the match; literal types match on
+ * the pinned value, the Int tag slot accepting any numeric tag as the
+ * supertype rule does; pinned strings match at equal length; global
+ * references match their pointee's global reference. The comparison is
+ * flat: an Int in the declaration does not adapt to a specific
+ * annotation, a function type in the declaration matches no plain type,
+ * and the global qualifier is structural here, as mutability is — it
+ * erases in value checking, not in signature matching. The is-check's
+ * type-argument gate reads it across files.
+ * @param declared - the type the declaration or target carries
+ * @param annotated - the annotation the declared type must match
+ * @returns whether the two match
+ */
+export function typeMatches(
   declared: BaseType | FnType,
   annotated: BaseType
 ): boolean {

@@ -526,6 +526,14 @@ export interface IsExpression {
 export interface StructType {
   kind: "structType";
   name: string;
+  /**
+   * The type arguments written between the name and what follows —
+   * `Option<I32>` in an annotation carries one — or undefined when the
+   * position carried none. The parser attaches the list speculatively in
+   * type position; the is-check's compile-time gate, the alias
+   * substitution, and the emitter's instantiated form read it.
+   */
+  typeArgs?: BaseType[];
 }
 
 /**

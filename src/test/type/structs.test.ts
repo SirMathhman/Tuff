@@ -184,3 +184,37 @@ test('executeTuff("struct P { x : I32 } let p = P { x : 7; }; p.x") => 7 (a stru
     executeTuff("struct P { x : I32 } let p = P { x : 7; }; p.x")
   ).toEqual({ isOk: true, value: 7 });
 });
+test('executeTuff("struct P<T> { x : T } let p = P<I32> { x : 1 }; p is P<I32>") => 1 (an is-check target carries type arguments, and the compile-time gate passes when the operand\'s instantiation matches)', () => {
+  expect(
+    executeTuff("struct P<T> { x : T } let p = P<I32> { x : 1 }; p is P<I32>")
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct P<T> { x : T } let p = P<I32> { x : 1 }; p is P<Str>") => Err (the gate rejects a target argument the operand\'s instantiation does not carry)', () => {
+  const result = executeTuff(
+    "struct P<T> { x : T } let p = P<I32> { x : 1 }; p is P<Str>"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct P<T> { x : T } let p = P<I32> { x : 1 }; p is P<Int>") => 1 (the gate reads the arguments with the Int rule the annotations use: an I32 instantiation satisfies an Int argument)', () => {
+  expect(
+    executeTuff("struct P<T> { x : T } let p = P<I32> { x : 1 }; p is P<Int>")
+  ).toEqual({ isOk: true, value: 1 });
+});
+test('executeTuff("struct P<T> { x : T } let p = P<I32> { x : 1 }; p is P<I32, I32>") => Err (the gate counts the target\'s arguments against the struct declaration)', () => {
+  const result = executeTuff(
+    "struct P<T> { x : T } let p = P<I32> { x : 1 }; p is P<I32, I32>"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("struct P<T> { x : T } 1 is P<I32>") => 0 (an operand carrying no instantiation falls back to erasure: the check compiles and the brand decides)', () => {
+  expect(
+    executeTuff("struct P<T> { x : T } 1 is P<I32>")
+  ).toEqual({ isOk: true, value: 0 });
+});
+test('executeTuff("struct P<T> { x : T } let x : P<I32> = P<I32> { x : 1 }; x.x") => 1 (an annotation carries type arguments through the type grammar)', () => {
+  expect(
+    executeTuff("struct P<T> { x : T } let x : P<I32> = P<I32> { x : 1 }; x.x")
+  ).toEqual({ isOk: true, value: 1 });
+});

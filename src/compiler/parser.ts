@@ -904,11 +904,12 @@ function createParser(tokens: Token[]) {
 
   // The speculative type-argument list: '<' type (',' type)* '>' with
   // the caller's follow token immediately after — '(' for a generic
-  // call's shape, '{' for a generic struct literal's. The caller
-  // restores pos on failure and reads the operator as a comparison;
-  // a failure's message never surfaces, because '<' is one until the
-  // list's shape proves otherwise.
-  function scanTypeArgs(follow: string): ParseResult<BaseType[]> {
+  // call's shape, '{' for a generic struct literal's — or no follow
+  // token at all in type position, where '<' has no comparison to be.
+  // The caller restores pos on failure and reads the operator as a
+  // comparison; a failure's message never surfaces, because '<' is one
+  // until the list's shape proves otherwise.
+  function scanTypeArgs(follow?: string): ParseResult<BaseType[]> {
     next(); // "<"
     const typeArgs: BaseType[] = [];
     for (;;) {
@@ -924,7 +925,7 @@ function createParser(tokens: Token[]) {
     }
     const close = expectPunct(">");
     if (!close.isOk) return close;
-    if (!atPunct(follow)) {
+    if (follow !== undefined && !atPunct(follow)) {
       return fail(`Type arguments must be followed by '${follow}'`);
     }
     return { isOk: true, value: typeArgs };
@@ -1269,7 +1270,35 @@ function createParser(tokens: Token[]) {
     if (token.kind === "punct" && token.text === "(") {
       return parseFnType();
     }
-    return parseBaseType();
+    const base = parseBaseType();
+    if (!base.isOk) return base;
+    // A struct name in type position carries an optional type-argument
+    // list — `Option<I32>` in an annotation, `Some<I32>` as an is-check
+    // target. The scan is speculative and carries no follow token: type
+    // position holds no comparison for '<' to be, so the list's own
+    // shape is the proof, and a failed scan restores the position for
+    // the caller's grammar — the comparison tier after an is target,
+    // the statement end after an annotation.
+    if (
+      typeof base.value !== "string" &&
+      base.value.kind === "structType" &&
+      atPunct("<")
+    ) {
+      const save = pos;
+      const scanned = scanTypeArgs();
+      if (scanned.isOk) {
+        return {
+          isOk: true,
+          value: {
+            kind: "structType",
+            name: base.value.name,
+            typeArgs: scanned.value,
+          },
+        };
+      }
+      pos = save;
+    }
+    return base;
   }
 
   // A function type: (T, T, ...) => T with zero or more parameters. The

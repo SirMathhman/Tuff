@@ -19,9 +19,11 @@ import type {
   NamedViewExpression,
   Parameter,
   Statement,
+  StructDeclaration,
   StructField,
   StructLiteral,
   StructLiteralField,
+  StructType,
   UnaryExpression,
 } from "../ast.ts";
 import type { CheckResult, ElementKind } from "../kinds.ts";
@@ -30,10 +32,12 @@ import type { StructTable } from "../structs.ts";
 import { structOf } from "../structs.ts";
 import { isQualified } from "../namespace.ts";
 import {
+  annotationText,
   checkAnnotation,
   checkAnnotationWithHead,
   checkAssignmentAnnotation,
   arrayElementKind,
+  typeMatches,
 } from "../annotations.ts";
 import {
   callableLookup,
@@ -1499,6 +1503,10 @@ function checkMatchExpression(
 // An is type-check: the operand is walked. The check itself is a runtime
 // predicate, so no kind rule applies — every operand kind suits every
 // type name, and an untypeable operand is checked when the program runs.
+// The one compile-time decision is the type-argument gate: the runtime
+// erases a generic's arguments to the struct's name, so the arguments an
+// is-check target writes are decided here, against the operand's known
+// instantiation.
 function checkIsExpression(
   expression: IsExpression,
   scopes: Map<string, Binding>[],
@@ -1507,6 +1515,27 @@ function checkIsExpression(
 ): CheckResult<ValueType> {
   const operand = checkExpression(expression.operand, scopes, structs, ctx);
   if (!operand.isOk) return operand;
+  // The type-argument gate: the target's arguments count against the
+  // declaration, then each against the operand's instantiation. The
+  // gate reads a target the struct table names; a target the table does
+  // not name keeps the exposure form below.
+  if (
+    typeof expression.type !== "string" &&
+    expression.type.kind === "structType" &&
+    expression.type.typeArgs !== undefined &&
+    structs.has(expression.type.name)
+  ) {
+    const decl = structs.get(expression.type.name);
+    if (decl !== undefined) {
+      const gate = gateIsTypeArgs(
+        expression.type,
+        decl,
+        expression.operand,
+        scopes
+      );
+      if (!gate.isOk) return gate;
+    }
+  }
   // The member-exposure form: a bare structType target the struct table
   // does not name reached the checker only because a let or fn declares
   // it — the pre-check admits no other such name — so the check asks
@@ -1519,6 +1548,70 @@ function checkIsExpression(
     !structs.has(expression.type.name)
   ) {
     expression.exposure = true;
+  }
+  return { isOk: true, value: undefined };
+}
+
+// The is-check's type-argument gate: the count against the struct
+// declaration, then each target argument against the operand's
+// instantiation, pairwise. The count failures mirror a literal's
+// instantiation errors — the same declaration, the same one argument
+// per parameter or none at all — with the check's own advice. The
+// pairwise comparison reads the target's argument as the annotation and
+// the operand's carried argument as the declared type, so the Int rule
+// the annotations use holds in the argument's position: an I32
+// instantiation satisfies an Int argument. An operand carrying no
+// instantiation — a call, a member read, a plain literal, an unknown
+// name — or one leaving a parameter unresolved falls back to erasure:
+// the check compiles and the brand decides.
+function gateIsTypeArgs(
+  target: StructType,
+  decl: StructDeclaration,
+  operand: Expression,
+  scopes: Map<string, Binding>[]
+): CheckResult<undefined> {
+  const given = target.typeArgs ?? [];
+  if (decl.typeParams.length === 0) {
+    const givenWord = given.length === 1 ? "" : "s";
+    return fail(
+      `The Tuff program's is-check passes ${given.length} type argument${givenWord} to '${decl.name}', which declares no type parameters`,
+      `'${decl.name}' declares a concrete field list — no type parameters — so an is-check on it erases to the struct's name alone; the arguments the target writes decide nothing the check can verify`,
+      `Check the bare '${decl.name}' form, or declare type parameters on '${decl.name}'`
+    );
+  }
+  if (given.length !== decl.typeParams.length) {
+    const givenWord = given.length === 1 ? "" : "s";
+    const expectedWord = decl.typeParams.length === 1 ? "" : "s";
+    return fail(
+      `The Tuff program's is-check passes ${given.length} type argument${givenWord} to '${decl.name}', which declares ${decl.typeParams.length} type parameter${expectedWord}`,
+      `'${decl.name}' declares ${decl.typeParams.length} type parameter${expectedWord} — ${decl.typeParams.join(", ")} — and an is-check's target supplies one type argument per parameter or none at all`,
+      `Pass ${decl.typeParams.length} type argument${expectedWord}, or check the bare '${decl.name}' form`
+    );
+  }
+  const operandArgs = structTypeArgsOf(operand, scopes);
+  if (
+    operandArgs === undefined ||
+    operandArgs.some((arg) => arg === undefined)
+  ) {
+    return { isOk: true, value: undefined };
+  }
+  for (const [i, want] of given.entries()) {
+    const have = operandArgs[i];
+    // The counts are equal and the erasure check above left no
+    // undefined element, so the guard never fires; the index access
+    // needs it under noUncheckedIndexedAccess.
+    if (have === undefined) continue;
+    if (!typeMatches(have, want)) {
+      const targetList = given.map((arg) => annotationText(arg)).join(", ");
+      const operandList = operandArgs
+        .map((arg) => annotationText(arg as BaseType))
+        .join(", ");
+      return fail(
+        `The Tuff program's is-check names '${decl.name}<${targetList}>' for the operand, whose instantiation carries '${operandList}'`,
+        `The runtime erases a generic's type arguments — the brand decides by the struct's name alone — so the arguments an is-check's target writes are decided here, where the operand's instantiation is visible; a target argument the instantiation does not carry can never hold`,
+        `Check the operand against the instantiation it carries, or the bare '${decl.name}' form, whose arguments erase`
+      );
+    }
   }
   return { isOk: true, value: undefined };
 }
