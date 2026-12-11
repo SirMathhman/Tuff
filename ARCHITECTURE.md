@@ -64,7 +64,7 @@
 
 - `executeTuffModules` compiles a set of sources keyed by their `::`-joined paths and runs the entry module's: the entry's path names one of the keys, and its source parses as a program — its value is its final expression. Every other module's source parses as a module body — the fn-body statement list with `namespace` closed and no final-expression requirement — and its value is its record of out declarations (Out bindings).
 - A module's record is the fn record's shape: one lazy getter per out declaration, in declaration order. A bare declaration stays private to the module, out of the record — the record's shape is the module's privacy at emission. A qualified module path stands in expression position as the record: `std::lib.x` reads the member, and a member outside the module's export list is a compile error naming it, while a read through a copy of the record stays unchecked, as through any name the checker cannot see.
-- Modules compile independently: each checks against its own tables, and a qualified name in a type position resolves against the checking program's own declarations alone — types do not cross modules. The artifact runs the record constructions in map order, then the entry's body, so a module reading another's record needs the read module constructed first.
+- Modules compile independently: each checks against its own tables, and a qualified name in a type position resolves against the checking program's own declarations alone — types do not cross modules. A module body's `global.this` reads the module's own view, the scaffolding mirrored into its record construction. A module reading another's record works in any set order, while a module reading its own record is a genuine cycle with no value to return (Potential Problems).
 - A defect in any module fails the call, its error's context naming the module; the entry parses, checks, and fails first, the program the call runs being the defect worth seeing first.
 
 ### Objects
@@ -310,6 +310,7 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 ### Boundaries
 
 - Robustness boundaries are uneven: `emitProgram` can throw across a module boundary, and deep nesting can overflow the stack in any stage — namespace depth joins the nesting axes — and every boundary must convert that into `Err`.
+- Module record construction is eager and in map order: a module reading another's record needs the read module's key first in the set — a reversed order fails at runtime as the engine's TDZ error attributed to the entry — and a module reading its own record hits the same hole at construction time, a genuine cycle (Module sets).
 - JavaScript reserved words stay bindable: a `let`, parameter, or `fn` name the engine will not bind (`this`, `function`, `class`) passes the checker and fails at execution as the engine's syntax error mapped to `Err(runtime)` — compile decides everything before execution, so name validation belongs to the checker. Struct fields are the exception: JavaScript allows reserved-word property names, and a field named `this` reads normally.
 
 ### Leaks
