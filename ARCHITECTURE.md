@@ -32,7 +32,7 @@
 ### Literal types
 
 - A literal in type position is a literal type — the type whose only value is that exact literal. Every family stands: string, number — suffix-validated like expression position — boolean, `true` and `false`, identifier tokens the type position reads as expression position reads them, and character, whose pin's value is its code point. A pin is the bare token: a sign is no part of the grammar.
-- It stands wherever the base grammar stands — a let or parameter annotation, a fn return, a struct field, an alias target, a function type's parameters and return, and an `is` operand — and nowhere the grammar admits names alone: a reference pointee (References), a type argument (Instantiation), an array element.
+- It stands wherever the base grammar stands — a let or parameter annotation, a fn return, a struct field, an alias target, a function type's parameters and return, and an `is` operand — and nowhere the grammar admits names alone: a reference pointee (References), a type argument (Instantiation), an array element. The exclusion stands confirmed: a literal pointee would imply some temporary allocation of the value on the stack, which makes no sense.
 - The literal-itself rule: the initializer, argument, or assigned value must be a same-family literal with the pinned value — a variable, a call, or an expression fails even when it holds the value at runtime, mirroring the integer name's rejection of an untagged initializer.
 - The families stay apart under strict equality: a string pin admits strings alone, a boolean pin the boolean; the numeric family — a number pin or a character pin — admits number and character literals alike by value.
 - A literal type's `is` operand is the value equality — `x is "foo"` is `x === "foo"` at runtime — a failed equality a value, not a defect (is checks).
@@ -102,6 +102,12 @@
 - Indexing through a reference auto-derefs its box: `ptr[0]` reads the pointee's element, the same read `(*ptr)[0]` makes. Reference-ness is recorded per binding — a borrow initializer or a reference-type annotation, on a `let` or a parameter — and follows a reference copied into another binding, so every visible reference auto-derefs.
 - A reference annotation's pointee chain is checked against what the initializer reveals: the pointee must be statically visible — a borrow of a variable, or a variable bound to a borrow — an array pointee's element kind must match the annotation's and its length too when the pointee is a literal and the type carries one, an unsized pointee constraining no length anywhere, and a nested reference pointee must be a reference of matching mutability. A pointee the checker cannot see is a defect.
 - A shared reference is read-only: neither `*r = v` nor `r[i] = v` reaches through one; an element write through a mutable reference is checked against the pointee array's kind, as a write to a `let mut` array is.
+
+### Reference equality
+
+- An equality whose operands are both references — a borrow or a reference-recorded binding — reads their pointees: `&x == &y` behaves like `x == y`, `!=` is symmetric, and a mixed comparison — one side not a reference — keeps the box reading.
+- A borrow's pointee is the expression it borrows — the box it would build reads no more than its operand — and a reference-recorded binding's pointee is its box's value. A deref operand is no reference: `*r` reads the pointee already.
+- The pointees compare as their own values do: records and arrays by identity, scalars and strings by value.
 
 ### Scope prefix
 
@@ -281,6 +287,7 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 ### Coverage and reporting
 
 - Checker coverage is partial: escape checking runs only at `let` initialization; the shape check runs before statement checking, masking inner defects; only the first defect is reported.
+- Emission coverage is partial beside the rule: the equality's pointee read is one level deep — `&r == &s` over reference-recorded bindings compares the inner boxes, 0 for two borrows of one record, where `r == s` reads through the value — so the equivalence `&x == &y` behaves like `x == y` holds for plain operands alone (Reference equality).
 - The duplicate-binding message misattributes runtime-provided bindings: `let process = 1` reports `process` declared twice.
 - The `{ a: 1 }` test only asserts the old block heuristic's message is absent; it should pin the real parse error.
 - Integer annotations reject untagged values: `a.x = a.x + 1` on a `mut` field fails — no temp-variable detour rescues it — as does `let x : I32 = arr[0]`; kinds must become visible through names. `Bool` and `Str` annotations and pointees inherit the gap in mirror: `let s : Str = x` binds when `x` is an integer, and a `*Str` pointee over an array borrow passes, because the kind machinery cannot see through names.
@@ -292,8 +299,8 @@ Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, 
 
 ### Leaks
 
-- JavaScript semantics leak through unchecked positions: indexing past a value's end or reading a member no type declares yields undefined, and a program ending in it exits 0 as if valueless; `true`/`false` are expression-position literals but not keywords elsewhere.
-- Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it. The emitter's environment carries the same staleness: rebinding a reference name updates its tag but not the variable it records borrowing. The initialization flag joins the family in the stricter direction: a deref write does not flip it, so a direct read after `*r = v` is rejected although the write initialized the binding.
+- JavaScript semantics leak through unchecked positions: indexing past a value's end or reading a member no type declares yields undefined, and a program ending in it exits 0 as if valueless; `true`/`false` are expression-position literals but not keywords elsewhere. `==` emits loose, so a cross-kind pair the kind rules pass coerces as JavaScript coerces it.
+- Binding metadata — numeric tag, string-ness — follows direct assignment only; assignment through a mutable reference (`*r = v`) leaves the aliased binding's record stale, so a rule decided on the old value can still pass after the reference rebinds it. The emitter's environment carries the same staleness: rebinding a reference name updates its tag but not the variable it records borrowing, nor the reference flag — a reference name rebound to a non-reference still reads `.value` under an equality, comparing undefined-equal. The initialization flag joins the family in the stricter direction: a deref write does not flip it, so a direct read after `*r = v` is rejected although the write initialized the binding.
 - A view or record getter reads a never-assigned declaration as undefined, a valueless program exiting 0.
 - Indexing auto-derefs one box level only: a reference to a reference passes the checker's pointee chain, but `r[0]` indexes the inner box and yields undefined; and an index through a reference whose pointee is not an array (`p[0]` on `*I32`) reads undefined silently, though the binding's annotation says the pointee is no array. Auto-deref tracks recorded names and borrow expressions only — a reference reaching an index through a member read or a call yields undefined too.
 

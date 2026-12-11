@@ -456,3 +456,6 @@ test('executeTuff("let a = 1; let r = &a; r == r") => 1 (the same binding compar
     value: 1,
   });
 });
+test("executeTuff(\"let a = [1]; let b = [1]; &a == &b\") => 0 (pointees compare as their own values do: two equal-but-distinct arrays are unequal, as a == b on them already is)", () => {
+  expect(executeTuff("let a = [1]; let b = [1]; &a == &b")).toEqual({ isOk: true, value: 0 });
+});
