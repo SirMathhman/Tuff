@@ -10,6 +10,14 @@ import type {
 } from "./ast.ts";
 
 /**
+ * The names the runtime provides beyond let declarations: the host
+ * bindings and the numeric globals. A reference to one never dies, and
+ * none joins a function's scope view — the views list declarations, not
+ * host bindings, the same rule at both levels.
+ */
+export const HOST_NAMES = ["process", "args", "NaN", "Infinity"];
+
+/**
  * A reference to a variable at some scope depth (-1 for host/global
  * bindings, which never die). A mutable reference can additionally be
  * assigned through. borrowedFrom names the variable the reference borrows

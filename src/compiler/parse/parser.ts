@@ -6,13 +6,13 @@ import type {
   FnType,
   Parameter,
   Statement,
-  StructField,
 } from "../ast.ts";
 import type { ParseResult, Token } from "../lexer.ts";
 import { fail, tokenize } from "../lexer.ts";
 import { joinPath } from "../namespace.ts";
 import { createExpressionParser } from "./parser-expressions.ts";
 import { createParserState } from "./parser-state.ts";
+import { createTypeDeclParser } from "./parser-type-decls.ts";
 import { createTypeParser } from "./parser-types.ts";
 
 // The parser: the state carries the token list's position and the token
@@ -39,6 +39,12 @@ function createParser(tokens: Token[]) {
   // this object, and the type family never reaches back, keeping the
   // file-level graph a DAG.
   const types = createTypeParser(state);
+  // The type declaration productions: the struct and type alias
+  // declarations, in their own module's factory over the state and the
+  // type family — their bodies are pure type syntax, and the parser
+  // reaches them through the returned object as it reaches the type and
+  // expression families.
+  const typeDecls = createTypeDeclParser(state, types);
   // The expression family: its own module's factory over the state, the
   // type productions, and the block-statement parser injected — a block
   // expression's `{ ... }` reaches the statement productions through it,
@@ -81,10 +87,10 @@ function createParser(tokens: Token[]) {
       return parseWhile();
     }
     if (token.kind === "ident" && token.text === "struct") {
-      return parseStruct();
+      return typeDecls.parseStruct();
     }
     if (token.kind === "ident" && token.text === "type") {
-      return parseTypeAlias();
+      return typeDecls.parseTypeAlias();
     }
     if (token.kind === "ident" && token.text === "namespace") {
       // The keyword is consumed only in the declaration's shape — a name
@@ -237,9 +243,9 @@ function createParser(tokens: Token[]) {
       const token = peek();
       let declaration: ParseResult<Statement>;
       if (token.kind === "ident" && token.text === "struct") {
-        declaration = parseStruct();
+        declaration = typeDecls.parseStruct();
       } else if (token.kind === "ident" && token.text === "type") {
-        declaration = parseTypeAlias();
+        declaration = typeDecls.parseTypeAlias();
       } else if (token.kind === "ident" && token.text === "fn") {
         declaration = parseFunction(false);
       } else if (token.kind === "ident" && token.text === "namespace") {
@@ -266,129 +272,6 @@ function createParser(tokens: Token[]) {
       declarations.push(value);
     }
     return { isOk: true, value: declarations };
-  }
-
-  // A struct declaration: struct Name { [mut] field : Type, ... }. The
-  // keyword is an identifier token; fields are an optional mut, a name,
-  // ':', and a type, separated by commas. A field declared mut is
-  // assignable through a struct value held by a let mut variable. A type
-  // parameter list may stand between the name and the field list, as a
-  // function's stands between its name and its parameters. Struct names
-  // are program-wide and hoisted, like function names, so the declaration
-  // contributes no value and registers nothing at runtime.
-  function parseStruct(): ParseResult<Statement> {
-    next(); // "struct"
-    const name = expectIdent();
-    if (!name.isOk) return name;
-    // A type parameter list between the name and the field list:
-    // struct Box<T> { ... }. The names are types inside this declaration's
-    // field annotations, and every literal instantiates them — from its
-    // own type arguments or by inference from its field initializers.
-    const typeParams: string[] = [];
-    if (atPunct("<")) {
-      next(); // "<"
-      for (;;) {
-        const typeParam = expectIdent();
-        if (!typeParam.isOk) return typeParam;
-        typeParams.push(typeParam.value.text);
-        if (!atPunct(",")) break;
-        next();
-      }
-      const closeTypeParams = expectPunct(">");
-      if (!closeTypeParams.isOk) return closeTypeParams;
-    }
-    const open = expectPunct("{");
-    if (!open.isOk) return open;
-    const fields: StructField[] = [];
-    if (!atPunct("}")) {
-      for (;;) {
-        // `mut` is an identifier token, so it is consumed here only when
-        // it directly precedes the field name; a field named mut then
-        // fails like any other keyword-shaped name.
-        let mutable = false;
-        const maybeMut = peek();
-        if (maybeMut.kind === "ident" && maybeMut.text === "mut") {
-          next();
-          mutable = true;
-        }
-        const fieldName = expectIdent();
-        if (!fieldName.isOk) return fieldName;
-        const colon = expectPunct(":");
-        if (!colon.isOk) return colon;
-        const fieldType = types.parseType();
-        if (!fieldType.isOk) return fieldType;
-        fields.push({
-          name: fieldName.value.text,
-          type: fieldType.value,
-          mutable: mutable,
-        });
-        if (!atPunct(",")) break;
-        next();
-      }
-    }
-    const close = expectPunct("}");
-    if (!close.isOk) return close;
-    const end = expectStatementEnd();
-    if (!end.isOk) return end;
-    return {
-      isOk: true,
-      value: {
-        kind: "struct",
-        name: name.value.text,
-        namespacePath: [],
-        typeParams: typeParams,
-        fields: fields,
-        out: false,
-      },
-    };
-  }
-
-  // A type alias declaration: type Name<T> = Type. The keyword is an
-  // identifier token; the target takes the same type grammar annotations
-  // use. A type parameter list stands between the name and the equals —
-  // the names are types inside the target, and every use instantiates
-  // them. Alias names are program-wide and hoisted, like struct names: a
-  // resolution pass substitutes every use with the target type before
-  // checking, so the declaration contributes no value and registers
-  // nothing at runtime.
-  function parseTypeAlias(): ParseResult<Statement> {
-    next(); // "type"
-    const name = expectIdent();
-    if (!name.isOk) return name;
-    // A type parameter list between the name and the equals: type
-    // Option<T> = Some<T>. The names are types inside the target, and
-    // every use supplies one type argument per name when the resolution
-    // pass resolves the target.
-    const typeParams: string[] = [];
-    if (atPunct("<")) {
-      next(); // "<"
-      for (;;) {
-        const typeParam = expectIdent();
-        if (!typeParam.isOk) return typeParam;
-        typeParams.push(typeParam.value.text);
-        if (!atPunct(",")) break;
-        next();
-      }
-      const closeTypeParams = expectPunct(">");
-      if (!closeTypeParams.isOk) return closeTypeParams;
-    }
-    const equals = expectPunct("=");
-    if (!equals.isOk) return equals;
-    const target = types.parseType();
-    if (!target.isOk) return target;
-    const end = expectStatementEnd();
-    if (!end.isOk) return end;
-    return {
-      isOk: true,
-      value: {
-        kind: "typeAlias",
-        name: name.value.text,
-        namespacePath: [],
-        typeParams: typeParams,
-        target: target.value,
-        out: false,
-      },
-    };
   }
 
   // A function declaration: fn name(param : Type, ...) : ReturnType => body;

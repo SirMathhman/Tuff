@@ -1,4 +1,4 @@
-import type { Tag } from "../ast.ts";
+import type { FunctionDeclaration, Tag } from "../ast.ts";
 import type { Callable } from "../kinds.ts";
 
 /**
@@ -55,3 +55,38 @@ export function fnLookup(
 ): (name: string) => Callable | undefined {
   return (name) => fns.get(name);
 }
+
+/**
+ * The function emission frames: one per fn declaration being emitted,
+ * innermost last, so a reference inside a function body knows the fn it
+ * stands in. A frame records the declaration and — for an out fn member
+ * — the declaration of the record fn whose body it was declared in: the
+ * record the member belongs to, the fn X.this reads inside it. Emission
+ * is a single synchronous pass with balanced pushes, so the stack is
+ * empty between programs.
+ */
+export interface FnFrame {
+  decl: FunctionDeclaration;
+  memberRecord: FunctionDeclaration | undefined;
+}
+
+/**
+ * The frames stack: the emitter pushes a frame around each fn body it
+ * emits and pops it on the way out, and the expression emission reads
+ * the innermost frame's member record where X.this stands in a member.
+ */
+export const fnFrames: FnFrame[] = [];
+
+/**
+ * The object declarations an emission has passed, mapped from the
+ * object's name to the getter function its record machinery emits. The
+ * identifier and record-form emissions route an object's name through
+ * the getter call — the one cached instance. The map is filled where
+ * the object declaration emits, and the checker's registration order —
+ * the name registers where the object stands — keeps every use after
+ * its declaration, so the map holds the name by the time any use
+ * emits. Emission is a single synchronous pass, so the map is written
+ * and read between programs without overlap; each program's emission
+ * clears it before the statements emit.
+ */
+export const objectGetters: Map<string, string> = new Map();

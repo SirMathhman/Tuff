@@ -14,11 +14,8 @@ import type {
 import type { CheckResult } from "../kinds.ts";
 import type { Binding, ValueType } from "../scopes.ts";
 import type { StructTable } from "../tables/structs.ts";
-import {
-  annotationText,
-  arrayElementKind,
-  typeMatches,
-} from "../annotations.ts";
+import { arrayElementKind, typeMatches } from "../annotations.ts";
+import { annotationText } from "./check-pointees.ts";
 import {
   annotationPinnedTag,
   checkIfBranches,

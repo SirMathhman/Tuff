@@ -2,12 +2,8 @@ import type {
   ArrayLiteral,
   BinaryExpression,
   BlockExpression,
-  BorrowExpression,
-  DerefExpression,
   Expression,
   IfExpression,
-  IndexExpression,
-  MemberExpression,
   NamedViewExpression,
   Statement,
   StructField,
@@ -18,10 +14,9 @@ import type {
 import type { CheckResult, ElementKind } from "../kinds.ts";
 import type { Binding, ValueType } from "../scopes.ts";
 import type { StructTable } from "../tables/structs.ts";
-import { structOf } from "../tables/structs.ts";
 import { isQualified } from "../namespace.ts";
 import { checkAnnotationWithHead } from "../annotations.ts";
-import { isStringExpression, lookup } from "../scopes.ts";
+import { lookup } from "../scopes.ts";
 import {
   checkEqualityOperands,
   checkIfBranches,
@@ -36,14 +31,13 @@ import {
 import {
   containsTypeParam,
   instantiateStructTypeParams,
-  instantiatedFieldType,
   substituteTypeParams,
 } from "./generics.ts";
 import {
-  checkAssignExpression,
-  thisIsNotAVariable,
-  useOfMoved,
-} from "./check-assignments.ts";
+  checkIndexExpression,
+  checkMemberExpression,
+} from "./check-access.ts";
+import { checkAssignExpression, useOfMoved } from "./check-assignments.ts";
 import { checkCallExpression } from "./check-calls.ts";
 import type { ExpressionDispatcher } from "./check-patterns.ts";
 import {
@@ -51,6 +45,10 @@ import {
   checkMatchExpression,
   checkPatternIs,
 } from "./check-patterns.ts";
+import {
+  checkBorrowExpression,
+  checkDerefExpression,
+} from "./check-references.ts";
 
 // The statement checker and the function registrar, supplied by checker.ts
 // so the block-expression dependency never imports it: the expression
@@ -196,10 +194,10 @@ function checkExpression(
     );
   }
   if (expression.kind === "borrow") {
-    return checkBorrowExpression(expression, scopes, structs, ctx);
+    return checkBorrowExpression(expression, scopes, structs, ctx.dispatch);
   }
   if (expression.kind === "deref") {
-    return checkDerefExpression(expression, scopes, structs, ctx);
+    return checkDerefExpression(expression, scopes, structs, ctx.dispatch);
   }
   if (expression.kind === "blockExpr") {
     return checkBlockExpression(expression, scopes, structs, ctx);
@@ -247,10 +245,10 @@ function checkExpression(
     return checkCallExpression(expression, scopes, structs, ctx.dispatch);
   }
   if (expression.kind === "member") {
-    return checkMemberExpression(expression, scopes, structs, ctx);
+    return checkMemberExpression(expression, scopes, structs, ctx.dispatch);
   }
   if (expression.kind === "index") {
-    return checkIndexExpression(expression, scopes, structs, ctx);
+    return checkIndexExpression(expression, scopes, structs, ctx.dispatch);
   }
   if (expression.kind === "array") {
     return checkArrayExpression(expression, scopes, structs, ctx);
@@ -266,95 +264,6 @@ function checkExpression(
   }
   if (expression.kind === "is") {
     return checkIsExpression(expression, scopes, structs, ctx.dispatch);
-  }
-  return { isOk: true, value: undefined };
-}
-
-// A borrow: &mut requires a let mut variable target; & walks its operand
-// and reports the reference it creates.
-function checkBorrowExpression(
-  expression: BorrowExpression,
-  scopes: Map<string, Binding>[],
-  structs: StructTable,
-  ctx: CheckerContext
-): CheckResult<ValueType> {
-  if (expression.mutable) {
-    // A mutable reference aliases a variable so it can be assigned
-    // through; only a let mut binding may be borrowed this way.
-    if (expression.operand.kind !== "identifier") {
-      return fail(
-        "The Tuff program takes a mutable reference to something that is not a variable",
-        "A mutable reference (&mut) can be assigned through, so its target must be a variable",
-        "Take a mutable reference to a let mut variable, or use a shared reference (&) instead"
-      );
-    }
-    if (expression.operand.name === "this") return thisIsNotAVariable();
-    const binding = lookup(expression.operand.name, scopes);
-    if (binding === undefined) {
-      return fail(
-        `The Tuff program takes a mutable reference to an undefined name: '${expression.operand.name}'`,
-        "Every name in a Tuff program must resolve to a let declaration in scope or to a name the runtime provides (process, args, NaN, Infinity); this name resolves to neither",
-        "Declare the name with let before using it, or replace it with a name that resolves"
-      );
-    }
-    if (binding.movedInto !== undefined) {
-      return useOfMoved(
-        expression.operand.name,
-        binding.movedInto,
-        "takes a mutable reference to"
-      );
-    }
-    if (!binding.mutable) {
-      return fail(
-        `The Tuff program takes a mutable reference to the immutable variable '${expression.operand.name}'`,
-        "Only a let mut binding can be mutably borrowed, because a mutable reference can assign through its variable",
-        "Declare the variable with let mut, or use a shared reference (&) if it is only read through"
-      );
-    }
-    return {
-      isOk: true,
-      value: {
-        depth: binding.depth,
-        mutable: true,
-        // The borrowed variable is recorded so an annotation check can
-        // resolve the pointee through this reference.
-        borrowedFrom: expression.operand.name,
-      },
-    };
-  }
-  const operand = checkExpression(expression.operand, scopes, structs, ctx);
-  if (!operand.isOk) return operand;
-  // A borrow of a variable aliases that variable's slot; a borrow of any
-  // other expression snapshots its value, which never dies.
-  if (expression.operand.kind === "identifier") {
-    const binding = lookup(expression.operand.name, scopes);
-    return {
-      isOk: true,
-      value: {
-        depth: binding !== undefined ? binding.depth : -1,
-        mutable: false,
-        borrowedFrom: expression.operand.name,
-      },
-    };
-  }
-  return { isOk: true, value: { depth: -1, mutable: false, borrowedFrom: undefined } };
-}
-
-// A dereference: only reference values can be dereferenced.
-function checkDerefExpression(
-  expression: DerefExpression,
-  scopes: Map<string, Binding>[],
-  structs: StructTable,
-  ctx: CheckerContext
-): CheckResult<ValueType> {
-  const operandType = checkExpression(expression.operand, scopes, structs, ctx);
-  if (!operandType.isOk) return operandType;
-  if (operandType.value === undefined) {
-    return fail(
-      "The Tuff program dereferences a value that is not a reference",
-      "Only reference values — created with & or &mut — can be dereferenced with *",
-      "Deref only references, or remove the *"
-    );
   }
   return { isOk: true, value: undefined };
 }
@@ -475,92 +384,6 @@ function checkLiteralOverflow(
     `${an ? "An" : "A"} ${tag} value is an integer from ${min} to ${max}; this expression evaluates from literals alone, so its value is known at compile time, and it is ${value}`,
     "Give the operands a wider type's suffix, or use operands whose result fits the type"
   );
-}
-
-// A member access: the object is walked; a string value's member must
-// be length, its one member, and a struct value's member must be a
-// field the value's struct declares — a name the value's type does not
-// have would silently read undefined. A field the struct declares
-// stamps the read with its instantiated type, so the read satisfies an
-// annotation the field's type fits.
-function checkMemberExpression(
-  expression: MemberExpression,
-  scopes: Map<string, Binding>[],
-  structs: StructTable,
-  ctx: CheckerContext
-): CheckResult<ValueType> {
-  const object = checkExpression(expression.object, scopes, structs, ctx);
-  if (!object.isOk) return object;
-  if (isStringExpression(expression.object, scopes)) {
-    if (expression.property !== "length") {
-      return fail(
-        `The Tuff program reads the member '${expression.property}' of a string value`,
-        `A string value has one member, length, which yields its character count; '${expression.property}' is not length`,
-        `Read the length member of the string, or remove the member access`
-      );
-    }
-    return { isOk: true, value: undefined };
-  }
-  // A module record's member: the export list is the gate. The record
-  // carries exactly the declarations the module's body marks out, so a
-  // member outside the list is a defect the checker can see, named
-  // against the list. A member read through a copy of the record stays
-  // unchecked — the checker sees through no name — and the record's own
-  // shape keeps the unexported declaration out of it at emission.
-  if (expression.object.kind === "identifier") {
-    const exports = lookup(expression.object.name, scopes)?.moduleExports;
-    if (exports !== undefined) {
-      if (!exports.includes(expression.property)) {
-        const list =
-          exports.length > 0
-            ? exports.map((name) => `'${name}'`).join(", ")
-            : "none";
-        return fail(
-          `The Tuff program reads the member '${expression.property}' of the module '${expression.object.name}', which does not export it`,
-          `A module's record carries exactly the declarations its body marks out — the exports are the module's privacy surface — and '${expression.object.name}' exports ${list}; '${expression.property}' is not among them`,
-          `Declare '${expression.property}' with out in the module, or read one of the module's exports`
-        );
-      }
-      return { isOk: true, value: undefined };
-    }
-  }
-  const structName = structOf(expression.object, scopes, structs);
-  if (structName !== undefined) {
-    const decl = structs.get(structName);
-    if (decl !== undefined) {
-      const field = decl.fields.find(
-        (declared) => declared.name === expression.property
-      );
-      if (field === undefined) {
-        return fail(
-          `The Tuff program reads the unknown field '${expression.property}' of struct '${structName}'`,
-          `A struct value only has the fields its declaration names; '${structName}' declares no field '${expression.property}'`,
-          `Read a field '${structName}' declares, or declare the field in the struct`
-        );
-      }
-      expression.fieldType = instantiatedFieldType(
-        expression.object,
-        field,
-        decl,
-        scopes
-      );
-    }
-  }
-  return { isOk: true, value: undefined };
-}
-
-// An index access: the object and the index are walked.
-function checkIndexExpression(
-  expression: IndexExpression,
-  scopes: Map<string, Binding>[],
-  structs: StructTable,
-  ctx: CheckerContext
-): CheckResult<ValueType> {
-  const object = checkExpression(expression.object, scopes, structs, ctx);
-  if (!object.isOk) return object;
-  const index = checkExpression(expression.index, scopes, structs, ctx);
-  if (!index.isOk) return index;
-  return { isOk: true, value: undefined };
 }
 
 // An array literal: every element is walked, and the literal must be

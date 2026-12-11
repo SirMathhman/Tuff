@@ -1,16 +1,14 @@
 import type {
   BaseType,
-  CaseClause,
   Expression,
-  MatchPattern,
   Statement,
   StructLiteralField,
   StructPattern,
-  StructPatternField,
 } from "../ast.ts";
 import type { ParseResult } from "../lexer.ts";
 import { fail } from "../lexer.ts";
 import { joinPath } from "../namespace.ts";
+import { createMatchParser } from "./parser-match.ts";
 import type { ParserState } from "./parser-state.ts";
 import { parseNumber } from "./parser-state.ts";
 import type { TypeParser } from "./parser-types.ts";
@@ -64,6 +62,12 @@ export function createExpressionParser(
   parseBlockStatements: StatementBlockParser
 ): ExpressionParser {
   const { peek, next, atPunct, describe, expectPunct, expectIdent } = state;
+
+  // The match family: its own module's factory over the state, the type
+  // family, and the dispatcher injected — the match's scrutinee and case
+  // bodies reach the dispatcher through the injection that breaks the
+  // match ↔ expression cycle without an import.
+  const matches = createMatchParser(state, types, parseExpression);
 
   function parseExpression(): ParseResult<Expression> {
     const left = parseBinary(0);
@@ -359,7 +363,7 @@ export function createExpressionParser(
         return parseIf();
       }
       if (token.text === "match") {
-        return parseMatch();
+        return matches.parseMatch();
       }
       next();
       if (token.text === "true" || token.text === "false") {
@@ -530,119 +534,6 @@ export function createExpressionParser(
         alternative: alternative.value,
       },
     };
-  }
-
-  // A match expression: match (scrutinee) { case pattern => body; ... }.
-  // The keyword is an identifier token; at least one case is required,
-  // and every case body is terminated with ';'.
-  function parseMatch(): ParseResult<Expression> {
-    next(); // "match"
-    const open = expectPunct("(");
-    if (!open.isOk) return open;
-    const scrutinee = parseExpression();
-    if (!scrutinee.isOk) return scrutinee;
-    const closeParen = expectPunct(")");
-    if (!closeParen.isOk) return closeParen;
-    const openBrace = expectPunct("{");
-    if (!openBrace.isOk) return openBrace;
-    const cases: CaseClause[] = [];
-    const first = parseCase();
-    if (!first.isOk) return first;
-    cases.push(first.value);
-    while (!atPunct("}")) {
-      const clause = parseCase();
-      if (!clause.isOk) return clause;
-      cases.push(clause.value);
-    }
-    const closeBrace = expectPunct("}");
-    if (!closeBrace.isOk) return closeBrace;
-    return {
-      isOk: true,
-      value: { kind: "match", scrutinee: scrutinee.value, cases: cases },
-    };
-  }
-
-  function parseCase(): ParseResult<CaseClause> {
-    const token = peek();
-    if (!(token.kind === "ident" && token.text === "case")) {
-      return fail(
-        `Expected 'case' but found ${describe(token)} at offset ${token.offset}`
-      );
-    }
-    next(); // "case"
-    const pattern = parsePattern();
-    if (!pattern.isOk) return pattern;
-    const arrow = expectPunct("=>");
-    if (!arrow.isOk) return arrow;
-    const body = parseExpression();
-    if (!body.isOk) return body;
-    const end = expectPunct(";");
-    if (!end.isOk) return end;
-    return {
-      isOk: true,
-      value: { kind: "case", pattern: pattern.value, body: body.value },
-    };
-  }
-
-  function parsePattern(): ParseResult<MatchPattern> {
-    const token = peek();
-    if (token.kind === "ident" && token.text === "_") {
-      next();
-      return { isOk: true, value: { kind: "wildcard" } };
-    }
-    if (token.kind === "number") {
-      return parseNumber(state);
-    }
-    if (token.kind === "char") {
-      next();
-      if (token.text.length !== 1) {
-        return fail(
-          `Expected a single character inside the character literal at offset ${token.offset}, but found '${token.text}'`
-        );
-      }
-      return { isOk: true, value: { kind: "character", char: token.text } };
-    }
-    if (token.kind === "string") {
-      next();
-      return { isOk: true, value: { kind: "string", text: token.text } };
-    }
-    if (
-      token.kind === "ident" &&
-      (token.text === "true" || token.text === "false")
-    ) {
-      next();
-      return { isOk: true, value: { kind: "boolean", text: token.text } };
-    }
-    if (token.kind === "ident") {
-      // The remaining identifiers stand a struct case: the struct name
-      // — a qualified path and an optional type-argument list exactly
-      // as an is-check's target carries them — and the optional field
-      // bindings the case stands. A type name is no struct: a case's
-      // brand decides by a declared struct, and Int or Str names none.
-      const atom = types.parseTypeAtom();
-      if (!atom.isOk) return atom;
-      const target = atom.value;
-      if (typeof target === "string" || target.kind !== "structType") {
-        const named =
-          typeof target === "string" ? `'${target}'` : describe(token);
-        return fail(
-          `The Tuff program's match case pattern names ${named}, which is no struct — a case's struct pattern decides by a declared struct's brand, so a type name stands no case; give the case a literal pattern, a _ case, or a struct the program declares`
-        );
-      }
-      let fields: StructPatternField[] = [];
-      if (atPunct("{")) {
-        const parsedPattern = types.parseStructPattern("match case");
-        if (!parsedPattern.isOk) return parsedPattern;
-        fields = parsedPattern.value.fields;
-      }
-      return {
-        isOk: true,
-        value: { kind: "structCase", type: target, fields: fields },
-      };
-    }
-    return fail(
-      `Expected a literal pattern, '_', or a struct name but found ${describe(token)} at offset ${token.offset}`
-    );
   }
 
   return { parseExpression };
