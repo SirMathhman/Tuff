@@ -730,9 +730,19 @@ function createParser(tokens: Token[]) {
       next();
       if (text === "is") {
         // is takes a type on its right — a type name or an array type —
-        // not an expression.
+        // not an expression. A union is no target: is decides by a
+        // single type form, so the parse rejects one here rather than
+        // letting the checker or emitter meet a form it does not decide.
         const typeExpr = parseType();
         if (!typeExpr.isOk) return typeExpr;
+        if (
+          typeof typeExpr.value !== "string" &&
+          typeExpr.value.kind === "unionType"
+        ) {
+          return fail(
+            "The is-check's type is a single type form, not a union — is decides by one type, so 'x is A | B' leaves the verdict undefined; check one member at a time, or name the struct a union alias stands for"
+          );
+        }
         left = {
           isOk: true,
           value: {
@@ -1290,15 +1300,34 @@ function createParser(tokens: Token[]) {
     if (token.kind === "punct" && token.text === "(") {
       return parseFnType();
     }
+    const first = parseTypeAtom();
+    if (!first.isOk) return first;
+    // A union: `|`-separated type forms, each a type atom — a base type
+    // with its optional type-argument list. A value satisfies the union
+    // by satisfying any member. `||` is the logical-or token, a distinct
+    // punct the lexer matches first, so a union's `|` never collides.
+    if (!atPunct("|")) return first;
+    const members: BaseType[] = [first.value];
+    while (atPunct("|")) {
+      next(); // "|"
+      const member = parseTypeAtom();
+      if (!member.isOk) return member;
+      members.push(member.value);
+    }
+    return { isOk: true, value: { kind: "unionType", members } };
+  }
+
+  // A type atom: a base type with its optional type-argument list. A
+  // struct name in type position carries the list — `Option<I32>` in an
+  // annotation, `Some<I32>` as an is-check target. The scan is
+  // speculative and carries no follow token: type position holds no
+  // comparison for '<' to be, so the list's own shape is the proof, and
+  // a failed scan restores the position for the caller's grammar — the
+  // comparison tier after an is target, the statement end after an
+  // annotation.
+  function parseTypeAtom(): ParseResult<BaseType> {
     const base = parseBaseType();
     if (!base.isOk) return base;
-    // A struct name in type position carries an optional type-argument
-    // list — `Option<I32>` in an annotation, `Some<I32>` as an is-check
-    // target. The scan is speculative and carries no follow token: type
-    // position holds no comparison for '<' to be, so the list's own
-    // shape is the proof, and a failed scan restores the position for
-    // the caller's grammar — the comparison tier after an is target,
-    // the statement end after an annotation.
     if (
       typeof base.value !== "string" &&
       base.value.kind === "structType" &&

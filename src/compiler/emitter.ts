@@ -365,6 +365,11 @@ function mapAnnotation(type: BaseType | FnType, typeParams: string[]): string {
   if (type.kind === "globalRefType") {
     return mapAnnotation(type.pointee, typeParams);
   }
+  if (type.kind === "unionType") {
+    return type.members
+      .map((member) => mapAnnotation(member, typeParams))
+      .join(" | ");
+  }
   const unvisited: never = type;
   return unvisited;
 }
@@ -387,6 +392,7 @@ function annotationHasRef(type: BaseType | FnType): boolean {
   }
   if (type.kind === "literalType") return false;
   if (type.kind === "globalRefType") return annotationHasRef(type.pointee);
+  if (type.kind === "unionType") return type.members.some(annotationHasRef);
   return (
     type.params.some(annotationHasRef) || annotationHasRef(type.returnType)
   );
@@ -1766,6 +1772,14 @@ function emitIsCheck(
       fns,
       minTier
     );
+  }
+  if (type.kind === "unionType") {
+    // The parser rejects a union is-target — is decides by a single type
+    // form — so a union never reaches emission, and the global reference's
+    // recursion cannot produce one: a pointee is parsed as a base type.
+    // The branch closes the emitter's exhaustiveness over BaseType; the
+    // verdict it returns is never emitted.
+    return "false";
   }
   // A string is its own *Str: the literal is a pointer to its static
   // data, so the shared-reference-to-Str check asks whether the operand

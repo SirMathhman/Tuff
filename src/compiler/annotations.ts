@@ -58,6 +58,9 @@ export function annotationText(annotation: BaseType | FnType): string {
   if (annotation.kind === "globalRefType") {
     return `*global ${annotationText(annotation.pointee)}`;
   }
+  if (annotation.kind === "unionType") {
+    return annotation.members.map(annotationText).join(" | ");
+  }
   const inner = annotationText(annotation.pointee);
   return annotation.kind === "mutRefType" ? `*mut ${inner}` : `*${inner}`;
 }
@@ -153,6 +156,27 @@ export function checkAnnotationWithHead(
       init,
       initType,
       scopes
+    );
+  }
+  if (annotation.kind === "unionType") {
+    // A union is satisfied by any one of its members: each is tried, and
+    // the first the value satisfies decides. The member checks are pure,
+    // so trying them in order leaves no state behind; when none does, the
+    // defect names the union and its members.
+    for (const member of annotation.members) {
+      const checked = checkAnnotationWithHead(
+        head,
+        member,
+        init,
+        initType,
+        scopes
+      );
+      if (checked.isOk) return checked;
+    }
+    return fail(
+      `${head} but the value satisfies none of the union's members`,
+      `The union '${annotationText(annotation)}' is satisfied by a value matching any one member — ${annotation.members.map(annotationText).join(", ")} — and this value matches none`,
+      `Initialize with a value satisfying one member, or annotate with the value's actual type`
     );
   }
   return checkRefAnnotation(head, annotation, init, initType, scopes);
@@ -609,6 +633,14 @@ export function typeMatches(
     return annotated === "Int" && declared !== "Bool" && declared !== "Str";
   }
   if (typeof declared === "string") return false;
+  // A union decides by any member: it matches when one of its members
+  // matches the other side, on either side of the comparison.
+  if (annotated.kind === "unionType") {
+    return annotated.members.some((member) => typeMatches(declared, member));
+  }
+  if (declared.kind === "unionType") {
+    return declared.members.some((member) => typeMatches(member, annotated));
+  }
   if (annotated.kind === "arrayType") {
     return (
       declared.kind === "arrayType" &&

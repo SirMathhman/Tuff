@@ -733,6 +733,16 @@ function validateType(
     }
     return validateType(type.returnType, table, aliases, visibility);
   }
+  if (type.kind === "unionType") {
+    // A union's members are type positions like any other: each is
+    // validated, so a member naming an unknown struct is a defect the
+    // union does not hide.
+    for (const member of type.members) {
+      const checked = validateType(member, table, aliases, visibility);
+      if (!checked.isOk) return checked;
+    }
+    return { isOk: true, value: undefined };
+  }
   return { isOk: true, value: undefined };
 }
 
@@ -813,8 +823,9 @@ function resolvePass(aliases: AliasTable): TraversalPass {
 // Resolves one type position: an alias name becomes the type it stands
 // for, followed through chains; a chain that returns to a name already
 // followed is a cycle, and a defect. A function type's parameters and
-// return resolve too; an array's element and a reference's pointee hold
-// plain type names only, so those types resolve to themselves.
+// return resolve too, and so does a union's members; an array's element
+// and a reference's pointee hold plain type names only, so those types
+// resolve to themselves.
 function resolveType(
   type: BaseType | FnType,
   aliases: AliasTable,
@@ -857,11 +868,26 @@ function resolveType(
         `Pass ${entry.typeParams.length} type argument${expectedWord}, one for each declared parameter`
       );
     }
+    const target = entry.target;
     const substituted =
-      typeof entry.target !== "string" && entry.target.kind === "structType"
-        ? substituteAliasParams(entry.target, entry.typeParams, given)
-        : entry.target;
+      typeof target !== "string" && target.kind !== "fnType"
+        ? substituteAliasParams(target, entry.typeParams, given)
+        : target;
     return resolveType(substituted, aliases, visited);
+  }
+  if (type.kind === "unionType") {
+    // A union's members are type positions like any other: each
+    // resolves through the aliases it names, and the union stands for
+    // the resolved members. A member resolving to a function type is no
+    // defect here — a union is not a function type, so the no-nesting
+    // rule does not reach it.
+    const members: BaseType[] = [];
+    for (const member of type.members) {
+      const resolved = resolveType(member, aliases, visited);
+      if (!resolved.isOk) return resolved;
+      members.push(resolved.value as BaseType);
+    }
+    return { isOk: true, value: { kind: "unionType", members } };
   }
   if (type.kind === "fnType") {
     const params: BaseType[] = [];
@@ -929,6 +955,14 @@ function substituteAliasParams(
         ),
       };
     }
+  }
+  if (type.kind === "unionType") {
+    return {
+      kind: "unionType",
+      members: type.members.map((member) =>
+        substituteAliasParams(member, params, given)
+      ),
+    };
   }
   return type;
 }

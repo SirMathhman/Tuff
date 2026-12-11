@@ -10,7 +10,7 @@ export type Statement =
   | BlockStatement
   | WhileStatement;
 
-/** A plain type: a name, an array type, a reference type, a struct type, a literal type, a length-pinned string, or a global reference. */
+/** A plain type: a name, an array type, a reference type, a struct type, a literal type, a length-pinned string, a global reference, or a union. */
 export type BaseType =
   | TypeName
   | ArrayType
@@ -19,7 +19,8 @@ export type BaseType =
   | StructType
   | LiteralType
   | PinnedStringType
-  | GlobalRefType;
+  | GlobalRefType
+  | UnionType;
 
 /** A function type: zero or more parameter types and a return type. Function types do not nest: a function type's parameters and its return are plain types. */
 export interface FnType {
@@ -541,6 +542,19 @@ export interface StructType {
    * substitution, and the emitter's instantiated form read it.
    */
   typeArgs?: BaseType[];
+}
+
+/**
+ * A union type: two or more type forms separated by `|`. A value
+ * satisfies the union when it satisfies any one member; the members are
+ * base types — a union does not nest, and a function type is no member
+ * the grammar admits. The parser builds a union wherever a type is
+ * allowed, and the is-check's target rejects one, keeping `is` to a
+ * single type form.
+ */
+export interface UnionType {
+  kind: "unionType";
+  members: BaseType[];
 }
 
 /**

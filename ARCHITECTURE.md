@@ -25,10 +25,18 @@
 
 - A declaration `type Name = Type` contributes no value: the name stands for its target wherever a type is written, and an optional type-parameter list — `type Option<T> = Some<T>` — stands between the name and the equals. Alias names share the structs' program-wide, hoisted type namespace; a name declared twice is a defect.
 - A resolution pass substitutes every alias use — a let annotation, an fn signature, a struct field, an `is` operand, or another alias's target — with its target, following chains, before checking begins. The checker and emitter never see an alias name; this pass is the one allowed to mutate the parsed AST.
-- A generic alias's use supplies one type argument per declared parameter — a bare use, which would leave the parameter unresolved and naming no struct, or a count mismatch is a defect — and the pass substitutes each argument for its name in the target, recursively through instantiated type arguments, producing fresh nodes: one declaration serves every instantiation.
+- A generic alias's use supplies one type argument per declared parameter — a bare use, which would leave the parameter unresolved and naming no struct, or a count mismatch is a defect — and the pass substitutes each argument for its name in the target, recursively through instantiated type arguments and a union target's members, producing fresh nodes: one declaration serves every instantiation.
 - A chain that cycles, mutual or self, is a defect, and an alias's target is validated even when the alias is unused. An alias expanding to a function type inside a function type is a defect: function types do not nest.
 - An alias name is not a struct constructor: a literal `Name { ... }` whose name is only an alias is an unknown-struct error.
 - An alias declared inside a namespace carries a qualified name and resolves by it alone — see Namespaces.
+
+### Union types
+
+- A union `A | B` is two or more type forms separated by `|`; a value satisfies it by satisfying any one member. `||` is the logical-or token, a distinct punct the lexer matches first, so a union's `|` never collides with it.
+- The members are base types: a union does not nest, and a function type is no member the grammar admits. A union stands wherever a type is written — an alias target, a let annotation, a fn parameter or return annotation, a struct field annotation. A type argument, an array element, and a reference pointee admit base types alone, so a union there is a parse error.
+- An is-check's target rejects a union at parse time: is decides by a single type form, so `x is A | B` is a parse defect that names the advice, not a verdict the checker or emitter would have to guess.
+- The resolution pass resolves a union's members through the aliases they name, and a generic alias may target a union — a use substitutes its type arguments into each member. The validate pass validates each member, so a member naming an unknown struct is a defect the union does not hide.
+- The check decides a union by trying each member and taking the first the value satisfies; a signature match decides by any member on either side; and emission joins the members' TypeScript forms with " | ".
 
 ### Literal types
 
