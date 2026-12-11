@@ -30,8 +30,10 @@ export interface PreparedTypes {
 // leaves a namespace body; validatePass reads it to decide whether a
 // qualified name's declaring namespace encloses the reference. Checking
 // is a single synchronous pass, so the stack is written and read between
-// programs without overlap, and the balanced pushes and pops leave it
-// empty after every walk, error or not.
+// programs without overlap; the pop rides a finally block, so even a
+// throw escaping a descent — a deeply nested program overflowing the
+// stack — leaves the stack empty, and no stale entry survives for a
+// later program's walk to read.
 const namespaceStack: string[] = [];
 
 /**
@@ -253,12 +255,14 @@ function walkStatement(
     // one — with the qualified names the parser stamped on them. The
     // namespace's path joins the enclosing-namespace stack for the
     // descent, so a validate-pass reference inside the body resolves
-    // against it; the pop leaves the stack as the walk found it even
-    // when the descent fails.
+    // against it; the pop rides the finally block, leaving the stack as
+    // the walk found it whether the descent fails, returns, or throws.
     namespaceStack.push(statement.name);
-    const walked = walkStatements(statement.declarations, pass);
-    namespaceStack.pop();
-    return walked;
+    try {
+      return walkStatements(statement.declarations, pass);
+    } finally {
+      namespaceStack.pop();
+    }
   }
   if (statement.kind === "let") {
     return walkExpression(statement.init, pass);

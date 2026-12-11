@@ -2,7 +2,7 @@
 
 ## Definitions
 
-- **Tuff program**: a statement sequence ending in an expression; a single-block program takes its statements: `let`/`let mut` bindings, `fn`, `struct`, and `type` declarations, blocks (value discarded), expression statements, and while loops; `;` is optional before `}`, end of program, or after a fn or struct declaration's `}`.
+- **Tuff program**: a statement sequence ending in an expression; a single-block program takes its statements: `let`/`let mut` bindings, `fn`, `struct`, `type`, and `namespace` declarations, blocks (value discarded), expression statements, and while loops; `;` is optional before `}`, end of program, or after a fn or struct declaration's `}`.
 - **Assignment**: an expression whose value is the assigned value; permitted to `let mut` bindings, mutable-reference dereferences, array elements of a `let mut` array or of a mutable reference's pointee, and `mut` fields.
 - **Block and if expressions**: `{ ... }` takes its final expression's value; `if (c) a else b` selects a branch, else required (no unit value).
 - **Literals and operators**: `'c'` evaluates to its Unicode code point; array literals are homogeneous. Kind rules: arithmetic/ordering on numbers, logical on booleans, equality and if branches on matching kinds, conditions on boolean; untypeable operands suit every kind.
@@ -15,7 +15,7 @@
 
 ### Structs
 
-- A declaration `struct Name { [mut] field : Type, ... }` contributes no value. Struct names live in a program-wide, hoisted type namespace — unlike `fn` names, they are not scope-local. A name declared twice, or a field name repeated within one declaration, is a defect. A type parameter list may stand between the name and the field list — see Struct type parameters.
+- A declaration `struct Name { [mut] field : Type, ... }` contributes no value. Struct names live in a program-wide, hoisted type namespace — unlike `fn` names, they are not scope-local. A struct declared inside a namespace carries a qualified name and resolves by it alone — see Namespaces. A name declared twice, or a field name repeated within one declaration, is a defect. A type parameter list may stand between the name and the field list — see Struct type parameters.
 - A literal `Name { field : value, ... }` initializes every declared field exactly once: no unknown field, no field twice, no field missing; each value satisfies its field's declared type.
 - A field declared `mut` is assignable through a struct value held by a `let mut` binding, and the assigned value must satisfy the field's declared type; a field declared without `mut` is read-only. A member access naming a field the value's struct does not declare is a compile error. A reference pointee type or an array element type cannot name a struct or alias yet; see Future Work.
 - A struct annotation accepts any expression whose value is that struct — a literal, a variable, a call, a dereference, or a branch — resolving struct-ness through the expression, not through three fixed syntactic forms.
@@ -27,6 +27,24 @@
 - A resolution pass substitutes every alias use — a let annotation, an fn signature, a struct field, an `is` operand, or another alias's target — with its target, following chains, before checking begins. The checker and emitter never see an alias name; this pass is the one allowed to mutate the parsed AST.
 - A chain that cycles, mutual or self, is a defect, and an alias's target is validated even when the alias is unused. An alias expanding to a function type inside a function type is a defect: function types do not nest.
 - An alias name is not a struct constructor: a literal `Name { ... }` whose name is only an alias is an unknown-struct error.
+- An alias declared inside a namespace carries a qualified name and resolves by it alone — see Namespaces.
+
+### Namespaces
+
+- `namespace Name { declarations }` declares a namespace in the program's top-level statement list; a namespace body holds struct, type alias, fn, and nested namespace declarations — no `let`, no expression statement — and a nested namespace extends the path (`Foo::Bar`). The declaration contributes no value and registers nothing at runtime. The block form is a block position, so a namespace stands at the top level, not inside a single-block program's braces.
+- `namespace` is contextual like `out` and `Global`: consumed only in the declaration's shape — a name followed by `{` — and a plain identifier everywhere else, so a binding, parameter, or fn named `namespace` works unchanged. A namespace path is declared once per program, like a struct name; a second declaration of the same path is a defect.
+- Every declaration a namespace holds carries a **qualified name** — the namespace's path joined to its own with `::` (`Foo::Point`, `Foo::Id`, `Foo::bar`) — and the bare name resolves to nothing: qualified-only access, like Rust module paths. The lexer's `::` token joins the path's segments into the one name the tables key.
+- A qualified name stands in every type position — a let annotation, a fn parameter or return annotation, a struct field, an alias target, an `is` operand, a type argument — and in expression position: a struct literal (`Foo::P { ... }`, generic `Foo::Box<I32> { ... }`), a fn call (`Foo::bar()`), and a fn value (`let f = Foo::bar`).
+- A namespaced fn hoists into the scope the namespace stands in, under its qualified name, and joins no `this` machinery: no view member list carries a qualified name, `X.this` names bare functions only (`Foo::bar.this` is a compile error), and the member-exposure `is` form names bare declarations. A namespaced fn's body reads the program's view.
+- Emission maps a qualified name's `::` to `$` for emitted interface names, fn names, and call sites — Tuff identifiers carry no `$`, so no collision — while the struct brand string keeps the qualified name (`$struct : "Foo::Point"`). Emission carries no privacy logic.
+
+### Namespace visibility
+
+- `out` — the contextual keyword — marks a struct, type alias, or fn declaration inside a namespace body **exported**: reachable as its qualified name from anywhere. `out` before `namespace` or `let` is no export form, and a declaration no namespace encloses — a top-level one — is never private. A declaration written without `out` is **private** to its namespace's body.
+- Privacy is lexical: only a reference that stands inside the namespace that declares it resolves a private name — including from a nested namespace, and from the declaration's own fn body, so recursion works. A reference from outside — the top level or a sibling namespace — is a compile error. The rule is per-reference, not per-signature: an exported declaration may name a private type in its own annotations, and a value of that type escapes through it (Potential Problems).
+- Enforcement is the validate pass alone: the walk maintains the enclosing-namespace stack, the collect pass gathers the private qualified names, and every qualified reference — a type, a literal's name, a fn path, a type argument — is gated against the stack. The checker and emitter carry no privacy logic; the validate pass rejects an out-of-namespace reference before checking runs.
+- The enclosing-namespace stack belongs to one walk: it is filled and drained per walk and never carries between programs — a stale entry would let a later program resolve a private name it may not.
+- The gate is enumeration-based: the validate pass names every position a qualified name can stand in, and a new name-carrying position must join it — the walk's exhaustive tripwire catches a new expression kind, not a new field on an existing one (Potential Problems).
 
 ### Strings
 
@@ -66,7 +84,7 @@
 ### Scope view
 
 - Bare `this` evaluates to a live scope object — the view: one lazy getter per declaration, closing over bindings. A top-level function's view is the program's; a function nested beyond the top level carries its own `const $this`, shadowing the program's inside its body (Nested views). `$this` cannot collide: Tuff identifiers carry no `$`.
-- Members are declarations and nothing else. The program view lists the top-level ones: reads are live — a rebinding shows through — fns read through even when declared later, and block-local bindings are not members, so the view reads the top-level binding.
+- Members are declarations and nothing else. The program view lists the top-level ones: reads are live — a rebinding shows through — fns read through even when declared later, and block-local bindings are not members, so the view reads the top-level binding. A namespaced declaration joins no view: it is read by its qualified name, and the member lists carry the bare names a read uses (Namespaces).
 - Host bindings are not members: the prefix reads scope names (`this.process` is `process`), while the view lists declarations — a view member named after a host binding is undefined.
 - A member read before its binding initializes is the engine's TDZ error mapped to `Err(runtime)` — liveness has no grace period.
 
@@ -79,7 +97,7 @@
 
 - `Global.this` names the program view explicitly: the same value the top-level `this` reads — untypeable, not a place, is-rules as for `this` — reachable from any function despite the per-function shadow. `Global.this.x` is a real member read, the view's getter firing live, not the desugar that makes `this.x` exactly `x`; a write through it is a member write on the read-only view.
 - `Global` is contextual like `out`: only the `Global.this` form means the view — everywhere else an ordinary name, and a binding named `Global` does not disable the form. `Global.x` and bare `Global` are undefined-name errors.
-- `X.this` names the view of the function X — what bare `this` reads inside X's body: the program's for a top-level X, its stamped chain for one nested beyond — or, inside an out fn member of X, X's record itself (Record promise). Only a declared fn name is legal — a let, parameter, struct or host name, or an undeclared name is a compile error; a let named like the fn passes only when its init carries the declaration. The view object resolves where the reference stands, so a binding shadowed there shadows member reads — the is-form asks existence only.
+- `X.this` names the view of the function X — what bare `this` reads inside X's body: the program's for a top-level X, its stamped chain for one nested beyond — or, inside an out fn member of X, X's record itself (Record promise). Only a declared fn name is legal — a let, parameter, struct or host name, an undeclared name, and a qualified name are compile errors, `Foo::bar.this` among them, and a namespaced fn's body reads the program's view; a let named like the fn passes only when its init carries the declaration. The view object resolves where the reference stands, so a binding shadowed there shadows member reads — the is-form asks existence only.
 
 ### Nested views
 
@@ -100,8 +118,9 @@
 
 ### Out bindings
 
-- `out` is a contextual keyword marking `let` or `fn` declarations, valid only in a function body's statement list: such a body returns a record of exactly its out bindings as members — not the extended scope view — and every other position keeps `out` a plain identifier: top level, nested blocks, while and if bodies, and before anything but `let` or `fn`.
+- `out` is a contextual keyword with two admitted positions: in a function body's statement list it marks `let` or `fn` declarations, and such a body returns a record of exactly its out bindings as members — not the extended scope view; inside a namespace body it marks a struct, type alias, or fn declaration exported from the namespace (Namespace visibility). Every other position keeps `out` a plain identifier: top level, nested blocks, while and if bodies, and before anything the position does not admit.
 - A parenthesized block body (`=> ({ ... })`) goes through the expression grammar and is not a function body for this purpose: `out` stays an identifier there.
+- The two meanings compose on one declaration: a namespaced `out fn` whose body declares out bindings at its top level returns its record like any other fn — the export marker says nothing of the body.
 - `out` never shadows the identifier: a binding, parameter, fn, or field named `out` works unchanged beside the keyword.
 
 ### Out record
@@ -118,7 +137,7 @@
 
 ### Member exposure
 
-- `X is F` is legal when F is a bare name some `let` or `fn` declares, at any scope — the one exception to type positions demanding a struct or alias; a parameter or field name legalizes no target. A block-local name is legal too, though false unless the operand happens to expose it.
+- `X is F` is legal when F is a bare name some `let` or `fn` declares, at any scope — the one exception to type positions demanding a struct or alias; a parameter or field name legalizes no target, and a namespaced declaration is no target either — the form names a declaration by the bare name it is read with, though a qualified struct name keeps its brand check (Namespaces). A block-local name is legal too, though false unless the operand happens to expose it.
 - A struct name keeps its brand check and an alias name resolves away before checking, so a declared name never displaces an existing type meaning: the form fires only where the bare target was previously an unknown-struct error.
 - The check is an own-property question on the operand: the view exposes the declarations it lists — every top-level `let` and `fn` at top level, its scope chain's names when nested — an out record exposes its bindings, a struct value exposes its fields. Numbers, strings, booleans, and function values expose nothing, and an engine own property counts like any other — an array's `length` is a member.
 - The question is existence, not value: the view's lazy getters are never invoked, so an uninitialized name exposes without the TDZ error a member read raises, and the operand is bound once, side effects preserved.
@@ -176,15 +195,15 @@ The compiler stage boundary is semantic: a program is rejected at the earliest s
 
 - `types.ts` — `Result`, `Ok`/`Err`, the `ok`/`err` constructors, and the error interface (rename to `TuffError`; see Future Work).
 - `compiler/ast.ts`, `compiler/kinds.ts` — the AST node interfaces; element kinds, operator tables, operand-kind checks.
-- `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer and the recursive-descent parser producing the AST, desugaring the `this.` prefix, the `Global.this` and `X.this` forms as it parses; internal failures are `Result` values, converted to `Err` at the exported boundary.
+- `compiler/lexer.ts`, `compiler/parser.ts` — the tokenizer (`::` punctuation among the operators) and the recursive-descent parser producing the AST, desugaring the `this.` prefix, the `Global.this` and `X.this` forms as it parses, joining qualified `::` paths into declaration names, and stamping namespace bodies and their `out` exports; internal failures are `Result` values, converted to `Err` at the exported boundary.
 - `compiler/scopes.ts`, `compiler/annotations.ts` — the scope/binding model and the annotation checks.
-- `compiler/structs.ts` — the program-wide type tables: they collect every struct and alias, verify every type name resolves, resolve alias uses in place, and resolve the struct an expression is — one exhaustive shared traversal serves the three passes.
+- `compiler/structs.ts` — the program-wide type tables and the namespace visibility: they collect every struct, alias, and namespace path, verify every type name resolves and every qualified name resolves where it stands — a private name gated against the enclosing-namespace stack the walk maintains — resolve alias uses in place, and resolve the struct an expression is; one exhaustive shared traversal serves the passes. The visibility machinery — the private-name collection and the reachability gate — is a cohesive sub-concern that belongs in its own module once `compiler/` groups into subdirectories, with the stack threaded through the walk as a parameter rather than held as module state.
 
 ### Stages
 
 The pipeline's stages and the entry that runs them:
 
-- `compiler/check/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations, scope-view stamping, and return type inference.
+- `compiler/check/checker.ts` — program and statement checking: scope tracking, name resolution, mutability, escape, function declarations and their namespaced hoisting, scope-view stamping, and return type inference.
 - `compiler/check/check-expressions.ts` — the expression dispatcher and its per-kind module-level helpers; the factory wires the statement checker and function registrar into a checker context threaded through the helpers that recurse through the dispatcher or check a block's statements (the block-expression bridge), keeping the graph acyclic.
 - `compiler/check/generics.ts` — the generics' pure machinery: the instantiation result, type-argument substitution (fresh nodes — declarations are never mutated), struct-literal instantiation, inference from arguments or struct field initializers, type-argument validity, and a member read's field substitution. It imports only leaf modules (ast types, kinds, scopes, structs), keeping the check family's graph acyclic.
 - `compiler/emitter.ts` — AST to JavaScript function body; references box as `{ value }` and an index through a reference auto-derefs the box, block expressions as IIFEs (a record-returning function body inlines its statements instead), the view scaffolding emits only when the program's own reads consume it — a scan mirroring the emission's view routing decides — compound expressions parenthesized only where the position requires them; struct values are plain objects carrying a hidden name brand. The same scan collects the type declarations the emitted annotations name — Emitted types. Its alignment to the generated code's lint rules is the gate section's subject.
@@ -193,7 +212,7 @@ The pipeline's stages and the entry that runs them:
 ### Emitted types
 
 - The lint gate holds the generated code to the project's rules, and one demands an explicit parameter annotation on function declarations, variable-bound functions, and methods — the shapes emission declares; the wrapper's bare arrow is outside the rule's reach. Every fn signature — a declaration's or an out fn member's — emits its mapped parameter list, and a fn's type parameters emit as TypeScript generics beside the name.
-- The mapping: every integer name and `Int` to `number`, `Bool` and `Str` to `boolean` and `string`, an array to a plain `T[]` — its length a Tuff-level guarantee the annotation does not need — a reference to the `$TuffRef` box interface, a struct to its interface name, a generic struct annotated bare to its `unknown`-parameter form, and a function type to its TypeScript form. The enclosing declaration's own type parameters pass through by name.
+- The mapping: every integer name and `Int` to `number`, `Bool` and `Str` to `boolean` and `string`, an array to a plain `T[]` — its length a Tuff-level guarantee the annotation does not need — a reference to the `$TuffRef` box interface, a struct to its interface name, a generic struct annotated bare to its `unknown`-parameter form, and a function type to its TypeScript form. A qualified name's `::` maps to `$` in every emitted name — the interface, the fn, the call site alike — and the `$struct` brand keeps the qualified name. The enclosing declaration's own type parameters pass through by name.
 - The scan collects every struct declaration — at any statement position, its name program-wide, the checker rejecting a duplicate — and emitProgram hoists one interface per declaration ahead of the view scaffolding: the `$struct` brand member its literals carry, its fields mapped through the declaration's own type parameters. The `$TuffRef<T>` interface joins them when any fn parameter or struct field annotation carries a reference, function types recursing.
 - What emission does not emit: `let` and return annotations — inference covers them — use-site type arguments, and array lengths. Transpilation strips all of it: the runtime sees the plain code emission always produced.
 
@@ -213,7 +232,9 @@ The pipeline's stages and the entry that runs them:
 
 ### Size and tooling
 
-TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). New top-level concerns belong in subdirectories: the tests live in `test/` as topical files, and `compiler/` grouped its check family into the `check/` subdirectory (checker, check-expressions, generics) — further modules group into stage subdirectories (parse and emit remain candidates) rather than joining the folder. ESLint errors on throw statements, class declarations, inline type literals, unannotated function parameters, parentheses beyond what the position requires, exports missing JSDoc, and `null` as a type. Standing `max-lines-per-function` warnings: the class ban's closure factories structurally trip the rule (it counts inner functions toward the container), so `createParser` still carries one — clearing it means threading state through parameters, the resolution `createExpressionChecker` took when its per-kind helpers moved to module level under a threaded checker context — and `emitExpression` is a flat exhaustive dispatcher whose cases run one to six lines each, which per-kind helpers mirroring `check-expressions.ts` would clear. Standing file-limit warnings: `check-expressions.ts`, `parser.ts`, `emitter.ts`, `structs.ts`, plus `annotations.ts`, whose reference and pointee cluster would split cleanly into its own module once `compiler/` is grouped into subdirectories. `bun run lint` and `bunx tsc --noEmit` gate changes.
+TypeScript files warn past 500 effective lines and functions past 100 (warning level: limits inform decisions, they do not force splits); every folder holds at most 10 direct files and subdirectories (review-enforced). New top-level concerns belong in subdirectories: `compiler/` grouped its check family into the `check/` subdirectory (checker, check-expressions, generics) — further modules group into stage subdirectories (parse and emit remain candidates) rather than joining the folder — and `test/`'s topical files group into subdirectories by responsibility at the folder's ten-file count. ESLint errors on throw statements, class declarations, inline type literals, unannotated function parameters, parentheses beyond what the position requires, exports missing JSDoc, and `null` as a type.
+
+Standing warnings — files: `check-expressions.ts`, `parser.ts`, `emitter.ts`, `structs.ts`, `checker.ts`, plus `annotations.ts`, whose reference and pointee cluster would split cleanly into its own module once `compiler/` is grouped. Functions: `createParser` (the class ban's closure factories structurally trip the rule; clearing it means threading state through parameters, the resolution `createExpressionChecker` took), `emitExpression` (a flat exhaustive dispatcher; per-kind helpers mirroring `check-expressions.ts` clear it), `emitStatement`, `parsePostfix`, `checkPointeeChain`, and `checkStatement` and `validatePass`, which the namespace machinery pushed past the count — the visibility extraction (Modules) clears `validatePass` and shrinks `structs.ts`. `bun run lint` and `bunx tsc --noEmit` gate changes.
 
 ## Potential Problems
 
@@ -226,7 +247,7 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 
 ### Boundaries
 
-- Robustness boundaries are uneven: `emitProgram` can throw across a module boundary, and deep nesting can overflow the stack in any stage; every boundary must convert that into `Err`.
+- Robustness boundaries are uneven: `emitProgram` can throw across a module boundary, and deep nesting can overflow the stack in any stage — namespace depth joins the nesting axes — and every boundary must convert that into `Err`.
 - JavaScript reserved words stay bindable: a `let`, parameter, or `fn` name the engine will not bind (`this`, `function`, `class`) passes the checker and fails at execution as the engine's syntax error mapped to `Err(runtime)` — compile decides everything before execution, so name validation belongs to the checker. Struct fields are the exception: JavaScript allows reserved-word property names, and a field named `this` reads normally.
 
 ### Leaks
@@ -241,6 +262,13 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - Getter-shaped member reads — the scope view and a record's members — return the engine's own `arguments` object for a binding named `arguments`, the getter's own `arguments` shadowing it; a binding named `eval` reads correctly.
 - The `Error` interface shadows JavaScript's global; `runtime/executor.ts` needs a type-import alias for `instanceof Error`.
 - Struct annotation failures say "initializes" even when the value is assigned, and write "a A" for a vowel-initial struct name; the immutable-place failures write "a element".
+- A qualified name standing where only a bare name is admitted — a record promise's annotation, a member-exposure target — reports the unknown-struct error, which names neither the structure nor the position's rule; the message should say the form admits bare names.
+
+### Namespace privacy
+
+- Privacy is per-reference, not per-signature: an exported declaration may carry a private type in its parameter or return annotation, and a value of that type escapes through it — readable from outside, though not constructible, `is`-checkable, or annotatable there. Rust rejects the shape (a private type in a public interface); Tuff admits it until the language decides otherwise.
+- The reachability gate is enumeration-based: the validate pass names every position a qualified name can stand in, and a new name-carrying field on an existing expression kind escapes the gate silently — the walk's exhaustive tripwire catches new kinds, not new fields.
+- Private declarations emit like any other: the artifact carries every namespaced fn under its `$`-mapped name — privacy gates references, not emission. Emission-level privacy arrives with linking (Future Work).
 
 ## Security Concerns
 
@@ -261,9 +289,12 @@ TypeScript files warn past 500 effective lines and functions past 100 (warning l
 - Admit struct and alias names as array element and reference pointee types, so both compose into collections and references.
 - Assignable places beyond a `let mut` variable's direct fields — through mutable references (`(*r).x = v`) and nested paths (`o.i.v = v`) — so mutability reaches every place a struct can be held.
 - Reject JavaScript reserved words as binding names in the checker — `let`, parameter, and `fn` names the engine will not bind — so the defect is a compile error with a fix rather than an execution failure; field names stay unrestricted, as JavaScript allows reserved-word property names.
+- Namespace paths as the seed of a module boundary: multi-file compilation in which a qualified path imports across files, and emission- or link-level privacy — private declarations emit into the artifact today under their `$`-mapped names, so a program linked across artifacts must enforce privacy at emission, not only at reference-check.
+- A check rejecting a private type in an exported declaration's signature, so the privacy boundary holds for signatures too (Potential Problems).
 
 ### Compiler and tooling
 
+- Qualified names as structured paths: the AST carries the joined `::` string and every stage re-derives qualifiedness by string test — the segments belong to the declaration, with one module owning the path join, the qualifier, and the emitted-name mapping.
 - Report multiple diagnostics per program instead of failing on the first defect.
 - Rename `Error` to `TuffError` and make `kind` a union with sub-kinds (`parse`, `name`, `escape`, `type`) so callers can branch on defect class.
 - Sandboxed execution with capability injection, per the Security Concerns section.
