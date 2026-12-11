@@ -74,3 +74,10 @@ test('a compiled process.exit(3) runs as a .ts file and exits 3', () => {
   const ran = spawnSync(process.execPath, [file]);
   expect(ran.status).toBe(3);
 });
+test('compileTuff emits namespaced declarations under their $-mapped names', () => {
+  const compiled = compileTuff("namespace Foo { out fn bar() => 5 } Foo::bar()");
+  expect(compiled.isOk).toBe(true);
+  if (!compiled.isOk) return;
+  expect(compiled.value).toContain("function Foo$bar()");
+  expect(compiled.value).toContain("return Foo$bar();");
+});

@@ -122,3 +122,61 @@ test('executeTuff("namespace Foo { type Id = I32 } let x : Foo::Id = 1; x") => E
   expect(result.isOk).toBe(false);
   if (!result.isOk) expect(result.error.kind).toBe("compile");
 });
+test('executeTuff("namespace Foo { struct Inner { v : I32 } namespace Bar { out fn get() : I32 => { let i = Foo::Inner { v : 7 }; i.v } } } Foo::Bar::get()") => 7 (a private declaration is reachable from a nested namespace)', () => {
+  expect(
+    executeTuff(
+      "namespace Foo { struct Inner { v : I32 } namespace Bar { out fn get() : I32 => { let i = Foo::Inner { v : 7 }; i.v } } } Foo::Bar::get()"
+    )
+  ).toEqual({ isOk: true, value: 7 });
+});
+test('executeTuff("namespace A { struct S { v : I32 } } namespace B { out fn get() : I32 => { let s = A::S { v : 1 }; s.v } } B::get()") => Err (a private declaration is unreachable from a sibling namespace)', () => {
+  const result = executeTuff(
+    "namespace A { struct S { v : I32 } } namespace B { out fn get() : I32 => { let s = A::S { v : 1 }; s.v } } B::get()"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("namespace Foo { fn fact(n : I32) : I32 => if (n < 2) 1 else n * Foo::fact(n - 1); out fn run() : I32 => Foo::fact(5) } Foo::run()") => 120 (a private fn recurses through its qualified name)', () => {
+  expect(
+    executeTuff(
+      "namespace Foo { fn fact(n : I32) : I32 => if (n < 2) 1 else n * Foo::fact(n - 1); out fn run() : I32 => Foo::fact(5) } Foo::run()"
+    )
+  ).toEqual({ isOk: true, value: 120 });
+});
+test('executeTuff("namespace Foo { out fn bar() => 5 } let f = Foo::bar; f()") => 5 (a fn value carries its qualified declaration)', () => {
+  expect(
+    executeTuff("namespace Foo { out fn bar() => 5 } let f = Foo::bar; f()")
+  ).toEqual({ isOk: true, value: 5 });
+});
+test('executeTuff("namespace Foo { out struct Q { v : I32 } struct P<T> { w : T } } let q = Foo::P<Foo::Q> { w : Foo::Q { v : 1 } }; q.w.v") => Err (a type argument naming a private struct is checked where it stands)', () => {
+  const result = executeTuff(
+    "namespace Foo { out struct Q { v : I32 } struct P<T> { w : T } } let q = Foo::P<Foo::Q> { w : Foo::Q { v : 1 } }; q.w.v"
+  );
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("namespace Foo { struct P<T> { w : T } out fn mk(v : I32) : I32 => { let p = Foo::P<I32> { w : v }; p.w } } Foo::mk(3)") => 3 (a type argument naming a private struct passes inside the namespace)', () => {
+  expect(
+    executeTuff(
+      "namespace Foo { struct P<T> { w : T } out fn mk(v : I32) : I32 => { let p = Foo::P<I32> { w : v }; p.w } } Foo::mk(3)"
+    )
+  ).toEqual({ isOk: true, value: 3 });
+});
+test('executeTuff("let namespace = 5; namespace") => 5 (the namespace keyword stays a plain identifier)', () => {
+  expect(executeTuff("let namespace = 5; namespace")).toEqual({
+    isOk: true,
+    value: 5,
+  });
+});
+test('executeTuff("{ namespace Foo { out fn bar() => 5 } 1 }") => Err (a namespace stands at the program top level, not in a block position)', () => {
+  const result = executeTuff("{ namespace Foo { out fn bar() => 5 } 1 }");
+  expect(result.isOk).toBe(false);
+  if (!result.isOk) expect(result.error.kind).toBe("compile");
+});
+test('executeTuff("namespace Foo { out fn bar() => { out let x = 5; x } } let r = Foo::bar(); r.x") => 5 (an exported fn whose body declares out bindings returns its record like any other fn)', () => {
+  expect(
+    executeTuff(
+      "namespace Foo { out fn bar() => { out let x = 5; x } } let r = Foo::bar(); r.x"
+    )
+  ).toEqual({ isOk: true, value: 5 });
+});
